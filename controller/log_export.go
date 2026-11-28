@@ -36,7 +36,7 @@ func exportLogs(c *gin.Context, admin bool) {
 		fail(http.StatusUnauthorized, "请先登录")
 		return
 	}
-	start, end, ok := csvExportRange(c)
+	_, _, ok := csvExportRange(c)
 	if !ok {
 		return
 	}
@@ -45,29 +45,17 @@ func exportLogs(c *gin.Context, admin bool) {
 		fail(http.StatusBadRequest, "日志类型无效")
 		return
 	}
-	filters := model.AdminLogQueryFilters{LogType: logType, StartTimestamp: start, EndTimestamp: end,
-		ModelName: c.Query("model_name"), TokenName: c.Query("token_name"), Group: c.Query("group"), RequestID: c.Query("request_id")}
-	if !admin {
-		filters.Scope, err = userLogPayerScope(c, userID)
-		if err != nil {
-			fail(http.StatusBadRequest, err.Error())
+	if raw := c.Query("channel"); admin && raw != "" {
+		channel, err := strconv.Atoi(raw)
+		if err != nil || channel < 0 {
+			fail(http.StatusBadRequest, "渠道 ID 无效")
 			return
 		}
 	}
-	if admin {
-		filters.Scope, err = parseAdminLogScope(c)
-		if err != nil {
-			fail(http.StatusBadRequest, err.Error())
-			return
-		}
-		filters.Username = c.Query("username")
-		if raw := c.Query("channel"); raw != "" {
-			filters.Channel, err = strconv.Atoi(raw)
-			if err != nil || filters.Channel < 0 {
-				fail(http.StatusBadRequest, "渠道 ID 无效")
-				return
-			}
-		}
+	filters, err := readUsageLogFilters(c, admin)
+	if err != nil {
+		fail(http.StatusBadRequest, err.Error())
+		return
 	}
 	headers := []string{"时间（UTC）", "类型", "令牌", "分组", "模型", "额度（quota）", "输入Token", "输出Token", "耗时（秒）", "流式", "请求ID", "内容"}
 	if admin {

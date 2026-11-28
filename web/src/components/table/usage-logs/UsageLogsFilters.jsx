@@ -101,6 +101,14 @@ const LogsFilters = ({
 
           <Form.Input
             field='model_name'
+            aria-label={t('模型名称')}
+            onKeyDown={(event) => {
+              if (
+                event.key === 'Enter' &&
+                (event.nativeEvent?.isComposing || event.keyCode === 229)
+              )
+                event.preventDefault();
+            }}
             className='usage-logs-filter-model'
             prefix={<IconSearch />}
             placeholder={t('模型名称')}

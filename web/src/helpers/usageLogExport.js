@@ -18,16 +18,25 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 // Shared by the list and export so every role uses the same selected filters.
-export const buildUsageLogQuery = (values, admin) => {
+export const buildUsageLogQuery = (values, admin, linkedModel = '') => {
   const params = {
     type: values.logType,
     token_name: values.token_name,
-    model_name: values.model_name,
     start_timestamp: values.startTimestamp,
     end_timestamp: values.endTimestamp,
     group: values.group,
     request_id: values.request_id,
   };
+  const model = (values.model_name || '').trim();
+  if (model) {
+    // Channel-usage links and hand-written wildcards keep their old syntax.
+    if (values.model_name === linkedModel || model.includes('%')) {
+      params.model_name =
+        values.model_name === linkedModel ? linkedModel : model;
+    } else {
+      params.model_keyword = model;
+    }
+  }
   // 付款方只对本人日志有意义；管理员视图跨用户，不带这个条件。
   if (!admin && values.payer) params.payer = values.payer;
   if (admin) {
@@ -44,7 +53,49 @@ export const buildUsageLogQuery = (values, admin) => {
   return params;
 };
 
+// The first real page pins the predicate for this submitted form, even for a
+// zero-row result. Concurrent stats/CSV await it rather than probing again.
+export function createUsageLogQuerySession(
+  values,
+  admin,
+  readPage,
+  linkedModel,
+) {
+  const base = buildUsageLogQuery(values, admin, linkedModel);
+  let resolved;
+  async function page(number, size) {
+    if (!base.model_keyword) return readPage(base, number, size);
+    if (resolved) return readPage(await resolved, number, size);
+    const first = readPage(base, number, size);
+    resolved = first
+      .then(({ success, message, data }) => {
+        const kind = data?.model_keyword_match;
+        // Old servers ignore unknown parameters. Never display an unfiltered
+        // result (or export it) when the server didn't acknowledge this search.
+        if (!success || (kind !== 'exact' && kind !== 'contains')) {
+          throw new Error(message || '加载日志失败');
+        }
+        return { ...base, model_keyword_match: kind };
+      })
+      .catch((error) => {
+        resolved = undefined; // A retry belongs to this session, not a new draft.
+        throw error;
+      });
+    await resolved;
+    return first;
+  }
+  return {
+    page,
+    async parameters() {
+      if (!base.model_keyword) return base;
+      if (!resolved) await page(1, 1);
+      return resolved;
+    },
+  };
+}
+
 export const readLogExportError = async (error, fallback) => {
+  if (!error?.response && error?.message) return error.message;
   try {
     const data = error?.response?.data;
     const payload = data instanceof Blob ? JSON.parse(await data.text()) : data;

@@ -15,6 +15,7 @@ type AdminLogQueryFilters struct {
 	StartTimestamp int64
 	EndTimestamp   int64
 	ModelName      string
+	ModelMatch     LogModelMatch
 	Username       string
 	TokenName      string
 	Channel        int
@@ -112,7 +113,7 @@ func applyAdminLogFilters(tx *gorm.DB, filters AdminLogQueryFilters, fuzzyUserna
 		tx = tx.Where("logs.type = ?", filters.LogType)
 	}
 	var err error
-	if tx, err = applyExplicitLogTextFilter(tx, "logs.model_name", filters.ModelName); err != nil {
+	if tx, err = filters.applyModel(tx); err != nil {
 		return nil, err
 	}
 	if tx, err = applyLogUserFilter(tx, filters.Username, fuzzyUsername); err != nil {

@@ -441,7 +441,15 @@ func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName
 		Group:          group,
 		RequestID:      requestId,
 	}
-	tx, err := applyAdminLogFilters(applyLogScope(LOG_DB, scopes...), filters, true)
+	return getAllLogsFrom(applyLogScope(LOG_DB, scopes...), filters, startIdx, num)
+}
+
+func GetAllLogsFiltered(ctx context.Context, filters AdminLogQueryFilters, startIdx, num int) ([]*Log, int64, error) {
+	return getAllLogsFrom(LOG_DB.WithContext(ctx), filters, startIdx, num)
+}
+
+func getAllLogsFrom(db *gorm.DB, filters AdminLogQueryFilters, startIdx, num int) (logs []*Log, total int64, err error) {
+	tx, err := applyAdminLogFilters(db, filters, true)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -507,8 +515,12 @@ func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int
 }
 
 // GetUserLogsFiltered 本人日志列表；filters 里只有本人接口允许的字段生效（见 applyUserLogFilters）。
-func GetUserLogsFiltered(userId int, filters AdminLogQueryFilters, startIdx int, num int) (logs []*Log, total int64, err error) {
-	tx, err := applyUserLogFilters(LOG_DB, userId, filters)
+func GetUserLogsFiltered(userId int, filters AdminLogQueryFilters, startIdx, num int) ([]*Log, int64, error) {
+	return GetUserLogsFilteredContext(context.Background(), userId, filters, startIdx, num)
+}
+
+func GetUserLogsFilteredContext(ctx context.Context, userId int, filters AdminLogQueryFilters, startIdx, num int) (logs []*Log, total int64, err error) {
+	tx, err := applyUserLogFilters(LOG_DB.WithContext(ctx), userId, filters)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -614,75 +626,35 @@ func calculateCacheRates(rows []logCacheRateRow) (cacheHitRate float64, cacheGlo
 }
 
 func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string, requestID string, fuzzyUsername bool, scopes ...LogScope) (stat Stat, err error) {
-	tx := LOG_DB.Table("logs").Select("sum(quota) quota")
+	filters := AdminLogQueryFilters{LogType: LogTypeConsume, StartTimestamp: startTimestamp, EndTimestamp: endTimestamp, ModelName: modelName, Username: username, TokenName: tokenName, Channel: channel, Group: group, RequestID: requestID}
+	base, err := applyAdminLogFilters(applyLogScope(LOG_DB.Table("logs"), scopes...), filters, fuzzyUsername)
+	if err != nil {
+		return stat, err
+	}
+	return sumFilteredLogQuota(base)
+}
 
-	// 为rpm和tpm创建单独的查询
-	rpmTpmQuery := LOG_DB.Table("logs").Select("count(*) rpm, sum(prompt_tokens) + sum(completion_tokens) tpm")
-	cacheRateQuery := LOG_DB.Table("logs").Select("prompt_tokens, other")
+// Self-service statistics, like the list and export, belong to the immutable
+// user ID, not the current spelling of a username in historical log rows.
+func GetFilteredLogStat(ctx context.Context, filters AdminLogQueryFilters, selfID int) (Stat, error) {
+	filters.LogType = LogTypeConsume
+	base := LOG_DB.WithContext(ctx).Table("logs")
+	var err error
+	if selfID > 0 {
+		base, err = applyUserLogFilters(base, selfID, filters)
+	} else {
+		base, err = applyAdminLogFilters(base, filters, true)
+	}
+	if err != nil {
+		return Stat{}, err
+	}
+	return sumFilteredLogQuota(base)
+}
 
-	if tx, err = applyLogUserFilter(tx, username, fuzzyUsername); err != nil {
-		return stat, err
-	}
-	if rpmTpmQuery, err = applyLogUserFilter(rpmTpmQuery, username, fuzzyUsername); err != nil {
-		return stat, err
-	}
-	if cacheRateQuery, err = applyLogUserFilter(cacheRateQuery, username, fuzzyUsername); err != nil {
-		return stat, err
-	}
-	if tokenName != "" {
-		tx = tx.Where("token_name = ?", tokenName)
-		rpmTpmQuery = rpmTpmQuery.Where("token_name = ?", tokenName)
-		cacheRateQuery = cacheRateQuery.Where("token_name = ?", tokenName)
-	}
-	if startTimestamp != 0 {
-		tx = tx.Where("created_at >= ?", startTimestamp)
-		cacheRateQuery = cacheRateQuery.Where("created_at >= ?", startTimestamp)
-	}
-	if endTimestamp != 0 {
-		tx = tx.Where("created_at <= ?", endTimestamp)
-		cacheRateQuery = cacheRateQuery.Where("created_at <= ?", endTimestamp)
-	}
-	if tx, err = applyExplicitLogTextFilter(tx, "model_name", modelName); err != nil {
-		return stat, err
-	}
-	if rpmTpmQuery, err = applyExplicitLogTextFilter(rpmTpmQuery, "model_name", modelName); err != nil {
-		return stat, err
-	}
-	if cacheRateQuery, err = applyExplicitLogTextFilter(cacheRateQuery, "model_name", modelName); err != nil {
-		return stat, err
-	}
-	if channel != 0 {
-		tx = tx.Where("channel_id = ?", channel)
-		rpmTpmQuery = rpmTpmQuery.Where("channel_id = ?", channel)
-		cacheRateQuery = cacheRateQuery.Where("channel_id = ?", channel)
-	}
-	if group != "" {
-		tx = tx.Where(logGroupCol+" = ?", group)
-		rpmTpmQuery = rpmTpmQuery.Where(logGroupCol+" = ?", group)
-		cacheRateQuery = cacheRateQuery.Where(logGroupCol+" = ?", group)
-	}
-	if requestID != "" {
-		tx = tx.Where("request_id = ?", requestID)
-		rpmTpmQuery = rpmTpmQuery.Where("request_id = ?", requestID)
-		cacheRateQuery = cacheRateQuery.Where("request_id = ?", requestID)
-	}
-
-	tx = applyLogScope(tx, scopes...)
-	rpmTpmQuery = applyLogScope(rpmTpmQuery, scopes...)
-	cacheRateQuery = applyLogScope(cacheRateQuery, scopes...)
-	// RPM/TPM remain a recent-minute metric, intersected with the selected range.
-	if startTimestamp != 0 {
-		rpmTpmQuery = rpmTpmQuery.Where("created_at >= ?", startTimestamp)
-	}
-	if endTimestamp != 0 {
-		rpmTpmQuery = rpmTpmQuery.Where("created_at <= ?", endTimestamp)
-	}
-	tx = tx.Where("type = ?", LogTypeConsume)
-	rpmTpmQuery = rpmTpmQuery.Where("type = ?", LogTypeConsume)
-	cacheRateQuery = cacheRateQuery.Where("type = ?", LogTypeConsume)
-
-	// 只统计最近60秒的rpm和tpm
-	rpmTpmQuery = rpmTpmQuery.Where("created_at >= ?", time.Now().Add(-60*time.Second).Unix())
+func sumFilteredLogQuota(base *gorm.DB) (stat Stat, err error) {
+	tx := base.Session(&gorm.Session{}).Select("sum(quota) quota")
+	rpmTpmQuery := base.Session(&gorm.Session{}).Select("count(*) rpm, sum(prompt_tokens) + sum(completion_tokens) tpm").Where("created_at >= ?", time.Now().Add(-60*time.Second).Unix())
+	cacheRateQuery := base.Session(&gorm.Session{}).Select("prompt_tokens, other")
 
 	// 执行查询
 	if err := tx.Scan(&stat).Error; err != nil {

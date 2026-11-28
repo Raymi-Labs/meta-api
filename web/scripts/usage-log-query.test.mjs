@@ -4,7 +4,10 @@ import {
   normalizeUsageLogFilters,
   normalizeUsageLogGroupOptions,
 } from '../src/helpers/usageLogQuery.js';
-import { buildUsageLogQuery } from '../src/helpers/usageLogExport.js';
+import {
+  buildUsageLogQuery,
+  createUsageLogQuerySession,
+} from '../src/helpers/usageLogExport.js';
 
 test('applied filters retain channels and timestamps after the form draft changes', () => {
   const draft = {
@@ -25,7 +28,14 @@ test('applied filters retain channels and timestamps after the form draft change
   draft.dateRange[0].setHours(12);
   const query = buildUsageLogQuery(applied, true);
   assert.equal(query.channel_ids, '2,3');
-  assert.equal(query.model_name, 'model+a/b');
+  assert.equal(query.model_keyword, 'model+a/b');
+  assert.equal(
+    new URLSearchParams(new URLSearchParams(query).toString()).get(
+      'model_keyword',
+    ),
+    'model+a/b',
+  );
+  assert.equal(Object.hasOwn(query, 'model_name'), false);
   assert.equal(query.end_timestamp - query.start_timestamp, 3600);
   assert.equal(query.type, 5);
   assert.equal(query.username, 'name:123');
@@ -127,4 +137,90 @@ test('group options tolerate empty catalogs and missing descriptions without exp
       { label: '仅用户可用组', value: '仅用户可用组' },
     ],
   );
+});
+
+test('plain names use keyword search; empty input and legacy wildcards/links stay distinct', () => {
+  for (const admin of [true, false]) {
+    for (const [input, field, value, linked] of [
+      [' SOL ', 'model_keyword', 'SOL'],
+      ['%sol%', 'model_name', '%sol%'],
+      ['gpt_4!', 'model_keyword', 'gpt_4!'],
+      ['old-name', 'model_name', 'old-name', 'old-name'],
+      ['edited', 'model_keyword', 'edited', 'old-name'],
+    ]) {
+      const params = buildUsageLogQuery({ model_name: input }, admin, linked);
+      assert.equal(params[field], value);
+      assert.equal(
+        Object.hasOwn(
+          params,
+          field === 'model_name' ? 'model_keyword' : 'model_name',
+        ),
+        false,
+      );
+    }
+    const cleared = buildUsageLogQuery(
+      { model_name: '  ', group: 'vip' },
+      admin,
+    );
+    assert.equal(cleared.group, 'vip');
+    assert.equal('model_name' in cleared || 'model_keyword' in cleared, false);
+  }
+});
+
+test('a submission shares the first real page lookup and pins it for stats, export and later pages', async () => {
+  const calls = [];
+  let finish;
+  const first = new Promise((resolve) => {
+    finish = resolve;
+  });
+  const session = createUsageLogQuerySession(
+    { model_name: 'sol' },
+    true,
+    async (params, page, size) => {
+      calls.push([params, page, size]);
+      return calls.length === 1
+        ? first
+        : { success: true, data: { items: [] } };
+    },
+  );
+  const page1 = session.page(1, 10),
+    stats = session.parameters(),
+    csv = session.parameters();
+  assert.equal(calls.length, 1);
+  finish({ success: true, data: { items: [], model_keyword_match: 'exact' } });
+  await page1;
+  assert.equal((await stats).model_keyword_match, 'exact');
+  assert.equal((await csv).model_keyword_match, 'exact');
+  await session.page(2, 10);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1][0].model_keyword_match, 'exact');
+  assert.equal(calls[1][0].model_keyword, 'sol');
+});
+
+test('an old server or failed first page cannot show/export unfiltered rows; retry resolves again', async () => {
+  let attempts = 0;
+  const session = createUsageLogQuerySession(
+    { model_name: 'terra' },
+    false,
+    async () => {
+      attempts++;
+      return attempts === 1
+        ? { success: true, data: { items: [{ model_name: 'unrelated' }] } }
+        : {
+            success: true,
+            data: { items: [], model_keyword_match: 'contains' },
+          };
+    },
+  );
+  await assert.rejects(session.page(1, 10));
+  assert.equal((await session.parameters()).model_keyword_match, 'contains');
+  assert.equal(attempts, 2);
+  const legacy = createUsageLogQuerySession(
+    { model_name: '%abc%' },
+    true,
+    () => {
+      throw Error('no probe for legacy');
+    },
+  );
+  assert.equal((await legacy.parameters()).model_name, '%abc%');
 });
