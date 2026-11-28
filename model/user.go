@@ -19,7 +19,11 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-var ErrUserDisabled = errors.New("用户已被封禁")
+var (
+	ErrUserDisabled   = errors.New("用户已被封禁")
+	ErrEmailNotFound  = errors.New("邮箱地址未找到")
+	ErrEmailAmbiguous = errors.New("邮箱地址对应多个账号")
+)
 
 const UserNameMaxLength = 20
 const UserRegisterSourceMaxLength = 64
@@ -368,31 +372,80 @@ func generateDefaultSidebarConfigForRole(userRole int) string {
 
 // CheckUserExistOrDeleted check if user exist or deleted, if not exist, return false, nil, if deleted or exist, return true, nil
 func CheckUserExistOrDeleted(username string, email string) (bool, error) {
-	var user User
-
-	// err := DB.Unscoped().First(&user, "username = ? or email = ?", username, email).Error
-	// check email if empty
-	var err error
-	if email == "" {
-		err = DB.Unscoped().First(&user, "username = ?", username).Error
-	} else {
-		err = DB.Unscoped().First(&user, "username = ? or email = ?", username, email).Error
-	}
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			// not exist, return false, nil
-			return false, nil
+	username = strings.TrimSpace(username)
+	if username != "" {
+		var count int64
+		if err := DB.Unscoped().Model(&User{}).Where("username = ?", username).Count(&count).Error; err != nil {
+			return false, err
 		}
-		// other error, return false, err
-		return false, err
+		if count > 0 {
+			return true, nil
+		}
 	}
-	// exist, return true, nil
-	return true, nil
+	count, err := CountUsersByEmail(email)
+	return count > 0, err
+}
+
+// NormalizeEmail returns the identity form used for account lookup. It is kept
+// separate from common.NormalizeEmailAddress, which intentionally preserves the
+// local-part casing for general outbound mail.
+func NormalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
+func exactEmailMatches(candidates []User, normalizedEmail string) []User {
+	matches := make([]User, 0, len(candidates))
+	for i := range candidates {
+		if NormalizeEmail(candidates[i].Email) == normalizedEmail {
+			matches = append(matches, candidates[i])
+		}
+	}
+	return matches
+}
+
+func usersByNormalizedEmail(tx *gorm.DB, email string, unscoped bool) ([]User, error) {
+	normalizedEmail := NormalizeEmail(email)
+	if normalizedEmail == "" {
+		return nil, nil
+	}
+	if tx == nil {
+		tx = DB
+	}
+	if unscoped {
+		tx = tx.Unscoped()
+	}
+	var candidates []User
+	if err := tx.Where("LOWER(email) = ?", normalizedEmail).Find(&candidates).Error; err != nil {
+		return nil, err
+	}
+	// Accent-insensitive MySQL collations can return look-alike addresses here.
+	// Filter again in Go so only exact normalized identities are accepted.
+	return exactEmailMatches(candidates, normalizedEmail), nil
+}
+
+func CountUsersByEmail(email string) (int64, error) {
+	matches, err := usersByNormalizedEmail(DB, email, true)
+	return int64(len(matches)), err
+}
+
+func GetUniqueUserByEmail(email string) (*User, error) {
+	matches, err := usersByNormalizedEmail(DB, email, false)
+	if err != nil {
+		return nil, err
+	}
+	switch len(matches) {
+	case 0:
+		return nil, ErrEmailNotFound
+	case 1:
+		return &matches[0], nil
+	default:
+		return nil, ErrEmailAmbiguous
+	}
 }
 
 func CheckUserRegisterConflict(username string, email string) (UserRegisterConflict, error) {
 	username = strings.TrimSpace(username)
-	email = strings.TrimSpace(email)
+	email = NormalizeEmail(email)
 	if username == "" && email == "" {
 		return UserRegisterConflictNone, nil
 	}
@@ -409,26 +462,16 @@ func CheckUserRegisterConflict(username string, email string) (UserRegisterConfl
 		return UserRegisterConflictNone, nil
 	}
 
-	var rows []struct {
-		Username string
-		Email    string
-	}
-	if err := query.Select("username", "email").
-		Where("username = ? OR email = ?", username, email).
-		Find(&rows).Error; err != nil {
+	var usernameCount int64
+	if err := query.Where("username = ?", username).Count(&usernameCount).Error; err != nil {
 		return UserRegisterConflictNone, err
 	}
-
-	usernameExists := false
-	emailExists := false
-	for _, row := range rows {
-		if row.Username == username {
-			usernameExists = true
-		}
-		if row.Email == email {
-			emailExists = true
-		}
+	emailCount, err := CountUsersByEmail(email)
+	if err != nil {
+		return UserRegisterConflictNone, err
 	}
+	usernameExists := usernameCount > 0
+	emailExists := emailCount > 0
 
 	switch {
 	case usernameExists && emailExists:
@@ -1820,8 +1863,21 @@ func (user *User) ValidateAndFill() (err error) {
 	if username == "" || password == "" {
 		return errors.New("用户名或密码为空")
 	}
-	// find buy username or email
-	DB.Where("username = ? OR email = ?", username, username).First(user)
+	// Preserve username lookup semantics; email must identify one exact account.
+	err = DB.Where("username = ?", username).First(user).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) && strings.Contains(username, "@") {
+		matched, emailErr := GetUniqueUserByEmail(username)
+		if emailErr == nil {
+			*user = *matched
+		}
+		err = emailErr
+	}
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, ErrEmailNotFound) || errors.Is(err, ErrEmailAmbiguous) {
+			return errors.New("用户名或密码错误，或用户已被封禁")
+		}
+		return err
+	}
 	okay := common.ValidatePasswordAndHash(password, user.Password)
 	if !okay {
 		return errors.New("用户名或密码错误，或用户已被封禁")
@@ -1844,7 +1900,11 @@ func (user *User) FillUserByEmail() error {
 	if user.Email == "" {
 		return errors.New("email 为空！")
 	}
-	DB.Where(User{Email: user.Email}).First(user)
+	matched, err := GetUniqueUserByEmail(user.Email)
+	if err != nil {
+		return err
+	}
+	*user = *matched
 	return nil
 }
 
@@ -1900,7 +1960,8 @@ func (user *User) FillUserByTelegramId() error {
 }
 
 func IsEmailAlreadyTaken(email string) bool {
-	return DB.Unscoped().Where("email = ?", email).Find(&User{}).RowsAffected == 1
+	count, err := CountUsersByEmail(email)
+	return err == nil && count > 0
 }
 
 func IsWeChatIdAlreadyTaken(wechatId string) bool {
@@ -1927,12 +1988,22 @@ func ResetUserPasswordByEmail(email string, password string) error {
 	if email == "" || password == "" {
 		return errors.New("邮箱地址或密码为空！")
 	}
+	user, err := GetUniqueUserByEmail(email)
+	if err != nil {
+		return err
+	}
 	hashedPassword, err := common.Password2Hash(password)
 	if err != nil {
 		return err
 	}
-	err = DB.Model(&User{}).Where("email = ?", email).Update("password", hashedPassword).Error
-	return err
+	result := DB.Model(&User{}).Where("id = ?", user.Id).Update("password", hashedPassword)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
 func IsAdmin(userId int) bool {

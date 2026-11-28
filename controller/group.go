@@ -63,20 +63,27 @@ func GetUserGroups(c *gin.Context) {
 		return
 	}
 	token := &model.Token{UserId: userId}
-	if payer == model.TokenPayerEnterprise {
-		if err := enterprisePayerDraft(userId, token); err != nil {
-			enterpriseApiError(c, err)
+	userGroup := ""
+	billingGroup := ""
+	if userId > 0 {
+		if payer == model.TokenPayerEnterprise {
+			if err := enterprisePayerDraft(userId, token); err != nil {
+				enterpriseApiError(c, err)
+				return
+			}
+		}
+		userGroup, err = tokenBaseGroup(userId, token)
+		if err != nil {
+			common.ApiError(c, err)
 			return
 		}
-	}
-	userGroup, err := tokenBaseGroup(userId, token)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	billingGroup, err := tokenBillingGroup(userId, token)
-	if err != nil {
-		common.ApiError(c, err)
+		billingGroup, err = tokenBillingGroup(userId, token)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	} else if payer == model.TokenPayerEnterprise {
+		enterpriseApiError(c, model.ErrEnterpriseNotFound)
 		return
 	}
 	var enterpriseRatio *float64

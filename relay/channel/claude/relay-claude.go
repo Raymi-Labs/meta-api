@@ -84,6 +84,9 @@ func mergeStringMessageContents(left, right string) string {
 
 func functionParametersToClaudeInputSchema(parameters any) any {
 	if raw, ok := parameters.(json.RawMessage); ok && common.GetJsonType(raw) == "object" {
+		if flattened, _, err := flattenClaudeTopLevelUnion(raw); err == nil {
+			raw = flattened
+		}
 		var fields map[string]json.RawMessage
 		if common.Unmarshal(raw, &fields) == nil {
 			out := raw
@@ -97,6 +100,16 @@ func functionParametersToClaudeInputSchema(parameters any) any {
 		}
 	}
 	params, _ := parameters.(map[string]any)
+	if len(params) > 0 {
+		if encoded, err := common.Marshal(params); err == nil {
+			if flattened, changed, flattenErr := flattenClaudeTopLevelUnion(encoded); flattenErr == nil && changed {
+				var flattenedParams map[string]any
+				if common.Unmarshal(flattened, &flattenedParams) == nil {
+					params = flattenedParams
+				}
+			}
+		}
+	}
 	schema := make(map[string]any, len(params)+2)
 	for key, value := range params {
 		schema[key] = value
@@ -672,7 +685,7 @@ func ResponseClaude2OpenAI(claudeResponse *dto.ClaudeResponse) *dto.OpenAITextRe
 	for _, message := range claudeResponse.Content {
 		switch message.Type {
 		case "tool_use":
-			args, _ := json.Marshal(message.Input)
+			args, _ := common.Marshal(message.Input)
 			tools = append(tools, dto.ToolCallResponse{
 				ID:   message.Id,
 				Type: "function", // compatible with other OpenAI derivative applications

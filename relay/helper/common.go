@@ -88,7 +88,7 @@ func ClaudeChunkData(c *gin.Context, resp dto.ClaudeResponse, data string) (resu
 	if err := (common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)}).Render(c.Writer); err != nil {
 		return err
 	}
-	if err := (common.CustomEvent{Data: fmt.Sprintf("data: %s\n", data)}).Render(c.Writer); err != nil {
+	if err := (common.CustomEvent{Data: fmt.Sprintf("data: %s", data)}).Render(c.Writer); err != nil {
 		return err
 	}
 	return FlushWriter(c)

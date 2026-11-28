@@ -97,6 +97,34 @@ func TestClaudeUsageExplicitZeroIsNotMissing(t *testing.T) {
 	require.False(t, common.GetContextKeyBool(ctx, constant.ContextKeyLocalCountTokens))
 }
 
+func TestClaudeThinkingTokensMergePresenceAndBounds(t *testing.T) {
+	state := &ClaudeResponseInfo{Usage: &dto.Usage{CompletionTokens: 50}}
+	state.Usage.CompletionTokenDetails.ReasoningTokens = 40
+
+	mergeClaudeUsage(state, &dto.ClaudeUsage{OutputTokens: 120, OutputTokensDetails: &dto.ClaudeOutputTokensDetails{ThinkingTokens: 0}}, true)
+	require.Zero(t, state.Usage.CompletionTokenDetails.ReasoningTokens, "explicit zero replaces the earlier breakdown")
+
+	state.Usage.CompletionTokenDetails.ReasoningTokens = 40
+	mergeClaudeUsage(state, &dto.ClaudeUsage{OutputTokens: 120}, true)
+	require.Equal(t, 40, state.Usage.CompletionTokenDetails.ReasoningTokens, "missing details preserve the earlier breakdown")
+
+	mergeClaudeUsage(state, &dto.ClaudeUsage{OutputTokensDetails: &dto.ClaudeOutputTokensDetails{ThinkingTokens: 200}}, true)
+	require.Equal(t, 120, state.Usage.CompletionTokenDetails.ReasoningTokens, "details are bounded by merged output tokens")
+
+	mergeClaudeUsage(state, &dto.ClaudeUsage{OutputTokens: 20}, true)
+	require.Equal(t, 20, state.Usage.CompletionTokenDetails.ReasoningTokens, "a smaller output snapshot also clamps preserved details")
+}
+
+func TestClaudeThinkingTokensReachStreamUsage(t *testing.T) {
+	start := `{"type":"message_start","message":{"id":"msg_fixture","model":"claude-fixture","usage":{"input_tokens":4,"output_tokens":2,"output_tokens_details":{"thinking_tokens":1}}}}`
+	delta := `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":120,"output_tokens_details":{"thinking_tokens":40}}}`
+	u, err, info, _, _ := runUsageStream(t, types.RelayFormatOpenAI, start, delta, usageStop)
+	require.Nil(t, err)
+	require.True(t, info.StreamStatus.IsSuccessful())
+	require.Equal(t, 120, u.CompletionTokens)
+	require.Equal(t, 40, u.CompletionTokenDetails.ReasoningTokens)
+}
+
 func TestClaudeUsageErrorAndTruncatedStreamAreNotSuccess(t *testing.T) {
 	// Sanitized shape of the incident: HTTP 200 starts SSE, then an explicit
 	// invalid_request_error rejects the request. No successful usage is invented.

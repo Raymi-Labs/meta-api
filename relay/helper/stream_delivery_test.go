@@ -89,6 +89,15 @@ func TestResponseChunkDataPropagatesWriteShortAndSingleFlushErrors(t *testing.T)
 	}
 }
 
+func TestClaudeChunkDataUsesSingleSSEFrameSeparator(t *testing.T) {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	data := `{"type":"message_stop"}`
+	require.NoError(t, ClaudeChunkData(c, dto.ClaudeResponse{Type: "message_stop"}, data))
+	require.Equal(t, "event: message_stop\ndata: "+data+"\n\n", w.Body.String())
+}
+
 func TestStreamWriteBudgetAccountsForQueuedBytesAndIdle(t *testing.T) {
 	now := time.Unix(100, 0)
 	budget := StreamWriteBudget{}

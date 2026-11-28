@@ -2,6 +2,7 @@ package gemini
 
 import (
 	"bytes"
+	"encoding/base64"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -330,4 +331,72 @@ func TestGeminiTextGenerationHandlerUsesEstimatedPromptTokensWhenUsagePromptMiss
 	require.Equal(t, 20, usage.PromptTokens)
 	require.Equal(t, 100, usage.CompletionTokens)
 	require.Equal(t, 110, usage.TotalTokens)
+}
+
+func TestGeminiInlineOutputUsageDistinguishesAudioAndImages(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gemini-tts"}}
+	info.SetEstimatePromptTokens(10)
+
+	oneSecondPCM := base64.StdEncoding.EncodeToString(make([]byte, 32000))
+	response := &dto.GeminiChatResponse{Candidates: []dto.GeminiChatCandidate{{Content: dto.GeminiChatContent{Parts: []dto.GeminiPart{{
+		InlineData: &dto.GeminiInlineData{MimeType: "audio/L16;rate=16000;channels=1", Data: oneSecondPCM},
+	}}}}}}
+	usage := buildUsageFromGeminiResponse(c, info, response)
+	require.Equal(t, 25, usage.CompletionTokens)
+	require.Equal(t, 25, usage.CompletionTokenDetails.AudioTokens)
+	require.Equal(t, 35, usage.TotalTokens)
+
+	response.Candidates[0].Content.Parts[0].InlineData = &dto.GeminiInlineData{MimeType: "image/png", Data: "non-empty"}
+	usage = buildUsageFromGeminiResponse(c, info, response)
+	require.Equal(t, 1400, usage.CompletionTokens)
+	require.Zero(t, usage.CompletionTokenDetails.AudioTokens)
+
+	response.Candidates[0].Content.Parts[0].InlineData = &dto.GeminiInlineData{MimeType: "audio/L16;rate=16000", Data: "not-base64"}
+	usage = buildUsageFromGeminiResponse(c, info, response)
+	require.Zero(t, usage.CompletionTokens)
+}
+
+func TestGeminiInlineOutputDoesNotOverrideReportedUsage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gemini-tts"}}
+	oneSecondPCM := base64.StdEncoding.EncodeToString(make([]byte, 32000))
+	response := &dto.GeminiChatResponse{
+		Candidates: []dto.GeminiChatCandidate{{Content: dto.GeminiChatContent{Parts: []dto.GeminiPart{{
+			InlineData: &dto.GeminiInlineData{MimeType: "audio/pcm;rate=16000", Data: oneSecondPCM},
+		}}}}},
+		UsageMetadata: dto.GeminiUsageMetadata{PromptTokenCount: 3, CandidatesTokenCount: 7, TotalTokenCount: 10},
+	}
+	usage := buildUsageFromGeminiResponse(c, info, response)
+	require.Equal(t, 7, usage.CompletionTokens)
+	require.Equal(t, 10, usage.TotalTokens)
+	require.Zero(t, usage.CompletionTokenDetails.AudioTokens)
+}
+
+func TestGeminiStreamHandlerEstimatesInlineAudioWithoutUsage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gemini-tts"}}
+	info.SetEstimatePromptTokens(4)
+	finishReason := "STOP"
+	oneSecondPCM := base64.StdEncoding.EncodeToString(make([]byte, 32000))
+	chunk := dto.GeminiChatResponse{Candidates: []dto.GeminiChatCandidate{{
+		FinishReason: &finishReason,
+		Content: dto.GeminiChatContent{Parts: []dto.GeminiPart{{
+			InlineData: &dto.GeminiInlineData{MimeType: "audio/L16;rate=16000", Data: oneSecondPCM},
+		}}},
+	}}}
+	chunkData, err := common.Marshal(chunk)
+	require.NoError(t, err)
+	resp := &http.Response{Body: io.NopCloser(bytes.NewBufferString("data: " + string(chunkData) + "\ndata: [DONE]\n"))}
+	usage, apiErr := geminiStreamHandler(c, info, resp, func(_ string, _ *dto.GeminiChatResponse) bool { return true })
+	require.Nil(t, apiErr)
+	require.Equal(t, 25, usage.CompletionTokens)
+	require.Equal(t, 25, usage.CompletionTokenDetails.AudioTokens)
+	require.Equal(t, 29, usage.TotalTokens)
 }

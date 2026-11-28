@@ -38,6 +38,14 @@ func mergeClaudeUsage(state *ClaudeResponseInfo, usage *dto.ClaudeUsage, final b
 			state.HasFinalOutputUsage = true
 		}
 	}
+	if usage.OutputTokensDetails != nil {
+		state.Usage.CompletionTokenDetails.ReasoningTokens = min(
+			max(usage.OutputTokensDetails.ThinkingTokens, 0),
+			max(state.Usage.CompletionTokens, 0),
+		)
+	} else if state.Usage.CompletionTokenDetails.ReasoningTokens > state.Usage.CompletionTokens {
+		state.Usage.CompletionTokenDetails.ReasoningTokens = max(state.Usage.CompletionTokens, 0)
+	}
 	// Claude counters are cumulative snapshots, never per-event increments.
 	// Output-only final frames must retain the earlier cache breakdown.
 	if usage.HasCacheReadTokens() {

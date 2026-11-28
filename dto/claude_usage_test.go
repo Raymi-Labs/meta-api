@@ -27,3 +27,13 @@ func TestClaudeUsageCounterPresenceAndWireCompatibility(t *testing.T) {
 	require.False(t, usage.HasOutputTokens())
 	require.Error(t, common.UnmarshalJsonStr(`{"output_tokens":"not-a-number"}`, &usage))
 }
+
+func TestClaudeUsageThinkingTokensAreDecodedAndBounded(t *testing.T) {
+	var usage ClaudeUsage
+	require.NoError(t, common.UnmarshalJsonStr(`{"output_tokens":120,"output_tokens_details":{"thinking_tokens":40}}`, &usage))
+	require.Equal(t, 40, usage.GetThinkingTokens())
+	require.NoError(t, common.UnmarshalJsonStr(`{"output_tokens":20,"output_tokens_details":{"thinking_tokens":50}}`, &usage))
+	require.Equal(t, 20, usage.GetThinkingTokens())
+	require.NoError(t, common.UnmarshalJsonStr(`{"output_tokens":20,"output_tokens_details":{"thinking_tokens":-5}}`, &usage))
+	require.Zero(t, usage.GetThinkingTokens())
+}

@@ -26,6 +26,10 @@ OpenAI → Gemini / Vertex 的函数参数清洗识别 `anyOf` 和 `oneOf` 中�
 
 旧版在 CronCreate 回归中将 null 分支清成缺少 type 的对象。两个适配器的出站 JSON 回归覆盖可空整数、可省略参数、字段顺序与大整数；raw/map 清洗另覆盖嵌套、相反分支顺序及复杂联合。沿用原有字段白名单，maximum 保留，exclusiveMinimum 仍会被过滤。改发 parametersJsonSchema 需要重新验证各兼容端点支持范围；客户端补丁需要每个调用方维护。
 
+### 2026-11-29 Claude 顶层联合例外
+
+Anthropic 明确拒绝工具 `input_schema` 顶层的 `oneOf`、`anyOf` 和 `allOf`。Claude 转换因此增加一个受限例外：仅当这些关键字出现在顶层时，按原文顺序合并各分支 properties；同名不同 schema 变为嵌套 `anyOf`，`oneOf`/`anyOf` 的 required 取交集，`allOf` 取并集，并保留其他顶层关键字。没有顶层联合的 schema 仍按本篇合同字节级保留，嵌套联合也不改写。实现与风险边界见[上游认证与中继兼容修正](2026-11-29-upstream-auth-relay-corrections.md)。
+
 ## Alternatives considered
 
 - 整体移植上游 RelayKit 可获得统一转换实现，但会替换本地资金、工具与历史兼容边界，范围远大于保真修复。

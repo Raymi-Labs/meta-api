@@ -1,5 +1,7 @@
 # 功能地图
 
+上游安全与中继兼容修正（2026-11-29）：[密码重置](../controller/misc.go)按完整小写邮箱身份查询候选并在 Go 中精确复核，邮件只发往数据库保存地址，公开响应不暴露账号存在性，令牌常量时间原子消费；[Gemini](../relay/channel/gemini/relay-gemini.go)区分图片与可测量 PCM 音频，缺少 usage 时按媒体类型兜底；[Claude](../relay/channel/claude/schema_union.go)仅扁平化上游拒绝的顶层联合 schema，统一 SSE 帧分隔并映射 thinking token；OpenAI→Gemini 保留缓存 token，DeepSeek 补充原生端点元数据，匿名公共分组查询不访问用户数据库。无数据库迁移，不引入上游 RelayKit/插件架构。见[决策与验证边界](../.agents/notes/implemented/bug-fix/2026-11-29-upstream-auth-relay-corrections.md)。
+
 [模型广场](../web/src/components/table/model-pricing/layout/PricingPage.jsx)标题区可直接打开[社区模型榜](https://metarhub.com/models)；评分由社区维护，本站不采集或重算。[入口取舍](../.agents/notes/implemented/simplification/2026-11-23-community-model-ranking.md)。
 
 模型广场按当前账号角色和可用分组裁剪模型、厂商、协议和价格。公共性能接口在聚合前筛选数据库与内存样本，管理仪表盘通过独立鉴权入口读取全站汇总。Gemini 文本分片、推理档位、GPT-6.2 参数、任务终态、渠道错误和密钥撤销的入口与适配取舍见[上游修复记录](../.agents/notes/implemented/bug-fix/2026-11-21-upstream-relay-corrections.md)。

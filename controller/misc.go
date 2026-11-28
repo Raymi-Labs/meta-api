@@ -3,8 +3,10 @@ package controller
 import (
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -27,10 +29,11 @@ import (
 const updateCheckCacheTTL = 10 * time.Minute
 
 var (
-	updateCheckCacheMutex sync.Mutex
-	updateCheckCacheData  *updateCheckData
-	updateCheckCacheUntil time.Time
-	versionSHARegexp      = regexp.MustCompile(`(?i)([0-9a-f]{7,40})`)
+	updateCheckCacheMutex    sync.Mutex
+	updateCheckCacheData     *updateCheckData
+	updateCheckCacheUntil    time.Time
+	versionSHARegexp         = regexp.MustCompile(`(?i)([0-9a-f]{7,40})`)
+	passwordResetEmailSender = common.SendEmail
 )
 
 type updateCheckData struct {
@@ -652,7 +655,7 @@ func SendEmailVerification(c *gin.Context) {
 }
 
 func SendPasswordResetEmail(c *gin.Context) {
-	email := common.NormalizeEmailAddress(c.Query("email"))
+	email := model.NormalizeEmail(c.Query("email"))
 	if err := common.Validate.Var(email, "required,email"); err != nil {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
@@ -660,30 +663,37 @@ func SendPasswordResetEmail(c *gin.Context) {
 		})
 		return
 	}
-	if !model.IsEmailAlreadyTaken(email) {
+	respondAccepted := func() {
 		c.JSON(http.StatusOK, gin.H{
-			"success": false,
-			"message": "该邮箱地址未注册",
+			"success": true,
+			"message": "",
 		})
+	}
+	user, err := model.GetUniqueUserByEmail(email)
+	if err != nil {
+		if !errors.Is(err, model.ErrEmailNotFound) && !errors.Is(err, model.ErrEmailAmbiguous) {
+			common.SysError(fmt.Sprintf("password reset email lookup failed: %v", err))
+		}
+		respondAccepted()
 		return
 	}
 	code := common.GenerateVerificationCode(0)
 	common.RegisterVerificationCodeWithKey(email, code, common.PasswordResetPurpose)
-	link := fmt.Sprintf("%s/user/reset?email=%s&token=%s", system_setting.ServerAddress, email, code)
+	link := fmt.Sprintf("%s/user/reset?email=%s&token=%s", system_setting.ServerAddress, url.QueryEscape(email), url.QueryEscape(code))
 	subject := fmt.Sprintf("%s密码重置", common.SystemName)
 	content := fmt.Sprintf("<p>您好，你正在进行%s密码重置。</p>"+
 		"<p>点击 <a href='%s'>此处</a> 进行密码重置。</p>"+
 		"<p>如果链接无法点击，请尝试点击下面的链接或将其复制到浏览器中打开：<br> %s </p>"+
 		"<p>重置链接 %d 分钟内有效，如果不是本人操作，请忽略。</p>", common.SystemName, link, link, common.VerificationValidMinutes)
-	err := common.SendEmail(subject, email, content)
+	storedReceiver := strings.TrimSpace(user.Email)
+	err = passwordResetEmailSender(subject, storedReceiver, content)
 	if err != nil {
-		common.ApiError(c, err)
-		return
+		common.DeleteCodeWithKey(email, code, common.PasswordResetPurpose)
+		common.SysError(fmt.Sprintf("password reset email delivery failed for %s: %v", common.MaskEmail(storedReceiver), err))
+	} else {
+		common.SysLog(fmt.Sprintf("password reset email accepted by SMTP: %s", common.MaskEmail(storedReceiver)))
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-	})
+	respondAccepted()
 	return
 }
 
@@ -695,7 +705,14 @@ type PasswordResetRequest struct {
 func ResetPassword(c *gin.Context) {
 	var req PasswordResetRequest
 	err := common.DecodeJson(c.Request.Body, &req)
-	req.Email = common.NormalizeEmailAddress(req.Email)
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{
+			"success": false,
+			"message": "无效的参数",
+		})
+		return
+	}
+	req.Email = model.NormalizeEmail(req.Email)
 	if req.Email == "" || req.Token == "" {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
@@ -703,7 +720,7 @@ func ResetPassword(c *gin.Context) {
 		})
 		return
 	}
-	if !common.VerifyCodeWithKey(req.Email, req.Token, common.PasswordResetPurpose) {
+	if !common.ConsumeCodeWithKey(req.Email, req.Token, common.PasswordResetPurpose) {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"message": "重置链接非法或已过期",
@@ -713,10 +730,16 @@ func ResetPassword(c *gin.Context) {
 	password := common.GenerateVerificationCode(12)
 	err = model.ResetUserPasswordByEmail(req.Email, password)
 	if err != nil {
+		if errors.Is(err, model.ErrEmailNotFound) || errors.Is(err, model.ErrEmailAmbiguous) {
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": "重置链接非法或已过期",
+			})
+			return
+		}
 		common.ApiError(c, err)
 		return
 	}
-	common.DeleteKey(req.Email, common.PasswordResetPurpose)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",

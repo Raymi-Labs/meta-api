@@ -1,13 +1,16 @@
 package gemini
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
@@ -486,10 +489,10 @@ func CovertOpenAI2Gemini(c *gin.Context, textRequest dto.GeneralOpenAIRequest, i
 			contentStr := message.StringContent()
 
 			// 1. 尝试解析为 JSON 对象
-			if err := json.Unmarshal([]byte(contentStr), &contentMap); err != nil {
+			if err := common.Unmarshal([]byte(contentStr), &contentMap); err != nil {
 				// 2. 如果失败，尝试解析为 JSON 数组
 				var contentSlice []interface{}
-				if err := json.Unmarshal([]byte(contentStr), &contentSlice); err == nil {
+				if err := common.Unmarshal([]byte(contentStr), &contentSlice); err == nil {
 					// 如果是数组，包装成对象
 					contentMap = map[string]interface{}{"result": contentSlice}
 				} else {
@@ -521,7 +524,7 @@ func CovertOpenAI2Gemini(c *gin.Context, textRequest dto.GeneralOpenAIRequest, i
 			for _, call := range message.ParseToolCalls() {
 				args := map[string]interface{}{}
 				if call.Function.Arguments != "" {
-					if json.Unmarshal([]byte(call.Function.Arguments), &args) != nil {
+					if common.Unmarshal([]byte(call.Function.Arguments), &args) != nil {
 						return nil, fmt.Errorf("invalid arguments for function %s, args: %s", call.Function.Name, call.Function.Arguments)
 					}
 				}
@@ -1074,9 +1077,8 @@ func unescapeMapOrSlice(data interface{}) interface{} {
 func getResponseToolCall(item *dto.GeminiPart) *dto.ToolCallResponse {
 	var argsBytes []byte
 	var err error
-	// 移除 unescapeMapOrSlice 调用，直接使用 json.Marshal
-	// JSON 序列化/反序列化已经正确处理了转义字符
-	argsBytes, err = json.Marshal(item.FunctionCall.Arguments)
+	// 移除 unescapeMapOrSlice 调用，JSON 序列化已经正确处理转义字符。
+	argsBytes, err = common.Marshal(item.FunctionCall.Arguments)
 
 	if err != nil {
 		return nil
@@ -1140,6 +1142,161 @@ func buildUsageFromGeminiMetadata(metadata dto.GeminiUsageMetadata, fallbackProm
 	}
 
 	return usage
+}
+
+func hasGeminiUsageMetadataTokens(metadata dto.GeminiUsageMetadata) bool {
+	return metadata.PromptTokenCount != 0 || metadata.ToolUsePromptTokenCount != 0 ||
+		metadata.CandidatesTokenCount != 0 || metadata.TotalTokenCount != 0 ||
+		metadata.ThoughtsTokenCount != 0 || metadata.CachedContentTokenCount != 0 ||
+		len(metadata.PromptTokensDetails) != 0 || len(metadata.ToolUsePromptTokensDetails) != 0 ||
+		len(metadata.CandidatesTokensDetails) != 0
+}
+
+func geminiResponseUsageText(response *dto.GeminiChatResponse) string {
+	if response == nil {
+		return ""
+	}
+	var text strings.Builder
+	for _, candidate := range response.Candidates {
+		for _, part := range candidate.Content.Parts {
+			text.WriteString(part.Text)
+			if part.FunctionCall != nil {
+				text.WriteString(part.FunctionCall.FunctionName)
+				args, _ := common.Marshal(part.FunctionCall.Arguments)
+				text.Write(args)
+			}
+		}
+	}
+	return text.String()
+}
+
+const (
+	geminiInlineImageCompletionTokens = 1400
+	geminiAudioTokensPerSecond        = 25
+)
+
+type geminiInlineOutput struct {
+	images int
+	audio  time.Duration
+}
+
+func (o *geminiInlineOutput) observe(response *dto.GeminiChatResponse) {
+	if response == nil {
+		return
+	}
+	for _, candidate := range response.Candidates {
+		for _, part := range candidate.Content.Parts {
+			if part.InlineData == nil {
+				continue
+			}
+			mediaType, params, err := mime.ParseMediaType(part.InlineData.MimeType)
+			if err != nil {
+				continue
+			}
+			mediaType = strings.ToLower(mediaType)
+			if strings.HasPrefix(mediaType, "image/") {
+				if strings.TrimSpace(part.InlineData.Data) != "" {
+					o.images++
+				}
+				continue
+			}
+			o.audio += geminiPCMDuration(mediaType, params, part.InlineData.Data)
+		}
+	}
+}
+
+func saturatingTokenCount(value int64) int {
+	maxInt := int64(^uint(0) >> 1)
+	if value <= 0 {
+		return 0
+	}
+	if value > maxInt {
+		return int(maxInt)
+	}
+	return int(value)
+}
+
+func (o geminiInlineOutput) audioTokens() int {
+	if o.audio <= 0 {
+		return 0
+	}
+	seconds := int64(o.audio / time.Second)
+	remainder := int64(o.audio % time.Second)
+	remainderTokens := (remainder*geminiAudioTokensPerSecond + int64(time.Second) - 1) / int64(time.Second)
+	return saturatingTokenCount(seconds*geminiAudioTokensPerSecond + remainderTokens)
+}
+
+func (o geminiInlineOutput) estimate() (completionTokens int, audioTokens int) {
+	audioTokens = o.audioTokens()
+	maxInt := int64(^uint(0) >> 1)
+	if int64(o.images) > (maxInt-int64(audioTokens))/geminiInlineImageCompletionTokens {
+		completionTokens = int(maxInt)
+	} else {
+		completionTokens = saturatingTokenCount(int64(o.images)*geminiInlineImageCompletionTokens + int64(audioTokens))
+	}
+	if audioTokens > completionTokens {
+		audioTokens = completionTokens
+	}
+	return completionTokens, audioTokens
+}
+
+func (o geminiInlineOutput) fillZeroCompletion(usage *dto.Usage) bool {
+	completionTokens, audioTokens := o.estimate()
+	if usage == nil || usage.CompletionTokens != 0 || completionTokens == 0 {
+		return false
+	}
+	usage.CompletionTokens = completionTokens
+	usage.CompletionTokenDetails.AudioTokens = audioTokens
+	usage.InputTokensEstimated = true
+	return true
+}
+
+func geminiPCMDuration(mediaType string, params map[string]string, data string) time.Duration {
+	if mediaType != "audio/l16" && mediaType != "audio/pcm" {
+		return 0
+	}
+	rate, err := strconv.Atoi(params["rate"])
+	if err != nil || rate < 8000 || rate > 192000 {
+		return 0
+	}
+	channels := 1
+	if value, ok := params["channels"]; ok {
+		channels, err = strconv.Atoi(value)
+		if err != nil || channels < 1 || channels > 8 {
+			return 0
+		}
+	}
+	decoder := base64.NewDecoder(base64.StdEncoding.Strict(), strings.NewReader(data))
+	pcmBytes, err := io.Copy(io.Discard, decoder)
+	if err != nil || pcmBytes == 0 || pcmBytes%int64(channels*2) != 0 {
+		return 0
+	}
+	bytesPerSecond := int64(rate * channels * 2)
+	return time.Duration(pcmBytes/bytesPerSecond)*time.Second +
+		time.Duration(pcmBytes%bytesPerSecond)*time.Second/time.Duration(bytesPerSecond)
+}
+
+func buildUsageFromGeminiResponse(c *gin.Context, info *relaycommon.RelayInfo, response *dto.GeminiChatResponse) dto.Usage {
+	var inlineOutput geminiInlineOutput
+	inlineOutput.observe(response)
+	responseText := geminiResponseUsageText(response)
+	if hasGeminiUsageMetadataTokens(response.UsageMetadata) {
+		usage := buildUsageFromGeminiMetadata(response.UsageMetadata, info.GetEstimatePromptTokens())
+		if usage.CompletionTokens == 0 {
+			estimated := service.ResponseText2Usage(c, responseText, info.UpstreamModelName, usage.PromptTokens)
+			usage.CompletionTokens = estimated.CompletionTokens
+			if usage.CompletionTokens > 0 {
+				usage.InputTokensEstimated = true
+			}
+			inlineOutput.fillZeroCompletion(&usage)
+			usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+		}
+		return usage
+	}
+	usage := service.ResponseText2Usage(c, responseText, info.UpstreamModelName, info.GetEstimatePromptTokens())
+	inlineOutput.fillZeroCompletion(usage)
+	usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	return *usage
 }
 
 // Only synthetic Markdown blocks need separators. A provider may split a JSON
@@ -1368,7 +1525,8 @@ func handleFinalStream(c *gin.Context, info *relaycommon.RelayInfo, resp *dto.Ch
 
 func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response, callback func(data string, geminiResponse *dto.GeminiChatResponse) bool) (*dto.Usage, *types.NewAPIError) {
 	var usage = &dto.Usage{}
-	var imageCount int
+	var inlineOutput geminiInlineOutput
+	var hasUsageMetadata bool
 	var completed bool
 	responseText := strings.Builder{}
 
@@ -1393,30 +1551,26 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 			info.StreamStatus.RecordError("Gemini prompt blocked")
 		}
 
-		// 统计图片数量
+		inlineOutput.observe(&geminiResponse)
 		for _, candidate := range geminiResponse.Candidates {
 			completed = completed || (candidate.FinishReason != nil && *candidate.FinishReason != "")
 			if candidate.FinishReason != nil && isGeminiFailureFinishReason(*candidate.FinishReason) {
 				info.StreamStatus.RecordError("Gemini generation did not complete: " + *candidate.FinishReason)
 			}
 			for _, part := range candidate.Content.Parts {
-				if part.InlineData != nil && part.InlineData.MimeType != "" {
-					imageCount++
-				}
-				if part.Text != "" {
-					responseText.WriteString(part.Text)
-				}
 				if part.Text != "" || (part.FunctionCall != nil && part.FunctionCall.FunctionName != "") ||
 					(part.ExecutableCode != nil && part.ExecutableCode.Code != "") {
 					info.ObserveGroupHealthOutput()
 				}
 			}
 		}
+		responseText.WriteString(geminiResponseUsageText(&geminiResponse))
 
 		// 更新使用量统计
-		if geminiResponse.UsageMetadata.TotalTokenCount != 0 {
+		if hasGeminiUsageMetadataTokens(geminiResponse.UsageMetadata) {
 			mappedUsage := buildUsageFromGeminiMetadata(geminiResponse.UsageMetadata, info.GetEstimatePromptTokens())
 			*usage = mappedUsage
+			hasUsageMetadata = true
 		}
 
 		return callback(data, &geminiResponse)
@@ -1429,19 +1583,25 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 		info.StreamStatus.MarkOutcome(relaycommon.ResponseOutcomeCompleted)
 	}
 
-	if imageCount != 0 {
-		if usage.CompletionTokens == 0 {
-			usage.CompletionTokens = imageCount * 1400
+	inlineTokens, _ := inlineOutput.estimate()
+	needsTotalRecalculation := !hasUsageMetadata || usage.CompletionTokens <= 0 || usage.TotalTokens <= 0
+	if usage.CompletionTokens <= 0 && (hasUsageMetadata || info.ReceivedResponseCount > 0 || responseText.Len() > 0 || inlineTokens > 0) {
+		promptTokens := info.GetEstimatePromptTokens()
+		if hasUsageMetadata {
+			promptTokens = usage.PromptTokens
+		}
+		estimated := service.ResponseText2Usage(c, responseText.String(), info.UpstreamModelName, promptTokens)
+		if !hasUsageMetadata {
+			usage.PromptTokens = estimated.PromptTokens
+		}
+		usage.CompletionTokens = estimated.CompletionTokens
+		if usage.CompletionTokens > 0 {
 			usage.InputTokensEstimated = true
 		}
 	}
-
-	if usage.CompletionTokens <= 0 {
-		if info.ReceivedResponseCount > 0 {
-			usage = service.ResponseText2Usage(c, responseText.String(), info.UpstreamModelName, info.GetEstimatePromptTokens())
-		} else {
-			usage = &dto.Usage{}
-		}
+	inlineOutput.fillZeroCompletion(usage)
+	if needsTotalRecalculation {
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 	}
 
 	return usage, nil
@@ -1596,7 +1756,7 @@ func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 	}
 	info.ObserveResponseModel(geminiResponse.ModelVersion)
 	if len(geminiResponse.Candidates) == 0 {
-		usage := buildUsageFromGeminiMetadata(geminiResponse.UsageMetadata, info.GetEstimatePromptTokens())
+		usage := buildUsageFromGeminiResponse(c, info, &geminiResponse)
 
 		var newAPIError *types.NewAPIError
 		if geminiResponse.PromptFeedback != nil && geminiResponse.PromptFeedback.BlockReason != nil {
@@ -1629,7 +1789,7 @@ func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 	}
 	fullTextResponse := responseGeminiChat2OpenAI(c, &geminiResponse)
 	fullTextResponse.Model = info.UpstreamModelName
-	usage := buildUsageFromGeminiMetadata(geminiResponse.UsageMetadata, info.GetEstimatePromptTokens())
+	usage := buildUsageFromGeminiResponse(c, info, &geminiResponse)
 
 	fullTextResponse.Usage = usage
 
@@ -1726,7 +1886,7 @@ func GeminiImageHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.
 		})
 	}
 
-	jsonResponse, jsonErr := json.Marshal(openAIResponse)
+	jsonResponse, jsonErr := common.Marshal(openAIResponse)
 	if jsonErr != nil {
 		return nil, types.NewError(jsonErr, types.ErrorCodeBadResponseBody)
 	}
