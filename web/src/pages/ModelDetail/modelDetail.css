@@ -1735,3 +1735,34 @@ html.dark .model-metric-chart {
 .model-group-pricing-values.model-group-no-cache {
   grid-template-columns: minmax(0, 1fr);
 }
+
+.model-h3-group-prices {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-variant-numeric: tabular-nums;
+}
+.model-h3-group-prices :is(th, td) {
+  padding: 10px 6px;
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.model-h3-group-prices thead th {
+  color: var(--detail-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.model-h3-group-prices tbody tr {
+  border-top: 1px solid var(--detail-divider);
+}
+.model-h3-group-prices tbody th small {
+  display: block;
+  margin-top: 3px;
+}
+.model-h3-group-prices .model-group-price-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}

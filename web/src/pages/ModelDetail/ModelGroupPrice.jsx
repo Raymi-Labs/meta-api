@@ -29,6 +29,7 @@ export default function ModelGroupPrice({
   officialTier,
   data,
   hideLabel = false,
+  showReference = true,
 }) {
   const { t } = data;
   const { comparison, reason } = groupPriceComparison({
@@ -74,7 +75,8 @@ export default function ModelGroupPrice({
         </small>
       )}
       <span className='model-group-price-amounts'>
-        {comparison &&
+        {showReference &&
+          comparison &&
           (comparison.kind === 'lower' ? (
             <del aria-label={t('官方参考价')}>{referencePrice}</del>
           ) : (

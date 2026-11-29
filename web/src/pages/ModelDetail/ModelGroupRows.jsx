@@ -25,6 +25,8 @@ import {
 } from '../../helpers/modelHealthMetrics';
 
 import React, { useState } from 'react';
+import ModelGroupVideoPrices from './ModelGroupVideoPrices';
+import { h3VideoProfiles } from '../../helpers/h3VideoPricing';
 import ModelGroupPrice from './ModelGroupPrice';
 import ModelGroupMetric from './ModelGroupMetric';
 import { modelGroupHealthState } from '../../helpers/modelGroupHealthState';
@@ -66,6 +68,11 @@ export default function ModelGroupRows({
   const { t } = data;
   const video = supportsVideoTaskMetrics(model);
   const showGenerationMetrics = supportsTextGenerationMetrics(model);
+  const hasVideoReferences =
+    Object.hasOwn(h3VideoProfiles, model.model_name) &&
+    model.official_pricing?.tiers?.some(
+      (tier) => tier.unit === 'second' || tier.unit === 'image',
+    );
   const isTokenExpression =
     model.billing_mode === 'tiered_expr' &&
     !isVideoPriceExpression(model.billing_expr) &&
@@ -189,46 +196,55 @@ export default function ModelGroupRows({
               {rows.length > 1 || tiers.length > 1 ? (
                 <ModelGroupTierTable rows={rows} model={model} data={data} />
               ) : (
-                <div
-                  className={`model-group-pricing-values${pricing.videoPricing ? ' model-group-video-prices' : ''}${!items.some(isCachePriceItem) ? ' model-group-no-cache' : ''}`}
-                >
-                  <div className='model-group-price-cell model-group-price-items'>
-                    {items.length
-                      ? items
-                          .filter((item) => !isCachePriceItem(item))
-                          .map((item) => (
-                            <ModelGroupPrice
-                              key={item.key}
-                              item={item}
-                              pricing={pricing}
-                              model={model}
-                              officialTier={officialTier}
-                              data={data}
-                            />
-                          ))
-                      : t('见价格详情')}
-                  </div>
-                  {pricing.videoPricing &&
-                    items.some((item) => item.multiple) && (
-                      <p className='model-detail-caption model-video-price-note'>
-                        {t('多份生成按份数累加。')}
-                      </p>
-                    )}
-                  {items.some(isCachePriceItem) && (
-                    <div className='model-group-price-items'>
-                      {items.filter(isCachePriceItem).map((item) => (
-                        <ModelGroupPrice
-                          key={item.key}
-                          item={item}
-                          pricing={pricing}
-                          model={model}
-                          officialTier={officialTier}
-                          data={data}
-                        />
-                      ))}
+                !(hasVideoReferences && pricing.videoPricing) && (
+                  <div
+                    className={`model-group-pricing-values${pricing.videoPricing ? ' model-group-video-prices' : ''}${!items.some(isCachePriceItem) ? ' model-group-no-cache' : ''}`}
+                  >
+                    <div className='model-group-price-cell model-group-price-items'>
+                      {items.length
+                        ? items
+                            .filter((item) => !isCachePriceItem(item))
+                            .map((item) => (
+                              <ModelGroupPrice
+                                key={item.key}
+                                item={item}
+                                pricing={pricing}
+                                model={model}
+                                officialTier={officialTier}
+                                data={data}
+                              />
+                            ))
+                        : t('见价格详情')}
                     </div>
-                  )}
-                </div>
+                    {items.some(isCachePriceItem) && (
+                      <div className='model-group-price-items'>
+                        {items.filter(isCachePriceItem).map((item) => (
+                          <ModelGroupPrice
+                            key={item.key}
+                            item={item}
+                            pricing={pricing}
+                            model={model}
+                            officialTier={officialTier}
+                            data={data}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )
+              )}
+              {hasVideoReferences && (
+                <ModelGroupVideoPrices
+                  items={pricing.videoPricing ? items : []}
+                  pricing={pricing}
+                  model={model}
+                  data={data}
+                />
+              )}
+              {pricing.videoPricing && items.some((item) => item.multiple) && (
+                <p className='model-detail-caption model-video-price-note'>
+                  {t('多份生成按份数累加。')}
+                </p>
               )}
               <dl className='model-group-health-values'>
                 {video &&

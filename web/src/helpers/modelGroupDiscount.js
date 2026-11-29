@@ -35,6 +35,15 @@ export function usableOfficialExchangeRate(quote, now = Date.now()) {
     : null;
 }
 
+// Use market FX for official references. Site credit conversions belong only to the local amount.
+export function officialCurrencyRate(from, to, quote) {
+  if (from === to) return 1;
+  if (!['USD', 'CNY'].includes(from) || !['USD', 'CNY'].includes(to))
+    return null;
+  const fx = usableOfficialExchangeRate(quote);
+  return fx == null ? null : from === 'USD' ? fx : 1 / fx;
+}
+
 const fieldByKey = {
   input: 'input',
   completion: 'output',
@@ -59,15 +68,19 @@ export function officialComparisonUnit(model) {
 
 // A resolution item represents one second of generated output. Keep input media
 // and qualified tiers (duration, audio, region, etc.) out of this comparison.
+export function officialVideoResolution(tier) {
+  if (tier.unit !== 'second') return '';
+  return (tier.label || '')
+    .trim()
+    .replace(/\s*(?:·\s*)?(?:输出视频|视频|output video|video)$/i, '')
+    .trim()
+    .toUpperCase();
+}
+
 function videoOutputTier(tiers = [], resolution) {
-  const matches = tiers.filter((tier) => {
-    if (tier.unit !== 'second') return false;
-    const label = (tier.label || '')
-      .trim()
-      .replace(/\s*(?:输出视频|视频|output video|video)$/i, '')
-      .trim();
-    return label.toUpperCase() === resolution.toUpperCase();
-  });
+  const matches = tiers.filter(
+    (tier) => officialVideoResolution(tier) === resolution.toUpperCase(),
+  );
   return matches.length === 1 ? matches[0] : undefined;
 }
 
@@ -128,12 +141,8 @@ export function groupPriceComparison({
     !['USD', 'CNY'].includes(sourceCurrency)
   )
     return unavailable('当前币种无法换算官方价格');
-  let rate = 1;
-  if (sourceCurrency !== currency) {
-    const fx = usableOfficialExchangeRate(exchangeQuote);
-    if (fx == null) return unavailable('暂无有效汇率，暂不显示官方对比');
-    rate = sourceCurrency === 'USD' ? fx : 1 / fx;
-  }
+  const rate = officialCurrencyRate(sourceCurrency, currency, exchangeQuote);
+  if (rate == null) return unavailable('暂无有效汇率，暂不显示官方对比');
   const official =
     (reference * rate) /
     (['million_tokens', 'million_image_tokens'].includes(unit) &&
