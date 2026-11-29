@@ -24,7 +24,7 @@ const (
 
 	ticketAutoTransitionInterval  = 30 * time.Minute
 	ticketAutoTransitionBatchSize = 200
-	ticketWaitingUserDays         = 7
+	ticketWaitingUserTimeout      = 24 * time.Hour
 	ticketResolvedDays            = 7
 )
 
@@ -186,29 +186,27 @@ func runTicketAutoTransitionOnce(now time.Time) {
 	defer ticketAutoTransitionRunning.Store(false)
 
 	ctx := context.Background()
-	waitingUserThreshold := now.Add(-ticketWaitingUserDays * 24 * time.Hour).Unix()
-	resolvedThreshold := now.Add(-ticketResolvedDays * 24 * time.Hour).Unix()
+	closeStaleTickets(ctx, model.TicketStatusWaitingUser, now.Add(-ticketWaitingUserTimeout).Unix())
+	closeStaleTickets(ctx, model.TicketStatusResolved, now.Add(-ticketResolvedDays*24*time.Hour).Unix())
+}
 
-	waitingTickets, err := model.ListTicketsForAutoTransition(ctx, model.TicketStatusWaitingUser, waitingUserThreshold, ticketAutoTransitionBatchSize)
-	if err != nil {
-		logger.LogError(ctx, fmt.Sprintf("ticket auto-transition: failed to list waiting_user tickets: %v", err))
-	} else {
-		for _, ticket := range waitingTickets {
-			if err := model.AutoTransitionTicketStatus(ctx, ticket.ID, model.TicketStatusWaitingUser, model.TicketStatusResolved, waitingUserThreshold); err != nil {
-				logger.LogWarn(ctx, fmt.Sprintf("ticket auto-transition: failed to transition ticket %d from waiting_user to resolved: %v", ticket.ID, err))
+func closeStaleTickets(ctx context.Context, status string, threshold int64) {
+	afterID := 0
+	for {
+		tickets, err := model.ListTicketsForAutoTransition(ctx, status, threshold, afterID, ticketAutoTransitionBatchSize)
+		if err != nil {
+			logger.LogError(ctx, fmt.Sprintf("ticket auto-transition: failed to list %s tickets: %v", status, err))
+			return
+		}
+		for _, ticket := range tickets {
+			if err := model.AutoTransitionTicketStatus(ctx, ticket.ID, status, model.TicketStatusClosed, threshold); err != nil {
+				logger.LogWarn(ctx, fmt.Sprintf("ticket auto-transition: failed to close %s ticket %d: %v", status, ticket.ID, err))
 			}
 		}
-	}
-
-	resolvedTickets, err := model.ListTicketsForAutoTransition(ctx, model.TicketStatusResolved, resolvedThreshold, ticketAutoTransitionBatchSize)
-	if err != nil {
-		logger.LogError(ctx, fmt.Sprintf("ticket auto-transition: failed to list resolved tickets: %v", err))
-	} else {
-		for _, ticket := range resolvedTickets {
-			if err := model.AutoTransitionTicketStatus(ctx, ticket.ID, model.TicketStatusResolved, model.TicketStatusClosed, resolvedThreshold); err != nil {
-				logger.LogWarn(ctx, fmt.Sprintf("ticket auto-transition: failed to transition ticket %d from resolved to closed: %v", ticket.ID, err))
-			}
+		if len(tickets) < ticketAutoTransitionBatchSize {
+			return
 		}
+		afterID = tickets[len(tickets)-1].ID
 	}
 }
 

@@ -203,6 +203,47 @@ func TestTicketDatabaseMatrix(t *testing.T) {
 				require.NoError(t, DB.Model(&TicketMessage{}).Where("ticket_id = ?", ticket.ID).Count(&count).Error)
 				require.Zero(t, count)
 			})
+			t.Run("waiting_deadline_uses_public_activity", func(t *testing.T) {
+				threshold := time.Now().Add(-24 * time.Hour).Unix()
+				for _, tc := range []struct {
+					name                                          string
+					internal, attachment, standalone, shouldClose bool
+				}{
+					{name: "public message"},
+					{name: "private note", internal: true, shouldClose: true},
+					{name: "private attachment", internal: true, attachment: true, shouldClose: true},
+					{name: "public attachment", attachment: true},
+					{name: "standalone attachment", attachment: true, standalone: true},
+				} {
+					t.Run(tc.name, func(t *testing.T) {
+						ticket := create(TicketStatusWaitingUser)
+						require.NoError(t, DB.Model(ticket).Updates(map[string]any{"status_updated_at": threshold - 1, "last_message_at": threshold - 1}).Error)
+						// Simulate pre-upgrade data and activity arriving after candidate selection.
+						candidates, err := ListTicketsForAutoTransition(ctx, TicketStatusWaitingUser, threshold, ticket.ID-1, 1)
+						require.NoError(t, err)
+						require.Len(t, candidates, 1)
+						require.Equal(t, ticket.ID, candidates[0].ID)
+						messageTime := threshold
+						if tc.attachment {
+							messageTime--
+						}
+						var messageID *int
+						if !tc.standalone {
+							msg := &TicketMessage{TicketID: ticket.ID, IsInternal: tc.internal, CreatedAt: messageTime, SenderRole: TicketSenderStaff}
+							require.NoError(t, DB.Create(msg).Error)
+							messageID = &msg.ID
+						}
+						if tc.attachment {
+							require.NoError(t, DB.Create(&TicketAttachment{TicketID: ticket.ID, MessageID: messageID, CreatedAt: threshold}).Error)
+						}
+						require.NoError(t, DB.Model(ticket).Update("last_message_at", threshold).Error)
+						require.NoError(t, AutoTransitionTicketStatus(ctx, ticket.ID, TicketStatusWaitingUser, TicketStatusClosed, threshold))
+						got, err := GetTicket(ctx, ticket.ID)
+						require.NoError(t, err)
+						require.Equal(t, tc.shouldClose, got.Status == TicketStatusClosed)
+					})
+				}
+			})
 			t.Run("attachments_reopen_and_prevent_stale_auto_transition", func(t *testing.T) {
 				for _, status := range []string{TicketStatusWaitingUser, TicketStatusResolved} {
 					ticket := create(status)

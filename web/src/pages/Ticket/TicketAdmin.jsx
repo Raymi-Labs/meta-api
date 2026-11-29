@@ -66,7 +66,11 @@ const CATEGORY_LABELS = {
 function TicketAdmin() {
   const { t } = useTranslation();
   const [params] = useSearchParams();
-  const [status, setStatus] = useState('');
+  const [statuses, setStatuses] = useState([
+    'open',
+    'in_progress',
+    'waiting_user',
+  ]);
   const [tickets, setTickets] = useState([]);
   const listRequest = useRef(0);
   const [loading, setLoading] = useState(true);
@@ -89,7 +93,7 @@ function TicketAdmin() {
         params: {
           page,
           page_size: pagination.pageSize,
-          status,
+          status: statuses.join(','),
         },
       });
       if (request !== listRequest.current) return;
@@ -115,7 +119,7 @@ function TicketAdmin() {
     return () => {
       listRequest.current += 1;
     };
-  }, [status]);
+  }, [statuses]);
 
   const handlePageChange = (page) => {
     loadTickets(page);
@@ -198,21 +202,26 @@ function TicketAdmin() {
             justifyContent: 'space-between',
             alignItems: 'center',
             marginBottom: 20,
+            flexWrap: 'wrap',
+            gap: 8,
           }}
         >
           <Title heading={3}>{t('工单管理')}</Title>
           <Space>
             <Select
-              value={status}
-              onChange={setStatus}
-              style={{ width: 160 }}
-              optionList={[
-                { value: '', label: t('全部') },
-                ...Object.entries(STATUS_LABELS).map(([value, label]) => ({
+              multiple
+              showClear
+              aria-label={t('状态')}
+              placeholder={t('全部')}
+              value={statuses}
+              onChange={setStatuses}
+              style={{ width: 280, maxWidth: '60vw' }}
+              optionList={Object.entries(STATUS_LABELS).map(
+                ([value, label]) => ({
                   value,
                   label: t(label),
-                })),
-              ]}
+                }),
+              )}
             />
             <Button
               icon={<IconRefresh />}

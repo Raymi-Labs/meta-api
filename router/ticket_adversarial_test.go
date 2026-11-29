@@ -36,6 +36,24 @@ func TestTicketAdversarialMultilineAndFilter(t *testing.T) {
 	require.False(t, a.call(u.Id, 1, "POST", "/api/ticket", map[string]any{"subject": "test", "category": "api", "body": "\n\t"}).Success)
 }
 
+func TestTicketAdminMultiStatusPagination(t *testing.T) {
+	a := setupTicketAPI(t)
+	admin := a.user("queue-admin", 1)
+	for _, status := range []string{"open", "resolved", "in_progress", "closed", "waiting_user"} {
+		require.NoError(t, model.DB.Create(&model.Ticket{UserID: admin.Id, Category: "api", Status: status, LastMessageAt: 1}).Error)
+	}
+	for i, status := range []string{"waiting_user", "in_progress", "open"} {
+		path := fmt.Sprintf("/api/admin/ticket?status=open,in_progress,waiting_user&page_size=1&page=%d", i+1)
+		data := a.ok(admin.Id, 10, "GET", path, nil).object()
+		require.EqualValues(t, 3, data["total"])
+		items := data["tickets"].([]any)
+		require.Len(t, items, 1)
+		require.Equal(t, status, items[0].(map[string]any)["status"])
+	}
+	require.EqualValues(t, 5, a.ok(admin.Id, 10, "GET", "/api/admin/ticket?status=", nil).object()["total"])
+	require.Equal(t, 400, a.call(admin.Id, 10, "GET", "/api/admin/ticket?status=open,invalid", nil).Code)
+}
+
 func TestTicketAttachmentActivityThroughRoutes(t *testing.T) {
 	for _, appeal := range []bool{false, true} {
 		t.Run(fmt.Sprintf("appeal=%v", appeal), func(t *testing.T) {
@@ -166,7 +184,7 @@ func TestTicketAutoTransitionRechecksActivity(t *testing.T) {
 	old := time.Now().Add(-8 * 24 * time.Hour).Unix()
 	threshold := time.Now().Add(-7 * 24 * time.Hour).Unix()
 	require.NoError(t, model.DB.Model(tk).Updates(map[string]any{"status": "resolved", "status_updated_at": old, "last_message_at": old}).Error)
-	items, err := model.ListTicketsForAutoTransition(ctx, "resolved", threshold, 200)
+	items, err := model.ListTicketsForAutoTransition(ctx, "resolved", threshold, 0, 200)
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	_, err = model.CreateTicketMessage(ctx, tk.ID, 1, "staff", "internal activity", true)

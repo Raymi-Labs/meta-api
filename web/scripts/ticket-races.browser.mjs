@@ -147,8 +147,19 @@ createRoot(document.getElementById('root')).render(<BrowserRouter>{location.sear
       data: { success: true, data: { tickets: [], total: 0 } },
     }),
   );
+  assert.equal(
+    await page.evaluate(() => window.lists[0].status),
+    'open,in_progress,waiting_user',
+  );
   const choose = async (label) => {
-    await page.click('.semi-select');
+    if (
+      await page.$eval(
+        '.semi-select',
+        (e) => e.getAttribute('aria-expanded') !== 'true',
+      )
+    ) {
+      await page.click('.semi-select');
+    }
     await page.waitForSelector('.semi-select-option');
     await page.$$eval(
       '.semi-select-option',
@@ -159,8 +170,13 @@ createRoot(document.getElementById('root')).render(<BrowserRouter>{location.sear
   };
   await choose('已关闭');
   await page.waitForFunction(() =>
-    window.lists.some((r) => r.status === 'closed'),
+    window.lists.some(
+      (r) => r.status === 'open,in_progress,waiting_user,closed',
+    ),
   );
+  await page.hover('.semi-select');
+  await page.click('.semi-select-clear');
+  await page.waitForFunction(() => window.lists.some((r) => r.status === ''));
   await choose('待处理');
   await page.waitForFunction(() =>
     window.lists.some((r) => r.status === 'open'),
@@ -185,7 +201,7 @@ createRoot(document.getElementById('root')).render(<BrowserRouter>{location.sear
   );
   await page.evaluate(async () => {
     window.lists
-      .find((r) => r.status === 'closed')
+      .find((r) => r.status === 'open,in_progress,waiting_user,closed')
       .resolve({
         data: {
           success: true,

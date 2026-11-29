@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -403,11 +404,20 @@ func AdminGetTickets(c *gin.Context) {
 		pageSize = 20
 	}
 
-	filter := model.TicketFilter{Status: c.Query("status"), Category: c.Query("category"), Keyword: c.Query("keyword"), Unassigned: c.Query("unassigned") == "true", StaffUnreadOnly: c.Query("unread") == "true"}
+	filter := model.TicketFilter{Category: c.Query("category"), Keyword: c.Query("keyword"), Unassigned: c.Query("unassigned") == "true", StaffUnreadOnly: c.Query("unread") == "true"}
 	if c.Query("assigned_to_me") == "true" {
 		filter.AssignedToMe = c.GetInt("id")
 	}
-	if (filter.Status != "" && !model.ValidTicketStatus(filter.Status)) || (filter.Category != "" && !model.ValidTicketCategory(filter.Category)) {
+	if raw := c.Query("status"); raw != "" {
+		filter.Statuses = strings.Split(raw, ",")
+		for _, status := range filter.Statuses {
+			if !model.ValidTicketStatus(status) {
+				c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "筛选参数无效"})
+				return
+			}
+		}
+	}
+	if filter.Category != "" && !model.ValidTicketCategory(filter.Category) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "筛选参数无效"})
 		return
 	}

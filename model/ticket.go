@@ -240,7 +240,7 @@ func CreateTicket(ctx context.Context, userID int, subject, category, requestID,
 
 type TicketFilter struct {
 	UserID          int
-	Status          string
+	Statuses        []string
 	Category        string
 	Keyword         string
 	AssignedToMe    int
@@ -254,8 +254,8 @@ func ListTickets(ctx context.Context, filter TicketFilter, offset, limit int) ([
 	if filter.UserID > 0 {
 		query = query.Where("user_id = ?", filter.UserID)
 	}
-	if filter.Status != "" {
-		query = query.Where("status = ?", filter.Status)
+	if len(filter.Statuses) > 0 {
+		query = query.Where("status IN ?", filter.Statuses)
 	}
 	if filter.Category != "" {
 		query = query.Where("category = ?", filter.Category)
@@ -285,7 +285,7 @@ func ListTickets(ctx context.Context, filter TicketFilter, offset, limit int) ([
 	}
 
 	var tickets []Ticket
-	err := query.Order("last_message_at DESC").Offset(offset).Limit(limit).Find(&tickets).Error
+	err := query.Order("last_message_at DESC, id DESC").Offset(offset).Limit(limit).Find(&tickets).Error
 	return tickets, total, err
 }
 
@@ -564,6 +564,8 @@ func updateTicketActivity(tx *gorm.DB, ticket *Ticket, senderRole string, isInte
 	}
 	if status != ticket.Status {
 		updates["status"] = status
+	}
+	if status != ticket.Status || (!isInternal && senderRole == TicketSenderStaff && status == TicketStatusWaitingUser) {
 		updates["status_updated_at"] = now
 	}
 	if err := tx.Model(&Ticket{}).Where("id = ? AND status = ?", ticket.ID, ticket.Status).Updates(updates).Error; err != nil {
@@ -765,9 +767,27 @@ func CountTicketStaffPending(ctx context.Context) (int64, error) {
 	return counts.UnreadCount, err
 }
 
-func ListTicketsForAutoTransition(ctx context.Context, status string, staleThreshold int64, limit int) ([]Ticket, error) {
+// Both candidate selection and the conditional update use the same deadline.
+func staleTicketQuery(db *gorm.DB, status string, threshold int64) *gorm.DB {
+	query := db.Model(&Ticket{}).Where("status = ? AND status_updated_at < ?", status, threshold)
+	if status != TicketStatusWaitingUser {
+		return query.Where("last_message_at < ?", threshold)
+	}
+	// Legacy rows record all activity, including private notes. If there was
+	// recent activity, only a user-visible exchange extends the reply window.
+	return query.Where(`last_message_at < ? OR (
+		NOT EXISTS (SELECT 1 FROM ticket_messages m WHERE m.ticket_id = tickets.id
+			AND m.created_at >= ? AND m.is_internal = ? AND m.sender_role <> ?)
+		AND NOT EXISTS (SELECT 1 FROM ticket_attachments a
+			LEFT JOIN ticket_messages m ON m.id = a.message_id
+			WHERE a.ticket_id = tickets.id AND a.created_at >= ?
+			AND (a.message_id IS NULL OR m.is_internal = ?))
+	)`, threshold, threshold, false, TicketSenderSystem, threshold, false)
+}
+
+func ListTicketsForAutoTransition(ctx context.Context, status string, staleThreshold int64, afterID, limit int) ([]Ticket, error) {
 	var tickets []Ticket
-	err := ticketDB(ctx).Where("status = ? AND status_updated_at < ? AND last_message_at < ?", status, staleThreshold, staleThreshold).
+	err := staleTicketQuery(ticketDB(ctx), status, staleThreshold).Where("id > ?", afterID).
 		Order("id ASC").Limit(limit).Find(&tickets).Error
 	return tickets, err
 }
@@ -779,7 +799,7 @@ func AutoTransitionTicketStatus(ctx context.Context, ticketID int, fromStatus, t
 
 	now := time.Now().Unix()
 	return ticketDB(ctx).Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&Ticket{}).Where("id = ? AND status = ? AND status_updated_at < ? AND last_message_at < ?", ticketID, fromStatus, staleThreshold, staleThreshold).Updates(map[string]interface{}{
+		result := staleTicketQuery(tx, fromStatus, staleThreshold).Where("id = ?", ticketID).Updates(map[string]interface{}{
 			"status":            toStatus,
 			"status_updated_at": now,
 			"updated_at":        now,
