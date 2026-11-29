@@ -6045,6 +6045,7 @@
     "同组重试合并统计；跨组重试分别记录各组结果。首字均值仅统计成功流式请求，含排队和重试等待。": "Retries within a group are combined; retries across groups record each group’s outcome separately. Average time to first output includes successful streaming requests only, including queueing and retry waits.",
     "失败较多": "Frequent failures",
     "平均完成": "Avg completion",
+    "平均开始等待": "Average wait to start",
     "平均完成耗时": "Average completion time",
     "平均首字延迟": "Average time to first output",
     "当前分组表现": "Current group performance",

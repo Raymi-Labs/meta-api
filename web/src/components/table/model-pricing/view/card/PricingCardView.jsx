@@ -18,7 +18,11 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import { modelPerformance } from '../../../../../helpers/modelPerformance';
-import { supportsTextGenerationMetrics } from '../../../../../helpers/modelHealthMetrics';
+import {
+  supportsTextGenerationMetrics,
+  supportsVideoTaskMetrics,
+  videoTimingMetrics,
+} from '../../../../../helpers/modelHealthMetrics';
 
 import {
   getCatalogTags,
@@ -128,6 +132,7 @@ const PricingCardView = ({
             (data.isDynamicPricing &&
               !isVideoPriceExpression(model.billing_expr) &&
               !isImagePriceExpression(model.billing_expr));
+          const video = supportsVideoTaskMetrics(model);
           const showGenerationMetrics = supportsTextGenerationMetrics(model);
           return (
             <article
@@ -245,29 +250,46 @@ const PricingCardView = ({
                   </div>
                 )}
               </dl>
-              {showTokenMetrics && (
+              {(video || showTokenMetrics) && (
                 <dl
                   className='pricing-card-performance'
                   title={
-                    performance.externalLatency ||
-                    performance.externalThroughput
+                    !video &&
+                    (performance.externalLatency ||
+                      performance.externalThroughput)
                       ? undefined
                       : `${t('全部分组')} · ${t('最近 {{hours}} 小时', { hours: 24 })} · ${t('平台分组统计，不限于个人请求。')}`
                   }
                 >
-                  <div>
-                    <dt>
-                      <ScanText size={13} />
-                      {t('上下文长度')}
-                    </dt>
-                    <dd title={formatModelContextExact(model.context_length)}>
-                      {formatModelContext(model.context_length) === '—'
-                        ? t('未配置')
-                        : formatModelContext(model.context_length)}
-                    </dd>
-                  </div>
+                  {!video && (
+                    <div>
+                      <dt>
+                        <ScanText size={13} />
+                        {t('上下文长度')}
+                      </dt>
+                      <dd title={formatModelContextExact(model.context_length)}>
+                        {formatModelContext(model.context_length) === '—'
+                          ? t('未配置')
+                          : formatModelContext(model.context_length)}
+                      </dd>
+                    </div>
+                  )}
                   {health.state === 'ready' ? (
                     <>
+                      {video &&
+                        videoTimingMetrics.map(({ key, label }) => (
+                          <div key={key}>
+                            <dt>
+                              <Timer size={13} />
+                              {t(label)}
+                            </dt>
+                            <dd>
+                              {stats?.[key] == null
+                                ? t('暂无统计数据')
+                                : formatHealthLatency(stats[key])}
+                            </dd>
+                          </div>
+                        ))}
                       {showGenerationMetrics && latency.value != null && (
                         <div>
                           <dt>
@@ -302,7 +324,7 @@ const PricingCardView = ({
                         )}
                     </>
                   ) : (
-                    showGenerationMetrics && (
+                    (video || showGenerationMetrics) && (
                       <div className='pricing-card-health-status'>
                         <dt>{t('性能对比')}</dt>
                         <dd>

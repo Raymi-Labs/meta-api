@@ -2770,6 +2770,7 @@
     "平均TPM": "TPM promedio",
     "平均TPS": "TPS promedio",
     "平均完成": "Finalización promedio",
+    "平均开始等待": "Espera media hasta el inicio",
     "平均完成耗时": "Tiempo promedio de finalización",
     "平均延迟": "retraso promedio",
     "平均首字延迟": "Tiempo promedio hasta la primera salida",

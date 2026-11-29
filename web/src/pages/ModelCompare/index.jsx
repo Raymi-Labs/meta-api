@@ -29,6 +29,11 @@ import {
   X,
 } from 'lucide-react';
 import { getLobeHubIcon } from '../../helpers';
+import {
+  supportsTextGenerationMetrics,
+  supportsVideoTaskMetrics,
+  videoTimingMetrics,
+} from '../../helpers/modelHealthMetrics';
 import ComparisonGenerationMetric from './ComparisonGenerationMetric';
 import { useModelPricingData } from '../../hooks/model-pricing/useModelPricingData';
 import {
@@ -82,6 +87,15 @@ export default function ModelCompare() {
   const selected = selectedNames
     .map((name) => data.models.find((model) => model.model_name === name))
     .filter(Boolean);
+  const generationMetrics = [
+    ...(selected.some(supportsTextGenerationMetrics)
+      ? [
+          { key: 'latency', label: '首字时间' },
+          { key: 'throughput', label: '输出速度' },
+        ]
+      : []),
+    ...(selected.some(supportsVideoTaskMetrics) ? videoTimingMetrics : []),
+  ];
   const unavailable = selectedNames.filter(
     (name) => !data.models.some((model) => model.model_name === name),
   );
@@ -401,21 +415,18 @@ export default function ModelCompare() {
                   {row('output-modality', t('输出模态'), (model) =>
                     modalities(model, 'output_modalities'),
                   )}
-                  {['latency', 'throughput'].map((key) =>
-                    row(
-                      key,
-                      t(key === 'latency' ? '首字时间' : '输出速度'),
-                      (model, index) => (
-                        <ComparisonGenerationMetric
-                          model={model}
-                          group={group}
-                          health={health[index]}
-                          stats={comparisonStats(health[index], group)}
-                          latency={key === 'latency'}
-                          t={t}
-                        />
-                      ),
-                    ),
+                  {generationMetrics.map(({ key, label }) =>
+                    row(key, t(label), (model, index) => (
+                      <ComparisonGenerationMetric
+                        model={model}
+                        group={group}
+                        health={health[index]}
+                        stats={comparisonStats(health[index], group)}
+                        metric={key}
+                        label={t(label)}
+                        t={t}
+                      />
+                    )),
                   )}
                   {row(
                     'protocol',

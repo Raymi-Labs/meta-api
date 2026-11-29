@@ -30,7 +30,8 @@ const render = (props = {}) =>
         health={{ isAuthenticated: true }}
         group='g'
         t={(s) => s}
-        latency
+        metric='latency'
+        label='首字时间'
         {...props}
       />
     </StaticRouter>,
@@ -48,7 +49,7 @@ test('comparison only displays valid current or labeled same-group fallback meas
   const market = { ...ref, throughput_window_minutes: 1440 };
   assert.match(
     render({
-      latency: false,
+      metric: 'throughput',
       stats: { market_speed_reference: market },
       t: (k, o) => (o?.hours === 24 ? '24h' : k),
     }),
@@ -63,7 +64,7 @@ test('comparison only displays valid current or labeled same-group fallback meas
     /1.25 s · 近30分钟</,
   );
   assert.match(
-    render({ latency: false, stats: { performance_reference: ref } }),
+    render({ metric: 'throughput', stats: { performance_reference: ref } }),
     /20.0 tok\/s · 近30分钟</,
   );
   assert.match(
@@ -97,4 +98,26 @@ test('missing, unsupported and restricted metrics are not empty or invented zero
     assert.ok(out.includes(expected));
     assert.doesNotMatch(out, /—|123 ms|0 ms/);
   }
+});
+
+test('video comparisons use only the requested task duration', () => {
+  const model = { output_modalities: ['video'], enable_groups: ['g'] };
+  const stats = {
+    avg_ttft_ms: 200,
+    avg_output_tps: 22,
+    avg_video_completion_ms: 63000,
+  };
+  assert.match(
+    render({ model, stats, metric: 'avg_video_completion_ms' }),
+    /63.00 s</,
+  );
+  assert.match(
+    render({ model, stats, metric: 'avg_video_wait_ms' }),
+    /暂无统计数据/,
+  );
+  assert.match(render({ model, stats, metric: 'throughput' }), /不支持/);
+  assert.match(
+    render({ model, stats, metric: 'avg_video_completion_ms', group: 'other' }),
+    /当前分组不可用/,
+  );
 });

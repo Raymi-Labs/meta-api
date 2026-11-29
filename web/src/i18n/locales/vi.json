@@ -6420,6 +6420,7 @@
     "同组重试合并统计；跨组重试分别记录各组结果。首字均值仅统计成功流式请求，含排队和重试等待。": "Các lần thử lại trong cùng nhóm được gộp; thử lại giữa các nhóm ghi nhận kết quả riêng cho từng nhóm. Thời gian trung bình đến đầu ra đầu tiên chỉ tính yêu cầu phát trực tiếp thành công, gồm cả thời gian xếp hàng và chờ thử lại.",
     "失败较多": "Nhiều lỗi",
     "平均完成": "Hoàn tất TB",
+    "平均开始等待": "Thời gian chờ bắt đầu trung bình",
     "平均完成耗时": "Thời gian hoàn tất trung bình",
     "平均首字延迟": "Thời gian trung bình đến đầu ra đầu tiên",
     "当前分组表现": "Hiệu suất nhóm hiện tại",

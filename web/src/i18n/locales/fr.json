@@ -6129,6 +6129,7 @@
     "同组重试合并统计；跨组重试分别记录各组结果。首字均值仅统计成功流式请求，含排队和重试等待。": "Les tentatives au sein d’un groupe sont regroupées ; celles entre groupes sont comptées séparément. Le délai moyen avant la première sortie porte uniquement sur les requêtes en streaming réussies et inclut les attentes en file et avant nouvelle tentative.",
     "失败较多": "Échecs fréquents",
     "平均完成": "Durée moyenne",
+    "平均开始等待": "Attente moyenne avant démarrage",
     "平均完成耗时": "Durée moyenne de traitement",
     "平均首字延迟": "Délai moyen avant la première sortie",
     "当前分组表现": "Performances du groupe actuel",

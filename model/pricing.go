@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"sync"
@@ -71,6 +72,7 @@ var (
 	// 缓存映射：模型名 -> 启用分组 / 计费类型
 	modelEnableGroups     = make(map[string][]string)
 	modelQuotaTypeMap     = make(map[string]int)
+	videoTimingModels     = make(map[string]bool)
 	modelEnableGroupsLock = sync.RWMutex{}
 )
 
@@ -100,6 +102,16 @@ func GetVendors() []PricingVendor {
 		GetPricing()
 	}
 	return vendorsList
+}
+
+func HasVideoTaskTiming(name string) bool {
+	modelEnableGroupsLock.RLock()
+	video, found := videoTimingModels[name]
+	modelEnableGroupsLock.RUnlock()
+	if found {
+		return video
+	}
+	return common.IsVideoGenerationModel(name)
 }
 
 func GetModelSupportEndpointTypes(model string) []constant.EndpointType {
@@ -392,9 +404,12 @@ func updatePricing() {
 	modelEnableGroupsLock.Lock()
 	modelEnableGroups = make(map[string][]string)
 	modelQuotaTypeMap = make(map[string]int)
+	videoTimingModels = make(map[string]bool, len(pricingMap))
 	for _, p := range pricingMap {
 		modelEnableGroups[p.ModelName] = p.EnableGroup
 		modelQuotaTypeMap[p.ModelName] = p.QuotaType
+		video := slices.Contains(p.SupportedEndpointTypes, constant.EndpointTypeOpenAIVideo) || slices.Contains(p.OutputModalities, "video")
+		videoTimingModels[p.ModelName] = video
 	}
 	modelEnableGroupsLock.Unlock()
 

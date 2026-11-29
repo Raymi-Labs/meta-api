@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
+import { videoTimingMetrics } from './modelHealthMetrics';
 import { chartMetricValue } from './modelPresentation';
 import { modelPerformance, modelUptime } from './modelPerformance';
 import {
@@ -25,7 +26,9 @@ import {
 } from '../components/group-health/healthUtils';
 
 export const isLatencyMetric = (metric) =>
-  metric === 'avg_ttft_ms' || metric === 'avg_completion_ms';
+  metric === 'avg_ttft_ms' ||
+  metric === 'avg_completion_ms' ||
+  videoTimingMetrics.some(({ key }) => key === metric);
 
 export const isUsageMetric = (metric) =>
   metric === 'total_tokens' || metric === 'request_count';

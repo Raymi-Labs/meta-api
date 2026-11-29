@@ -29,7 +29,11 @@ import {
 import { selectComparisonGroups } from '../../helpers/modelPresentation';
 import ModelMetricChart from './ModelMetricChart';
 import { chartSummary } from '../../helpers/modelChartDisplay';
-import { supportsTextGenerationMetrics } from '../../helpers/modelHealthMetrics';
+import {
+  supportsTextGenerationMetrics,
+  supportsVideoTaskMetrics,
+  videoTimingMetrics,
+} from '../../helpers/modelHealthMetrics';
 
 export default function ModelAnalytics({
   model,
@@ -58,6 +62,7 @@ export default function ModelAnalytics({
   const groups = selected.map((group) =>
     available.find((item) => item.group === group),
   );
+  const video = supportsVideoTaskMetrics(model);
   const showGenerationMetrics = supportsTextGenerationMetrics(model);
   const ready =
     health.isAuthenticated &&
@@ -123,6 +128,17 @@ export default function ModelAnalytics({
               metric='uptime_rate'
               t={t}
             />
+            {video &&
+              videoTimingMetrics.map(({ key, label }) => (
+                <ModelMetricChart
+                  key={key}
+                  title={t(label) + ' · s'}
+                  bucketSeconds={1800}
+                  groups={groups}
+                  metric={key}
+                  t={t}
+                />
+              ))}
             {showGenerationMetrics && (
               <>
                 <ModelMetricChart
@@ -142,17 +158,18 @@ export default function ModelAnalytics({
               </>
             )}
           </div>
-          {groups.some(
-            (group) => chartSummary(group, 'avg_completion_ms').value != null,
-          ) && (
-            <ModelMetricChart
-              title={t('平均完成') + ' · s'}
-              bucketSeconds={1800}
-              groups={groups}
-              metric='avg_completion_ms'
-              t={t}
-            />
-          )}
+          {!video &&
+            groups.some(
+              (group) => chartSummary(group, 'avg_completion_ms').value != null,
+            ) && (
+              <ModelMetricChart
+                title={t('平均完成') + ' · s'}
+                bucketSeconds={1800}
+                groups={groups}
+                metric='avg_completion_ms'
+                t={t}
+              />
+            )}
           <GroupHealthLegend uptime bucketSeconds={1800} />
         </>
       )}

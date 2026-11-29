@@ -18,7 +18,11 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import { modelPerformance, modelUptime } from '../../helpers/modelPerformance';
-import { supportsTextGenerationMetrics } from '../../helpers/modelHealthMetrics';
+import {
+  supportsTextGenerationMetrics,
+  supportsVideoTaskMetrics,
+  videoTimingMetrics,
+} from '../../helpers/modelHealthMetrics';
 
 import React, { useState } from 'react';
 import ModelGroupPrice from './ModelGroupPrice';
@@ -60,6 +64,8 @@ export default function ModelGroupRows({
   health,
 }) {
   const { t } = data;
+  const video = supportsVideoTaskMetrics(model);
+  const showGenerationMetrics = supportsTextGenerationMetrics(model);
   const isTokenExpression =
     model.billing_mode === 'tiered_expr' &&
     !isVideoPriceExpression(model.billing_expr) &&
@@ -132,9 +138,8 @@ export default function ModelGroupRows({
         const metric = resolveGroupHealthMetric(stats, group, true);
         const performance = modelPerformance(stats, metric);
         const { latency } = performance;
-        const showGenerationMetrics = supportsTextGenerationMetrics(model);
         const showLatencyMetric =
-          showGenerationMetrics || metric === 'completion';
+          showGenerationMetrics || (!video && metric === 'completion');
         const availability = modelUptime(stats);
         const rate = availability.value;
         const referenceVisible =
@@ -226,6 +231,20 @@ export default function ModelGroupRows({
                 </div>
               )}
               <dl className='model-group-health-values'>
+                {video &&
+                  videoTimingMetrics.map(({ key, label }) => (
+                    <div key={key}>
+                      <dt>{t(label)}</dt>
+                      <dd>
+                        <ModelGroupMetric
+                          {...metricProps}
+                          value={stats?.[key]}
+                          formatted={formatHealthLatency(stats?.[key])}
+                          label={group + ' · ' + t(label)}
+                        />
+                      </dd>
+                    </div>
+                  ))}
                 {showLatencyMetric && (
                   <>
                     <div>

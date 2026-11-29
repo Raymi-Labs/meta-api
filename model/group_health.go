@@ -13,6 +13,8 @@ import (
 // database timeout; other replicas have separate IDs and are summed at query time.
 // No channel, account, token, user, prompt, or request identifier is stored.
 type GroupHealthMetric struct {
+	VideoTiming VideoTaskTiming `gorm:"-" json:"-"`
+
 	ID                string `gorm:"type:varchar(36);primaryKey"`
 	GroupName         string `gorm:"size:64;index:idx_group_health_window,priority:1"`
 	ModelName         string `gorm:"size:255;index:idx_group_health_model,priority:1"`

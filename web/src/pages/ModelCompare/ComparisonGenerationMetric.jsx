@@ -18,7 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React from 'react';
-import { supportsTextGenerationMetrics } from '../../helpers/modelHealthMetrics';
+import {
+  supportsTextGenerationMetrics,
+  supportsVideoTaskMetrics,
+} from '../../helpers/modelHealthMetrics';
 import { modelPerformance } from '../../helpers/modelPerformance';
 import { formatModelThroughput } from '../../helpers/modelPresentation';
 import { formatHealthLatency } from '../../components/group-health/healthUtils';
@@ -29,12 +32,31 @@ export default function ComparisonGenerationMetric({
   health,
   group,
   stats,
-  latency,
+  metric,
+  label,
   t,
 }) {
-  if (!supportsTextGenerationMetrics(model)) return t('不支持');
+  const latency = metric === 'latency';
+  const video = metric.startsWith('avg_video_');
+  if (
+    !(video
+      ? supportsVideoTaskMetrics(model)
+      : supportsTextGenerationMetrics(model))
+  )
+    return t('不支持');
   if (!group || !model.enable_groups?.includes(group))
     return t('当前分组不可用');
+  if (video)
+    return (
+      <ModelGroupMetric
+        health={health}
+        value={stats?.[metric]}
+        formatted={formatHealthLatency(stats?.[metric])}
+        modelName={model.model_name}
+        label={label}
+        t={t}
+      />
+    );
   const perf = modelPerformance(stats);
   const value = latency ? perf.latency.value : perf.throughput;
   const external = latency ? perf.externalLatency : perf.externalThroughput;
@@ -57,7 +79,7 @@ export default function ComparisonGenerationMetric({
             : formatted
       }
       modelName={model.model_name}
-      label={t(latency ? '首字时间' : '输出速度')}
+      label={label}
       t={t}
     />
   );

@@ -27,7 +27,11 @@ import {
 } from '../../components/group-health';
 import { hasChartData } from '../../helpers/modelChartDisplay';
 import ModelMetricChart from '../ModelDetail/ModelMetricChart';
-import { supportsTextGenerationMetrics } from '../../helpers/modelHealthMetrics';
+import {
+  supportsTextGenerationMetrics,
+  supportsVideoTaskMetrics,
+  videoTimingMetrics,
+} from '../../helpers/modelHealthMetrics';
 
 export function useComparisonHealth(models, group, hours) {
   const options = (index) => ({
@@ -58,11 +62,12 @@ export default function ComparisonMetrics({ models, health, group, t }) {
     return stats ? [{ ...stats, group: model.model_name }] : [];
   });
   const authenticated = health[0]?.isAuthenticated;
-  const generationSeries = series.filter((group) =>
-    supportsTextGenerationMetrics(
-      models.find((model) => model.model_name === group.group),
-    ),
-  );
+  const seriesFor = (supports) =>
+    series.filter((item) =>
+      supports(models.find((model) => model.model_name === item.group)),
+    );
+  const generationSeries = seriesFor(supportsTextGenerationMetrics);
+  const videoSeries = seriesFor(supportsVideoTaskMetrics);
   const hasUptime = hasChartData(series, 'uptime_rate');
   const hasTokens = hasChartData(series, 'total_tokens');
   const hasRequests = hasChartData(series, 'request_count');
@@ -109,6 +114,16 @@ export default function ComparisonMetrics({ models, health, group, t }) {
                 t={t}
               />
             )}
+            {videoSeries.length > 0 &&
+              videoTimingMetrics.map(({ key, label }) => (
+                <ModelMetricChart
+                  key={key}
+                  title={t(label) + ' · s'}
+                  groups={videoSeries}
+                  metric={key}
+                  t={t}
+                />
+              ))}
             {generationSeries.length > 0 && (
               <>
                 <ModelMetricChart

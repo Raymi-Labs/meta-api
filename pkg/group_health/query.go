@@ -46,6 +46,8 @@ type PerformanceReference struct {
 }
 
 type Metrics struct {
+	AvgVideoWaitMs          *float64               `json:"avg_video_wait_ms,omitempty"`
+	AvgVideoCompletionMs    *float64               `json:"avg_video_completion_ms,omitempty"`
 	MarketSpeedReference    *PerformanceReference  `json:"market_speed_reference,omitempty"`
 	PerformanceReference    *PerformanceReference  `json:"performance_reference,omitempty"`
 	LastValid               *MeasurementReferences `json:"last_valid,omitempty"`
@@ -153,6 +155,13 @@ func QueryWithBucket(ctx context.Context, groups []string, modelName string, rol
 			visible = append(visible, row)
 		}
 	}
+	if modelName != "" && IsModelAuthorized(modelName, role) && model.HasVideoTaskTiming(modelName) {
+		timings, err := model.QueryVideoTaskTimings(ctx, groups, []string{modelName}, start, end, seconds)
+		if err != nil {
+			return Result{}, err
+		}
+		visible = append(visible, timings...)
+	}
 	result := buildResultWithBucket(groups, visible, start, end, seconds)
 	result.CollectionIncomplete = CollectionIncomplete(now, hours)
 	if seconds == HalfHourBucketSeconds {
@@ -175,7 +184,7 @@ type ModelResult struct {
 	Models               []ModelSummary `json:"models"`
 }
 
-// QueryModels performs one bounded aggregate-table query for a catalog page.
+// QueryModels batches request metrics and video timings for a catalog page.
 // It never widens the caller's authorized groups or model list.
 func QueryModels(ctx context.Context, groups, modelNames []string, role, hours int, now time.Time) (ModelResult, error) {
 	if hours != 72 {
@@ -194,6 +203,17 @@ func QueryModels(ctx context.Context, groups, modelNames []string, role, hours i
 	if err != nil {
 		return ModelResult{}, err
 	}
+	var videoNames []string
+	for _, name := range allowed {
+		if model.HasVideoTaskTiming(name) {
+			videoNames = append(videoNames, name)
+		}
+	}
+	timings, err := model.QueryVideoTaskTimings(ctx, groups, videoNames, start, end, BucketSeconds)
+	if err != nil {
+		return ModelResult{}, err
+	}
+	rows = append(rows, timings...)
 	totals := make(map[string]model.GroupHealthMetric, len(allowed))
 	measured := make(map[string]map[int64]model.GroupHealthMetric, len(allowed))
 	for _, row := range withProbeBuckets(rows) {
@@ -326,12 +346,24 @@ func add(dst *model.GroupHealthMetric, src model.GroupHealthMetric) {
 	dst.ClientCanceledCount += src.ClientCanceledCount
 	dst.TTFTSumMs += src.TTFTSumMs
 	dst.TTFTCount += src.TTFTCount
+	dst.VideoTiming.WaitCount += src.VideoTiming.WaitCount
+	dst.VideoTiming.WaitSeconds += src.VideoTiming.WaitSeconds
+	dst.VideoTiming.CompletionCount += src.VideoTiming.CompletionCount
+	dst.VideoTiming.CompletionSeconds += src.VideoTiming.CompletionSeconds
 	dst.CompletionSumMs += src.CompletionSumMs
 	dst.CompletionCount += src.CompletionCount
 }
 
 func summarize(row model.GroupHealthMetric) Metrics {
 	result := Metrics{RequestCount: row.RequestCount, SuccessCount: row.SuccessCount, FailureCount: row.RequestCount - row.SuccessCount, TTFTCount: row.TTFTCount, CompletionCount: row.CompletionCount}
+	if row.VideoTiming.WaitCount > 0 {
+		avg := float64(row.VideoTiming.WaitSeconds) * 1000 / float64(row.VideoTiming.WaitCount)
+		result.AvgVideoWaitMs = &avg
+	}
+	if row.VideoTiming.CompletionCount > 0 {
+		avg := float64(row.VideoTiming.CompletionSeconds) * 1000 / float64(row.VideoTiming.CompletionCount)
+		result.AvgVideoCompletionMs = &avg
+	}
 	result.ProbeCount, result.ProbeSuccessCount = row.ProbeCount, row.ProbeSuccessCount
 	result.ProbeBucketCount, result.ProbeSuccessBucketCount = row.ProbeBucketCount, row.ProbeSuccessBucketCount
 	result.UptimeSampleCount = row.RequestCount + row.ProbeBucketCount
