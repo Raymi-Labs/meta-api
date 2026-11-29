@@ -11,60 +11,33 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func GetAllLogs(c *gin.Context) {
-	scope, err := parseAdminLogScope(c)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	pageInfo := common.GetPageQuery(c)
-	logType, _ := strconv.Atoi(c.Query("type"))
-	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
-	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
-	username := c.Query("username")
-	tokenName := c.Query("token_name")
-	modelName := c.Query("model_name")
-	channel, _ := strconv.Atoi(c.Query("channel"))
-	group := c.Query("group")
-	requestId := c.Query("request_id")
-	logs, total, err := model.GetAllLogs(logType, startTimestamp, endTimestamp, modelName, username, tokenName, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), channel, group, requestId, scope)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(logs)
-	common.ApiSuccess(c, pageInfo)
-	return
-}
+func GetAllLogs(c *gin.Context)  { listUsageLogs(c, true) }
+func GetUserLogs(c *gin.Context) { listUsageLogs(c, false) }
 
-func GetUserLogs(c *gin.Context) {
-	pageInfo := common.GetPageQuery(c)
-	userId := c.GetInt("id")
-	logType, _ := strconv.Atoi(c.Query("type"))
-	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
-	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
-	tokenName := c.Query("token_name")
-	modelName := c.Query("model_name")
-	group := c.Query("group")
-	requestId := c.Query("request_id")
-	scope, err := userLogPayerScope(c, userId)
+func listUsageLogs(c *gin.Context, admin bool) {
+	f, err := readUsageLogFilters(c, admin)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	logs, total, err := model.GetUserLogsFiltered(userId, model.AdminLogQueryFilters{
-		Scope: scope, LogType: logType, StartTimestamp: startTimestamp, EndTimestamp: endTimestamp,
-		ModelName: modelName, TokenName: tokenName, Group: group, RequestID: requestId,
-	}, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	page := common.GetPageQuery(c)
+	var logs []*model.Log
+	var total int64
+	if admin {
+		logs, total, err = model.GetAllLogsFiltered(c.Request.Context(), f, page.GetStartIdx(), page.GetPageSize())
+	} else {
+		logs, total, err = model.GetUserLogsFilteredContext(c.Request.Context(), c.GetInt("id"), f, page.GetStartIdx(), page.GetPageSize())
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(logs)
-	common.ApiSuccess(c, pageInfo)
-	return
+	page.SetTotal(int(total))
+	page.SetItems(logs)
+	common.ApiSuccess(c, struct {
+		*common.PageInfo
+		ModelMatch string `json:"model_keyword_match,omitempty"`
+	}{page, f.ModelMatch.Kind()})
 }
 
 // SearchAllLogs 保留兼容入口，当前仅返回接口已废弃提示。
@@ -107,108 +80,39 @@ func GetLogByKey(c *gin.Context) {
 	})
 }
 
-func GetLogsStat(c *gin.Context) {
-	scope, err := parseAdminLogScope(c)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	logType, _ := strconv.Atoi(c.Query("type"))
-	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
-	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
-	tokenName := c.Query("token_name")
-	username := c.Query("username")
-	modelName := c.Query("model_name")
-	channel, _ := strconv.Atoi(c.Query("channel"))
-	group := c.Query("group")
-	requestID := c.Query("request_id")
-	stat, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group, requestID, true, scope)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	//tokenNum := model.SumUsedToken(logType, startTimestamp, endTimestamp, modelName, username, "")
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-		"data": gin.H{
-			"quota":             stat.Quota,
-			"rpm":               stat.Rpm,
-			"tpm":               stat.Tpm,
-			"cache_hit_rate":    stat.CacheHitRate,
-			"cache_global_rate": stat.CacheGlobalRate,
-		},
-	})
-	return
-}
+func GetLogsStat(c *gin.Context)     { getUsageLogStat(c, true) }
+func GetLogsSelfStat(c *gin.Context) { getUsageLogStat(c, false) }
 
-func GetLogsSelfStat(c *gin.Context) {
-	username := c.GetString("username")
-	logType, _ := strconv.Atoi(c.Query("type"))
-	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
-	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
-	tokenName := c.Query("token_name")
-	modelName := c.Query("model_name")
-	channel, _ := strconv.Atoi(c.Query("channel"))
-	group := c.Query("group")
-	requestID := c.Query("request_id")
-	scope, err := userLogPayerScope(c, c.GetInt("id"))
+func getUsageLogStat(c *gin.Context, admin bool) {
+	f, err := readUsageLogFilters(c, admin)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	quotaNum, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group, requestID, false, scope)
+	selfID := 0
+	if !admin {
+		selfID = c.GetInt("id")
+	}
+	stat, err := model.GetFilteredLogStat(c.Request.Context(), f, selfID)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	//tokenNum := model.SumUsedToken(logType, startTimestamp, endTimestamp, modelName, username, tokenName)
-	c.JSON(200, gin.H{
-		"success": true,
-		"message": "",
-		"data": gin.H{
-			"quota":             quotaNum.Quota,
-			"rpm":               quotaNum.Rpm,
-			"tpm":               quotaNum.Tpm,
-			"cache_hit_rate":    quotaNum.CacheHitRate,
-			"cache_global_rate": quotaNum.CacheGlobalRate,
-			//"token": tokenNum,
-		},
-	})
-	return
+	common.ApiSuccess(c, stat)
 }
 
 func GetTopUsers(c *gin.Context) {
-	scope, err := parseAdminLogScope(c)
+	filters, err := readUsageLogFilters(c, true)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
-	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
-	modelName := c.Query("model_name")
-	username := c.Query("username")
-	tokenName := c.Query("token_name")
-	channel, _ := strconv.Atoi(c.Query("channel"))
-	group := c.Query("group")
-	requestID := c.Query("request_id")
+	filters.LogType = model.LogTypeConsume
 	viewMode := c.DefaultQuery("view_mode", "both")
 	quotaOrder := c.DefaultQuery("quota_order", "desc")
 	requestOrder := c.DefaultQuery("request_order", "desc")
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
 
-	filters := model.AdminLogQueryFilters{
-		Scope:          scope,
-		LogType:        model.LogTypeConsume,
-		StartTimestamp: startTimestamp,
-		EndTimestamp:   endTimestamp,
-		ModelName:      modelName,
-		Username:       username,
-		TokenName:      tokenName,
-		Channel:        channel,
-		Group:          group,
-		RequestID:      requestID,
-	}
 	byQuota, byRequests, err := model.GetTopUsers(filters, limit, quotaOrder, requestOrder)
 	if err != nil {
 		common.ApiError(c, err)

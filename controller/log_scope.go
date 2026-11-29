@@ -13,6 +13,31 @@ import (
 
 var logChannelIDsPattern = regexp.MustCompile(`^[0-9,\s，+-]+$`)
 
+// Applied log filters are parsed once for lists, statistics, rankings and CSV.
+// Identity and payer scope always come from authentication, never a match hint.
+func readUsageLogFilters(c *gin.Context, admin bool) (f model.AdminLogQueryFilters, err error) {
+	f.LogType, _ = strconv.Atoi(c.Query("type"))
+	f.StartTimestamp, _ = strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
+	f.EndTimestamp, _ = strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	f.ModelName, f.TokenName, f.Group, f.RequestID = c.Query("model_name"), c.Query("token_name"), c.Query("group"), c.Query("request_id")
+	selfID := 0
+	if admin {
+		f.Scope, err = parseAdminLogScope(c)
+		f.Username = c.Query("username")
+		f.Channel, _ = strconv.Atoi(c.Query("channel"))
+	} else {
+		selfID = c.GetInt("id")
+		if selfID <= 0 {
+			return f, errors.New("请先登录")
+		}
+		f.Scope, err = userLogPayerScope(c, selfID)
+	}
+	if err == nil {
+		f.ModelMatch, err = model.ResolveLogModelMatch(c.Request.Context(), f, selfID, c.Query("model_keyword"), c.Query("model_keyword_match"))
+	}
+	return f, err
+}
+
 func parseAdminLogScope(c *gin.Context) (model.LogScope, error) {
 	scope := model.LogScope{Vendor: strings.TrimSpace(c.Query("group_vendor"))}
 	if len(scope.Vendor) > 128 {
@@ -128,20 +153,12 @@ func GetLogChannelOptions(c *gin.Context) {
 }
 
 func GetLogGroupSummary(c *gin.Context) {
-	scope, err := parseAdminLogScope(c)
+	filters, err := readUsageLogFilters(c, true)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	start, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
-	end, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
-	channel, _ := strconv.Atoi(c.Query("channel"))
-	rows, err := model.GetLogGroupSummary(model.AdminLogQueryFilters{
-		Scope: scope, StartTimestamp: start, EndTimestamp: end,
-		ModelName: c.Query("model_name"), Username: c.Query("username"),
-		TokenName: c.Query("token_name"), Channel: channel,
-		Group: c.Query("group"), RequestID: c.Query("request_id"),
-	})
+	rows, err := model.GetLogGroupSummary(filters)
 	if err != nil {
 		common.ApiError(c, err)
 		return

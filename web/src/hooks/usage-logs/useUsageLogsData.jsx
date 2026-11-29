@@ -55,7 +55,7 @@ import {
   promptTokensExcludeCache,
 } from '../../helpers/cacheCreation';
 import {
-  buildUsageLogQuery,
+  createUsageLogQuerySession,
   readLogExportError,
 } from '../../helpers/usageLogExport';
 import {
@@ -367,6 +367,33 @@ export const useLogsData = (admin = isAdmin()) => {
 
   const normalizeLogQueryValues = () => appliedRef.current;
 
+  const querySessionRef = useRef(null);
+  const getQuerySession = () => {
+    const values = normalizeLogQueryValues();
+    if (querySessionRef.current?.values !== values) {
+      const readPage = async (params, page, size) => {
+        if (!aliveRef.current || appliedRef.current !== values)
+          throw new Error('加载日志失败');
+        const url = `${isAdminUser ? '/api/log/' : '/api/log/self/'}?${buildQueryString({ ...params, p: page, page_size: size })}`;
+        const { data } = await API.get(url, {
+          disableDuplicate: true,
+          skipErrorHandler: true,
+        });
+        return data;
+      };
+      querySessionRef.current = {
+        values,
+        session: createUsageLogQuerySession(
+          values,
+          isAdminUser,
+          readPage,
+          usageLink?.model,
+        ),
+      };
+    }
+    return querySessionRef.current.session;
+  };
+
   const loadGroups = async () => {
     const url = isAdminUser ? '/api/group/' : '/api/user/self/groups';
     try {
@@ -387,41 +414,18 @@ export const useLogsData = (admin = isAdmin()) => {
       return;
     }
     const reqId = ++topUsersRequestCounter.current;
-    const {
-      username,
-      token_name,
-      model_name,
-      startTimestamp,
-      endTimestamp,
-      channel,
-      channel_ids,
-      channel_keyword,
-      group_vendor,
-      group,
-      request_id,
-    } = normalizeLogQueryValues();
-
     setTopUsersLoading(true);
     setTopUsersError(false);
     setTopUsersData({ by_quota: [], by_requests: [] });
     try {
       const params = new URLSearchParams({
-        username,
-        token_name,
-        model_name,
-        start_timestamp: String(startTimestamp),
-        end_timestamp: String(endTimestamp),
-        channel: String(channel),
-        channel_ids,
-        channel_keyword,
-        group_vendor,
-        group,
-        request_id,
+        ...(await getQuerySession().parameters()),
         view_mode: topUsersViewMode,
         quota_order: topUsersQuotaOrder,
         request_order: topUsersRequestOrder,
         limit: String(topUsersLimit),
       });
+      if (reqId !== topUsersRequestCounter.current || !aliveRef.current) return;
       const res = await API.get(`/api/log/top-users?${params.toString()}`);
       if (reqId !== topUsersRequestCounter.current) {
         return;
@@ -474,25 +478,13 @@ export const useLogsData = (admin = isAdmin()) => {
   const openGroupSummary = async () => {
     if (!isAdminUser) return;
     const id = ++groupSummaryRequest.current;
-    const values = normalizeLogQueryValues();
     setGroupSummaryVisible(true);
     setGroupSummaryLoading(true);
     setGroupSummaryRows([]);
     setGroupSummaryError('');
     try {
-      const params = {
-        username: values.username,
-        token_name: values.token_name,
-        model_name: values.model_name,
-        group: values.group,
-        group_vendor: values.group_vendor,
-        channel: values.channel,
-        channel_ids: values.channel_ids,
-        channel_keyword: values.channel_keyword,
-        request_id: values.request_id,
-        start_timestamp: values.startTimestamp,
-        end_timestamp: values.endTimestamp,
-      };
+      const params = await getQuerySession().parameters();
+      if (id !== groupSummaryRequest.current || !aliveRef.current) return;
       const { data } = await API.get(
         `/api/log/group-summary?${buildQueryString(params)}`,
       );
@@ -508,75 +500,16 @@ export const useLogsData = (admin = isAdmin()) => {
   };
 
   // Statistics functions
-  const getLogSelfStat = async (reqId) => {
-    const {
-      token_name,
-      model_name,
-      startTimestamp,
-      endTimestamp,
-      group,
-      request_id,
-      payer,
-      logType: currentLogType,
-    } = normalizeLogQueryValues();
-    const query = buildQueryString({
-      type: currentLogType,
-      token_name,
-      model_name,
-      start_timestamp: startTimestamp,
-      end_timestamp: endTimestamp,
-      group,
-      request_id,
-      payer,
-    });
-    let url = `/api/log/self/stat?${query}`;
-    let res = await API.get(url);
-    if (reqId !== statRequestCounter.current) {
-      return;
-    }
-    const { success, message, data } = res.data;
-    if (success && data && typeof data === 'object') {
-      setStat(data);
-    } else {
-      throw new Error(message || t('加载统计失败'));
-    }
-  };
-
   const getLogStat = async (reqId) => {
-    const {
-      username,
-      token_name,
-      model_name,
-      startTimestamp,
-      endTimestamp,
-      channel,
-      channel_ids,
-      channel_keyword,
-      group_vendor,
-      group,
-      request_id,
-      logType: currentLogType,
-    } = normalizeLogQueryValues();
-    const query = buildQueryString({
-      type: currentLogType,
-      username,
-      token_name,
-      model_name,
-      start_timestamp: startTimestamp,
-      end_timestamp: endTimestamp,
-      channel,
-      channel_ids,
-      channel_keyword,
-      group_vendor,
-      group,
-      request_id,
-    });
-    let url = `/api/log/stat?${query}`;
-    let res = await API.get(url);
+    const query = buildQueryString(await getQuerySession().parameters());
+    if (reqId !== statRequestCounter.current || !aliveRef.current) return;
+    const { data: response } = await API.get(
+      `${isAdminUser ? '/api/log/stat' : '/api/log/self/stat'}?${query}`,
+    );
     if (reqId !== statRequestCounter.current) {
       return;
     }
-    const { success, message, data } = res.data;
+    const { success, message, data } = response;
     if (success && data && typeof data === 'object') {
       setStat(data);
     } else {
@@ -597,11 +530,7 @@ export const useLogsData = (admin = isAdmin()) => {
       cache_global_rate: 0,
     });
     try {
-      if (isAdminUser) {
-        await getLogStat(reqId);
-      } else {
-        await getLogSelfStat(reqId);
-      }
+      await getLogStat(reqId);
       if (reqId === statRequestCounter.current) {
         setShowStat(true);
       }
@@ -1069,25 +998,14 @@ export const useLogsData = (admin = isAdmin()) => {
     setExpandData({});
     setLogCount(0);
 
-    const queryParams = {
-      ...buildUsageLogQuery(normalizeLogQueryValues(), isAdminUser),
-      p: startIdx,
-      page_size: pageSize,
-    };
-
-    const url = `${
-      isAdminUser ? '/api/log/' : '/api/log/self/'
-    }?${buildQueryString(queryParams)}`;
-
     try {
-      const res = await API.get(url, {
-        disableDuplicate: true,
-        skipErrorHandler: true,
-      });
+      const { success, message, data } = await getQuerySession().page(
+        startIdx,
+        pageSize,
+      );
       if (reqId !== logsRequestCounter.current) {
         return;
       }
-      const { success, message, data } = res.data;
       if (success && Array.isArray(data?.items)) {
         const newPageData = data.items;
         setActivePage(data.page);
@@ -1100,7 +1018,7 @@ export const useLogsData = (admin = isAdmin()) => {
       }
     } catch (error) {
       if (reqId === logsRequestCounter.current) {
-        setListError(t('加载日志失败'));
+        setListError(t(error?.message || '加载日志失败'));
       }
     } finally {
       if (reqId === logsRequestCounter.current) {
@@ -1110,11 +1028,12 @@ export const useLogsData = (admin = isAdmin()) => {
   };
 
   const exportLogs = () => {
-    const query = buildUsageLogQuery(normalizeLogQueryValues(), isAdminUser);
+    const session = getQuerySession();
+    const { startTimestamp, endTimestamp } = normalizeLogQueryValues();
     if (
-      !query.start_timestamp ||
-      query.end_timestamp < query.start_timestamp ||
-      query.end_timestamp - query.start_timestamp > 31 * 86400
+      !startTimestamp ||
+      endTimestamp < startTimestamp ||
+      endTimestamp - startTimestamp > 31 * 86400
     ) {
       showError(t('请选择有效时间范围，单次导出最多 31 天'));
       return;
@@ -1129,6 +1048,8 @@ export const useLogsData = (admin = isAdmin()) => {
         exportInFlight.current = true;
         setExporting(true);
         try {
+          const query = await session.parameters();
+          if (!aliveRef.current) return;
           const response = await API.get(
             `${isAdminUser ? '/api/log/export' : '/api/log/self/export'}?${buildQueryString(query)}`,
             { responseType: 'blob', timeout: 60000, skipErrorHandler: true },
