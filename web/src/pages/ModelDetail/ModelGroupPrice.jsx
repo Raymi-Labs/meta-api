@@ -46,7 +46,8 @@ export default function ModelGroupPrice({
     ? data.currency === 'CNY'
       ? `¥${comparison.official.toLocaleString('en-US', {
           minimumFractionDigits: 2,
-          maximumFractionDigits: item.resolution ? 12 : 2,
+          maximumFractionDigits:
+            item.resolution || data.tokenUnit === 'K' ? 12 : 2,
         })}`
       : formatOfficialPrice(comparison.official, data.currency, 6)
     : '';

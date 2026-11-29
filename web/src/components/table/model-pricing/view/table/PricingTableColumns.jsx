@@ -69,11 +69,21 @@ export const getPricingTableColumns = ({
     const videoItems = items.filter(
       (item) => item.key.startsWith('video-') || item.key.startsWith('image-'),
     );
-    if (videoItems.length) {
-      if (!includeFixed) return '—';
+    const hasImageTokens = items.some(
+      (item) => item.key === 'tiered-img' || item.key === 'tiered-img_o',
+    );
+    const mediaItems = videoItems.length
+      ? includeFixed
+        ? videoItems
+        : []
+      : hasImageTokens
+        ? items.filter((item) => keys.includes(item.key))
+        : [];
+    if (videoItems.length && !includeFixed) return '—';
+    if (mediaItems.length) {
       return (
         <div className='flex flex-col gap-1'>
-          {videoItems.map((item) => (
+          {mediaItems.map((item) => (
             <div key={item.key}>
               <span className='pricing-group-description'>{item.label} </span>
               <strong>{item.value}</strong>
@@ -151,13 +161,22 @@ export const getPricingTableColumns = ({
       title: t('输入 / 单价'),
       dataIndex: 'input_price',
       render: (_, record) =>
-        renderPrice(record, ['input', 'input-ratio', 'tiered-p'], true),
+        renderPrice(
+          record,
+          ['input', 'input-ratio', 'tiered-p', 'tiered-img'],
+          true,
+        ),
     },
     {
       title: t('输出'),
       dataIndex: 'output_price',
       render: (_, record) =>
-        renderPrice(record, ['completion', 'completion-ratio', 'tiered-c']),
+        renderPrice(record, [
+          'completion',
+          'completion-ratio',
+          'tiered-c',
+          'tiered-img_o',
+        ]),
     },
     {
       title: t('缓存读取'),

@@ -787,6 +787,10 @@ func isOpenAIImageStreamErrorEvent(data []byte) bool {
 		return false
 	}
 	payloadType := strings.ToLower(strings.TrimSpace(payload.Type))
+	// MiniMax continues a batch after one failed image and sends the final usage separately.
+	if payloadType == "image_generation.partial_failed" || payloadType == "image_edit.partial_failed" {
+		return false
+	}
 	return payloadType == "error" || payloadType == "upstream_error" || len(payload.Error) > 0
 }
 

@@ -21,6 +21,8 @@ var ModelList = []string{
 	"MiniMax-M2",
 	"MiniMax-M2.5",
 	"MiniMax-M2.5-highspeed",
+	"MiniMax-H3-Image",
+	"MiniMax-H3-Image-Highspeed",
 	"image-01",
 	"image-01-live",
 }

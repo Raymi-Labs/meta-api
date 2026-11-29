@@ -226,3 +226,67 @@ test('video output compares the same resolution per second in the selected group
     assert.ok(unavailable.includes('aria-label="官方参考价:'));
   }
 });
+
+test('image token components compare by direction, unit and flat pricing condition', () => {
+  const tiers = [
+    { unit: 'million_tokens', label: '文本输入', input: 15 },
+    {
+      unit: 'million_image_tokens',
+      label: '图片输入与输出',
+      input: 10,
+      output: 25,
+    },
+    { unit: 'image', label: '图片输入与输出', input: 3, output: 7 },
+  ];
+  const render = (
+    key,
+    usd,
+    tokenUnit = 'M',
+    refs = tiers,
+    flatTokenTier = true,
+  ) =>
+    renderToStaticMarkup(
+      <ModelGroupPrice
+        item={{ key, label: key, value: '本站价', suffix: tokenUnit }}
+        pricing={{ flatTokenTier, unitPricesUSD: { [key]: usd } }}
+        model={{
+          billing_mode: 'tiered_expr',
+          official_pricing: { currency: 'CNY', tiers: refs },
+        }}
+        officialTier={tiers[0]}
+        data={{
+          currency: 'CNY',
+          tokenUnit,
+          displayPrice: { toAmount: (v) => v * 0.2 },
+          t: (s, values) => s.replace('{{percent}}', values?.percent ?? ''),
+        }}
+      />,
+    );
+  for (const [unit, divisor] of [
+    ['M', 1],
+    ['K', 1000],
+  ]) {
+    for (const [key, source] of [
+      ['tiered-p', 15],
+      ['tiered-img', 10],
+      ['tiered-img_o', 25],
+    ]) {
+      const html = render(key, (source * 4) / divisor, unit);
+      assert.ok(html.includes('较官方低 20%'), html);
+      assert.ok(
+        html.includes('<strong>¥' + (source * 0.8) / divisor + '</strong>'),
+        html,
+      );
+    }
+  }
+  for (const html of [
+    render('tiered-img_o', 100, 'M', [...tiers, tiers[1]]),
+    render('tiered-img', 40, 'M', tiers, false),
+    render('tiered-img', 40, 'M', [tiers[0], tiers[2]]),
+  ]) {
+    assert.ok(
+      html.includes('本站价') && !html.includes('model-group-discount'),
+      html,
+    );
+  }
+});

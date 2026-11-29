@@ -181,11 +181,16 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 		}
 	}
 
-	if usage.(*dto.Usage).TotalTokens == 0 {
-		usage.(*dto.Usage).TotalTokens = 1
-	}
-	if usage.(*dto.Usage).PromptTokens == 0 {
-		usage.(*dto.Usage).PromptTokens = 1
+	// Native H3 reports real token totals, including zero for failed images.
+	// The synthetic unit below is only for older image APIs.
+	hasNativeH3Usage := info.ChannelType == constant.ChannelTypeMiniMax && common.IsMiniMaxH3ImageModel(info.UpstreamModelName)
+	if !hasNativeH3Usage {
+		if usage.(*dto.Usage).TotalTokens == 0 {
+			usage.(*dto.Usage).TotalTokens = 1
+		}
+		if usage.(*dto.Usage).PromptTokens == 0 {
+			usage.(*dto.Usage).PromptTokens = 1
+		}
 	}
 
 	postConsumeQuota(c, info, usage.(*dto.Usage), imageUsageLogContent(request.Size, request.Quality, imageN)...)

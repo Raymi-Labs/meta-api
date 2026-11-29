@@ -42,6 +42,8 @@ const fieldByKey = {
   'create-cache': 'cache_write',
   'tiered-p': 'input',
   'tiered-c': 'output',
+  'tiered-img': 'input',
+  'tiered-img_o': 'output',
   'tiered-cr': 'cache_read',
   'tiered-cc': 'cache_write',
   fixed: 'price',
@@ -69,6 +71,20 @@ function videoOutputTier(tiers = [], resolution) {
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+function imageTokenTier(tiers = [], field) {
+  const labels =
+    field === 'input'
+      ? /^(?:图片输入(?:与输出)?|image (?:input|tokens)|image input and output)$/i
+      : /^(?:图片输出|图片输入与输出|image (?:output|tokens)|image input and output)$/i;
+  const matches = tiers.filter(
+    (tier) =>
+      tier.unit === 'million_image_tokens' &&
+      labels.test((tier.label || '').trim()) &&
+      validPrice(tier[field]),
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 // Compare the displayed site cost against a reference converted at the actual
 // USD/CNY rate. Recharge/package credit rates must never discount the reference.
 export function groupPriceComparison({
@@ -84,15 +100,22 @@ export function groupPriceComparison({
 }) {
   const unavailable = (reason) => ({ comparison: null, reason });
   const resolution = item.resolution;
-  const tier = resolution
-    ? videoOutputTier(model.official_pricing?.tiers, resolution)
-    : officialTier;
   const field = fieldByKey[item.key];
+  let tier = officialTier;
+  let unit = officialComparisonUnit(model);
+  if (resolution) {
+    unit = 'second';
+    tier = videoOutputTier(model.official_pricing?.tiers, resolution);
+  } else if (item.key === 'tiered-img' || item.key === 'tiered-img_o') {
+    unit = 'million_image_tokens';
+    tier = pricing.flatTokenTier
+      ? imageTokenTier(model.official_pricing?.tiers, field)
+      : undefined;
+  }
   if (!resolution && !field) return unavailable('该项暂不支持官方对比');
   if (quotaDisplayType === 'TOKENS') return unavailable('倍率视图不比较金额');
   if (!tier) return unavailable('尚未匹配到对应的官方档位');
-  if (tier.unit !== (resolution ? 'second' : officialComparisonUnit(model)))
-    return unavailable('官方与本站的计价单位不同');
+  if (tier.unit !== unit) return unavailable('官方与本站的计价单位不同');
   // Catalog projections select the shorter cache-write reference and site rate.
   const reference = resolution ? (tier.output ?? tier.price) : tier[field];
   const usd = pricing.unitPricesUSD?.[item.key];
@@ -113,7 +136,10 @@ export function groupPriceComparison({
   }
   const official =
     (reference * rate) /
-    (tier.unit === 'million_tokens' && tokenUnit === 'K' ? 1000 : 1);
+    (['million_tokens', 'million_image_tokens'].includes(unit) &&
+    tokenUnit === 'K'
+      ? 1000
+      : 1);
   const group = displayPrice.toAmount(usd);
   if (!validPrice(official) || !validPrice(group))
     return unavailable('本站单价暂不可比较');

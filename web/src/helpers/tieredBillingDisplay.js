@@ -45,13 +45,21 @@ export const buildFirstTierGroupPriceItems = ({
 
   const numericRatio = Number(effectiveBillingRatio);
   const safeRatio = Number.isFinite(numericRatio) ? numericRatio : 1;
+  const imageLabels =
+    firstTier.imagePrice > 0 || firstTier.imageOutputPrice > 0
+      ? {
+          p: firstTier.imagePrice > 0 ? '文本输入' : undefined,
+          img: '图片输入',
+          img_o: '图片输出',
+        }
+      : {};
   const items = BILLING_PRICING_VARS.map((variable) => {
     const unitPriceUSD = numberOrZero(firstTier[variable.field]);
     if (unitPriceUSD === 0 && !includeZeroFields.includes(variable.field))
       return null;
     return {
       key: `tiered-${variable.key}`,
-      label: t(variable.label),
+      label: t(imageLabels[variable.key] || variable.label),
       value: formatModelPricingUnitPrice(
         (unitPriceUSD * safeRatio) / (tokenUnit === 'K' ? 1000 : 1),
         displayPrice,

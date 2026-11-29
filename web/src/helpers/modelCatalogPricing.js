@@ -131,7 +131,7 @@ export function getModelCatalogPricing(options, t) {
       ],
     };
   }
-  const { billingExpr } = splitBillingExprAndRequestRules(
+  const { billingExpr, requestRuleExpr } = splitBillingExprAndRequestRules(
     options.record.billing_expr || '',
   );
   const tiers = parseTiersFromExpr(billingExpr);
@@ -152,6 +152,8 @@ export function getModelCatalogPricing(options, t) {
     data: {
       ...data,
       firstTierLabel: tier.firstTier?.label,
+      flatTokenTier:
+        tiers.length === 1 && !tiers[0].conditions.length && !requestRuleExpr,
       unitPricesUSD: Object.fromEntries(
         BILLING_PRICING_VARS.map((variable) => [
           `tiered-${variable.key}`,

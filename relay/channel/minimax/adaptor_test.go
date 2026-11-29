@@ -2,6 +2,7 @@ package minimax
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,10 +11,14 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 )
 
 func TestGetRequestURLForImageGeneration(t *testing.T) {
@@ -130,4 +135,59 @@ func (n nopReadCloser) Close() error {
 
 func ioNopCloser(body string) nopReadCloser {
 	return nopReadCloser{Reader: strings.NewReader(body)}
+}
+
+func TestH3ImageUsageFeedsThreeTokenPrices(t *testing.T) {
+	for _, tc := range []struct {
+		model, expr       string
+		imageIn, imageOut float64
+	}{
+		{"MiniMax-H3-Image", `tier("standard", p * 75 + img * 50 + img_o * 125)`, 50, 125},
+		{"MiniMax-H3-Image-Highspeed", `tier("standard", p * 75 + img * 100 + img_o * 250)`, 100, 250},
+	} {
+		for _, mode := range []int{relayconstant.RelayModeImagesGenerations, relayconstant.RelayModeImagesEdits} {
+			path := "/v1/images/generations"
+			if mode == relayconstant.RelayModeImagesEdits {
+				path = "/v1/images/edits"
+			}
+			info := &relaycommon.RelayInfo{OriginModelName: "local-alias", RelayFormat: types.RelayFormatOpenAIImage, RelayMode: mode, ChannelMeta: &relaycommon.ChannelMeta{ChannelBaseUrl: "https://api.minimax.cn", UpstreamModelName: tc.model}}
+			url, err := GetRequestURL(info)
+			require.NoError(t, err)
+			require.Equal(t, "https://api.minimax.cn"+path, url)
+			for _, stream := range []bool{false, true} {
+				info.IsStream = stream
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest("POST", path, nil)
+				c.Request.Header.Set("Content-Type", "application/json")
+				a := &Adaptor{}
+				req := dto.ImageRequest{Model: tc.model, Prompt: "test", Size: "auto"}
+				got, err := a.ConvertImageRequest(c, info, req)
+				require.NoError(t, err)
+				require.IsType(t, req, got)
+				raw := `{"input_tokens":100,"output_tokens":20,"input_tokens_details":{"text_tokens":30,"image_tokens":70},"output_tokens_details":{"image_tokens":20},"total_tokens":120}`
+				body, ct := `{"data":[{"url":"https://example.org/image.png"}],"usage":`+raw+`}`, "application/json"
+				if stream {
+					event := "image_generation"
+					if mode == relayconstant.RelayModeImagesEdits {
+						event = "image_edit"
+					}
+					body = "data: " + `{"type":"` + event + `.partial_failed","error":{"message":"one image failed"}}` + "\n\n" + "data: " + `{"type":"` + event + `.completed","usage":` + raw + `}` + "\n\ndata: [DONE]\n\n"
+					ct = "text/event-stream"
+				}
+				resp := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {ct}}, Body: io.NopCloser(strings.NewReader(body))}
+				result, apiErr := a.DoResponse(c, resp, info)
+				require.Nil(t, apiErr)
+				_, _, err = billingexpr.RunExpr(tc.expr, billingexpr.TokenParams{})
+				require.NoError(t, err)
+				params := service.BuildTieredTokenParams(result.(*dto.Usage), false, billingexpr.UsedVars(tc.expr))
+				require.Equal(t, 30.0, params.P)
+				require.Equal(t, 70.0, params.Img)
+				require.Equal(t, 20.0, params.ImgO)
+				require.Zero(t, params.C)
+				cost, _, err := billingexpr.RunExpr(tc.expr, params)
+				require.NoError(t, err)
+				require.Equal(t, 30*75+70*tc.imageIn+20*tc.imageOut, cost)
+			}
+		}
+	}
 }

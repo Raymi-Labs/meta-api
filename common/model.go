@@ -46,9 +46,13 @@ func IsOpenAIResponseOnlyModel(modelName string) bool {
 	return false
 }
 
+func IsMiniMaxH3ImageModel(name string) bool {
+	return strings.EqualFold(name, "MiniMax-H3-Image") || strings.EqualFold(name, "MiniMax-H3-Image-Highspeed")
+}
+
 func IsImageGenerationModel(modelName string) bool {
 	modelName = strings.ToLower(modelName)
-	if IsWanImageModel(modelName) || strings.HasPrefix(modelName, "qwen-image") || strings.HasPrefix(modelName, "z-image") {
+	if IsMiniMaxH3ImageModel(modelName) || IsWanImageModel(modelName) || strings.HasPrefix(modelName, "qwen-image") || strings.HasPrefix(modelName, "z-image") {
 		return true
 	}
 	for _, m := range ImageGenerationModels {
