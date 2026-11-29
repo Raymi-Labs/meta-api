@@ -51,7 +51,7 @@ export default function ComparisonGenerationMetric({
       samples={stats?.request_count}
       formatted={
         external
-          ? `${formatted} · ${(latency ? perf.latencyWindow : perf.speedWindow) === 1440 ? t('最近 {{hours}} 小时', { hours: 24 }) : t('近30分钟')} ${t('参考 P50')}`
+          ? `${formatted} · ${(latency ? perf.latencyWindow : perf.speedWindow) === 1440 ? t('最近 {{hours}} 小时', { hours: 24 }) : t('近30分钟')}`
           : historical
             ? `${formatted} · ${t('最近有效统计')}`
             : formatted

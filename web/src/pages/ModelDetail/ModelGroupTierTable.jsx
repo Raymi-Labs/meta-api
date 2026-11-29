@@ -49,19 +49,32 @@ export default function ModelGroupTierTable({ rows, model, data }) {
           {rows.map((row, index) => (
             <tr key={index}>
               <th scope='row'>
-                {row.label}
+                <span className='model-section-title-with-help'>
+                  {row.label}
+                  {(row.comparisonNote ||
+                    (row.officialTier &&
+                      row.officialTier.label !== row.label) ||
+                    (model.official_pricing?.tiers?.length > 0 &&
+                      row.comparisonUnavailable)) && (
+                    <ModelSectionHelp
+                      label={data.t('官方参考价') + ': ' + row.label}
+                    >
+                      {row.officialTier && (
+                        <p>
+                          {data.t('官方参考价')} · {row.officialTier.label}
+                        </p>
+                      )}
+                      {(row.comparisonNote || row.comparisonUnavailable) && (
+                        <p>
+                          {data.t(
+                            row.comparisonNote || row.comparisonUnavailable,
+                          )}
+                        </p>
+                      )}
+                    </ModelSectionHelp>
+                  )}
+                </span>
                 {row.condition && <small>{row.condition}</small>}
-                {(row.comparisonNote ||
-                  (model.official_pricing?.tiers?.length > 0 &&
-                    row.comparisonUnavailable)) && (
-                  <ModelSectionHelp
-                    label={data.t('官方参考价') + ': ' + row.label}
-                  >
-                    <p>
-                      {data.t(row.comparisonNote || row.comparisonUnavailable)}
-                    </p>
-                  </ModelSectionHelp>
-                )}
               </th>
               {columns.map(([key]) => {
                 const item = row.items.find((value) => value.key === key);

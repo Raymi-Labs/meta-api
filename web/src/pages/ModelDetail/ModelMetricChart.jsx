@@ -84,13 +84,9 @@ export default function ModelMetricChart({
   const showPlot = Boolean(nums.length || hasSnapshot);
   useEffect(resizePlot, [showPlot]);
   const externalWindow = (summary) =>
-    metric === 'uptime_rate'
+    metric === 'uptime_rate' || summary.windowMinutes === 1440
       ? t('最近 {{hours}} 小时', { hours: 24 })
-      : (summary.windowMinutes === 1440
-          ? t('最近 {{hours}} 小时', { hours: 24 })
-          : t('近30分钟')) +
-        ' · ' +
-        t('参考 P50');
+      : t('近30分钟');
   const summaryLabel = (summary) =>
     summary.kind === 'external'
       ? externalWindow(summary)

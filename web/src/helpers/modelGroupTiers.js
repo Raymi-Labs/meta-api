@@ -70,7 +70,7 @@ function matchingPeriodTier(tiers, index, official) {
 }
 
 // Do not strip regions, service tiers or arbitrary qualifiers to force a match.
-function matchingOfficialTier(tiers, index, official) {
+function matchingOfficialTier(tiers, index, official, modelName) {
   if (
     tiers.length === 1 &&
     !tiers[0].conditions.length &&
@@ -86,7 +86,8 @@ function matchingOfficialTier(tiers, index, official) {
   // provider page's default region; keep the comparison in that region rather
   // than mixing prices from different regional tiers.
   const firstLabel = official[0]?.label || '';
-  const region = firstLabel.match(/^([^·]+?)\s*·\s*/)?.[1]?.trim();
+  const prefix = firstLabel.match(/^([^·]+?)\s*·\s*/)?.[1]?.trim();
+  const region = /^(standard|priority)$/i.test(prefix) ? undefined : prefix;
   const candidates = region
     ? official.filter((tier) => tier.label?.startsWith(`${region} · `))
     : official;
@@ -98,8 +99,16 @@ function matchingOfficialTier(tiers, index, official) {
     );
     if (!match) return false;
     const op = { '≤': '<=', '≥': '>=' }[match[1]] || match[1];
-    const value =
-      Number(match[2]) * ({ K: 1000, M: 1000000 }[match[3].toUpperCase()] || 1);
+    // MiniMax documents its M3 512K boundary as 524288 tokens.
+    const amount = Number(match[2]);
+    const suffix = match[3].toUpperCase();
+    const m3Boundary =
+      /^(?:minimax\/)?minimax-m3$/i.test(modelName) &&
+      amount === 512 &&
+      suffix === 'K';
+    const value = m3Boundary
+      ? 524288
+      : amount * ({ K: 1000, M: 1000000 }[suffix] || 1);
     return condition.op === op && condition.value === value;
   });
   return matches.length === 1 ? matches[0] : undefined;
@@ -120,7 +129,8 @@ export function groupTierRows(model, tiers, getPricing, t) {
     return tiers.map((tier, index) => {
       const periodReference = matchingPeriodTier(tiers, index, official);
       const reference =
-        periodReference || matchingOfficialTier(tiers, index, official);
+        periodReference ||
+        matchingOfficialTier(tiers, index, official, model.model_name);
       const conditions = tierConditions(tiers, index);
       const summary = conditions
         .map(
@@ -130,16 +140,14 @@ export function groupTierRows(model, tiers, getPricing, t) {
         .join(' && ');
       return {
         ...getPricing(index),
-        label: periodReference
-          ? tier.label
-          : reference?.label || tier.label || t('默认'),
+        label: tier.label || reference?.label || t('默认'),
         comparisonNote: periodReference
           ? '按峰谷档位比较，生效时段以各自规则为准'
           : undefined,
         comparisonUnavailable: reference
           ? undefined
           : groupComparisonUnavailable(model),
-        condition: reference ? '' : summary || (index > 0 ? t('默认') : ''),
+        condition: summary || (!reference && index > 0 ? t('默认') : ''),
         officialTier: reference,
       };
     });

@@ -281,10 +281,7 @@ const PricingCardView = ({
                           <dd>
                             {formatHealthLatency(latency.value) === '—'
                               ? t('暂无数据')
-                              : formatHealthLatency(latency.value) +
-                                (performance.externalLatency
-                                  ? ' · ' + t('参考 P50')
-                                  : '')}
+                              : formatHealthLatency(latency.value)}
                           </dd>
                         </div>
                       )}
@@ -299,12 +296,7 @@ const PricingCardView = ({
                               {formatModelThroughput(performance.throughput) ===
                               '—'
                                 ? t('暂无数据')
-                                : formatModelThroughput(
-                                    performance.throughput,
-                                  ) +
-                                  (performance.externalThroughput
-                                    ? ' · ' + t('参考 P50')
-                                    : '')}
+                                : formatModelThroughput(performance.throughput)}
                             </dd>
                           </div>
                         )}

@@ -52,7 +52,7 @@ test('comparison only displays valid current or labeled same-group fallback meas
       stats: { market_speed_reference: market },
       t: (k, o) => (o?.hours === 24 ? '24h' : k),
     }),
-    /20.0 tok\/s · 24h 参考 P50/,
+    /20.0 tok\/s · 24h</,
   );
   assert.match(
     render({ stats: { avg_ttft_ms: 0, performance_reference: ref } }),
@@ -60,11 +60,11 @@ test('comparison only displays valid current or labeled same-group fallback meas
   );
   assert.match(
     render({ stats: { performance_reference: ref } }),
-    /1.25 s · 近30分钟 参考 P50/,
+    /1.25 s · 近30分钟</,
   );
   assert.match(
     render({ latency: false, stats: { performance_reference: ref } }),
-    /20.0 tok\/s · 近30分钟 参考 P50/,
+    /20.0 tok\/s · 近30分钟</,
   );
   assert.match(
     render({
@@ -73,7 +73,7 @@ test('comparison only displays valid current or labeled same-group fallback meas
         performance_reference: ref,
       },
     }),
-    /1.25 s · 近30分钟 参考 P50/,
+    /1.25 s · 近30分钟</,
   );
   assert.match(
     render({

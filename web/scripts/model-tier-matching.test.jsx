@@ -74,6 +74,60 @@ test('public snapshot: peak/off-peak and localized Standard length tiers match b
   );
 });
 
+test('M3 uses exact Standard context boundaries and keeps the site tier names', () => {
+  const m3 = fixtures.find((m) => m.model_name === 'MiniMax-M3');
+  const priorityOnly = {
+    ...m3,
+    official_pricing: {
+      ...m3.official_pricing,
+      tiers: m3.official_pricing.tiers
+        .filter((t) => t.label.startsWith('Priority'))
+        .map((t) => ({
+          ...t,
+          label: t.label.replace('Priority ', 'Priority · '),
+        })),
+    },
+  };
+  assert.ok(rows(priorityOnly).every((r) => !r.officialTier));
+  for (const labelSize of ['512k', '524288']) {
+    const model = {
+      ...m3,
+      official_pricing: {
+        ...m3.official_pricing,
+        tiers: m3.official_pricing.tiers
+          .map((tier) => ({
+            ...tier,
+            label: tier.label.replace('512k', labelSize),
+          }))
+          .reverse(),
+      },
+    };
+    const result = rows(model);
+    assert.deepEqual(
+      result.map((r) => r.label),
+      ['standard', 'long'],
+    );
+    assert.ok(result.every((r) => r.officialTier.label.startsWith('Standard')));
+    assert.ok(result.every((r) => /524,?288/.test(r.condition)));
+    for (const other of [
+      {
+        ...model,
+        billing_expr: model.billing_expr.replace('524288', '512000'),
+      },
+      {
+        ...model,
+        official_pricing: {
+          ...model.official_pricing,
+          tiers: model.official_pricing.tiers.filter((t) =>
+            t.label.startsWith('Priority'),
+          ),
+        },
+      },
+    ])
+      assert.ok(rows(other).every((r) => !r.officialTier));
+  }
+});
+
 test('period rates retain input/output/cache and group/currency/K/M calculations', () => {
   const options = {
     model: ds,
@@ -145,7 +199,12 @@ test('ambiguous period names and extra region/service conditions remain visibly 
     const html = renderToStaticMarkup(
       <ModelGroupTierTable rows={result} model={model} data={{ t }} />,
     );
-    assert.ok(html.includes('尚未匹配到对应的官方档位'));
+    assert.ok(
+      result.every(
+        (r) => r.comparisonUnavailable === '尚未匹配到对应的官方档位',
+      ),
+    );
+    assert.ok(html.includes('aria-label="官方参考价: '));
     assert.ok(html.includes('<strong>$10</strong>'));
     assert.ok(!html.includes('model-group-discount'));
   }

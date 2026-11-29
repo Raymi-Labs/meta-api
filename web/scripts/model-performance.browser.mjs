@@ -264,7 +264,7 @@ try {
   let text = await page.$eval(card, (e) => e.textContent);
   assert.ok(text.includes('首字时间') && text.includes('20'));
   assert.ok(
-    text.includes('参考 P50') &&
+    !text.includes('参考 P50') &&
       !/OpenRouter|\bOR\b/.test(text) &&
       !text.includes('首字均值'),
   );
@@ -277,7 +277,7 @@ try {
   );
   text = await page.$eval('.model-group-health-values', (e) => e.textContent);
   assert.ok(text.includes('首字时间') && text.includes('20'));
-  assert.ok(text.includes('参考 P50') && !/OpenRouter|\bOR\b/.test(text));
+  assert.ok(!text.includes('参考 P50') && !/OpenRouter|\bOR\b/.test(text));
   assert.ok(!text.includes('100.00%'), 'external data must not create uptime');
   const performance = await page.$eval('#performance', (e) => e.textContent);
   assert.ok(performance.includes('1.92 s') && performance.includes('20 tok/s'));

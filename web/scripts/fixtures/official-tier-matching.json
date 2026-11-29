@@ -30,7 +30,7 @@
     "model_name": "MiniMax-M3",
     "quota_type": 0,
     "billing_mode": "tiered_expr",
-    "billing_expr": "len <= 512000 ? tier(\"standard\", p * 9.9 + c * 39.6 + cr * 1.98) : tier(\"long\", p * 19.8 + c * 79.2 + cr * 3.96)",
+    "billing_expr": "len <= 524288 ? tier(\"standard\", p * 9.9 + c * 39.6 + cr * 1.98) : tier(\"long\", p * 19.8 + c * 79.2 + cr * 3.96)",
     "official_pricing": {
       "currency": "USD",
       "source_url": "https://platform.minimax.io/docs/pricing/overview.md",
