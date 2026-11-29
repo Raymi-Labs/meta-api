@@ -4,6 +4,7 @@ import {
   formatModelContextExact,
   formatModelThroughput,
   formatModelCardPrice,
+  getModelCatalogTitles,
   shouldNavigateModelCard,
   selectComparisonGroups,
   chartMetricValue,
@@ -88,4 +89,44 @@ describe('model presentation interactions and missing metrics', () => {
     expect(formatModelContext(1.5)).toBe('—');
     expect(formatModelContext(262144)).toContain('262');
   });
+});
+
+test('only conflicting visible card titles fall back to the complete API ID', () => {
+  const catalog = [
+    ['vendor/model', 'Review Sol'],
+    ['vendor/model-mini', '  Review  Sol '],
+    // The first fallback would itself collide with this initially unique title.
+    ['third', 'vendor/model'],
+    ['fourth', 'third'],
+    ['unique', 'Unique Title'],
+    ['bare', ''],
+    ['blank', '   '],
+    ['cafe-a', 'Café'],
+    ['cafe-b', 'Cafe\u0301'],
+    ['passthrough', 'passthrough'],
+    ['other', 'passthrough'],
+  ].map(([model_name, display_name]) =>
+    Object.freeze({ model_name, display_name }),
+  );
+  const titles = getModelCatalogTitles(catalog);
+  expect([...titles.values()]).toEqual([
+    'vendor/model',
+    'vendor/model-mini',
+    'third',
+    'fourth',
+    'Unique Title',
+    'bare',
+    'blank',
+    'cafe-a',
+    'cafe-b',
+    'passthrough',
+    'other',
+  ]);
+  expect(getModelCatalogTitles([...catalog].reverse())).toEqual(titles);
+  expect(getModelCatalogTitles([catalog[0]]).get('vendor/model')).toBe(
+    'Review Sol',
+  );
+  expect(getModelCatalogTitles([catalog[4], catalog[4]])).toEqual(
+    new Map([['unique', 'Unique Title']]),
+  );
 });

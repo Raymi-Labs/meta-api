@@ -138,7 +138,7 @@ const PricingCardView = ({
             <article
               key={key}
               className={`pricing-model-card${selected ? ' is-selected' : ''}`}
-              aria-label={model.display_name || model.model_name}
+              aria-label={model.catalogTitle}
               onClick={(event) => {
                 if (
                   !shouldNavigateModelCard(
@@ -165,7 +165,7 @@ const PricingCardView = ({
                       to={buildModelDetailPath(model.model_name)}
                       state={{ catalogState }}
                     >
-                      {model.display_name || model.model_name}
+                      {model.catalogTitle}
                     </Link>
                   </Title>
                 </div>
@@ -192,188 +192,198 @@ const PricingCardView = ({
                   />
                 )}
               </div>
-              <dl className='pricing-card-prices'>
-                {cardPriceItems.length ? (
-                  cardPriceItems.map((item) => {
-                    const isInput = ['input', 'tiered-p'].includes(item.key);
-                    const isOutput = ['completion', 'tiered-c'].includes(
-                      item.key,
-                    );
-                    const PriceIcon = isInput
-                      ? FileInput
-                      : isOutput
-                        ? FileOutput
-                        : null;
-                    const usdAmount = data.unitPricesUSD?.[item.key];
-                    const amount =
-                      usdAmount != null && displayPrice?.toAmount
-                        ? displayPrice.toAmount(usdAmount)
-                        : null;
-                    const cardPrice = formatModelCardPrice(
-                      amount,
-                      displayPrice?.currencySymbol,
-                    );
-                    const exactPrice =
-                      cardPrice != null
-                        ? `${displayPrice.currencySymbol}${Number(amount.toPrecision(12))}${item.suffix}`
-                        : undefined;
-                    return (
-                      <div key={item.key}>
-                        <dt>
-                          {PriceIcon && (
-                            <PriceIcon size={15} aria-hidden='true' />
-                          )}
-                          {isInput
-                            ? t('输入')
-                            : isOutput
-                              ? t('输出')
-                              : item.label}
-                        </dt>
-                        <dd>
-                          <strong title={exactPrice}>
-                            {cardPrice ?? item.value}
-                          </strong>
-                          <span title={item.suffix} aria-label={item.suffix}>
-                            {item.suffix?.replace(
-                              /^\s*\/ 1([MK]) Tokens$/,
-                              '/$1',
-                            )}
-                          </span>
-                        </dd>
-                      </div>
-                    );
-                  })
-                ) : (
-                  <div>
-                    <dt>{t('动态计费')}</dt>
-                    <dd>{t('见价格详情')}</dd>
-                  </div>
-                )}
-              </dl>
-              {(video || showTokenMetrics) && (
-                <dl
-                  className='pricing-card-performance'
-                  title={
-                    !video &&
-                    (performance.externalLatency ||
-                      performance.externalThroughput)
-                      ? undefined
-                      : `${t('全部分组')} · ${t('最近 {{hours}} 小时', { hours: 24 })} · ${t('平台分组统计，不限于个人请求。')}`
-                  }
-                >
-                  {!video && (
-                    <div>
-                      <dt>
-                        <ScanText size={13} />
-                        {t('上下文长度')}
-                      </dt>
-                      <dd title={formatModelContextExact(model.context_length)}>
-                        {formatModelContext(model.context_length) === '—'
-                          ? t('未配置')
-                          : formatModelContext(model.context_length)}
-                      </dd>
-                    </div>
-                  )}
-                  {health.state === 'ready' ? (
-                    <>
-                      {video &&
-                        videoTimingMetrics.map(({ key, label }) => (
-                          <div key={key}>
-                            <dt>
-                              <Timer size={13} />
-                              {t(label)}
-                            </dt>
-                            <dd>
-                              {stats?.[key] == null
-                                ? t('暂无统计数据')
-                                : formatHealthLatency(stats[key])}
-                            </dd>
-                          </div>
-                        ))}
-                      {showGenerationMetrics && latency.value != null && (
-                        <div>
+              <div className='pricing-model-card-body'>
+                <dl className='pricing-card-prices'>
+                  {cardPriceItems.length ? (
+                    cardPriceItems.map((item) => {
+                      const isInput = ['input', 'tiered-p'].includes(item.key);
+                      const isOutput = ['completion', 'tiered-c'].includes(
+                        item.key,
+                      );
+                      const PriceIcon = isInput
+                        ? FileInput
+                        : isOutput
+                          ? FileOutput
+                          : null;
+                      const usdAmount = data.unitPricesUSD?.[item.key];
+                      const amount =
+                        Number.isFinite(usdAmount) &&
+                        usdAmount >= 0 &&
+                        displayPrice?.toAmount
+                          ? displayPrice.toAmount(usdAmount)
+                          : null;
+                      const cardPrice = formatModelCardPrice(
+                        amount,
+                        displayPrice?.currencySymbol,
+                      );
+                      const exactPrice =
+                        cardPrice != null
+                          ? `${displayPrice.currencySymbol}${Number(amount.toPrecision(12))}${item.suffix}`
+                          : undefined;
+                      return (
+                        <div key={item.key}>
                           <dt>
-                            <Timer size={13} />
-                            {t(
-                              performance.externalLatency
-                                ? '首字时间'
-                                : '首字均值',
+                            {PriceIcon && (
+                              <PriceIcon size={15} aria-hidden='true' />
                             )}
+                            {isInput
+                              ? t('输入')
+                              : isOutput
+                                ? t('输出')
+                                : item.label}
                           </dt>
                           <dd>
-                            {formatHealthLatency(latency.value) === '—'
-                              ? t('暂无数据')
-                              : formatHealthLatency(latency.value)}
+                            <strong title={exactPrice}>
+                              {cardPrice ?? item.value}
+                            </strong>
+                            <span title={item.suffix} aria-label={item.suffix}>
+                              {item.suffix?.replace(
+                                /^\s*\/ 1([MK]) Tokens$/,
+                                '/$1',
+                              )}
+                            </span>
                           </dd>
                         </div>
-                      )}
-                      {showGenerationMetrics &&
-                        performance.throughput != null && (
+                      );
+                    })
+                  ) : (
+                    <div>
+                      <dt>{t('动态计费')}</dt>
+                      <dd>{t('见价格详情')}</dd>
+                    </div>
+                  )}
+                </dl>
+                {(video || showTokenMetrics) && (
+                  <dl
+                    className='pricing-card-performance'
+                    title={
+                      !video &&
+                      (performance.externalLatency ||
+                        performance.externalThroughput)
+                        ? undefined
+                        : `${t('全部分组')} · ${t('最近 {{hours}} 小时', { hours: 24 })} · ${t('平台分组统计，不限于个人请求。')}`
+                    }
+                  >
+                    {!video && (
+                      <div>
+                        <dt>
+                          <ScanText size={13} />
+                          {t('上下文长度')}
+                        </dt>
+                        <dd
+                          title={formatModelContextExact(model.context_length)}
+                        >
+                          {formatModelContext(model.context_length) === '—'
+                            ? t('未配置')
+                            : formatModelContext(model.context_length)}
+                        </dd>
+                      </div>
+                    )}
+                    {health.state === 'ready' ? (
+                      <>
+                        {video &&
+                          videoTimingMetrics.map(({ key, label }) => (
+                            <div key={key}>
+                              <dt>
+                                <Timer size={13} />
+                                {t(label)}
+                              </dt>
+                              <dd>
+                                {stats?.[key] == null
+                                  ? t('暂无统计数据')
+                                  : formatHealthLatency(stats[key])}
+                              </dd>
+                            </div>
+                          ))}
+                        {showGenerationMetrics && latency.value != null && (
                           <div>
                             <dt>
-                              <Gauge size={13} />
-                              {t('输出速度')}
+                              <Timer size={13} />
+                              {t(
+                                performance.externalLatency
+                                  ? '首字时间'
+                                  : '首字均值',
+                              )}
                             </dt>
                             <dd>
-                              {formatModelThroughput(performance.throughput) ===
-                              '—'
+                              {formatHealthLatency(latency.value) === '—'
                                 ? t('暂无数据')
-                                : formatModelThroughput(performance.throughput)}
+                                : formatHealthLatency(latency.value)}
                             </dd>
                           </div>
                         )}
-                    </>
-                  ) : (
-                    (video || showGenerationMetrics) && (
-                      <div className='pricing-card-health-status'>
-                        <dt>{t('性能对比')}</dt>
-                        <dd>
-                          {health.state === 'anonymous' ? (
-                            <Link
-                              to={`/login?next=${encodeURIComponent(buildModelDetailPath(model.model_name))}`}
-                            >
-                              {t('登录后查看可用分组的调用表现')}
-                            </Link>
-                          ) : health.state === 'error' ? (
-                            <button type='button' onClick={health.retry}>
-                              {t('加载失败，请重试')}
-                            </button>
-                          ) : (
-                            t('加载中')
+                        {showGenerationMetrics &&
+                          performance.throughput != null && (
+                            <div>
+                              <dt>
+                                <Gauge size={13} />
+                                {t('输出速度')}
+                              </dt>
+                              <dd>
+                                {formatModelThroughput(
+                                  performance.throughput,
+                                ) === '—'
+                                  ? t('暂无数据')
+                                  : formatModelThroughput(
+                                      performance.throughput,
+                                    )}
+                              </dd>
+                            </div>
                           )}
-                        </dd>
-                      </div>
-                    )
-                  )}
-                </dl>
-              )}
-              <p
-                className='pricing-model-description'
-                aria-hidden={!model.description || undefined}
-              >
-                {model.description || ''}
-              </p>
-              <div className='pricing-model-card-footer'>
-                <div className='pricing-card-notes'>
-                  {showRatio && (
-                    <div className='pricing-card-ratios'>
-                      {model.quota_type === 0 && (
+                      </>
+                    ) : (
+                      (video || showGenerationMetrics) && (
+                        <div className='pricing-card-health-status'>
+                          <dt>{t('性能对比')}</dt>
+                          <dd>
+                            {health.state === 'anonymous' ? (
+                              <Link
+                                to={`/login?next=${encodeURIComponent(buildModelDetailPath(model.model_name))}`}
+                              >
+                                {t('登录后查看可用分组的调用表现')}
+                              </Link>
+                            ) : health.state === 'error' ? (
+                              <button type='button' onClick={health.retry}>
+                                {t('加载失败，请重试')}
+                              </button>
+                            ) : (
+                              t('加载中')
+                            )}
+                          </dd>
+                        </div>
+                      )
+                    )}
+                  </dl>
+                )}
+                <p
+                  className='pricing-model-description'
+                  aria-hidden={!model.description || undefined}
+                >
+                  {model.description || ''}
+                </p>
+                <div className='pricing-model-card-footer'>
+                  <div className='pricing-card-notes'>
+                    {showRatio && (
+                      <div className='pricing-card-ratios'>
+                        {model.quota_type === 0 && (
+                          <span>
+                            {t('模型倍率')}: {model.model_ratio ?? '—'} ·{' '}
+                            {t('补全倍率')}: {model.completion_ratio ?? '—'}
+                          </span>
+                        )}
                         <span>
-                          {t('模型倍率')}: {model.model_ratio ?? '—'} ·{' '}
-                          {t('补全倍率')}: {model.completion_ratio ?? '—'}
+                          {t('分组倍率')}: {data.usedGroupRatio}× ·{' '}
+                          {t('时间倍率')}:{' '}
+                          {formatTimeRatioValue(data.timeRatio)}×
                         </span>
-                      )}
-                      <span>
-                        {t('分组倍率')}: {data.usedGroupRatio}× ·{' '}
-                        {t('时间倍率')}: {formatTimeRatioValue(data.timeRatio)}×
-                      </span>
-                    </div>
-                  )}
-                </div>
-                <div className='pricing-model-tags'>
-                  {tags.slice(0, 3).map((tag) => (
-                    <span key={tag}>{catalogTagLabel(tag, t, [model])}</span>
-                  ))}
+                      </div>
+                    )}
+                  </div>
+                  <div className='pricing-model-tags'>
+                    {tags.slice(0, 3).map((tag) => (
+                      <span key={tag}>{catalogTagLabel(tag, t, [model])}</span>
+                    ))}
+                  </div>
                 </div>
               </div>
             </article>

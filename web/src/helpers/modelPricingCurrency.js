@@ -59,13 +59,23 @@ export const formatModelPricingUnitPrice = (
   displayPrice,
   digits = 4,
 ) => {
-  const numericUSD = Number(usdAmount || 0);
-  const safeUSD = Number.isFinite(numericUSD) ? numericUSD : 0;
-  const convertedAmount =
+  const usd =
+    typeof usdAmount === 'string' && usdAmount.trim()
+      ? Number(usdAmount)
+      : usdAmount;
+  if (!Number.isFinite(usd) || usd < 0) return '—';
+  const amount =
     typeof displayPrice?.toAmount === 'function'
-      ? Number(displayPrice.toAmount(safeUSD))
-      : safeUSD;
-  const safeAmount = Number.isFinite(convertedAmount) ? convertedAmount : 0;
+      ? displayPrice.toAmount(usd)
+      : usd;
+  if (!Number.isFinite(amount) || amount < 0) return '—';
   const symbol = displayPrice?.currencySymbol || '$';
-  return `${symbol}${safeAmount.toFixed(digits)}`;
+  if (amount > 0 && amount < 1 / 10 ** digits) {
+    // Preserve useful digits in a low unit rate without growing every price column.
+    const maxDigits = Math.max(8, digits);
+    const floor = 1 / 10 ** maxDigits;
+    if (amount < floor) return `<${symbol}${floor.toFixed(maxDigits)}`;
+    return `${symbol}${amount.toFixed(maxDigits).replace(/0+$/, '').replace(/\.$/, '')}`;
+  }
+  return `${symbol}${amount.toFixed(digits)}`;
 };

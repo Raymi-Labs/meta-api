@@ -79,7 +79,7 @@ export default function ModelCostCalculator({
           );
           return (
             <article key={model.model_name}>
-              <h3>{model.display_name || model.model_name}</h3>
+              <h3>{model.catalogTitle}</h3>
               {cost === null ? (
                 <p>
                   {t('暂无可用估算')} ·{' '}

@@ -94,7 +94,7 @@ export default function ComparisonMetrics({ models, health, group, t }) {
         {models.map((model, index) => (
           <div key={model.model_name}>
             {(health[index].loading || health[index].error) && (
-              <small>{model.display_name || model.model_name}</small>
+              <small>{model.catalogTitle}</small>
             )}
             <GroupHealthStatus
               loading={health[index].loading}

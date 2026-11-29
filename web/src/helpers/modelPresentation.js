@@ -46,6 +46,37 @@ export function formatModelThroughput(value) {
     : '—';
 }
 
+// Resolve names against the entire visible catalog, before filtering or pagination.
+export function getModelCatalogTitles(models) {
+  const visibleText = (s) => s.normalize('NFC').trim().replace(/\s+/gu, ' ');
+  const titles = new Map(
+    models.map(({ model_name: id, display_name: alias }) => [
+      id,
+      alias?.trim() ? alias : id,
+    ]),
+  );
+  const owners = new Map();
+  for (const [id, title] of titles) {
+    const key = visibleText(title);
+    if (!owners.has(key)) owners.set(key, []);
+    owners.get(key).push(id);
+  }
+  const fallbackIds = new Set();
+  for (const ids of owners.values()) {
+    if (ids.length > 1) {
+      for (const id of ids) fallbackIds.add(id);
+    }
+  }
+  // An ID used as a fallback can displace another alias. Set iteration also
+  // visits those new conflicts, but no model can fall back more than once.
+  for (const id of fallbackIds) {
+    titles.set(id, id);
+    for (const other of owners.get(visibleText(id)) || [])
+      fallbackIds.add(other);
+  }
+  return titles;
+}
+
 // Round the original converted amount, not an already rounded price string.
 export function formatModelCardPrice(amount, symbol = '$') {
   if (amount == null || !Number.isFinite(amount) || amount < 0) return null;
