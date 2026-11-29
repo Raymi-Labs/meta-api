@@ -55,6 +55,20 @@ export function officialComparisonUnit(model) {
   return { 0: 'million_tokens', 1: 'request', 2: 'hour' }[model.quota_type];
 }
 
+// A resolution item represents one second of generated output. Keep input media
+// and qualified tiers (duration, audio, region, etc.) out of this comparison.
+function videoOutputTier(tiers = [], resolution) {
+  const matches = tiers.filter((tier) => {
+    if (tier.unit !== 'second') return false;
+    const label = (tier.label || '')
+      .trim()
+      .replace(/\s*(?:输出视频|视频|output video|video)$/i, '')
+      .trim();
+    return label.toUpperCase() === resolution.toUpperCase();
+  });
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 // Compare the displayed site cost against a reference converted at the actual
 // USD/CNY rate. Recharge/package credit rates must never discount the reference.
 export function groupPriceComparison({
@@ -69,14 +83,18 @@ export function groupPriceComparison({
   quotaDisplayType,
 }) {
   const unavailable = (reason) => ({ comparison: null, reason });
+  const resolution = item.resolution;
+  const tier = resolution
+    ? videoOutputTier(model.official_pricing?.tiers, resolution)
+    : officialTier;
   const field = fieldByKey[item.key];
-  if (!field) return unavailable('该项暂不支持官方对比');
+  if (!resolution && !field) return unavailable('该项暂不支持官方对比');
   if (quotaDisplayType === 'TOKENS') return unavailable('倍率视图不比较金额');
-  if (!officialTier) return unavailable('尚未匹配到对应的官方档位');
-  if (officialTier.unit !== officialComparisonUnit(model))
+  if (!tier) return unavailable('尚未匹配到对应的官方档位');
+  if (tier.unit !== (resolution ? 'second' : officialComparisonUnit(model)))
     return unavailable('官方与本站的计价单位不同');
   // Catalog projections select the shorter cache-write reference and site rate.
-  const reference = officialTier[field];
+  const reference = resolution ? (tier.output ?? tier.price) : tier[field];
   const usd = pricing.unitPricesUSD?.[item.key];
   if (!validPrice(reference)) return unavailable('官方未提供该项单价');
   if (!validPrice(usd) || typeof displayPrice?.toAmount !== 'function')
@@ -95,7 +113,7 @@ export function groupPriceComparison({
   }
   const official =
     (reference * rate) /
-    (officialTier.unit === 'million_tokens' && tokenUnit === 'K' ? 1000 : 1);
+    (tier.unit === 'million_tokens' && tokenUnit === 'K' ? 1000 : 1);
   const group = displayPrice.toAmount(usd);
   if (!validPrice(official) || !validPrice(group))
     return unavailable('本站单价暂不可比较');

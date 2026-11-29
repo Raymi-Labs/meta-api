@@ -46,7 +46,7 @@ export default function ModelGroupPrice({
     ? data.currency === 'CNY'
       ? `¥${comparison.official.toLocaleString('en-US', {
           minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
+          maximumFractionDigits: item.resolution ? 12 : 2,
         })}`
       : formatOfficialPrice(comparison.official, data.currency, 6)
     : '';
@@ -66,7 +66,11 @@ export default function ModelGroupPrice({
   return (
     <span className='model-group-price-item' data-price-key={item.key}>
       {!hideLabel && (
-        <small className='model-group-price-label'>{item.label}</small>
+        <small className='model-group-price-label'>
+          {item.resolution && item.duration
+            ? `${item.resolution} · ${item.duration}`
+            : item.label}
+        </small>
       )}
       <span className='model-group-price-amounts'>
         {comparison &&
@@ -89,12 +93,14 @@ export default function ModelGroupPrice({
         </strong>
         <small>{item.suffix}</small>
       </span>
-      {item.duration && <small>{item.duration}</small>}
-      {!comparison && officialTier && reason && (
-        <ModelSectionHelp label={t('官方参考价') + ': ' + item.label}>
-          <p>{t(reason)}</p>
-        </ModelSectionHelp>
-      )}
+      {!comparison &&
+        (officialTier ||
+          (item.resolution && model.official_pricing?.tiers?.length > 0)) &&
+        reason && (
+          <ModelSectionHelp label={t('官方参考价') + ': ' + item.label}>
+            <p>{t(reason)}</p>
+          </ModelSectionHelp>
+        )}
       {comparison && (
         <span
           className={`model-group-discount model-group-discount-${comparison.kind}`}

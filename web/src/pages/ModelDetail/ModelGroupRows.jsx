@@ -167,6 +167,7 @@ export default function ModelGroupRows({
                 onClick={() => data.copyText(model.model_name)}
               />
               {model.official_pricing?.tiers?.length > 0 &&
+                !pricing.videoPricing &&
                 rows.length <= 1 &&
                 !officialTier && (
                   <ModelSectionHelp label={t('官方参考价') + ': ' + group}>
@@ -202,15 +203,12 @@ export default function ModelGroupRows({
                           ))
                       : t('见价格详情')}
                   </div>
-                  {pricing.videoPricing && (
-                    <p className='model-detail-caption model-video-price-note'>
-                      {t(
-                        '按请求视频时长计费；价格已包含分组和时间倍率，并按当前价格模式换算。',
-                      )}
-                      {items.some((item) => item.multiple) &&
-                        ` ${t('多份生成按份数累加。')}`}
-                    </p>
-                  )}
+                  {pricing.videoPricing &&
+                    items.some((item) => item.multiple) && (
+                      <p className='model-detail-caption model-video-price-note'>
+                        {t('多份生成按份数累加。')}
+                      </p>
+                    )}
                   {items.some(isCachePriceItem) && (
                     <div className='model-group-price-items'>
                       {items.filter(isCachePriceItem).map((item) => (

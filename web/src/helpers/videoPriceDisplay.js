@@ -167,6 +167,7 @@ export function videoPriceItems(expression, ratio, displayPrice, t = (s) => s) {
         rows.filter((other) => other.resolution === row.resolution).length > 1;
       return {
         key: `video-resolution-${index}`,
+        resolution: row.resolution,
         label: row.resolution + (repeated ? ` · ${duration}` : ''),
         value:
           amount > 0 && Number(amount.toFixed(4)) === 0

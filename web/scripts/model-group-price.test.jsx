@@ -122,6 +122,7 @@ test('video resolution price keeps recharge amount, seconds and duration apart f
       item={{
         key: 'video-resolution-0',
         label: '768P',
+        resolution: '768P',
         value: '¥0.4000',
         suffix: ' / 秒',
         duration: '4–15 秒',
@@ -171,4 +172,57 @@ test('zero price retains currency and numeric format alongside an official refer
   );
   assert.ok(html.includes('<strong>$0</strong>'));
   assert.ok(!html.includes('免费'));
+});
+
+test('video output compares the same resolution per second in the selected group', () => {
+  const tiers = [
+    { label: '2K 视频', unit: 'second', input: 0.97, output: 0.8 },
+    { label: '768P 视频', unit: 'second', input: 0.97, output: 0.5 },
+    { label: '768P 视频', unit: 'image', price: 3 },
+    { label: '768P 输入视频', unit: 'second', input: 5 },
+  ];
+  const render = (resolution, amount, official = tiers) =>
+    renderToStaticMarkup(
+      <ModelGroupPrice
+        item={{
+          key: 'video-resolution-0',
+          resolution,
+          label: resolution,
+          value: '本站价',
+          suffix: ' / 秒',
+        }}
+        pricing={{ unitPricesUSD: { 'video-resolution-0': amount } }}
+        model={{
+          billing_mode: 'tiered_expr',
+          official_pricing: { currency: 'CNY', tiers: official },
+        }}
+        data={{
+          t: (text, values) =>
+            text.replace('{{percent}}', values?.percent ?? ''),
+          currency: 'CNY',
+          displayPrice: { toAmount: (value) => value * 0.2 },
+          tokenUnit: 'K',
+        }}
+      />,
+    );
+  const lower = render('768P', 2);
+  assert.ok(lower.includes('<del aria-label="官方参考价">¥0.50</del>'));
+  assert.ok(lower.includes('<strong>¥0.4</strong>'));
+  assert.ok(lower.includes('较官方低 20%'));
+  assert.ok(render('2K', 4).includes('与官方持平'));
+  assert.ok(
+    render('2K', 2, [{ unit: 'second', label: '2K', price: 0.8 }]).includes(
+      '较官方低 50%',
+    ),
+  );
+  for (const unavailable of [
+    render('480P', 1),
+    render('768P', 1, [...tiers, tiers[1]]),
+    render('768P', 1, [{ label: '768P 视频', unit: 'second', input: 0.9 }]),
+    render('768P', 1, [{ label: '768P 6s', unit: 'request', price: 6 }]),
+  ]) {
+    assert.ok(unavailable.includes('本站价'));
+    assert.ok(!unavailable.includes('model-group-discount'));
+    assert.ok(unavailable.includes('aria-label="官方参考价:'));
+  }
 });
