@@ -71,7 +71,7 @@ export default function ModelGroupMetric({
         aria-label={label + ' · ' + t('重试')}
         onClick={() => health.refresh()}
       >
-        {t('加载失败，点击重试')}
+        {t('加载失败，请重试')}
       </button>
     );
   const text = {

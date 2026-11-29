@@ -359,7 +359,7 @@ const PricingCardView = ({
                                     </Link>
                                   ) : health.state === 'error' ? (
                                     <button type='button' onClick={health.retry}>
-                                      {t('加载失败，点击重试')}
+                                      {t('加载失败，请重试')}
                                     </button>
                                   ) : (
                                     <span className='model-metric-fallback'>{t('加载中')}</span>
@@ -383,7 +383,7 @@ const PricingCardView = ({
                                     </Link>
                                   ) : health.state === 'error' ? (
                                     <button type='button' onClick={health.retry}>
-                                      {t('加载失败，点击重试')}
+                                      {t('加载失败，请重试')}
                                     </button>
                                   ) : (
                                     <span className='model-metric-fallback'>{t('加载中')}</span>
@@ -404,7 +404,7 @@ const PricingCardView = ({
                                     </Link>
                                   ) : health.state === 'error' ? (
                                     <button type='button' onClick={health.retry}>
-                                      {t('加载失败，点击重试')}
+                                      {t('加载失败，请重试')}
                                     </button>
                                   ) : (
                                     <span className='model-metric-fallback'>{t('加载中')}</span>
