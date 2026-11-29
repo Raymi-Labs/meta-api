@@ -71,17 +71,17 @@ export default function ModelGroupMetric({
         aria-label={label + ' · ' + t('重试')}
         onClick={() => health.refresh()}
       >
-        {t('加载失败')} · {t('重试')}
+        {t('加载失败，点击重试')}
       </button>
     );
   const text = {
-    loading: '加载中...',
+    loading: '加载中',
     disabled: '暂未开启',
     limited: '样本不足',
-    empty: '暂无统计数据',
+    empty: '暂无数据',
   }[state];
   return (
-    <span className='model-group-metric-state' role='status'>
+    <span className='model-group-metric-state model-metric-fallback' role='status'>
       {t(text)}
     </span>
   );

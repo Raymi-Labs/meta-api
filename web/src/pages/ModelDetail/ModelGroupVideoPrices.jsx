@@ -189,7 +189,7 @@ export default function ModelGroupVideoPrices({ items, pricing, model, data }) {
                     showReference={false}
                   />
                 ) : (
-                  <small>{t('本站暂无此项报价')}</small>
+                  <small className='model-metric-fallback'>{t('本站暂无此项报价')}</small>
                 )}
                 {siteFreeImages != null && (
                   <small>

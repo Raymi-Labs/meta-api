@@ -58,6 +58,7 @@ import { formatHealthLatency } from '../../../../group-health/healthUtils';
 import {
   formatModelContext,
   formatModelContextExact,
+  formatModelContextFallback,
   formatModelThroughput,
   formatModelCardPrice,
   shouldNavigateModelCard,
@@ -248,8 +249,8 @@ const PricingCardView = ({
                     })
                   ) : (
                     <div>
-                      <dt>{t('动态计费')}</dt>
-                      <dd>{t('见价格详情')}</dd>
+                      <dt>{t('价格')}</dt>
+                      <dd className='model-metric-fallback'>{t('见价格详情')}</dd>
                     </div>
                   )}
                 </dl>
@@ -273,9 +274,13 @@ const PricingCardView = ({
                         <dd
                           title={formatModelContextExact(model.context_length)}
                         >
-                          {formatModelContext(model.context_length) === '—'
-                            ? t('未配置')
-                            : formatModelContext(model.context_length)}
+                          {formatModelContext(model.context_length) === '—' ? (
+                            <span className='model-metric-fallback'>
+                              {t(formatModelContextFallback(model))}
+                            </span>
+                          ) : (
+                            formatModelContext(model.context_length)
+                          )}
                         </dd>
                       </div>
                     )}
@@ -289,9 +294,11 @@ const PricingCardView = ({
                                 {t(label)}
                               </dt>
                               <dd>
-                                {stats?.[key] == null
-                                  ? t('暂无统计数据')
-                                  : formatHealthLatency(stats[key])}
+                                {stats?.[key] == null ? (
+                                  <span className='model-metric-fallback'>{t('暂无数据')}</span>
+                                ) : (
+                                  formatHealthLatency(stats[key])
+                                )}
                               </dd>
                             </div>
                           ))}
@@ -306,9 +313,11 @@ const PricingCardView = ({
                               )}
                             </dt>
                             <dd>
-                              {formatHealthLatency(latency.value) === '—'
-                                ? t('暂无数据')
-                                : formatHealthLatency(latency.value)}
+                              {formatHealthLatency(latency.value) === '—' ? (
+                                <span className='model-metric-fallback'>{t('暂无数据')}</span>
+                              ) : (
+                                formatHealthLatency(latency.value)
+                              )}
                             </dd>
                           </div>
                         )}
@@ -322,35 +331,89 @@ const PricingCardView = ({
                               <dd>
                                 {formatModelThroughput(
                                   performance.throughput,
-                                ) === '—'
-                                  ? t('暂无数据')
-                                  : formatModelThroughput(
-                                      performance.throughput,
-                                    )}
+                                ) === '—' ? (
+                                  <span className='model-metric-fallback'>{t('暂无数据')}</span>
+                                ) : (
+                                  formatModelThroughput(performance.throughput)
+                                )}
                               </dd>
                             </div>
                           )}
                       </>
                     ) : (
                       (video || showGenerationMetrics) && (
-                        <div className='pricing-card-health-status'>
-                          <dt>{t('性能对比')}</dt>
-                          <dd>
-                            {health.state === 'anonymous' ? (
-                              <Link
-                                to={`/login?next=${encodeURIComponent(buildModelDetailPath(model.model_name))}`}
-                              >
-                                {t('登录后查看可用分组的调用表现')}
-                              </Link>
-                            ) : health.state === 'error' ? (
-                              <button type='button' onClick={health.retry}>
-                                {t('加载失败，请重试')}
-                              </button>
-                            ) : (
-                              t('加载中')
-                            )}
-                          </dd>
-                        </div>
+                        <>
+                          {video &&
+                            videoTimingMetrics.map(({ key, label }) => (
+                              <div key={key}>
+                                <dt>
+                                  <Timer size={13} />
+                                  {t(label)}
+                                </dt>
+                                <dd>
+                                  {health.state === 'anonymous' ? (
+                                    <Link
+                                      to={`/login?next=${encodeURIComponent(buildModelDetailPath(model.model_name))}`}
+                                    >
+                                      {t('登录后查看')}
+                                    </Link>
+                                  ) : health.state === 'error' ? (
+                                    <button type='button' onClick={health.retry}>
+                                      {t('加载失败，点击重试')}
+                                    </button>
+                                  ) : (
+                                    <span className='model-metric-fallback'>{t('加载中')}</span>
+                                  )}
+                                </dd>
+                              </div>
+                            ))}
+                          {showGenerationMetrics && (
+                            <>
+                              <div>
+                                <dt>
+                                  <Timer size={13} />
+                                  {t('首字均值')}
+                                </dt>
+                                <dd>
+                                  {health.state === 'anonymous' ? (
+                                    <Link
+                                      to={`/login?next=${encodeURIComponent(buildModelDetailPath(model.model_name))}`}
+                                    >
+                                      {t('登录后查看')}
+                                    </Link>
+                                  ) : health.state === 'error' ? (
+                                    <button type='button' onClick={health.retry}>
+                                      {t('加载失败，点击重试')}
+                                    </button>
+                                  ) : (
+                                    <span className='model-metric-fallback'>{t('加载中')}</span>
+                                  )}
+                                </dd>
+                              </div>
+                              <div>
+                                <dt>
+                                  <Gauge size={13} />
+                                  {t('输出速度')}
+                                </dt>
+                                <dd>
+                                  {health.state === 'anonymous' ? (
+                                    <Link
+                                      to={`/login?next=${encodeURIComponent(buildModelDetailPath(model.model_name))}`}
+                                    >
+                                      {t('登录后查看')}
+                                    </Link>
+                                  ) : health.state === 'error' ? (
+                                    <button type='button' onClick={health.retry}>
+                                      {t('加载失败，点击重试')}
+                                    </button>
+                                  ) : (
+                                    <span className='model-metric-fallback'>{t('加载中')}</span>
+                                  )}
+                                </dd>
+                              </div>
+                            </>
+                          )}
+                        </>
                       )
                     )}
                   </dl>

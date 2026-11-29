@@ -215,7 +215,7 @@ export default function ModelGroupRows({
                                 data={data}
                               />
                             ))
-                        : t('见价格详情')}
+                        : <span className='model-metric-fallback'>{t('见价格详情')}</span>}
                     </div>
                     {items.some(isCachePriceItem) && (
                       <div className='model-group-price-items'>
@@ -368,7 +368,7 @@ export default function ModelGroupRows({
         );
       })}
       {!filtered.length && (
-        <p className='model-detail-caption'>{t('暂无数据')}</p>
+        <p className='model-detail-caption model-metric-fallback'>{t('暂无数据')}</p>
       )}
       {filtered.length > 6 && (
         <Pagination

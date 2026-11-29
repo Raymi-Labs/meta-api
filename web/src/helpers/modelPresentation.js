@@ -40,6 +40,18 @@ export function formatModelContext(value) {
   return `${tokens} tokens`;
 }
 
+export function formatModelContextFallback(model) {
+  // For non-text models (image/audio/video), context_length being 0 or missing is expected
+  const inputModalities = model?.input_modalities || [];
+  const hasText = inputModalities.includes('text');
+  const hasNonText = inputModalities.some(m => ['image', 'audio', 'video', 'file'].includes(m));
+
+  if (!hasText && hasNonText) {
+    return '不适用'; // Non-text models don't have text context
+  }
+  return '未配置'; // Text models should have context_length
+}
+
 export function formatModelThroughput(value) {
   return value != null && Number.isFinite(Number(value)) && Number(value) >= 0
     ? `${Number(value).toFixed(1)} tok/s`

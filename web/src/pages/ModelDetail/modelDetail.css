@@ -203,6 +203,17 @@ html.dark .model-detail-page {
   line-height: 1.7;
   margin: 10px 0;
 }
+
+/* Unified fallback state styling */
+.model-metric-fallback {
+  color: var(--semi-color-text-3);
+  font-style: normal;
+}
+
+.model-group-metric-state.model-metric-fallback {
+  color: var(--semi-color-text-3);
+}
+
 .model-detail-settings {
   background: var(--detail-soft);
   padding: 16px;

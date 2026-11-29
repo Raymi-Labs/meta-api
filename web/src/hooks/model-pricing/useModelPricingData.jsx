@@ -185,13 +185,30 @@ export const useModelPricingData = (initialState) => {
   const [rawModels, setModels] = useState([]);
   const models = useMemo(() => {
     const titles = getModelCatalogTitles(rawModels);
-    return rawModels.map((model) => ({
-      ...localizeModelDescription(
-        model,
-        i18n.resolvedLanguage || i18n.language,
-      ),
-      catalogTitle: titles.get(model.model_name),
-    }));
+    return rawModels.map((model) => {
+      // Infer billing_mode when null
+      let billing_mode = model.billing_mode;
+      if (billing_mode == null) {
+        if (model.billing_expr) {
+          billing_mode = 'tiered_expr';
+        } else if (model.quota_type === 0) {
+          billing_mode = 'token';
+        } else if (model.quota_type === 1) {
+          billing_mode = 'times';
+        } else if (model.quota_type === 2) {
+          billing_mode = 'duration';
+        }
+      }
+
+      return {
+        ...localizeModelDescription(
+          model,
+          i18n.resolvedLanguage || i18n.language,
+        ),
+        billing_mode,
+        catalogTitle: titles.get(model.model_name),
+      };
+    });
   }, [rawModels, i18n.resolvedLanguage, i18n.language]);
   const [vendorsMap, setVendorsMap] = useState({});
   const [loading, setLoading] = useState(true);

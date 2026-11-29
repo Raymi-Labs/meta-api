@@ -470,6 +470,11 @@ html.dark .pricing-model-card:hover {
 .pricing-card-performance > .pricing-card-health-status {
   grid-column: span 2;
 }
+
+.pricing-card-performance .model-metric-fallback {
+  color: var(--catalog-muted);
+}
+
 .pricing-card-performance dt {
   display: flex;
   align-items: center;
