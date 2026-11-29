@@ -42,9 +42,14 @@ export function videoResolutionRates(expression = '') {
     [...source.matchAll(h3Pattern)].map((m) => [m[1], Number(m[2]) / 1e6]),
   );
   for (const [model, profile] of Object.entries(h3VideoProfiles)) {
-    const rebuilt = buildH3SecondsExpression(model, rates);
+    // Old Highspeed templates only priced 768P. Rebuild that exact expression
+    // using the current template, removing only the newly added resolution.
+    const legacyHighspeed =
+      model === 'MiniMax-H3-Highspeed' && rates['480P'] == null;
+    const resolutions = legacyHighspeed ? ['768P'] : profile.resolutions;
+    const rebuilt = buildH3SecondsExpression(model, rates, legacyHighspeed);
     if (rebuilt && compactExpression(rebuilt) === source)
-      return profile.resolutions.map((resolution) => ({
+      return resolutions.map((resolution) => ({
         resolution,
         min: profile.min,
         max: profile.max,

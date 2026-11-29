@@ -53,6 +53,8 @@ type Pricing struct {
 	BillingMode              string                          `json:"billing_mode,omitempty"`
 	BillingExpr              string                          `json:"billing_expr,omitempty"`
 	PricingVersion           string                          `json:"pricing_version,omitempty"`
+
+	H3InputPrices *ratio_setting.H3VideoInputPrices `json:"h3_input_prices,omitempty"`
 }
 
 type PricingVendor struct {
@@ -337,6 +339,7 @@ func updatePricing() {
 	pricingMap = make([]Pricing, 0)
 	for model, groups := range modelGroupsMap {
 		pricing := Pricing{
+			H3InputPrices:          ratio_setting.GetH3VideoInputPrices(model),
 			ModelName:              model,
 			EnableGroup:            groups.Items(),
 			SupportedEndpointTypes: modelSupportEndpointTypes[model],

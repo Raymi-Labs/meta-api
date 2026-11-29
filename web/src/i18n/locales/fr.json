@@ -7335,6 +7335,7 @@
     "计费项目": "Poste facturé",
     "输出视频": "Vidéo en sortie",
     "输入视频": "Vidéo en entrée",
+    "输入素材已定价，当前文生视频接口暂不支持素材输入。": "Les médias en entrée sont tarifés. L’API actuelle de génération vidéo à partir de texte ne les accepte pas encore.",
     "本站暂无此项报价": "Aucun tarif sur ce site",
     "每次任务前 {{n}} 张免费": "Les {{n}} premières images par tâche sont gratuites",
     "超出免费额度后": "Au-delà du quota gratuit",

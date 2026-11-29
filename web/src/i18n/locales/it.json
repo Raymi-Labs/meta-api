@@ -7003,6 +7003,7 @@
     "计费项目": "Voce di costo",
     "输出视频": "Video in uscita",
     "输入视频": "Video in ingresso",
+    "输入素材已定价，当前文生视频接口暂不支持素材输入。": "I prezzi dei media in ingresso sono configurati. L’API attuale per generare video da testo non accetta media in ingresso.",
     "本站暂无此项报价": "Nessun prezzo sul sito",
     "每次任务前 {{n}} 张免费": "Le prime {{n}} immagini per attività sono gratuite",
     "超出免费额度后": "Oltre la quota gratuita",

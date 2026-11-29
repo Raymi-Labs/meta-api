@@ -7614,6 +7614,7 @@
     "计费项目": "Hạng mục tính phí",
     "输出视频": "Video đầu ra",
     "输入视频": "Video đầu vào",
+    "输入素材已定价，当前文生视频接口暂不支持素材输入。": "Đã đặt giá cho tư liệu đầu vào. API tạo video từ văn bản hiện chưa nhận tư liệu đầu vào.",
     "本站暂无此项报价": "Trang chưa có giá cho mục này",
     "每次任务前 {{n}} 张免费": "Miễn phí {{n}} ảnh đầu tiên mỗi tác vụ",
     "超出免费额度后": "Sau khi vượt hạn mức miễn phí",

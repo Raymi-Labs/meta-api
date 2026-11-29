@@ -79,9 +79,7 @@ func normalizeH3(raw map[string]any, upstreamModel string) (*h3Request, error) {
 	switch upstreamModel {
 	case "MiniMax-H3":
 		resolutions = []string{"768P", "2K"}
-	case "MiniMax-H3-Highspeed":
-		resolutions = []string{"768P"}
-	case "MiniMax-H3-Lite":
+	case "MiniMax-H3-Highspeed", "MiniMax-H3-Lite":
 		resolutions = []string{"480P", "768P"}
 	case "MiniMax-H3-Max":
 		resolutions = []string{"480P", "768P"}

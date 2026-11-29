@@ -34,7 +34,26 @@ assert(
     '768P': 0.2,
   }).includes('>= 5'),
 );
-assert.deepEqual(h3VideoProfiles['MiniMax-H3-Highspeed'].resolutions, ['768P']);
+assert.deepEqual(h3VideoProfiles['MiniMax-H3-Highspeed'].resolutions, [
+  '480P',
+  '768P',
+]);
 console.log(
   'H3 seconds pricing template and shared backend expression fixture passed.',
+);
+
+const { videoResolutionRates } = await import(
+  '../src/helpers/videoPriceDisplay.js'
+);
+const oldHighspeed = buildH3SecondsExpression(
+  'MiniMax-H3-Highspeed',
+  { '768P': 2 },
+  true,
+);
+assert.deepEqual(
+  videoResolutionRates(oldHighspeed).map(({ resolution, rate }) => [
+    resolution,
+    rate,
+  ]),
+  [['768P', 2]],
 );

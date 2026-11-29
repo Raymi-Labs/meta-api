@@ -7003,6 +7003,7 @@
     "计费项目": "Pozycja opłaty",
     "输出视频": "Wideo wyjściowe",
     "输入视频": "Wideo wejściowe",
+    "输入素材已定价，当前文生视频接口暂不支持素材输入。": "Ustalono ceny za materiały wejściowe. Obecny interfejs generowania wideo z tekstu nie przyjmuje takich materiałów.",
     "本站暂无此项报价": "Brak ceny w serwisie",
     "每次任务前 {{n}} 张免费": "Pierwsze {{n}} obrazów w zadaniu jest bezpłatne",
     "超出免费额度后": "Powyżej bezpłatnego limitu",

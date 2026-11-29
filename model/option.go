@@ -204,6 +204,7 @@ func InitOptionMap() {
 	common.OptionMap["ImageRatio"] = ratio_setting.ImageRatio2JSONString()
 	common.OptionMap["AudioRatio"] = ratio_setting.AudioRatio2JSONString()
 	common.OptionMap["AudioCompletionRatio"] = ratio_setting.AudioCompletionRatio2JSONString()
+	common.OptionMap[ratio_setting.H3VideoInputPricesOption] = ratio_setting.H3VideoInputPricesJSON()
 	common.OptionMap["AudioDurationPrice"] = ratio_setting.AudioDurationPrice2JSONString()
 	common.OptionMap["TopUpLink"] = common.TopUpLink
 	//common.OptionMap["ChatLink"] = common.ChatLink
@@ -399,6 +400,11 @@ func UpdateOption(key string, value string) error {
 	}
 	if err := validateWalletRedemptionPolicyOption(key, value); err != nil {
 		return err
+	}
+	if key == ratio_setting.H3VideoInputPricesOption {
+		if _, err := ratio_setting.ParseH3VideoInputPrices(value); err != nil {
+			return err
+		}
 	}
 	if strings.HasPrefix(key, "billing_setting.") {
 		field := strings.TrimPrefix(key, "billing_setting.")
@@ -930,6 +936,8 @@ func updateOptionMapUnlocked(key string, value string) (err error) {
 		err = ratio_setting.UpdateAudioRatioByJSONString(value)
 	case "AudioCompletionRatio":
 		err = ratio_setting.UpdateAudioCompletionRatioByJSONString(value)
+	case ratio_setting.H3VideoInputPricesOption:
+		err = ratio_setting.UpdateH3VideoInputPrices(value)
 	case "AudioDurationPrice":
 		err = ratio_setting.UpdateAudioDurationPriceByJSONString(value)
 	case "TopUpLink":

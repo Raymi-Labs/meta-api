@@ -33,6 +33,7 @@ const tiers = [
 ];
 function render({
   currency = 'CNY',
+  inputPrices,
   refs = tiers,
   quote,
   items = [
@@ -47,6 +48,7 @@ function render({
 } = {}) {
   const model = {
     model_name: 'MiniMax-H3-Max',
+    h3_input_prices: inputPrices,
     official_pricing: {
       currency: 'CNY',
       tiers: refs,
@@ -66,7 +68,10 @@ function render({
       model={model}
       items={items}
       data={data}
-      pricing={{ unitPricesUSD: { 'video-resolution-0': 0.4 } }}
+      pricing={{
+        effectiveBillingRatio: 0.8,
+        unitPricesUSD: { 'video-resolution-0': 0.4 },
+      }}
     />,
   );
   return (html.match(/<tr>.*?<\/tr>/g) || []).map((row) =>
@@ -122,4 +127,17 @@ test('ambiguous or qualified references do not turn into unconditional prices or
         !row.includes('55') && !row.includes('22') && !row.includes('较官方低'),
     ),
   );
+});
+
+test('configured input quotes use their own rates, free allowance and one group multiplier', () => {
+  const rows = render({
+    inputPrices: {
+      video_usd_per_second: { '768P': 0.97, '480P': 0 },
+      image_usd_per_image: 0.5,
+      free_images_per_task: 2,
+    },
+  });
+  assert.match(rows[2], /¥0.97 \/ 秒¥0.776 \/ 秒较官方低 20%/);
+  assert.match(rows[4], /¥0.37 \/ 秒¥0 \/ 秒较官方低 100%/);
+  assert.match(rows[5], /¥0.5 \/ 张¥0.4 \/ 张较官方低 20%每次任务前 2 张免费/);
 });

@@ -50,6 +50,7 @@ const RatioSetting = () => {
     AudioRatio: '',
     AudioCompletionRatio: '',
     AudioDurationPrice: '',
+    H3VideoInputPrices: '',
     AutoGroups: '',
     DefaultUseAutoGroup: false,
     ExposeRatioEnabled: false,

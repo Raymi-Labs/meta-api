@@ -27,6 +27,7 @@ func TestH3NormalizeBillableParameters(t *testing.T) {
 	}{
 		{"text", validH3, "MiniMax-H3", true},
 		{"aliases", `{"prompt":"test","seconds":"5","size":"768p","aspect_ratio":"16:9"}`, "MiniMax-H3", true},
+		{"highspeed-480p", `{"prompt":"test","duration":4,"resolution":"480P","ratio":"1:1"}`, "MiniMax-H3-Highspeed", true},
 		{"content", `{"content":[{"type":"text","text":"test"}],"duration":4,"resolution":"768P","ratio":"1:1"}`, "MiniMax-H3-Highspeed", true},
 		{"metadata", `{"prompt":"test","metadata":{"duration":5,"resolution":"480P","ratio":"9:16"}}`, "MiniMax-H3-Max", true},
 		{"missing-duration", `{"prompt":"test","resolution":"2K","ratio":"16:9"}`, "MiniMax-H3", false},

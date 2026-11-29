@@ -70,9 +70,10 @@ export default function ModelGroupRows({
   const showGenerationMetrics = supportsTextGenerationMetrics(model);
   const hasVideoReferences =
     Object.hasOwn(h3VideoProfiles, model.model_name) &&
-    model.official_pricing?.tiers?.some(
-      (tier) => tier.unit === 'second' || tier.unit === 'image',
-    );
+    (model.h3_input_prices ||
+      model.official_pricing?.tiers?.some(
+        (tier) => tier.unit === 'second' || tier.unit === 'image',
+      ));
   const isTokenExpression =
     model.billing_mode === 'tiered_expr' &&
     !isVideoPriceExpression(model.billing_expr) &&
