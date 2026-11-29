@@ -109,4 +109,25 @@ assert.equal(
   '⚡️1.250000',
 );
 
+for (const [amount, digits, expected] of [
+  [0, 3, '$0.000'],
+  [0.125, 3, '$0.125'],
+  [0.0004, 3, '$0.0004'],
+  [0.0004, 4, '$0.0004'],
+  [0.0000004, 6, '$0.0000004'],
+  [1e-8, 6, '$0.00000001'],
+  [9.9e-9, 4, '<$0.00000001'],
+  [' ', 3, '—'],
+  [false, 3, '—'],
+  ['0.0004', 3, '$0.0004'],
+  [null, 4, '—'],
+  [NaN, 4, '—'],
+  [Infinity, 4, '—'],
+  [-1, 4, '—'],
+])
+  assert.equal(
+    formatModelPricingUnitPrice(amount, undefined, digits),
+    expected,
+  );
+
 console.log('model pricing currency tests passed');

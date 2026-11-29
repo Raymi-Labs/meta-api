@@ -112,7 +112,7 @@ const calculate = utils.slice(
   utils.indexOf('export const calculateModelPrice'),
   utils.indexOf('export const getModelPriceItems'),
 );
-const moduleSource = `import { getModelSortPrices } from '${new URL('../src/helpers/modelPriceSorting.js', import.meta.url).href}';\n${normalize}\n${calculate}`;
+const moduleSource = `import { getModelSortPrices } from '${new URL('../src/helpers/modelPriceSorting.js', import.meta.url).href}';\nimport { formatModelPricingUnitPrice } from '${new URL('../src/helpers/modelPricingCurrency.js', import.meta.url).href}';\n${normalize}\n${calculate}`;
 const { calculateModelPrice } = await import(
   `data:text/javascript;base64,${Buffer.from(moduleSource).toString('base64')}`
 );

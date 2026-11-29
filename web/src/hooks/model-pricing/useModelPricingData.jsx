@@ -20,6 +20,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { matchesCatalogFilters } from '../../helpers/modelCatalogFacets';
 
 import { localizeModelDescription } from '../../helpers/modelDescription';
+import { getModelCatalogTitles } from '../../helpers/modelPresentation';
 import { sortPricingModels } from '../../helpers/modelPriceSorting';
 import { groupForPricingVendor } from '../../helpers/pricingVendorSelection';
 import { calculateModelPrice } from '../../helpers/utils';
@@ -33,6 +34,7 @@ import { UserContext } from '../../context/User';
 import { StatusContext } from '../../context/Status';
 import { getQuotaPerUnit } from '../../helpers/quota';
 import {
+  formatModelPricingUnitPrice,
   resolveModelPricingCurrency,
   resolveModelPricingRate,
   resolveModelPricingSymbol,
@@ -181,13 +183,16 @@ export const useModelPricingData = (initialState) => {
   );
   const [tokenUnit, setTokenUnit] = useState(initialCatalogState.tokenUnit);
   const [rawModels, setModels] = useState([]);
-  const models = useMemo(
-    () =>
-      rawModels.map((model) =>
-        localizeModelDescription(model, i18n.resolvedLanguage || i18n.language),
+  const models = useMemo(() => {
+    const titles = getModelCatalogTitles(rawModels);
+    return rawModels.map((model) => ({
+      ...localizeModelDescription(
+        model,
+        i18n.resolvedLanguage || i18n.language,
       ),
-    [rawModels, i18n.resolvedLanguage, i18n.language],
-  );
+      catalogTitle: titles.get(model.model_name),
+    }));
+  }, [rawModels, i18n.resolvedLanguage, i18n.language]);
   const [vendorsMap, setVendorsMap] = useState({});
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -390,15 +395,13 @@ export const useModelPricingData = (initialState) => {
     return numericUSDPrice * rate;
   };
 
-  const displayPrice = (usdPrice) => {
-    const amount = convertDisplayPriceAmount(usdPrice);
-    const symbol = resolveModelPricingSymbol(currency, customCurrencySymbol);
-    return `${symbol}${amount.toFixed(3)}`;
+  const conversion = {
+    toAmount: convertDisplayPriceAmount,
+    currencySymbol: resolveModelPricingSymbol(currency, customCurrencySymbol),
   };
-  displayPrice.toAmount = convertDisplayPriceAmount;
-  displayPrice.currencySymbol = resolveModelPricingSymbol(
-    currency,
-    customCurrencySymbol,
+  const displayPrice = Object.assign(
+    (usdPrice) => formatModelPricingUnitPrice(usdPrice, conversion, 3),
+    conversion,
   );
 
   const setModelsFormat = (models, groupRatio, vendorMap) => {

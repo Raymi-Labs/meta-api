@@ -14,13 +14,14 @@ const status = {
     pricing: { enabled: true, requireAuth: false },
   }),
 };
+const longModel = `unknown-${'longmodel'.repeat(8)}-preview-mini`;
 const entries = [
   ['typesafe/jev-1.14', ['decisions']],
   ['gpt-chat-fixture', ['openai']],
   ['responses-fixture', ['openai', 'openai-response']],
   ['image-fixture', ['image-generation', 'openai']],
   ['video-fixture', ['openai-video', 'openai']],
-  ['unknown-fixture', []],
+  [longModel, []],
 ];
 const pricing = {
   success: true,
@@ -37,7 +38,12 @@ const pricing = {
     vendor_id: 1,
     enable_groups: ['Public'],
     quota_type: 0,
-    model_ratio: model_name === 'gpt-chat-fixture' ? 0.15 : 1,
+    model_ratio:
+      model_name === longModel
+        ? 1234567.89
+        : model_name === 'gpt-chat-fixture'
+          ? 0.15
+          : 1,
     completion_ratio: model_name === 'gpt-chat-fixture' ? 6 : 2,
     supports_cache_read: true,
     cache_ratio: 0.1,
@@ -53,6 +59,64 @@ const pricing = {
       : {}),
   })),
 };
+// Check rendered text, not just scrollWidth: clipped suffixes and wrapped decimals
+// can fit a card's bounding box while still making it impossible to compare.
+async function checkCatalogReflow(page, width) {
+  const { rows, suffixVisible, amountsIntact } = await page.$$eval(
+    '.pricing-catalog-grid article',
+    (cards, name) => {
+      const rows = new Map();
+      for (const card of cards) {
+        const top = Math.round(card.getBoundingClientRect().top);
+        const quoteY = card
+          .querySelector('.pricing-card-prices')
+          .getBoundingClientRect().top;
+        rows.set(top, [...(rows.get(top) || []), quoteY]);
+      }
+      const card = cards.find((item) => item.ariaLabel === name);
+      const link = card.querySelector('h2 a');
+      const range = document.createRange();
+      range.selectNodeContents(link);
+      range.setStart(link.firstChild, name.length - 4);
+      const suffix = range.getBoundingClientRect();
+      const heading = link.parentElement.getBoundingClientRect();
+      const amountsIntact = [
+        ...card.querySelectorAll('.pricing-card-prices > div'),
+      ].every((col) => {
+        const amount = col.querySelector('strong');
+        range.selectNodeContents(amount);
+        const fragments = range.getClientRects();
+        const unit = col.querySelector('dd span').getBoundingClientRect();
+        return (
+          fragments.length === 1 &&
+          fragments[0].right <= unit.left + 1 &&
+          unit.right <= col.getBoundingClientRect().right + 1 &&
+          unit.top < fragments[0].bottom &&
+          unit.bottom > fragments[0].top
+        );
+      });
+      return {
+        rows: [...rows.values()],
+        amountsIntact,
+        suffixVisible:
+          suffix.width > 0 &&
+          suffix.bottom <= heading.bottom + 1 &&
+          suffix.left >= heading.left - 1 &&
+          suffix.right <= heading.right + 1,
+      };
+    },
+    longModel,
+  );
+  assert(
+    suffixVisible && amountsIntact,
+    JSON.stringify({ width, suffixVisible, amountsIntact }),
+  );
+  assert(
+    rows.every((ys) => Math.max(...ys) - Math.min(...ys) < 1),
+    `price bands must align in each row at ${width}px`,
+  );
+}
+
 const browser = await puppeteer.launch({
   executablePath:
     process.env.CHROME_PATH ||
@@ -228,6 +292,7 @@ try {
             1,
         );
         assert.equal(layout.overflow, false);
+        await checkCatalogReflow(page, width);
       }
       await page.click('.pricing-unit-toggle');
       await page.waitForFunction(
@@ -244,6 +309,14 @@ try {
         '¥0.0003 / 1K Tokens',
       );
       await page.click('.pricing-unit-toggle');
+    }
+    if (mobile) {
+      // At 390px the wide quote still fits a full row at twice the text size.
+      const enlarged = await page.addStyleTag({
+        content: ':root { font-size: 200%; }',
+      });
+      await checkCatalogReflow(page, 390);
+      await enlarged.evaluate((el) => el.remove());
     }
     await page.click('button[aria-label="复制模型名称: gpt-chat-fixture"]');
     await page.waitForFunction(

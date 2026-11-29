@@ -686,7 +686,6 @@ export const calculateModelPrice = ({
   timeRatioMap,
   tokenUnit,
   displayPrice,
-  currency,
   quotaDisplayType = 'USD',
   precision = 4,
 }) => {
@@ -759,7 +758,6 @@ export const calculateModelPrice = ({
   if (record.quota_type === 0) {
     // 按量计费
     const isTokensDisplay = quotaDisplayType === 'TOKENS';
-    const inputRatioPriceUSD = record.model_ratio * 2 * effectiveBillingRatio;
     const unitDivisor = tokenUnit === 'K' ? 1000 : 1;
     const unitLabel = tokenUnit === 'K' ? 'K' : 'M';
     const hasRatioValue = (value) =>
@@ -813,82 +811,39 @@ export const calculateModelPrice = ({
       };
     }
 
-    let symbol = '$';
-    if (currency === 'CNY') {
-      symbol = '¥';
-    } else if (currency === 'CUSTOM') {
-      try {
-        const statusStr = localStorage.getItem('status');
-        if (statusStr) {
-          const s = JSON.parse(statusStr);
-          symbol = s?.custom_currency_symbol || '¤';
-        } else {
-          symbol = '¤';
-        }
-      } catch (e) {
-        symbol = '¤';
-      }
-    }
-
-    const formatTokenPrice = (priceUSD) => {
-      const rawDisplayPrice = displayPrice(priceUSD);
-      const numericPrice =
-        parseFloat(rawDisplayPrice.replace(/[^0-9.]/g, '')) / unitDivisor;
-      return `${symbol}${numericPrice.toFixed(precision)}`;
-    };
-
+    // Keep the raw quote in the selected token unit until it is rendered.
+    const perUnit = (value) => (value == null ? null : value / unitDivisor);
+    const input = perUnit(sortPrices.input);
+    const weightedInput = (ratio) =>
+      input != null && hasRatioValue(ratio) && Number(ratio) >= 0
+        ? input * Number(ratio)
+        : null;
     const unitPricesUSD = {
-      input: inputRatioPriceUSD / unitDivisor,
-      completion:
-        (inputRatioPriceUSD * Number(record.completion_ratio)) / unitDivisor,
-      cache:
-        cacheRatio !== null
-          ? (inputRatioPriceUSD * cacheRatio) / unitDivisor
-          : null,
-      'create-cache':
-        createCacheRatio !== null
-          ? (inputRatioPriceUSD * createCacheRatio) / unitDivisor
-          : null,
-      'create-cache-1h':
-        createCache1hRatio !== null
-          ? (inputRatioPriceUSD * createCache1hRatio) / unitDivisor
-          : null,
+      input,
+      completion: perUnit(sortPrices.output),
+      cache: weightedInput(cacheRatio),
+      'create-cache': weightedInput(createCacheRatio),
+      'create-cache-1h': weightedInput(createCache1hRatio),
     };
-    const inputPrice = formatTokenPrice(inputRatioPriceUSD);
-    const audioInputPrice = hasRatioValue(record.audio_ratio)
-      ? formatTokenPrice(inputRatioPriceUSD * Number(record.audio_ratio))
-      : null;
-
+    const format = (amount) =>
+      formatModelPricingUnitPrice(amount, displayPrice, precision);
+    const formatOptional = (amount) => (amount == null ? null : format(amount));
+    const audioInput = weightedInput(record.audio_ratio);
     return {
       unitPricesUSD,
-      inputPrice,
-      completionPrice: formatTokenPrice(
-        inputRatioPriceUSD * Number(record.completion_ratio),
-      ),
-      cachePrice:
-        cacheRatio !== null
-          ? formatTokenPrice(inputRatioPriceUSD * cacheRatio)
-          : null,
-      createCachePrice:
-        createCacheRatio !== null
-          ? formatTokenPrice(inputRatioPriceUSD * createCacheRatio)
-          : null,
-      createCache1hPrice:
-        createCache1hRatio !== null
-          ? formatTokenPrice(inputRatioPriceUSD * createCache1hRatio)
-          : null,
+      inputPrice: format(input),
+      completionPrice: format(unitPricesUSD.completion),
+      cachePrice: formatOptional(unitPricesUSD.cache),
+      createCachePrice: formatOptional(unitPricesUSD['create-cache']),
+      createCache1hPrice: formatOptional(unitPricesUSD['create-cache-1h']),
       supportsCacheCreationTTL,
-      imagePrice: hasRatioValue(record.image_ratio)
-        ? formatTokenPrice(inputRatioPriceUSD * Number(record.image_ratio))
-        : null,
-      audioInputPrice,
+      imagePrice: formatOptional(weightedInput(record.image_ratio)),
+      audioInputPrice: formatOptional(audioInput),
       audioOutputPrice:
-        audioInputPrice && hasRatioValue(record.audio_completion_ratio)
-          ? formatTokenPrice(
-              inputRatioPriceUSD *
-                Number(record.audio_ratio) *
-                Number(record.audio_completion_ratio),
-            )
+        audioInput != null &&
+        hasRatioValue(record.audio_completion_ratio) &&
+        Number(record.audio_completion_ratio) >= 0
+          ? format(audioInput * Number(record.audio_completion_ratio))
           : null,
       unitLabel,
       isPerToken: true,
@@ -902,33 +857,17 @@ export const calculateModelPrice = ({
     };
   }
 
-  if (record.quota_type === 1) {
-    // 按次计费
-    const priceUSD = parseFloat(record.model_price) * effectiveBillingRatio;
-    const displayVal = displayPrice(priceUSD);
-
+  if (record.quota_type === 1 || record.quota_type === 2) {
+    const isPerHour = record.quota_type === 2;
+    const rawUSD = isPerHour
+      ? Number.parseFloat(record.audio_duration_price) * effectiveBillingRatio
+      : sortPrices.request;
+    const priceUSD = Number.isFinite(rawUSD) && rawUSD >= 0 ? rawUSD : null;
     return {
-      price: displayVal,
-      unitPricesUSD: { fixed: priceUSD },
+      price: formatModelPricingUnitPrice(priceUSD, displayPrice, 3),
+      unitPricesUSD: { [isPerHour ? 'audio-duration' : 'fixed']: priceUSD },
       isPerToken: false,
-      isTokensDisplay: false,
-      usedGroup,
-      usedGroupRatio,
-      timeRatio,
-      timeRatioInfo: usedTimeRatioInfo,
-      effectiveBillingRatio,
-      sortPrices,
-    };
-  }
-
-  if (record.quota_type === 2) {
-    const priceUSD =
-      parseFloat(record.audio_duration_price) * effectiveBillingRatio;
-    return {
-      price: displayPrice(priceUSD),
-      unitPricesUSD: { 'audio-duration': priceUSD },
-      isPerToken: false,
-      isPerHour: true,
+      isPerHour,
       isTokensDisplay: false,
       usedGroup,
       usedGroupRatio,

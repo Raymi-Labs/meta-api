@@ -156,12 +156,17 @@ try {
         await page.$eval('#related', (el) => el.innerText),
         /910 ms/,
       );
-      assert.match(
-        await page.$eval(
-          '#related article[aria-label="kimi-k2.6"]',
-          (el) => el.innerText,
+      // Missing samples omit the speed metrics; an unconfigured context still has a row.
+      assert.deepEqual(
+        await page.$$eval(
+          '#related article[aria-label="kimi-k2.6"] .pricing-card-performance > div',
+          (rows) =>
+            rows.map((row) => [
+              row.querySelector('dt').textContent,
+              row.querySelector('dd').textContent,
+            ]),
         ),
-        /未配置[\s\S]*暂无数据/,
+        [['上下文长度', '未配置']],
       );
       assert.deepEqual(
         requests[0],
@@ -218,7 +223,8 @@ try {
     await page.waitForFunction(
       () => location.pathname === '/model/kimi-k2.5%2Fpreview',
     );
-    await page.waitForSelector('#related article');
+    // The URL changes before the old recommendations have been replaced.
+    await page.waitForSelector('#related article[aria-label="kimi-current"]');
     assert.match(
       await page.$eval('#related .pricing-card-prices', (el) => el.innerText),
       /\/K/,

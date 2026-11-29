@@ -268,7 +268,7 @@ test('per-request models never receive token cache prices', () => {
   const result = pricing({ quota_type: 1, model_price: 0.09 });
   assert.deepEqual(cacheKeys(result), []);
   assert.equal(result.items.length, 1);
-  assert.equal(item(result, 'fixed').value, '$0.09');
+  assert.equal(item(result, 'fixed').value, '$0.090');
   assert.equal(item(result, 'fixed').suffix, ' / 次');
 });
 
@@ -573,12 +573,12 @@ test('zero prices keep numeric currency formatting regardless of model names', (
   );
   assert.equal(
     item(pricing({ quota_type: 1, model_price: 0 }), 'fixed').value,
-    '$0',
+    '$0.000',
   );
   assert.equal(
     item(pricing({ quota_type: 2, audio_duration_price: 0 }), 'audio-duration')
       .value,
-    '$0',
+    '$0.000',
   );
 });
 
@@ -636,4 +636,59 @@ test('image prices preserve per-image free and paid fields with group conversion
   assert.equal(item(result, 'image-1K-output').unitPriceUSD, 0.05);
   assert.equal(item(result, 'image-2K-output').unitPriceUSD, 0.1);
   assert.ok(result.items.every((x) => x.suffix === '/张'));
+});
+
+test('catalog quotes never parse or round a formatted amount before changing units', () => {
+  const displayPrice = Object.assign((usd) => `C2 ${(usd * 2).toFixed(3)}`, {
+    toAmount: (usd) => usd * 2,
+    currencySymbol: 'C2 ',
+  });
+  const record = {
+    model_ratio: 0.0001,
+    completion_ratio: 3,
+    cache_ratio: 0.25,
+  };
+  const quotes = (record, unit) =>
+    pricing(record, { currency: 'CUSTOM', displayPrice, tokenUnit: unit });
+  const perM = quotes(record, 'M');
+  const perK = quotes(record, 'K');
+  assert.equal(item(perM, 'input').value, 'C2 0.0004');
+  assert.equal(item(perM, 'cache').value, 'C2 0.0001');
+  assert.equal(item(perK, 'input').value, 'C2 0.0000004');
+  assert.equal(item(perK, 'completion').value, 'C2 0.000001');
+  assert.equal(item(perK, 'cache').value, 'C2 0.0000001');
+  for (const unit of ['M', 'K']) {
+    const fixed = item(
+      quotes({ quota_type: 1, model_price: 0.0002 }, unit),
+      'fixed',
+    );
+    const hourly = item(
+      quotes({ quota_type: 2, audio_duration_price: 0.0002 }, unit),
+      'audio-duration',
+    );
+    assert.equal(fixed.value, 'C2 0.0004');
+    assert.equal(fixed.suffix.trim(), '/ 次');
+    assert.equal(hourly.value, fixed.value);
+    assert.equal(hourly.suffix.trim(), '/ 小时');
+    assert.equal(
+      item(quotes({ quota_type: 1, model_price: 0 }, unit), 'fixed').value,
+      'C2 0.000',
+    );
+  }
+  assert.equal(
+    item(quotes({ ...record, model_ratio: 0.000000001 }, 'K'), 'input').value,
+    '<C2 0.00000001',
+  );
+  assert.equal(
+    item(quotes({ ...record, model_ratio: 0 }, 'K'), 'input').value,
+    'C2 0.000000',
+  );
+  assert.equal(
+    item(quotes({ ...record, model_ratio: null }, 'M'), 'input').value,
+    '—',
+  );
+  assert.equal(
+    item(quotes({ quota_type: 1, model_price: null }, 'M'), 'fixed').value,
+    '—',
+  );
 });

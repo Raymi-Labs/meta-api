@@ -121,7 +121,7 @@ export default function ModelCompare() {
     .filter((model) => !selectedNames.includes(model.model_name))
     .map((model) => ({
       value: model.model_name,
-      label: `${model.display_name || model.model_name}${model.display_name && model.display_name !== model.model_name ? ` · ${model.model_name}` : ''}`,
+      label: `${model.catalogTitle}${model.catalogTitle !== model.model_name ? ` · ${model.model_name}` : ''}`,
     }));
   const renderAttribute = (model, field) => (
     <span title={sourceTitle(model, field, Number(model[field]) > 0, t)}>
@@ -176,9 +176,7 @@ export default function ModelCompare() {
         <p className='model-compare-eyebrow'>{t('模型对比')}</p>
         <h1>
           {selected.length > 1
-            ? selected
-                .map((model) => model.display_name || model.model_name)
-                .join(' vs ')
+            ? selected.map((model) => model.catalogTitle).join(' vs ')
             : t('选择模型进行对比')}
         </h1>
         <p>{t('并排查看模型价格、属性、能力与实际调用表现。')}</p>
@@ -189,7 +187,7 @@ export default function ModelCompare() {
             <span className='model-compare-chip' key={name}>
               <span>
                 {selected.find((model) => model.model_name === name)
-                  ?.display_name || name}
+                  ?.catalogTitle || name}
               </span>
               <button
                 onClick={() => removeModel(name)}
@@ -299,11 +297,13 @@ export default function ModelCompare() {
                       : model.model_name.slice(0, 2).toUpperCase()}
                   </span>
                   <div>
-                    <h2>{model.display_name || model.model_name}</h2>
+                    <h2>{model.catalogTitle}</h2>
                     <p>{model.vendor_name || t('未知供应商')}</p>
                   </div>
                 </div>
-                <code>{model.model_name}</code>
+                {model.catalogTitle !== model.model_name && (
+                  <code>{model.model_name}</code>
+                )}
                 {model.description && (
                   <p
                     className='model-compare-description'
@@ -370,7 +370,7 @@ export default function ModelCompare() {
                     <th scope='col'>{t('模型属性')}</th>
                     {selected.map((model) => (
                       <th scope='col' key={model.model_name}>
-                        {model.display_name || model.model_name}
+                        {model.catalogTitle}
                       </th>
                     ))}
                   </tr>
@@ -480,7 +480,7 @@ export default function ModelCompare() {
                 (model.faq || []).map((entry, index) => (
                   <details key={`${model.model_name}-${index}`}>
                     <summary>
-                      <small>{model.display_name || model.model_name} · </small>
+                      <small>{model.catalogTitle} · </small>
                       {entry.question}
                     </summary>
                     <p style={{ whiteSpace: 'pre-wrap' }}>{entry.answer}</p>
