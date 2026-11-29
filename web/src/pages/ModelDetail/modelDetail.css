@@ -1766,3 +1766,11 @@ html.dark .model-metric-chart {
   align-items: flex-start;
   gap: 4px;
 }
+
+.model-h3-input-status {
+  caption-side: bottom;
+  padding: 6px;
+  text-align: start;
+  color: var(--detail-muted);
+  font-size: 12px;
+}

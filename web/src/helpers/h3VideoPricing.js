@@ -19,18 +19,26 @@ For commercial licensing, please contact support@quantumnous.com
 
 export const h3VideoProfiles = {
   'MiniMax-H3': { resolutions: ['768P', '2K'], min: 4, max: 15 },
-  'MiniMax-H3-Highspeed': { resolutions: ['768P'], min: 4, max: 15 },
+  'MiniMax-H3-Highspeed': { resolutions: ['480P', '768P'], min: 4, max: 15 },
   'MiniMax-H3-Lite': { resolutions: ['480P', '768P'], min: 4, max: 15 },
   'MiniMax-H3-Max': { resolutions: ['480P', '768P'], min: 5, max: 15 },
 };
 
 // Prices are USD per requested output second, before group/time multipliers.
 // Unknown/missing parameters fail billing rather than silently matching a price.
-export function buildH3SecondsExpression(model, rates) {
+export function buildH3SecondsExpression(
+  model,
+  rates,
+  legacyHighspeed = false,
+) {
   const profile = h3VideoProfiles[model];
   if (!profile) return null;
+  const resolutions =
+    model === 'MiniMax-H3-Highspeed' && legacyHighspeed
+      ? ['768P']
+      : profile.resolutions;
   let expr = 'tier("unsupported_video_parameters", -1)';
-  for (const resolution of [...profile.resolutions].reverse()) {
+  for (const resolution of [...resolutions].reverse()) {
     const value = rates[resolution];
     if (
       value === '' ||

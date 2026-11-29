@@ -49,6 +49,7 @@ export default function ModelRatioSettings(props) {
     AudioRatio: '',
     AudioCompletionRatio: '',
     AudioDurationPrice: '',
+    H3VideoInputPrices: '',
     ExposeRatioEnabled: false,
   });
   const refForm = useRef();
@@ -222,6 +223,27 @@ export default function ModelRatioSettings(props) {
               ]}
               onChange={(value) =>
                 setInputs({ ...inputs, CreateCacheRatio: value })
+              }
+            />
+          </Col>
+        </Row>
+        <Row gutter={16}>
+          <Col xs={24} sm={16}>
+            <Form.TextArea
+              label={`H3 · ${t('输入视频')} / ${t('输入图片')}`}
+              extraText={`${t('输入视频')} USD/${t('秒')} · ${t('输入图片')} USD/${t('张')}`}
+              placeholder='{"MiniMax-H3-Highspeed":{"video_usd_per_second":{"480P":1.3,"768P":2},"image_usd_per_image":1,"free_images_per_task":5}}'
+              field='H3VideoInputPrices'
+              autosize={{ minRows: 3, maxRows: 10 }}
+              trigger='blur'
+              rules={[
+                {
+                  validator: (rule, value) => verifyJSON(value),
+                  message: t('不是合法的 JSON 字符串'),
+                },
+              ]}
+              onChange={(value) =>
+                setInputs({ ...inputs, H3VideoInputPrices: value })
               }
             />
           </Col>

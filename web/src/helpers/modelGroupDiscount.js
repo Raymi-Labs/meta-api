@@ -113,12 +113,14 @@ export function groupPriceComparison({
 }) {
   const unavailable = (reason) => ({ comparison: null, reason });
   const resolution = item.resolution;
-  const field = fieldByKey[item.key];
+  const field = item.videoInput ? 'input' : fieldByKey[item.key];
   let tier = officialTier;
   let unit = officialComparisonUnit(model);
   if (resolution) {
     unit = 'second';
     tier = videoOutputTier(model.official_pricing?.tiers, resolution);
+  } else if (item.key === 'h3-input-image') {
+    unit = 'image';
   } else if (item.key === 'tiered-img' || item.key === 'tiered-img_o') {
     unit = 'million_image_tokens';
     tier = pricing.flatTokenTier
@@ -130,8 +132,11 @@ export function groupPriceComparison({
   if (!tier) return unavailable('尚未匹配到对应的官方档位');
   if (tier.unit !== unit) return unavailable('官方与本站的计价单位不同');
   // Catalog projections select the shorter cache-write reference and site rate.
-  const reference = resolution ? (tier.output ?? tier.price) : tier[field];
-  const usd = pricing.unitPricesUSD?.[item.key];
+  const reference =
+    resolution && !item.videoInput ? (tier.output ?? tier.price) : tier[field];
+  const usd = item.videoInput
+    ? item.unitPriceUSD
+    : pricing.unitPricesUSD?.[item.key];
   if (!validPrice(reference)) return unavailable('官方未提供该项单价');
   if (!validPrice(usd) || typeof displayPrice?.toAmount !== 'function')
     return unavailable('本站单价暂不可比较');
