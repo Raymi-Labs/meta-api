@@ -81,3 +81,8 @@ type TaskAdaptor interface {
 type OpenAIVideoConverter interface {
 	ConvertToOpenAIVideo(originTask *model.Task) ([]byte, error)
 }
+
+// MediaProfileProvider publishes the contract its validation enforces; nil means none is declared.
+type MediaProfileProvider interface {
+	MediaProfile(upstreamModel string) *dto.MediaProfile
+}

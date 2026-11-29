@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/QuantumNous/new-api/common"
@@ -73,6 +74,63 @@ func HasConfiguredModelInGroups(groups []string, modelName string, allowedChanne
 	var rows []Ability
 	err := query.Select("channel_id").Limit(1).Find(&rows).Error
 	return len(rows) > 0, err
+}
+
+// EnabledModelChannels returns the candidate routes for the account catalog.
+func EnabledModelChannels(groups, names []string) (map[string][]*Channel, error) {
+	result := make(map[string][]*Channel, len(names))
+	if len(groups) == 0 || len(names) == 0 {
+		return result, nil
+	}
+	if common.MemoryCacheEnabled {
+		for _, name := range names {
+			for _, group := range groups {
+				channels, _ := GetAllSatisfiedChannels(group, name, nil, nil)
+				result[name] = append(result[name], channels...)
+			}
+		}
+		return result, nil
+	}
+
+	// Let the database apply the same collation as routing. A row's stored
+	// spelling may differ from the requested alias. Carry its catalog index
+	// through the query instead of re-matching names in Go.
+	for _, batch := range lo.Chunk(names, 200) {
+		lookups := make([]string, 0, len(batch))
+		args := make([]any, 0, len(batch))
+		for i, name := range batch {
+			routeNames := []string{name}
+			if fallback := ratio_setting.FormatMatchingModelName(name); fallback != "" && fallback != name {
+				// DB routing can fall back after a token or retry filter.
+				routeNames = append(routeNames, fallback)
+			}
+			for _, routeName := range routeNames {
+				lookups = append(lookups, fmt.Sprintf("SELECT %d AS catalog_index, ? AS model_name", i))
+				args = append(args, routeName)
+			}
+		}
+		var rows []struct {
+			CatalogIndex int
+			Id           int
+			Type         int
+			ModelMapping *string
+		}
+		lookup := DB.Raw(strings.Join(lookups, " UNION ALL "), args...)
+		err := DB.Table("(?) AS lookup", lookup).
+			Select("DISTINCT lookup.catalog_index, channels.id, channels.type, channels.model_mapping").
+			Joins("JOIN abilities ON abilities.model = lookup.model_name").
+			Joins("JOIN channels ON channels.id = abilities.channel_id").
+			Where("abilities."+commonGroupCol+" IN ? AND abilities.enabled = ? AND channels.status = ?", groups, true, common.ChannelStatusEnabled).
+			Scan(&rows).Error
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			name := batch[row.CatalogIndex]
+			result[name] = append(result[name], &Channel{Id: row.Id, Type: row.Type, ModelMapping: row.ModelMapping})
+		}
+	}
+	return result, nil
 }
 
 func GetAllEnableAbilities() []Ability {

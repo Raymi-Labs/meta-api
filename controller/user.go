@@ -1021,13 +1021,15 @@ func GetUserModels(c *gin.Context) {
 	requestedGroup := strings.TrimSpace(c.Query("group"))
 	if requestedGroup != "" {
 		if _, ok := groups[requestedGroup]; !ok {
-			writeUserModels(c, []string{})
+			writeUserModels(c, []string{}, nil)
 			return
 		}
 
 		models := make([]string, 0)
+		routeGroups := []string{requestedGroup}
 		if requestedGroup == "auto" {
-			for _, group := range service.GetUserAutoGroup(user.Group) {
+			routeGroups = service.GetUserAutoGroup(user.Group)
+			for _, group := range routeGroups {
 				for _, modelName := range model.GetGroupEnabledModels(group) {
 					if !common.StringsContains(models, modelName) {
 						models = append(models, modelName)
@@ -1038,12 +1040,14 @@ func GetUserModels(c *gin.Context) {
 			models = model.GetGroupEnabledModels(requestedGroup)
 		}
 		models = model.FilterModelsByVisibility(models, user.Role)
-		writeUserModels(c, models)
+		writeUserModels(c, models, routeGroups)
 		return
 	}
 
 	models := make([]string, 0)
+	routeGroups := make([]string, 0, len(groups))
 	for group := range groups {
+		routeGroups = append(routeGroups, group)
 		for _, g := range model.GetGroupEnabledModels(group) {
 			if !common.StringsContains(models, g) {
 				models = append(models, g)
@@ -1051,17 +1055,31 @@ func GetUserModels(c *gin.Context) {
 		}
 	}
 	models = model.FilterModelsByVisibility(models, user.Role)
-	writeUserModels(c, models)
+	writeUserModels(c, models, routeGroups)
 }
 
-func writeUserModels(c *gin.Context, visible []string) {
+func writeUserModels(c *gin.Context, visible []string, routeGroups []string) {
 	response := gin.H{"success": true, "message": "", "data": visible}
-	if c.Query("include") == "reasoning_profiles" {
+	includes := map[string]bool{}
+	for _, value := range c.QueryArray("include") {
+		for _, name := range strings.Split(value, ",") {
+			includes[strings.TrimSpace(name)] = true
+		}
+	}
+	if includes["reasoning_profiles"] {
 		if profiles, err := model.VisibleReasoningProfiles(visible); err == nil {
 			response["reasoningProfiles"] = profiles
 			response["reasoningCatalogVersion"] = 2 // Includes official defaults as well as manual declarations.
 		} else {
 			common.SysError("读取模型推理档位失败: " + err.Error())
+		}
+	}
+	if includes["media_profiles"] {
+		if profiles, err := visibleMediaProfiles(routeGroups, visible); err == nil {
+			response["mediaProfiles"] = profiles
+			response["mediaProfileVersion"] = mediaProfileVersion
+		} else {
+			common.SysError("读取模型媒体参数档案失败: " + err.Error())
 		}
 	}
 	c.JSON(http.StatusOK, response)

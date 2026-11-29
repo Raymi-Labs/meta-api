@@ -14,6 +14,8 @@
 
 [精确型号推理档位](../.agents/notes/implemented/feature/2026-11-18-platform-reasoning-profiles.md)：管理员声明优先，[官方公开目录同步](../.agents/notes/implemented/feature/2026-11-19-official-reasoning-catalog.md)提供精确 ID 的离线/最近成功资料；`/api/user/models?include=reasoning_profiles` 仅对已过滤的账号目录返回档位和可选默认值。未请求保持旧响应，不改变计费或分组。
 
+账号模型目录可通过 `include=media_profiles` 读取 `mediaProfileVersion: 1` 与按可见模型 ID 索引的 `mediaProfiles`；可与 `reasoning_profiles` 用逗号组合。H3 声明 `duration`、`resolution`、`ratio` 和无参考素材。默认值供客户端显式填写。所选分组内渠道规格存在分歧时省略该型号，查询失败时省略整个扩展。见[目录实现](../controller/media_profile.go)与[H3 决策](../.agents/notes/implemented/feature/2026-10-26-minimax-h3-video.md)。
+
 企业资金可靠性（2026-11-17，本地实现）：[平台钱包](../web/src/pages/EnterpriseAdmin/WalletModal.jsx)、[成员额度](../web/src/pages/EnterpriseConsole/AmountModal.jsx)、[人工预留](../web/src/pages/EnterpriseAdmin/Reservations.jsx) → 原企业权限路由 → [controller](../controller/enterprise.go) → [持久操作回执](../model/enterprise_operation.go)。入账/调账/分配/回收/人工结算要求Idempotency-Key，同键同参取原结果；资金/审计/回执同事务。回执查询复核当前主库身份和成员代次，金额为精确整数；全部回收绑定原可用额。浏览器保留待确认原操作，重开先查询，退出/认证失效清草稿；窄屏保留可达主操作。发布工具增加enterprise_operations_v1能力屏障，回执表存在后禁止不兼容回退。SQLite/race/本地组件通过，MySQL/PostgreSQL待CI；不改普通用户生图规则。见[决策与验证边界](../.agents/notes/implemented/feature/2026-11-17-enterprise-financial-operations.md)。 预留已离开待对账列表时，当前账号仍有原操作查询入口；首次升级兼容回退不满足时保留旧服务并中止，过渡发布待安排。
 
 模型不参与折扣（2026-11-17）：[模型价格设置](../web/src/pages/Setting/Ratio/ModelDiscountSettings.jsx)通过 Root `/api/option/` 配置 `NoDiscountModels` 精确 ID 列表（默认空）；[统一取价](../relay/helper/price.go)覆盖个人/企业/自动切组的分组与时间倍率为1，保留基础价、付费档位和权限路由。`/api/pricing` 下发模型 `no_discount`，卡片/表格/排序/详情/比较/体验区复用有效报价；请求与异步任务快照、日志及时间预览一致。见[决策与验证](../.agents/notes/implemented/feature/2026-11-17-model-no-discount.md)。

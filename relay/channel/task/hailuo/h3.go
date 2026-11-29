@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -47,6 +49,38 @@ type h3Text struct {
 	Text string `json:"text"`
 }
 
+// One table drives both normalizeH3 and the published MediaProfile.
+type h3Spec struct {
+	resolutions []string
+	minDuration int
+}
+
+var h3Specs = map[string]h3Spec{
+	"MiniMax-H3":           {resolutions: []string{"768P", "2K"}, minDuration: 4},
+	"MiniMax-H3-Highspeed": {resolutions: []string{"480P", "768P"}, minDuration: 4},
+	"MiniMax-H3-Lite":      {resolutions: []string{"480P", "768P"}, minDuration: 4},
+	"MiniMax-H3-Max":       {resolutions: []string{"480P", "768P"}, minDuration: 5},
+}
+
+var h3Ratios = []string{"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"}
+
+const h3MaxDuration = 15
+
+// Legacy V1 requests are not validated here, so only H3 publishes a profile.
+func (a *TaskAdaptor) MediaProfile(upstreamModel string) *dto.MediaProfile {
+	spec, ok := h3Specs[upstreamModel]
+	if !ok {
+		return nil
+	}
+	return &dto.MediaProfile{
+		Kind:        "video",
+		Duration:    &dto.MediaIntegerOption{Field: "duration", Encoding: "number", Min: spec.minDuration, Max: h3MaxDuration, Default: spec.minDuration},
+		Resolution:  &dto.MediaChoiceOption{Field: "resolution", Values: slices.Clone(spec.resolutions), Default: "768P"},
+		AspectRatio: &dto.MediaChoiceOption{Field: "ratio", Values: slices.Clone(h3Ratios), Default: "16:9"},
+		Reference:   dto.MediaReference{Mode: "none"},
+	}
+}
+
 func h3Prompt(raw map[string]any) (string, error) {
 	prompt, ok := raw["prompt"].(string)
 	if _, exists := raw["prompt"]; exists && !ok {
@@ -74,19 +108,11 @@ func h3Prompt(raw map[string]any) (string, error) {
 }
 
 func normalizeH3(raw map[string]any, upstreamModel string) (*h3Request, error) {
-	minDuration := 4
-	var resolutions []string
-	switch upstreamModel {
-	case "MiniMax-H3":
-		resolutions = []string{"768P", "2K"}
-	case "MiniMax-H3-Highspeed", "MiniMax-H3-Lite":
-		resolutions = []string{"480P", "768P"}
-	case "MiniMax-H3-Max":
-		resolutions = []string{"480P", "768P"}
-		minDuration = 5
-	default:
+	spec, ok := h3Specs[upstreamModel]
+	if !ok {
 		return nil, fmt.Errorf("unsupported H3 model")
 	}
+	minDuration, resolutions := spec.minDuration, spec.resolutions
 	allowed := map[string]bool{"model": true, "prompt": true, "content": true, "duration": true, "seconds": true, "resolution": true, "size": true, "ratio": true, "aspect_ratio": true, "metadata": true}
 	for key := range raw {
 		if !allowed[key] {
@@ -129,8 +155,8 @@ func normalizeH3(raw map[string]any, upstreamModel string) (*h3Request, error) {
 		var n int
 		switch v := value.(type) {
 		case float64:
-			if math.IsNaN(v) || math.IsInf(v, 0) || v != math.Trunc(v) || v < float64(minDuration) || v > 15 {
-				return nil, fmt.Errorf("H3 duration must be an integer between %d and 15 seconds", minDuration)
+			if math.IsNaN(v) || math.IsInf(v, 0) || v != math.Trunc(v) || v < float64(minDuration) || v > h3MaxDuration {
+				return nil, fmt.Errorf("H3 duration must be an integer between %d and %d seconds", minDuration, h3MaxDuration)
 			}
 			n = int(v)
 		case string:
@@ -138,8 +164,8 @@ func normalizeH3(raw map[string]any, upstreamModel string) (*h3Request, error) {
 				return nil, fmt.Errorf("H3 duration must be a JSON integer")
 			}
 			n, err = strconv.Atoi(v)
-			if err != nil || n < minDuration || n > 15 {
-				return nil, fmt.Errorf("H3 seconds must be an integer between %d and 15", minDuration)
+			if err != nil || n < minDuration || n > h3MaxDuration {
+				return nil, fmt.Errorf("H3 seconds must be an integer between %d and %d", minDuration, h3MaxDuration)
 			}
 		default:
 			return nil, fmt.Errorf("invalid H3 duration type")
@@ -185,7 +211,7 @@ func normalizeH3(raw map[string]any, upstreamModel string) (*h3Request, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !contains([]string{"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"}, ratio) {
+	if !contains(h3Ratios, ratio) {
 		return nil, fmt.Errorf("H3 text-to-video requires an explicit supported ratio (adaptive is not supported)")
 	}
 	return &h3Request{Model: upstreamModel, Content: []h3Text{{Type: "text", Text: prompt}}, Duration: duration, Resolution: resolution, Ratio: ratio}, nil

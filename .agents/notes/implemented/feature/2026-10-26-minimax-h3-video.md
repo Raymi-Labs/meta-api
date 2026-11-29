@@ -18,6 +18,8 @@ H3 任务保存提交时 Key，后台与实时查询共用持久化型号/Key及
 
 模板兼容原设置验证器：无 duration 的配置预览分支为零，正式 H3 在计费前拒绝缺 duration；不支持档位使用负值分支触发引擎错误，不按免费处理。模板只对已知且具有参数验证的 H3 显示，不能移植到任意未校验模型。请求计费单位仍为原表达式内部百万单位，模板负责 USD/秒换算。
 
+账号模型目录支持 `include=media_profiles`。H3 适配器从提交校验使用的同一张型号规格表给出客户端应显式发送的字段、选项与界面默认值。目录在角色和分组筛选后逐条解析渠道模型映射，所有候选路由声明一致才返回该型号。内存路由使用当前路由缓存，数据库路由按库的排序规则匹配型号，并考虑重试过滤后的规范名回退。
+
 ## Sources
 
 2026-10-26 读取 MiniMax 官方 video-generation-v2-create.md、video-generation-v2-query.md：POST /v2/video_generation 返回 task_id；GET /v2/query/video_generation/{task_id} 返回 task，状态 queued/running/succeeded/failed/cancelled，输出 content.url。H3 768P/2K、Highspeed 768P、Lite 480P/768P（4–15 秒），Max 480P/768P（5–15 秒）。文生视频 ratio 必须具体，不用 adaptive。第三方是否兼容需实测。
@@ -28,6 +30,8 @@ H3 任务保存提交时 Key，后台与实时查询共用持久化型号/Key及
 - 统一重写全部视频适配器可覆盖更多模型，但扩大回归风险；本次用可选接口仅规范 H3。
 - 接收所有参考素材便于用户，但没有可靠输入素材计费，先明确拒绝而非低估费用。
 
+- 桌面端维护前缀表能独立修复已知型号，但渠道别名和按组映射无法由名称推断。复用账号目录的按需扩展方式，让旧客户端继续读取型号数组。
+
 ## Verification
 
 `h3_test.go` 用本地 HTTP 验证提交/各查询状态/保存密钥/旧 V1 回归，缺结果、错误 envelope、未知状态、任务 ID 不符和非法 URL 均不返回成功。参数覆盖缺价、冲突、非法时长/分辨率、未知型号、metadata 模型覆盖和参考素材拒绝。
@@ -35,6 +39,8 @@ H3 任务保存提交时 Key，后台与实时查询共用持久化型号/Key及
 `relay/minimax_h3_test.go` 经实际 RelayTaskSubmit 验证模型映射、别名规范参数、表达式计价与出站字节一致，5秒×$0.10×分组2= $1；实时成功/失败/取消和后台旧快照处理复用单次终态，钱包无重复扣退。非法输入不创建 Billing 会话、不发送上游并清除旧快照。controller 验证 H3 测试为无生成预检、估价同源和提交后不自动重试。
 
 模板 JS 与后端共享表达式 fixture，验证设置 SmokeTest 可接受、正确金额、缺档和超时长拒绝。浏览器 mock 验证模板生成不保存、明确保存/重新打开、M2.5 隔离和手机布局；未连接真实服务。全套 task adapters、relay、service、controller、model、common、billing_setting 回归及 H3/任务资金/终态 race 回归通过；前端主站构建及修改源码 ESLint 通过，旧大分包/Browserslist 提示保留。
+
+账号目录回归覆盖显式请求、别名链、映射循环、混合渠道、禁用路由、角色可见性、查询失败以及自动分组内的冲突与一致规格。适配器回归将各型号的每个整秒时长、分辨率和比例组合送入真实校验。路由查询在 SQLite NOCASE 与内存缓存分别验证候选集，并在隔离的 MySQL 8.0 和 PostgreSQL 16 验证数据库排序规则。
 
 ## 提交前复核（2026-10-27）
 

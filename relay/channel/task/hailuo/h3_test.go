@@ -62,6 +62,41 @@ func TestH3NormalizeBillableParameters(t *testing.T) {
 	}
 }
 
+func TestH3MediaProfileMatchesValidation(t *testing.T) {
+	a := &TaskAdaptor{}
+	for name := range h3Specs {
+		profile := a.MediaProfile(name)
+		require.NoError(t, profile.Validate(), name)
+		request := func(duration int, resolution, ratio string) map[string]any {
+			return map[string]any{"prompt": "test", profile.Duration.Field: float64(duration), profile.Resolution.Field: resolution, profile.AspectRatio.Field: ratio}
+		}
+		for duration := profile.Duration.Min; duration <= profile.Duration.Max; duration++ {
+			for _, resolution := range profile.Resolution.Values {
+				for _, ratio := range profile.AspectRatio.Values {
+					_, err := normalizeH3(request(duration, resolution, ratio), name)
+					require.NoError(t, err, "%s %d %s %s", name, duration, resolution, ratio)
+				}
+			}
+		}
+		defaults := request(profile.Duration.Default, profile.Resolution.Default, profile.AspectRatio.Default)
+		_, err := normalizeH3(defaults, name)
+		require.NoError(t, err)
+		for _, bad := range []map[string]any{
+			request(profile.Duration.Min-1, profile.Resolution.Default, profile.AspectRatio.Default),
+			request(profile.Duration.Max+1, profile.Resolution.Default, profile.AspectRatio.Default),
+			request(profile.Duration.Default, "1080P", profile.AspectRatio.Default),
+			request(profile.Duration.Default, profile.Resolution.Default, "adaptive"),
+			{"prompt": "test", "size": "1280x720", profile.Duration.Field: float64(profile.Duration.Default), profile.Resolution.Field: "720P", profile.AspectRatio.Field: "16:9"},
+		} {
+			_, err := normalizeH3(bad, name)
+			require.Error(t, err, name)
+		}
+	}
+	for _, legacy := range []string{"MiniMax-Hailuo-2.3", "T2V-01", "MiniMax-H3-Future", "minimax-h3"} {
+		require.Nil(t, a.MediaProfile(legacy))
+	}
+}
+
 func TestH3HTTPSubmitAndQuery(t *testing.T) {
 	service.InitHttpClient()
 	saved := billing_setting.TieredBundle{BillingMode: billing_setting.GetBillingModeCopy(), BillingExpr: billing_setting.GetBillingExprCopy()}
