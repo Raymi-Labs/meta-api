@@ -30,6 +30,7 @@ type TaskAdaptor struct {
 	ChannelType int
 	apiKey      string
 	baseURL     string
+	input       map[string]any
 	h3Body      []byte
 	h3TaskID    string
 	h3Polling   bool
@@ -37,6 +38,7 @@ type TaskAdaptor struct {
 
 func (a *TaskAdaptor) Init(info *relaycommon.RelayInfo) {
 	a.pollingInfo = info
+	a.input = nil
 	a.h3Body = nil
 	a.h3TaskID = ""
 	a.h3Polling = false
@@ -46,30 +48,25 @@ func (a *TaskAdaptor) Init(info *relaycommon.RelayInfo) {
 }
 
 func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycommon.RelayInfo) (taskErr *dto.TaskError) {
-	if strings.HasPrefix(strings.ToLower(c.GetHeader("Content-Type")), "application/json") {
-		var raw map[string]any
-		if err := common.UnmarshalBodyReusable(c, &raw); err != nil {
-			return service.TaskErrorWrapperLocal(fmt.Errorf("invalid video JSON"), "invalid_request", http.StatusBadRequest)
-		}
-		if _, hasContent := raw["content"]; hasContent || isH3Family(info.OriginModelName) {
-			// Validation of native content depends on the mapped upstream model.
-			prompt, _ := raw["prompt"].(string)
-			if items, ok := raw["content"].([]any); ok && prompt == "" {
-				for _, value := range items {
-					item, _ := value.(map[string]any)
-					if item["type"] == "text" {
-						prompt, _ = item["text"].(string)
-						break
-					}
-				}
+	raw, err := a.requestFields(c)
+	if err != nil {
+		return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
+	}
+	// Full validation (including prompt and native roles) depends on mapping.
+	info.Action = constant.TaskActionGenerate
+	name, _ := raw["model"].(string)
+	prompt, _ := raw["prompt"].(string)
+	if items, ok := raw["content"].([]any); ok && prompt == "" {
+		for _, v := range items {
+			item, _ := v.(map[string]any)
+			if item["type"] == "text" {
+				prompt, _ = item["text"].(string)
+				break
 			}
-			name, _ := raw["model"].(string)
-			c.Set("task_request", relaycommon.TaskSubmitReq{Prompt: prompt, Model: name})
-			info.Action = constant.TaskActionGenerate
-			return nil
 		}
 	}
-	return relaycommon.ValidateBasicTaskRequest(c, info, constant.TaskActionGenerate)
+	c.Set("task_request", relaycommon.TaskSubmitReq{Model: name, Prompt: prompt})
+	return nil
 }
 
 func (a *TaskAdaptor) BuildRequestURL(info *relaycommon.RelayInfo) (string, error) {
@@ -93,25 +90,22 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 		}
 		return bytes.NewReader(a.h3Body), nil
 	}
-	v, exists := c.Get("task_request")
-	if !exists {
-		return nil, fmt.Errorf("request not found in context")
-	}
-	req, ok := v.(relaycommon.TaskSubmitReq)
-	if !ok {
-		return nil, fmt.Errorf("invalid request type in context")
-	}
-
-	body, err := a.convertToRequestPayload(&req, info)
+	raw, err := a.requestFields(c)
 	if err != nil {
-		return nil, errors.Wrap(err, "convert request payload failed")
+		return nil, err
 	}
-
+	body, err := a.v1Request(c, info, raw)
+	if err != nil {
+		return nil, err
+	}
 	data, err := common.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
 
+	if len(data) > maxMiniMaxBodyBytes {
+		return nil, fmt.Errorf("encoded Hailuo video request exceeds 64 MiB")
+	}
 	return bytes.NewReader(data), nil
 }
 
