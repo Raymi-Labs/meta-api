@@ -33,9 +33,13 @@ func TestH3RelayNormalizedPricingAndTerminalLifecycle(t *testing.T) {
 	groups, _ := common.Marshal(ratio_setting.GetGroupRatioCopy())
 	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(string(groups))) })
 	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"h3-test":2}`))
+	savedInput := ratio_setting.H3VideoInputPricesJSON()
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateH3VideoInputPrices(savedInput)) })
+	require.NoError(t, ratio_setting.UpdateH3VideoInputPrices(`{"MiniMax-H3":{"image_usd_per_image":0.1,"free_images_per_task":0,"video_usd_per_second":{"2K":0.05}}}`))
 	var submitted []byte
 	var paths []string
 	status := "running"
+	usage := `{"total_tokens":9000000}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		paths = append(paths, r.URL.Path)
 		require.Equal(t, "Bearer persisted-h3-key", r.Header.Get("Authorization"))
@@ -43,19 +47,28 @@ func TestH3RelayNormalizedPricingAndTerminalLifecycle(t *testing.T) {
 			submitted, _ = io.ReadAll(r.Body)
 			io.WriteString(w, `{"task_id":"provider-h3-task"}`)
 		} else {
-			io.WriteString(w, `{"task":{"id":"provider-h3-task","status":"`+status+`","content":{"url":"https://cdn.example.test/video.mp4"},"usage":{"total_tokens":9000000}}}`)
+			io.WriteString(w, `{"task":{"id":"provider-h3-task","status":"`+status+`","content":{"url":"https://cdn.example.test/video.mp4"},"usage":`+usage+`}}`)
 		}
 	}))
 	defer server.Close()
 	ch := &model.Channel{Id: 9563, Type: constant.ChannelTypeMiniMax, Key: "wrong-current-key", BaseURL: &server.URL, Status: common.ChannelStatusEnabled}
 	require.NoError(t, db.Create(ch).Error)
-	for i, terminal := range []string{"succeeded", "failed", "cancelled"} {
+	for i, terminal := range []string{"succeeded", "failed", "cancelled", "succeeded", "succeeded", "failed"} {
 		t.Run(terminal, func(t *testing.T) {
 			userID := 7560 + i
 			initial := int(10 * common.QuotaPerUnit)
 			require.NoError(t, db.Create(&model.User{Id: userID, Username: "h3-user-" + strconv.Itoa(userID), AffCode: "h3-" + strconv.Itoa(userID), Quota: initial, Status: common.UserStatusEnabled, Group: "h3-test"}).Error)
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
-			c.Request = httptest.NewRequest("POST", "/v1/videos", strings.NewReader(`{"model":"h3-relay-alias-test","prompt":"test","seconds":"5","size":"2k","aspect_ratio":"16:9"}`))
+			body := `{"model":"h3-relay-alias-test","prompt":"test","seconds":"5","size":"2k","aspect_ratio":"16:9"}`
+			if i >= 3 {
+				body = `{"model":"h3-relay-alias-test","content":[{"type":"text","text":"test"},{"type":"image_url","image_url":{"url":"https://cdn.test/a.png"},"role":"reference_image"},{"type":"video_url","video_url":{"url":"https://cdn.test/v.mp4"},"role":"reference_video"}],"seconds":"5","size":"2k"}`
+			}
+			if i == 3 {
+				usage = `{"input_seconds":4,"total_tokens":9000000}`
+			} else {
+				usage = `{"total_tokens":9000000}`
+			}
+			c.Request = httptest.NewRequest("POST", "/v1/videos", strings.NewReader(body))
 			c.Request.Header.Set("Content-Type", "application/json")
 			c.Set("model_mapping", `{"h3-relay-alias-test":"MiniMax-H3"}`)
 			common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeMiniMax)
@@ -66,7 +79,14 @@ func TestH3RelayNormalizedPricingAndTerminalLifecycle(t *testing.T) {
 			result, taskErr := RelayTaskSubmit(c, info)
 			require.Nil(t, taskErr)
 			require.NotNil(t, result)
-			require.Equal(t, int(common.QuotaPerUnit), result.Quota) // 5 seconds * $0.10 * group 2
+			expectedHold := common.QuotaPerUnit
+			if i >= 3 {
+				expectedHold *= 2.7 // ($0.50 output + $0.10 image + 15 * $0.05 video) * group 2.
+				require.NotNil(t, info.H3VideoHold)
+				require.Contains(t, string(submitted), `"role":"reference_video"`)
+				require.Contains(t, string(submitted), `"ratio":"adaptive"`)
+			}
+			require.Equal(t, int(expectedHold), result.Quota)
 			require.JSONEq(t, string(info.BillingRequestInput.Body), string(submitted))
 			require.NoError(t, service.SettleBilling(c, info, result.Quota))
 			task := model.InitTask(constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeMiniMax)), info)
@@ -75,7 +95,7 @@ func TestH3RelayNormalizedPricingAndTerminalLifecycle(t *testing.T) {
 			require.Equal(t, "persisted-h3-key", task.PrivateData.Key)
 			task.PrivateData.UpstreamTaskID = result.UpstreamTaskID
 			task.PrivateData.BillingSource = service.BillingSourceWallet
-			task.PrivateData.BillingContext = &model.TaskBillingContext{OriginModelName: name, PerCallBilling: true}
+			task.PrivateData.BillingContext = &model.TaskBillingContext{OriginModelName: name, PerCallBilling: true, H3VideoHold: info.H3VideoHold}
 			task.Data = result.TaskData
 			require.NoError(t, db.Create(task).Error)
 			stale := *task
@@ -104,7 +124,14 @@ func TestH3RelayNormalizedPricingAndTerminalLifecycle(t *testing.T) {
 			require.NoError(t, db.First(&user, userID).Error)
 			wantQuota := initial
 			if terminal == "succeeded" {
-				wantQuota -= result.Quota
+				finalCharge := result.Quota
+				if i == 3 {
+					finalCharge = int(1.6 * common.QuotaPerUnit)
+				}
+				if i == 4 {
+					finalCharge = int(1.2 * common.QuotaPerUnit)
+				}
+				wantQuota -= finalCharge
 			}
 			require.Equal(t, wantQuota, user.Quota)
 			require.Equal(t, "/v2/query/video_generation/provider-h3-task", paths[len(paths)-1])

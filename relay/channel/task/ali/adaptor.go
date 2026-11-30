@@ -46,13 +46,13 @@ type AliVideoInput struct {
 
 // AliVideoParameters 视频参数
 type AliVideoParameters struct {
-	Resolution   string `json:"resolution,omitempty"`    // 分辨率: 480P/720P/1080P（图生视频、首尾帧生视频）
-	Size         string `json:"size,omitempty"`          // 尺寸: 如 "832*480"（文生视频）
-	Duration     int    `json:"duration,omitempty"`      // 时长: 3-10秒
-	PromptExtend bool   `json:"prompt_extend,omitempty"` // 是否开启prompt智能改写
-	Watermark    bool   `json:"watermark,omitempty"`     // 是否添加水印
-	Audio        *bool  `json:"audio,omitempty"`         // 是否添加音频（wan2.5）
-	Seed         int    `json:"seed,omitempty"`          // 随机数种子
+	Resolution   string `json:"resolution,omitempty"` // 分辨率: 480P/720P/1080P（图生视频、首尾帧生视频）
+	Size         string `json:"size,omitempty"`       // 尺寸: 如 "832*480"（文生视频）
+	Duration     int    `json:"duration,omitempty"`   // 时长: 3-10秒
+	PromptExtend bool   `json:"prompt_extend"`        // 是否开启prompt智能改写
+	Watermark    bool   `json:"watermark"`            // 是否添加水印
+	Audio        *bool  `json:"audio,omitempty"`      // 是否添加音频（wan2.5）
+	Seed         *int   `json:"seed,omitempty"`       // 随机数种子
 }
 
 // AliVideoResponse 阿里通义万相响应
@@ -258,6 +258,17 @@ func (a *TaskAdaptor) convertToAliRequest(info *relaycommon.RelayInfo, req relay
 	upstreamModel := req.Model
 	if info.IsModelMapped {
 		upstreamModel = info.UpstreamModelName
+	}
+	if params, ok := req.Metadata["parameters"].(map[string]any); ok {
+		size, _ := params["size"].(string)
+		resolution, _ := params["resolution"].(string)
+		if size != "" && resolution != "" {
+			return nil, fmt.Errorf("use one Wan size or resolution")
+		}
+		if req.Size == "" && req.Resolution == "" {
+			req.Size = size
+			req.Resolution = resolution
+		}
 	}
 	if req.Size == "" && req.Resolution != "" {
 		req.Size = req.Resolution

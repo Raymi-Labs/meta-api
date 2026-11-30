@@ -34,7 +34,7 @@ type requestPayload struct {
 	Seed              int      `json:"seed,omitempty"`
 	Resolution        string   `json:"resolution,omitempty"`
 	MovementAmplitude string   `json:"movement_amplitude,omitempty"`
-	Bgm               bool     `json:"bgm,omitempty"`
+	Bgm               bool     `json:"bgm"`
 	Payload           string   `json:"payload,omitempty"`
 	CallbackUrl       string   `json:"callback_url,omitempty"`
 }
@@ -243,7 +243,7 @@ func (a *TaskAdaptor) convertToRequestPayload(req *relaycommon.TaskSubmitReq, in
 	// Routing and billing use the canonical request, not metadata overrides.
 	r.Model = taskcommon.DefaultString(info.UpstreamModelName, "viduq1")
 	r.Duration = taskcommon.DefaultInt(req.Duration, 5)
-	r.Resolution = taskcommon.DefaultString(req.Size, "1080p")
+	r.Resolution = taskcommon.DefaultString(req.Resolution, taskcommon.DefaultString(req.Size, "1080p"))
 	return &r, nil
 }
 

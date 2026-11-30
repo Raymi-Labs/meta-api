@@ -305,6 +305,8 @@ type RelayInfo struct {
 
 	// TieredBillingSnapshot is a frozen snapshot of tiered billing rules
 	// captured at pre-consume time. Non-nil only when billing mode is "tiered_expr".
+	H3ReferencePrice      *H3ReferencePrice
+	H3VideoHold           *H3VideoHold
 	TaskBillingLogInfo    map[string]interface{}
 	TieredBillingSnapshot *billingexpr.BillingSnapshot
 	BillingRequestInput   *billingexpr.RequestInput
@@ -929,16 +931,31 @@ func (t *TaskSubmitReq) UnmarshalMetadata(v any) error {
 	return nil
 }
 
+const H3MaxInputSeconds = 15
+
+type H3ReferencePrice struct {
+	ImageUSD          float64
+	VideoUSDPerSecond float64
+}
+
+// H3VideoHold captures submission-time prices after group and time modifiers.
+// BaseQuota covers the output and all known input images.
+type H3VideoHold struct {
+	BaseQuota      int     `json:"base_quota"`
+	QuotaPerSecond float64 `json:"quota_per_second"`
+}
+
 type TaskInfo struct {
-	Code             int    `json:"code"`
-	TaskID           string `json:"task_id"`
-	Status           string `json:"status"`
-	Reason           string `json:"reason,omitempty"`
-	Url              string `json:"url,omitempty"`
-	RemoteUrl        string `json:"remote_url,omitempty"`
-	Progress         string `json:"progress,omitempty"`
-	CompletionTokens int    `json:"completion_tokens,omitempty"` // 用于按倍率计费
-	TotalTokens      int    `json:"total_tokens,omitempty"`      // 用于按倍率计费
+	InputVideoSeconds *int   `json:"-"`
+	Code              int    `json:"code"`
+	TaskID            string `json:"task_id"`
+	Status            string `json:"status"`
+	Reason            string `json:"reason,omitempty"`
+	Url               string `json:"url,omitempty"`
+	RemoteUrl         string `json:"remote_url,omitempty"`
+	Progress          string `json:"progress,omitempty"`
+	CompletionTokens  int    `json:"completion_tokens,omitempty"` // 用于按倍率计费
+	TotalTokens       int    `json:"total_tokens,omitempty"`      // 用于按倍率计费
 }
 
 func FailTaskInfo(reason string) *TaskInfo {

@@ -35,18 +35,15 @@ func validH3TaskID(id string) bool {
 	return true
 }
 
-// Only the documented text-to-video subset is enabled. Reference inputs have
-// separate costs and must not be silently accepted with output-seconds pricing.
 type h3Request struct {
-	Model      string   `json:"model"`
-	Content    []h3Text `json:"content"`
-	Duration   int      `json:"duration"`
-	Resolution string   `json:"resolution"`
-	Ratio      string   `json:"ratio"`
-}
-type h3Text struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Model         string            `json:"model"`
+	Content       []h3Item          `json:"content"`
+	Duration      int               `json:"duration"`
+	Resolution    string            `json:"resolution"`
+	Ratio         string            `json:"ratio"`
+	GenerateAudio *bool             `json:"generate_audio,omitempty"`
+	Watermark     *bool             `json:"aigc_watermark,omitempty"`
+	Extra         map[string]string `json:"extra,omitempty"`
 }
 
 // One table drives both normalizeH3 and the published MediaProfile.
@@ -72,39 +69,17 @@ func (a *TaskAdaptor) MediaProfile(upstreamModel string) *dto.MediaProfile {
 	if !ok {
 		return nil
 	}
+	reference := dto.MediaReference{Mode: "none"}
+	if prices := ratio_setting.GetH3VideoInputPrices(upstreamModel); prices != nil && prices.ImageUSDPerImage != nil {
+		reference = dto.MediaReference{Mode: "optional", Field: "images", MaxCount: 9, List: true}
+	}
 	return &dto.MediaProfile{
 		Kind:        "video",
 		Duration:    &dto.MediaIntegerOption{Field: "duration", Encoding: "number", Min: spec.minDuration, Max: h3MaxDuration, Default: spec.minDuration},
 		Resolution:  &dto.MediaChoiceOption{Field: "resolution", Values: slices.Clone(spec.resolutions), Default: "768P"},
 		AspectRatio: &dto.MediaChoiceOption{Field: "ratio", Values: slices.Clone(h3Ratios), Default: "16:9"},
-		Reference:   dto.MediaReference{Mode: "none"},
+		Reference:   reference,
 	}
-}
-
-func h3Prompt(raw map[string]any) (string, error) {
-	prompt, ok := raw["prompt"].(string)
-	if _, exists := raw["prompt"]; exists && !ok {
-		return "", fmt.Errorf("prompt must be a string")
-	}
-	if content, exists := raw["content"]; exists {
-		items, ok := content.([]any)
-		if !ok || len(items) != 1 {
-			return "", fmt.Errorf("H3 currently supports text-to-video only: content must contain one text item")
-		}
-		item, ok := items[0].(map[string]any)
-		if !ok || len(item) != 2 || item["type"] != "text" {
-			return "", fmt.Errorf("H3 reference inputs are not supported by this billing path")
-		}
-		text, ok := item["text"].(string)
-		if !ok || (prompt != "" && prompt != text) {
-			return "", fmt.Errorf("content text is invalid or conflicts with prompt")
-		}
-		prompt = text
-	}
-	if strings.TrimSpace(prompt) == "" {
-		return "", fmt.Errorf("H3 requires a non-empty prompt or text content")
-	}
-	return prompt, nil
 }
 
 func normalizeH3(raw map[string]any, upstreamModel string) (*h3Request, error) {
@@ -113,10 +88,10 @@ func normalizeH3(raw map[string]any, upstreamModel string) (*h3Request, error) {
 		return nil, fmt.Errorf("unsupported H3 model")
 	}
 	minDuration, resolutions := spec.minDuration, spec.resolutions
-	allowed := map[string]bool{"model": true, "prompt": true, "content": true, "duration": true, "seconds": true, "resolution": true, "size": true, "ratio": true, "aspect_ratio": true, "metadata": true}
+	allowed := map[string]bool{"image": true, "input_reference": true, "images": true, "aigc_watermark": true, "extra": true, "generate_audio": true, "model": true, "prompt": true, "content": true, "duration": true, "seconds": true, "resolution": true, "size": true, "ratio": true, "aspect_ratio": true, "metadata": true}
 	for key := range raw {
 		if !allowed[key] {
-			return nil, fmt.Errorf("H3 parameter %q is not supported by the text-to-video path", key)
+			return nil, fmt.Errorf("H3 parameter %q is not supported by the H3 gateway", key)
 		}
 	}
 	// Merge only scalar aliases. A conflicting value is an error, never an
@@ -142,7 +117,7 @@ func normalizeH3(raw map[string]any, upstreamModel string) (*h3Request, error) {
 			fields[key] = value
 		}
 	}
-	prompt, err := h3Prompt(raw)
+	inputs, err := h3Content(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -211,10 +186,43 @@ func normalizeH3(raw map[string]any, upstreamModel string) (*h3Request, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !contains(h3Ratios, ratio) {
-		return nil, fmt.Errorf("H3 text-to-video requires an explicit supported ratio (adaptive is not supported)")
+	if ratio != "" && ratio != "adaptive" && !contains(h3Ratios, ratio) {
+		return nil, fmt.Errorf("unsupported H3 ratio")
 	}
-	return &h3Request{Model: upstreamModel, Content: []h3Text{{Type: "text", Text: prompt}}, Duration: duration, Resolution: resolution, Ratio: ratio}, nil
+	switch {
+	case len(inputs.Items) == 1:
+		if !contains(h3Ratios, ratio) {
+			return nil, fmt.Errorf("H3 text-to-video requires an explicit ratio")
+		}
+	case inputs.Frames > 0:
+		ratio = "adaptive"
+	case ratio == "" || ratio == "adaptive":
+		if upstreamModel == "MiniMax-H3-Lite" {
+			return nil, fmt.Errorf("H3 Lite reference inputs require an explicit ratio")
+		}
+		ratio = "adaptive"
+	}
+	req := &h3Request{Model: upstreamModel, Content: inputs.Items, Duration: duration, Resolution: resolution, Ratio: ratio}
+	for field, target := range map[string]**bool{"generate_audio": &req.GenerateAudio, "aigc_watermark": &req.Watermark} {
+		if v, exists := raw[field]; exists {
+			flag, ok := v.(bool)
+			if !ok {
+				return nil, fmt.Errorf("%s must be boolean", field)
+			}
+			*target = &flag
+		}
+	}
+	if value, exists := raw["extra"]; exists {
+		extra, ok := value.(map[string]any)
+		mode, _ := extra["prompt_expansion_mode"].(string)
+		if !ok || upstreamModel != "MiniMax-H3-Max" || (len(extra) != 0 && (len(extra) != 1 || !contains([]string{"disabled", "balanced", "quality"}, mode))) {
+			return nil, fmt.Errorf("invalid H3 Max extra options")
+		}
+		if mode != "" {
+			req.Extra = map[string]string{"prompt_expansion_mode": mode}
+		}
+	}
+	return req, nil
 }
 
 // PrepareTaskRequest runs after model mapping, before billing/any paid request.
@@ -235,6 +243,10 @@ func (a *TaskAdaptor) PrepareTaskRequest(c *gin.Context, info *relaycommon.Relay
 	if !strings.HasPrefix(strings.ToLower(c.GetHeader("Content-Type")), "application/json") {
 		return fmt.Errorf("H3 requires application/json")
 	}
+	storage, err := common.GetBodyStorage(c)
+	if err != nil || storage.Size() > 64<<20 {
+		return fmt.Errorf("H3 requires a readable JSON body of at most 64 MiB")
+	}
 	var raw map[string]any
 	if err := common.UnmarshalBodyReusable(c, &raw); err != nil {
 		return fmt.Errorf("invalid H3 JSON request")
@@ -252,6 +264,10 @@ func (a *TaskAdaptor) PrepareTaskRequest(c *gin.Context, info *relaycommon.Relay
 			return fmt.Errorf("H3 fixed task price must be finite and between 0 and 1000000 USD")
 		}
 	}
+	info.H3ReferencePrice, err = referencePrice(payload)
+	if err != nil {
+		return err
+	}
 	a.h3Body, err = common.Marshal(payload)
 	if err != nil {
 		return err
@@ -265,7 +281,10 @@ type h3TaskResponse struct {
 		ID       string `json:"id"`
 		Status   string `json:"status"`
 		Modality string `json:"modality"`
-		Content  struct {
+		Usage    struct {
+			InputSeconds *int `json:"input_seconds"`
+		} `json:"usage"`
+		Content struct {
 			URL string `json:"url"`
 		} `json:"content"`
 		Error *struct {
@@ -304,6 +323,7 @@ func (a *TaskAdaptor) parseH3Result(body []byte) (*relaycommon.TaskInfo, error) 
 		result.Status = model.TaskStatusSuccess
 		result.Progress = "100%"
 		result.Url = task.Content.URL
+		result.InputVideoSeconds = task.Usage.InputSeconds
 	case "failed", "cancelled":
 		result.Status = model.TaskStatusFailure
 		result.Progress = "100%"

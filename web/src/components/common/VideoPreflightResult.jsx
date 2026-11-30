@@ -43,9 +43,12 @@ export default function VideoPreflightResult({ data, showHistory = true }) {
       {data.quote && (
         <div className='rounded-lg border border-[var(--semi-color-border)] p-3'>
           <Typography.Text strong>
-            {t('本站估算扣费（USD）')} $
+            {t('本站估算扣费（USD）')} {data.quote.max_input_video_seconds ? '≤ $' : '$'}
             {Number(data.quote.amount_usd).toFixed(6)}
           </Typography.Text>
+          {data.quote.max_input_video_seconds > 0 && (
+            <div>{t('输入视频')} ≤ {data.quote.max_input_video_seconds} {t('秒')}</div>
+          )}
           <div>
             {t('分组')}：{data.quote.group} · {t('分组倍率')}：
             {data.quote.group_ratio} · {t('时段倍率')}：{data.quote.time_ratio}

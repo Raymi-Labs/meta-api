@@ -46,12 +46,13 @@ type videoHistoryItem struct {
 }
 
 type videoPriceReference struct {
-	Quota        int     `json:"quota"`
-	AmountUSD    float64 `json:"amount_usd"`
-	Group        string  `json:"group"`
-	GroupRatio   float64 `json:"group_ratio"`
-	TimeRatio    float64 `json:"time_ratio"`
-	CalculatedAt int64   `json:"calculated_at"`
+	MaxInputSeconds int     `json:"max_input_video_seconds,omitempty"`
+	Quota           int     `json:"quota"`
+	AmountUSD       float64 `json:"amount_usd"`
+	Group           string  `json:"group"`
+	GroupRatio      float64 `json:"group_ratio"`
+	TimeRatio       float64 `json:"time_ratio"`
+	CalculatedAt    int64   `json:"calculated_at"`
 }
 
 func channelTestModel(ch *model.Channel, requested string) string {
@@ -236,7 +237,11 @@ func calculateVideoPriceReference(c *gin.Context, ch *model.Channel, name, group
 	if err != nil {
 		return nil, fmt.Errorf("当前参数不能完成本地估价，请检查定价表达式和请求参数")
 	}
-	return &videoPriceReference{Quota: price.Quota, AmountUSD: float64(price.Quota) / common.QuotaPerUnit, Group: group, GroupRatio: price.GroupRatioInfo.GroupRatio, TimeRatio: price.TimeRatioInfo.EffectiveRatio(), CalculatedAt: time.Now().Unix()}, nil
+	maxInputSeconds := 0
+	if info.H3VideoHold != nil {
+		maxInputSeconds = relaycommon.H3MaxInputSeconds
+	}
+	return &videoPriceReference{MaxInputSeconds: maxInputSeconds, Quota: price.Quota, AmountUSD: float64(price.Quota) / common.QuotaPerUnit, Group: group, GroupRatio: price.GroupRatioInfo.GroupRatio, TimeRatio: price.TimeRatioInfo.EffectiveRatio(), CalculatedAt: time.Now().Unix()}, nil
 }
 
 func VideoChannelPreflight(c *gin.Context) {

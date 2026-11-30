@@ -63,7 +63,7 @@ type requestPayload struct {
 	AspectRatio    string         `json:"aspect_ratio,omitempty"`
 	ModelName      string         `json:"model_name,omitempty"`
 	Model          string         `json:"model,omitempty"` // Compatible with upstreams that only recognize "model"
-	CfgScale       float64        `json:"cfg_scale,omitempty"`
+	CfgScale       float64        `json:"cfg_scale"`
 	StaticMask     string         `json:"static_mask,omitempty"`
 	DynamicMasks   []DynamicMask  `json:"dynamic_masks,omitempty"`
 	CameraControl  *CameraControl `json:"camera_control,omitempty"`

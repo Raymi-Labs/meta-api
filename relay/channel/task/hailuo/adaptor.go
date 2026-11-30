@@ -52,9 +52,16 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 			return service.TaskErrorWrapperLocal(fmt.Errorf("invalid video JSON"), "invalid_request", http.StatusBadRequest)
 		}
 		if _, hasContent := raw["content"]; hasContent || isH3Family(info.OriginModelName) {
-			prompt, err := h3Prompt(raw)
-			if err != nil {
-				return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
+			// Validation of native content depends on the mapped upstream model.
+			prompt, _ := raw["prompt"].(string)
+			if items, ok := raw["content"].([]any); ok && prompt == "" {
+				for _, value := range items {
+					item, _ := value.(map[string]any)
+					if item["type"] == "text" {
+						prompt, _ = item["text"].(string)
+						break
+					}
+				}
 			}
 			name, _ := raw["model"].(string)
 			c.Set("task_request", relaycommon.TaskSubmitReq{Prompt: prompt, Model: name})

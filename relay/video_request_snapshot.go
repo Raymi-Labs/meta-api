@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -49,6 +50,17 @@ func PrepareVideoRequestSnapshot(c *gin.Context, info *relaycommon.RelayInfo, ad
 	_ = common.Unmarshal(original, &view)
 	if view == nil {
 		view = make(map[string]any)
+	}
+	// Native fields must survive the typed adapter, including nested media.
+	// Gateway aliases are deliberately transformed by the individual adapters.
+	for key, requested := range view {
+		switch key {
+		case "model", "prompt", "images", "image", "input_reference", "resolution", "size", "aspect_ratio", "aspectRatio", "duration", "seconds", "height", "mode", "metadata":
+			continue
+		}
+		if actual, exists := wire[key]; !exists || !videoWireContains(actual, requested) {
+			return nil, fmt.Errorf("video adapter does not support the requested field %q or its value", key)
+		}
 	}
 	for key, value := range wire {
 		view[key] = value
@@ -186,4 +198,36 @@ func videoNumber(value any) (float64, error) {
 		return 0, fmt.Errorf("duration must be a positive integer")
 	}
 	return n, nil
+}
+
+// Providers may add defaults and roles, but must preserve all explicitly
+// supplied members of a native JSON object and the order of native arrays.
+func videoWireContains(actual, requested any) bool {
+	switch want := requested.(type) {
+	case map[string]any:
+		obj, ok := actual.(map[string]any)
+		if !ok {
+			return false
+		}
+		for k, v := range want {
+			got, exists := obj[k]
+			if !exists || !videoWireContains(got, v) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		list, ok := actual.([]any)
+		if !ok || len(list) != len(want) {
+			return false
+		}
+		for i, v := range want {
+			if !videoWireContains(list[i], v) {
+				return false
+			}
+		}
+		return true
+	default:
+		return reflect.DeepEqual(actual, requested)
+	}
 }

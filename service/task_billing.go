@@ -232,7 +232,7 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 		}
 		return
 	}
-	if actualQuota <= 0 {
+	if actualQuota < 0 || (actualQuota == 0 && (task.PrivateData.BillingContext == nil || task.PrivateData.BillingContext.H3VideoHold == nil)) {
 		return
 	}
 	preConsumedQuota := task.Quota

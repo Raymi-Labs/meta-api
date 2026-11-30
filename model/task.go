@@ -122,17 +122,18 @@ type TaskPrivateData struct {
 
 // TaskBillingContext 记录任务提交时的计费参数，以便轮询阶段可以重新计算额度。
 type TaskBillingContext struct {
-	NoDiscount         bool               `json:"no_discount,omitempty"`           // 模型统一基础价策略快照
-	ModelPrice         float64            `json:"model_price,omitempty"`           // 模型单价
-	GroupRatio         float64            `json:"group_ratio,omitempty"`           // 分组倍率
-	ModelRatio         float64            `json:"model_ratio,omitempty"`           // 模型倍率
-	TimeRatio          float64            `json:"time_ratio,omitempty"`            // 时间倍率
-	TimeRatioRuleID    string             `json:"time_ratio_rule_id,omitempty"`    // 命中的时间倍率规则
-	TimeRatioTimezone  string             `json:"time_ratio_timezone,omitempty"`   // 时间倍率时区
-	TimeRatioMatchedAt string             `json:"time_ratio_matched_at,omitempty"` // 时间倍率匹配时间
-	OtherRatios        map[string]float64 `json:"other_ratios,omitempty"`          // 附加倍率（时长、分辨率等）
-	OriginModelName    string             `json:"origin_model_name,omitempty"`     // 模型名称，必须为OriginModelName
-	PerCallBilling     bool               `json:"per_call_billing,omitempty"`      // 按次计费：跳过轮询阶段的差额结算
+	H3VideoHold        *commonRelay.H3VideoHold `json:"h3_video_hold,omitempty"`
+	NoDiscount         bool                     `json:"no_discount,omitempty"`           // 模型统一基础价策略快照
+	ModelPrice         float64                  `json:"model_price,omitempty"`           // 模型单价
+	GroupRatio         float64                  `json:"group_ratio,omitempty"`           // 分组倍率
+	ModelRatio         float64                  `json:"model_ratio,omitempty"`           // 模型倍率
+	TimeRatio          float64                  `json:"time_ratio,omitempty"`            // 时间倍率
+	TimeRatioRuleID    string                   `json:"time_ratio_rule_id,omitempty"`    // 命中的时间倍率规则
+	TimeRatioTimezone  string                   `json:"time_ratio_timezone,omitempty"`   // 时间倍率时区
+	TimeRatioMatchedAt string                   `json:"time_ratio_matched_at,omitempty"` // 时间倍率匹配时间
+	OtherRatios        map[string]float64       `json:"other_ratios,omitempty"`          // 附加倍率（时长、分辨率等）
+	OriginModelName    string                   `json:"origin_model_name,omitempty"`     // 模型名称，必须为OriginModelName
+	PerCallBilling     bool                     `json:"per_call_billing,omitempty"`      // 按次计费：跳过轮询阶段的差额结算
 }
 
 // GetUpstreamTaskID 获取上游真实 task ID（用于与 provider 通信）

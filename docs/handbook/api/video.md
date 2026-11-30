@@ -34,6 +34,26 @@ curl --fail-with-body -sS 'https://meta-api.com/v1/videos/TASK_ID' \
 
 该协议的结果包含 `status`，并可能提供 `progress`、`created_at`、`completed_at` 和 `error`。按实际返回判断排队、运行、完成或失败。轮询应使用间隔与退避，切勿通过重复提交新任务来“刷新进度”。
 
+## MiniMax H3
+
+`POST /v1/videos`
+
+```json
+{
+  "model": "MiniMax-H3",
+  "content": [
+    {"type": "text", "text": "保留参考图中的角色，沿用参考视频的运镜。"},
+    {"type": "image_url", "image_url": {"url": "https://example.com/character.jpg"}, "role": "reference_image"},
+    {"type": "video_url", "video_url": {"url": "https://example.com/camera.mp4"}, "role": "reference_video"}
+  ],
+  "duration": 5,
+  "resolution": "768P",
+  "ratio": "16:9"
+}
+```
+
+将示例地址替换为自己的素材地址。参考图和视频须已配置本站输入价。每次最多支持 9 张参考图、3 段参考视频，视频合计最多 15 秒。输入视频先按 15 秒预留，再按实际输入秒数结算。
+
 ## 获取成品
 
 Grok 完成后可从 `metadata.url` 获取视频链接。

@@ -302,3 +302,50 @@ func TestMuseExplicitDimensionsBillingMatchesWire(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, float64(181000), cost)
 }
+
+func TestVideoNativeFieldsReachWireOrFailBeforeBilling(t *testing.T) {
+	for _, tc := range []struct {
+		ch          int
+		model, body string
+		valid       bool
+	}{
+		{constant.ChannelTypeAli, "wan2.5-i2v-preview", `{"input":{"prompt":"go","img_url":"https://cdn.test/a.png"},"parameters":{"duration":6,"watermark":false,"seed":0}}`, true},
+		{constant.ChannelTypeGemini, "veo", `{"instances":[{"prompt":"go"}],"parameters":{"durationSeconds":8,"negativePrompt":"blur"}}`, true},
+		{constant.ChannelTypeVertexAi, "veo", `{"instances":[{"prompt":"go"}],"parameters":{"durationSeconds":8,"sampleCount":2}}`, true},
+		{constant.ChannelTypeDoubaoVideo, "doubao-seedance-2-5-260628", `{"content":[{"type":"text","text":"go"},{"type":"image_url","image_url":{"url":"https://cdn.test/a.png"},"role":"reference_image"}],"generate_audio":false,"ratio":"16:9"}`, true},
+		{constant.ChannelTypeKling, "kling-v2-master", `{"prompt":"go","duration":"5","cfg_scale":0.3,"negative_prompt":"blur","aspect_ratio":"16:9"}`, true},
+		{constant.ChannelTypeVidu, "viduq2", `{"prompt":"go","resolution":"720p","movement_amplitude":"large","bgm":false}`, true},
+		{constant.ChannelTypeJimeng, "jimeng", `{"prompt":"go","frames":121,"image_urls":["https://cdn.test/a.png"]}`, true},
+		{constant.ChannelTypeMiniMax, "MiniMax-Hailuo-2.3", `{"prompt":"go","first_frame_image":"https://cdn.test/a.png","prompt_optimizer":false}`, true},
+		{constant.ChannelTypeAli, "wan2.5-i2v-preview", `{"input":{"prompt":"go","unknown_feature":true}}`, false},
+		{constant.ChannelTypeGemini, "veo", `{"instances":[{"prompt":"go","unknown":false}]}`, false},
+		{constant.ChannelTypeVidu, "viduq2", `{"prompt":"go","video_url":"https://cdn.test/v.mp4"}`, false},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			var raw map[string]any
+			require.NoError(t, common.UnmarshalJsonStr(tc.body, &raw))
+			raw["model"] = tc.model
+			data, err := common.Marshal(raw)
+			require.NoError(t, err)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest("POST", "/v1/videos", strings.NewReader(string(data)))
+			c.Request.Header.Set("Content-Type", "application/json")
+			defer common.CleanupBodyStorage(c)
+			info := &relaycommon.RelayInfo{OriginModelName: tc.model, TaskRelayInfo: &relaycommon.TaskRelayInfo{}, ChannelMeta: &relaycommon.ChannelMeta{ChannelType: tc.ch, UpstreamModelName: tc.model}}
+			a := GetTaskAdaptor(constant.TaskPlatform(strconv.Itoa(tc.ch)))
+			a.Init(info)
+			require.Nil(t, a.ValidateRequestAndSetAction(c, info))
+			wire, err := PrepareVideoRequestSnapshot(c, info, a)
+			if !tc.valid {
+				require.Error(t, err)
+				require.Nil(t, info.BillingRequestInput)
+				return
+			}
+			require.NoError(t, err)
+			var sent map[string]any
+			require.NoError(t, common.Unmarshal(wire, &sent))
+			delete(raw, "model")
+			require.True(t, videoWireContains(sent, raw), "%s", wire)
+		})
+	}
+}

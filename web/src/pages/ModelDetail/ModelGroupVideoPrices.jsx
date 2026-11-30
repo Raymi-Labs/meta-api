@@ -138,11 +138,6 @@ export default function ModelGroupVideoPrices({ items, pricing, model, data }) {
   if (!prices.length) return null;
   return (
     <table className='model-h3-group-prices'>
-      {model.h3_input_prices && (
-        <caption className='model-h3-input-status'>
-          {t('输入素材已定价，当前文生视频接口暂不支持素材输入。')}
-        </caption>
-      )}
       <thead>
         <tr>
           <th scope='col'>{t('计费项目')}</th>

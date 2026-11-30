@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/types"
@@ -701,6 +702,22 @@ func truncateBase64(s string) string {
 //  2. taskResult.TotalTokens > 0 → 按 token 重算
 //  3. 都不满足 → 保持预扣额度不变
 func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, taskResult *relaycommon.TaskInfo) {
+	if bc := task.PrivateData.BillingContext; bc != nil && bc.H3VideoHold != nil {
+		hold := bc.H3VideoHold
+		seconds := 0
+		if n := taskResult.InputVideoSeconds; n != nil && *n >= 0 && *n <= relaycommon.H3MaxInputSeconds {
+			seconds = *n
+		} else {
+			logger.LogWarn(ctx, fmt.Sprintf("H3 task %s has no valid input_seconds; releasing the unverified input-video charge", task.TaskID))
+		}
+		actual, err := billingexpr.QuotaRoundChecked(float64(hold.BaseQuota) + float64(seconds)*hold.QuotaPerSecond)
+		if err != nil || actual > task.Quota {
+			logger.LogError(ctx, fmt.Sprintf("invalid H3 input hold on task %s", task.TaskID))
+			return
+		}
+		RecalculateTaskQuota(ctx, task, actual, "H3参考视频实际输入秒数")
+		return
+	}
 	// 0. 按次计费的任务不做差额结算
 	if bc := task.PrivateData.BillingContext; bc != nil && bc.PerCallBilling {
 		logger.LogInfo(ctx, fmt.Sprintf("任务 %s 按次计费，跳过差额结算", task.TaskID))

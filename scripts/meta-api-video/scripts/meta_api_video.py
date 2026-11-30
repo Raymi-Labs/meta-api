@@ -23,6 +23,10 @@ MODEL = "grok-imagine-video"
 MODELS = {MODEL, "grok-imagine-video-1.5"}
 COMPAT_PROFILES = {
     SEEDANCE_MODEL: (4, "720p", False),
+    "MiniMax-H3": (4, "768P", False),
+    "MiniMax-H3-Highspeed": (4, "768P", False),
+    "MiniMax-H3-Lite": (4, "768P", False),
+    "MiniMax-H3-Max": (5, "768P", False),
     "flow-video-gemini-omni-flash-1.1": (4, "720p", False),
     "flow-video-gemini-omni-flash-1.1-1080p": (4, "1080p", False),
     "muse-video": (4, "720p", False),
@@ -173,20 +177,41 @@ def payload_for(args):
         raise VideoError("Supply a complete model ID.")
     if args.model == "flow-video-veo-3.1-lite":
         raise VideoError("Veo Lite is retired by user policy; only existing-task recovery is enabled.")
+    if args.request_json:
+        if any((args.prompt, args.image, args.images, args.first_frame, args.last_frame,
+                args.resolution, args.aspect_ratio, args.size, args.duration is not None, args.protocol != "auto")):
+            raise VideoError("--request-json supplies the entire body; use --model to confirm its model ID.")
+        with Path(args.request_json).open("rb") as stream:
+            data = stream.read((64 << 20) + 1)
+        if len(data) > 64 << 20:
+            raise VideoError("Request JSON exceeds 64 MiB.")
+        payload = json.loads(data)
+        if not isinstance(payload, dict) or payload.get("model") != args.model:
+            raise VideoError("Request body model must match --model.")
+        return payload
     if not args.prompt or not args.prompt.strip():
         raise VideoError("A non-empty prompt is required.")
     if args.image and args.images:
         raise VideoError("Use either --image or --images, not both.")
     frames = bool(args.first_frame or args.last_frame)
-    if args.last_frame and not args.first_frame:
+    protocol = args.protocol
+    known_xai = args.model in {MODEL, "grok-imagine-video-1.5"}
+    if protocol == "auto":
+        if args.model in COMPAT_PROFILES and args.model.startswith("MiniMax-H3"):
+            protocol = "h3"
+        elif args.model == SEEDANCE_MODEL:
+            protocol = "seedance"
+        else:
+            protocol = "xai" if known_xai else "openai"
+    if args.last_frame and not args.first_frame and protocol != "h3":
         raise VideoError("--last-frame requires --first-frame.")
     if frames and (args.image or args.images):
         raise VideoError("First/last frames cannot be mixed with reference photos.")
     args.aspect_ratio = args.aspect_ratio or ("adaptive" if frames else "16:9")
     profile = COMPAT_PROFILES.get(args.model)
-    known_xai = args.model in {MODEL, "grok-imagine-video-1.5"}
     args.duration = args.duration if args.duration is not None else (profile[0] if profile else (1 if known_xai else 4))
-    args.resolution = args.resolution or (profile[1] if profile else ("480p" if known_xai else "720p"))
+    default_resolution = "768P" if protocol == "h3" else ("480p" if known_xai else "720p")
+    args.resolution = args.resolution or (profile[1] if profile else default_resolution)
     if args.duration <= 0:
         raise VideoError("Duration must be a positive integer.")
     for value in (args.resolution, args.aspect_ratio):
@@ -194,18 +219,24 @@ def payload_for(args):
             raise VideoError("Resolution and aspect ratio must be non-empty format tokens.")
     if args.size and not re.fullmatch(r"[1-9][0-9]*x[1-9][0-9]*", args.size):
         raise VideoError("Use --size WIDTHxHEIGHT.")
-    protocol = args.protocol
-    if protocol == "auto":
-        protocol = "seedance" if args.model == SEEDANCE_MODEL else ("xai" if known_xai else "openai")
-    if frames and protocol != "seedance":
-        raise VideoError("First/last frame options require the seedance protocol.")
-    if frames and (args.aspect_ratio != "adaptive" or args.size):
+    if frames and protocol not in ("seedance", "h3"):
+        raise VideoError("First/last frame options require the seedance or H3 protocol.")
+    if frames and protocol == "seedance" and (args.aspect_ratio != "adaptive" or args.size):
         raise VideoError("Seedance frames require --aspect-ratio adaptive and no --size.")
-    refs = ([args.first_frame] + ([args.last_frame] if args.last_frame else [])) if frames else (args.images or ([args.image] if args.image else []))
+    refs = [f for f in (args.first_frame, args.last_frame) if f] if frames else (args.images or ([args.image] if args.image else []))
     budget = [64 * 1024 * 1024]  # local request-memory protection, not a provider limit
     encoded = [reference_data_uri(f, allow_webp=True, budget=budget) for f in refs]
     payload = {"model": args.model, "prompt": args.prompt.strip(), "resolution": args.resolution}
-    if protocol == "seedance":
+    if protocol == "h3":
+        if args.size:
+            raise VideoError("H3 uses --resolution and --aspect-ratio.")
+        items = [{"type": "text", "text": payload.pop("prompt")}]
+        roles = ["reference_image"] * len(encoded)
+        if frames:
+            roles = [role for role, path in (("first_frame", args.first_frame), ("last_frame", args.last_frame)) if path]
+        items.extend({"type": "image_url", "image_url": {"url": src}, "role": role} for role, src in zip(roles, encoded))
+        payload.update(content=items, duration=args.duration, ratio=args.aspect_ratio)
+    elif protocol == "seedance":
         payload.update(seconds=str(args.duration), metadata={"ratio": args.aspect_ratio, "generate_audio": True, "watermark": False})
         if encoded:
             payload["images"] = encoded
@@ -392,7 +423,7 @@ def run(args, request=request_json, clock=time.monotonic, sleep=time.sleep):
     if args.dry_run:
         emit(mode="download" if args.download_only else ("resume" if args.resume else "generate"), origin=origin,
              model=state["model"], state_file=str(path), network_requests=0,
-             **({"task_id": identifier} if (args.resume or args.download_only) else {"parameters": {k: ("[local reference image]" if k in {"input_reference", "image", "images"} else v) for k, v in payload.items()}}))
+             **({"task_id": identifier} if (args.resume or args.download_only) else {"parameters": {k: ("[native input]" if args.request_json or k == "content" else "[local reference image]" if k in {"input_reference", "image", "images"} else v) for k, v in payload.items()}}))
         return 0
     key = os.environ.get("META_API_KEY", "").strip()
     if not key or len(key) > 8192 or any(not 33 <= ord(c) <= 126 for c in key):
@@ -477,7 +508,8 @@ def parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--base-url", help="YuanHeng API origin, optional /v1 suffix")
     p.add_argument("--model", default=MODEL)
-    p.add_argument("--protocol", choices=["auto", "openai", "xai", "seedance"], default="auto", help="Request mapping chosen before the single POST; no automatic protocol retry")
+    p.add_argument("--request-json", help="File containing the complete provider-shaped JSON body for this model")
+    p.add_argument("--protocol", choices=["auto", "openai", "xai", "seedance", "h3"], default="auto", help="Request mapping chosen before the single POST; no automatic protocol retry")
     p.add_argument("--size", help="Explicit WIDTHxHEIGHT, forwarded without changing resolution/ratio")
     p.add_argument("--prompt")
     p.add_argument("--image", help="Local first reference: PNG/JPEG/WebP")
@@ -505,7 +537,7 @@ def effective_wait(args):
     if args.resume or args.download_only:
         state = load_state(Path(args.state).expanduser())
         model, duration = state.get("model"), state.get("duration", 0)
-    return 1800 if model == "muse-video" and duration > 30 else 420
+    return 1800 if model == "muse-video" and (duration or 0) > 30 else 420
 
 
 def main():

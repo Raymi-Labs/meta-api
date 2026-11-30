@@ -36,9 +36,7 @@ export default function H3SecondsPricing({ model, onApply, t }) {
     >
       <Typography.Text strong>{t('视频按秒模板')} · H3</Typography.Text>
       <p className='my-2 text-sm' style={{ color: 'var(--semi-color-text-2)' }}>
-        {t(
-          '仅文生视频，按请求输出秒数计费；填写 USD/秒，分组和时间倍率另算。生成模板后仍需应用更改，不提交视频。',
-        )}
+        {t('输出视频')} · USD / {t('秒')}
       </p>
       <div className='flex flex-wrap gap-3 mb-3'>
         {profile.resolutions.map((resolution) => (

@@ -1,12 +1,12 @@
 # 视频模型接入与本地验收范围
 
-核对日期：2026-10-26。以下描述当前代码与本地模拟结果，不代表任意第三方同名模型、最新型号或生产账号已经生成成功。
+原协议矩阵建立于 2026-10-26，原生 JSON 输入更新于 2026-11-30。以下描述当前代码与本地模拟结果，不代表任意第三方同名模型、最新型号或生产账号已经生成成功。
 
 ## 已有协议范围
 
 | 渠道/协议 | 本地覆盖 | 仍须核对 |
 | --- | --- | --- |
-| MiniMax H3 V2 | H3/Highspeed/Lite/Max 文生视频、明确时长/分辨率/比例、提交与 V2 查询、成功输出、失败/取消退款、账号固定、秒价模板 | 图生/参考视频/参考音频等输入成本未实现；第三方必须兼容 V2 |
+| MiniMax H3 V2 | H3/Highspeed/Lite/Max 文本、首尾帧与混合参考、明确时长/分辨率/比例、提交与 V2 查询、成功输出、失败/取消退款、账号固定、秒价模板 | 需配置本站图片和输入视频秒价，按成功查询的输入秒数结算；第三方必须兼容 V2 |
 | 旧 Hailuo V1 | 旧模型提交/查询协议保留、映射模型不可被 metadata 更换、文件结果获取失败不会标成功 | 新型号不能自动继承 V1；图像字段仍以原适配器能力为准 |
 | Grok Imagine Video | 原生提交/查询、seconds/size 别名、分辨率默认值进入计价、缺结果不成功 | 具体版本参数、参考输入和第三方售价需按实际文档核对 |
 | Sora / OpenAI 视频 | JSON 秒数与默认尺寸同源计价、原 multipart 文件路径、公开任务 ID、内容接口 | multipart 不能使用新表达式模板，直接拒绝而非错误报价；原按次/倍率方式保留；供应商型号生命周期另核实 |
@@ -19,6 +19,19 @@
 | 即梦视觉接口 | 原提交/查询、查询沿用持久化 req_key、错误响应不覆盖为成功、原帧数表达式可用 | 帧数不自动换算秒；通用秒价模板不提供；新 req_key/帧率必须核实 |
 
 未注册原生适配器的 Runway、Luma、HappyHorse 等，视频安全识别只用于避免误点收费测试，不表示已接入。未经确认的第三方 OpenAI 视频兼容协议也不能依据模型名称自动选择原生厂商协议。
+
+## 原生 JSON 输入
+
+`/v1/videos` 与 `/v1/video/generations` 以所选渠道、映射后型号的协议组织生成参数。保留原有调用别名及 multipart 文件入口。接入新字段时要检查模型版本、素材角色、计量单位以及实际发往供应商的 JSON。统一 JSON 入口对厂商顶层字段及其嵌套成员与转换结果逐项核对，未实现的原生字段返回参数错误。历史 `metadata` 扩展以及已知兼容别名继续使用各自的转换逻辑。
+
+| 渠道 | 已支持的原生形状举例 |
+| --- | --- |
+| MiniMax | H3 V2 原生 content（见 [H3](minimax_h3.md)）；V1 的 first_frame_image、last_frame_image、subject_reference |
+| Wan | input、parameters，按原协议保留音频、帧、反向提示词与收费参数 |
+| Seedance | 原生 content、ratio、generate_audio 等；2.5 照片路径仍执行角色检查，参考视频/音频须单独实现并核价 |
+| Gemini / Vertex Veo | 单个文本 instances 项及现有 parameters。未接入的实例字段会在发送前被拒绝 |
+| Kling / Vidu / 即梦 | Kling 的 camera_control、image_tail 与字符串 duration，Vidu 的 movement_amplitude、bgm 与 resolution，即梦的 frames 和 image_urls |
+| Sora 兼容 / xAI | 沿用各自 JSON 转换和既有参考图协议；文件提交走原 multipart 路径 |
 
 ## 统一计价契约
 

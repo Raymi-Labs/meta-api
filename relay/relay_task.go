@@ -146,6 +146,8 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	info.InitChannelMeta(c)
 	// A retry must not reuse another adaptor's normalized pricing snapshot.
 	info.BillingRequestInput = nil
+	info.H3ReferencePrice = nil
+	info.H3VideoHold = nil
 
 	// 1. 确定 platform → 创建适配器 → 验证请求
 	platform := constant.TaskPlatform(c.GetString("platform"))

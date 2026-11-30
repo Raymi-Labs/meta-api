@@ -274,12 +274,25 @@ class VideoTests(unittest.TestCase):
             self.assertEqual(body["model"], model)
             self.assertEqual(body["resolution"], "2160p")
             self.assertEqual(str(body.get("seconds", body.get("duration"))), "181")
-            self.assertEqual(body.get("aspect_ratio", body.get("metadata", {}).get("ratio")), "4:3")
+            self.assertEqual(body.get("aspect_ratio", body.get("ratio",body.get("metadata", {}).get("ratio"))), "4:3")
             self.assertNotIn("size", body)
         body = video.payload_for(self.args("--model", "new-video-model", "--protocol", "xai", "--resolution", "1080p"))
         self.assertIn("duration", body)
         self.assertNotIn("seconds", body)
         self.assertEqual(self.calls, [])
+
+    def test_provider_json_keeps_mixed_inputs_and_hides_them_in_preview(self):
+        path = Path(self.tmp.name) / "request.json"
+        payload = {"model": "MiniMax-H3", "content": [{"type": "text", "text": "private scene"},
+                   {"type": "video_url", "role": "reference_video", "video_url": {"url": "https://media.test/private.mp4"}}]}
+        path.write_text(json.dumps(payload))
+        args = video.parser().parse_args(["--model", "MiniMax-H3", "--request-json", str(path), "--dry-run"])
+        self.assertEqual(video.payload_for(args), payload)
+        self.assertEqual(self.run_request(args, []), 0)
+        self.assertNotIn("private", self.stdout.getvalue())
+        args.model = "another-model"
+        with self.assertRaises(video.VideoError):
+            video.payload_for(args)
 
     def test_compatible_video_profiles_use_seconds_and_size(self):
         for name, resolution, size in [("flow-video-gemini-omni-flash-1.1", "720p", "1280x720"), ("flow-video-gemini-omni-flash-1.1-1080p", "1080p", "1920x1080"), ("muse-video", "720p", "1280x720"), ("snow-grok-imagine-video", "720p", "1280x720")]:
@@ -421,7 +434,10 @@ class VideoTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
         for model in video.MODELS:
             body = video.payload_for(self.args("--model", model, "--images", *paths, paths[0], "--prompt", "x" * 4001))
-            self.assertEqual(len(body["images"]), 5)
+            if model.startswith("MiniMax-H3"):
+                self.assertEqual([item["role"] for item in body["content"][1:]], ["reference_image"] * 5)
+            else:
+                self.assertEqual(len(body["images"]), 5)
         with self.assertRaises(video.VideoError):
             video.payload_for(self.args("--image", paths[0], "--images", paths[1]))
 

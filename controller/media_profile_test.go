@@ -8,11 +8,15 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
 
 func TestUserModelsPublishMediaProfilesForEveryRoute(t *testing.T) {
+	originalPrices := ratio_setting.H3VideoInputPricesJSON()
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateH3VideoInputPrices(originalPrices)) })
+	require.NoError(t, ratio_setting.UpdateH3VideoInputPrices(`{"MiniMax-H3":{"image_usd_per_image":0.25,"free_images_per_task":1}}`))
 	setupTokenModelHelperDB(t)
 	seedTokenModelHelperData(t)
 	previousGroups := setting.UserUsableGroups2JSONString()
@@ -56,7 +60,7 @@ func TestUserModelsPublishMediaProfilesForEveryRoute(t *testing.T) {
 		"duration":    map[string]any{"field": "duration", "encoding": "number", "min": float64(4), "max": float64(15), "default": float64(4)},
 		"resolution":  map[string]any{"field": "resolution", "values": []any{"768P", "2K"}, "default": "768P"},
 		"aspectRatio": map[string]any{"field": "ratio", "values": []any{"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"}, "default": "16:9"},
-		"reference":   map[string]any{"mode": "none"},
+		"reference":   map[string]any{"mode": "optional", "field": "images", "maxCount": float64(9), "list": true},
 	}
 
 	legacy := catalog("group=default")

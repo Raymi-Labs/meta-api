@@ -6,6 +6,8 @@ Status: implemented
 
 H3 不在视频安全预检识别范围，MiniMax 视频适配器仅使用 Hailuo V1。任务表达式读取原始参数而适配器可以补默认值或覆盖 metadata，不能保证收费与实际请求一致。
 
+当前素材提交与结算见[H3 原生参考输入](2026-11-30-video-native-inputs.md)。
+
 ## Decision
 
 复用 MiniMax 渠道与既有任务提交、资金预留、终态 CAS 和退款，按映射后的完整 H3 型号切换 V2 提交和查询；旧 Hailuo 保持 V1。首期明确支持 H3/Highspeed/Lite/Max 文生视频，不支持带额外输入成本的参考素材、编辑或上下文任务。

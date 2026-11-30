@@ -39,7 +39,7 @@ func TestH3NormalizeBillableParameters(t *testing.T) {
 		{"metadata-conflict", `{"prompt":"test","duration":5,"resolution":"2K","ratio":"16:9","metadata":{"duration":15}}`, "MiniMax-H3", false},
 		{"alias-conflict", `{"prompt":"test","duration":5,"seconds":"15","resolution":"2K","ratio":"16:9"}`, "MiniMax-H3", false},
 		{"model-override", `{"prompt":"test","duration":5,"resolution":"2K","ratio":"16:9","metadata":{"model":"MiniMax-H3-Max"}}`, "MiniMax-H3", false},
-		{"reference", `{"prompt":"test","image":"https://example.test/a.png","duration":5,"resolution":"2K","ratio":"16:9"}`, "MiniMax-H3", false},
+		{"reference", `{"prompt":"test","image":"https://example.test/a.png","duration":5,"resolution":"2K","ratio":"16:9"}`, "MiniMax-H3", true},
 		{"content-reference", `{"content":[{"type":"image_url","image_url":{"url":"https://example.test/a.png"}}],"duration":5,"resolution":"2K","ratio":"16:9"}`, "MiniMax-H3", false},
 		{"adaptive", `{"prompt":"test","duration":5,"resolution":"2K","ratio":"adaptive"}`, "MiniMax-H3", false},
 		{"ignored-option", `{"prompt":"test","duration":5,"resolution":"2K","ratio":"16:9","watermark":false}`, "MiniMax-H3", false},
@@ -202,5 +202,53 @@ func TestH3GeneratedSecondsTemplateCanSaveAndChargesCorrectly(t *testing.T) {
 		} else {
 			require.Error(t, err)
 		}
+	}
+}
+
+func TestH3NativeMediaContract(t *testing.T) {
+	media := func(kind, role string) map[string]any {
+		item := map[string]any{"type": kind, kind: map[string]any{"url": "https://cdn.example.test/file"}}
+		if role != "" {
+			item["role"] = role
+		}
+		return item
+	}
+	text := map[string]any{"type": "text", "text": "a scene"}
+	img := media("image_url", "reference_image")
+	vid := media("video_url", "reference_video")
+	audio := media("audio_url", "reference_audio")
+	first := media("image_url", "first_frame")
+	last := media("image_url", "last_frame")
+	for _, tc := range []struct {
+		name, model, ratio, want string
+		items                    []any
+	}{
+		{"mixed", "MiniMax-H3", "", "adaptive", []any{text, img, vid, audio}},
+		{"lite-fixed", "MiniMax-H3-Lite", "4:3", "4:3", []any{vid, text, img}},
+		{"lite-adaptive", "MiniMax-H3-Lite", "", "", []any{text, img}},
+		{"single-frame", "MiniMax-H3", "16:9", "adaptive", []any{text, media("image_url", "")}},
+		{"frame-pair", "MiniMax-H3", "16:9", "adaptive", []any{text, first, last}},
+		{"last-frame", "MiniMax-H3", "", "adaptive", []any{text, last}},
+		{"mixed-modes", "MiniMax-H3", "", "", []any{text, first, vid}},
+		{"missing-role", "MiniMax-H3", "", "", []any{text, media("video_url", "")}},
+		{"duplicate-text", "MiniMax-H3", "", "", []any{text, text, img}},
+		{"too-many-videos", "MiniMax-H3", "", "", []any{text, vid, vid, vid, vid}},
+		{"too-many-images", "MiniMax-H3", "", "", []any{text, img, img, img, img, img, img, img, img, img, img}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := map[string]any{"content": tc.items, "resolution": "768P", "duration": float64(5), "generate_audio": false}
+			if tc.ratio != "" {
+				raw["ratio"] = tc.ratio
+			}
+			got, err := normalizeH3(raw, tc.model)
+			if tc.want == "" {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got.Ratio)
+			require.Len(t, got.Content, len(tc.items))
+			require.False(t, *got.GenerateAudio)
+		})
 	}
 }

@@ -431,6 +431,42 @@ func ModelPriceHelperTask(c *gin.Context, info *relaycommon.RelayInfo) (types.Pr
 		return types.PriceData{}, fmt.Errorf("relay info is nil")
 	}
 	info.TaskBillingLogInfo = nil
+	info.H3VideoHold = nil
+	price, err := modelTaskOutputPrice(c, info)
+	if err != nil || info.H3ReferencePrice == nil {
+		return price, err
+	}
+	inputs := info.H3ReferencePrice
+	quotaPerUSD := common.QuotaPerUnit * price.GroupRatioInfo.GroupRatio * price.TimeRatioInfo.EffectiveRatio()
+	base, err := billingexpr.QuotaRoundChecked(float64(price.Quota) + inputs.ImageUSD*quotaPerUSD)
+	if err != nil {
+		return types.PriceData{}, err
+	}
+	unit := inputs.VideoUSDPerSecond * quotaPerUSD
+	total, err := billingexpr.QuotaRoundChecked(float64(base) + unit*relaycommon.H3MaxInputSeconds)
+	if err != nil {
+		return types.PriceData{}, err
+	}
+	if unit > 0 {
+		info.H3VideoHold = &relaycommon.H3VideoHold{BaseQuota: base, QuotaPerSecond: unit}
+	}
+	if info.TaskBillingLogInfo == nil {
+		info.TaskBillingLogInfo = map[string]interface{}{}
+	}
+	info.TaskBillingLogInfo["input_image_base_usd"] = inputs.ImageUSD
+	info.TaskBillingLogInfo["input_video_reserved_quota"] = total - base
+	info.TaskBillingLogInfo["charged_quota"] = total
+	price.Quota = total
+	price.QuotaToPreConsume = total
+	price.ConservativeQuotaToPreConsume = total
+	if total > 0 {
+		price.FreeModel = false
+	}
+	info.PriceData = price
+	return price, nil
+}
+
+func modelTaskOutputPrice(c *gin.Context, info *relaycommon.RelayInfo) (types.PriceData, error) {
 	exprStr, ok := billing_setting.GetTieredExpr(info.OriginModelName)
 	if !ok {
 		price, err := ModelPriceHelperPerCall(c, info)
