@@ -175,19 +175,27 @@ func normalizeH3(raw map[string]any, upstreamModel string) (*h3Request, error) {
 		}
 		return result, nil
 	}
-	resolution, err := resolveString([]string{"resolution", "size"}, true)
-	if err != nil {
-		return nil, err
-	}
-	if !contains(resolutions, resolution) {
-		return nil, fmt.Errorf("unsupported H3 resolution for model; allowed: %s", strings.Join(resolutions, ", "))
-	}
 	ratio, err := resolveString([]string{"ratio", "aspect_ratio"}, false)
 	if err != nil {
 		return nil, err
 	}
 	if ratio != "" && ratio != "adaptive" && !contains(h3Ratios, ratio) {
 		return nil, fmt.Errorf("unsupported H3 ratio")
+	}
+	resolutionKeys := []string{"resolution", "size"}
+	if size, ok := fields["size"].(string); ok && strings.Contains(strings.ToLower(size), "x") {
+		res, _ := fields["resolution"].(string)
+		if !contains(h3Ratios, ratio) || !matchesH3PixelSize(size, res, ratio) {
+			return nil, fmt.Errorf("H3 pixel size must match the explicit resolution and ratio")
+		}
+		resolutionKeys = []string{"resolution"}
+	}
+	resolution, err := resolveString(resolutionKeys, true)
+	if err != nil {
+		return nil, err
+	}
+	if !contains(resolutions, resolution) {
+		return nil, fmt.Errorf("unsupported H3 resolution for model; allowed: %s", strings.Join(resolutions, ", "))
 	}
 	switch {
 	case len(inputs.Items) == 1:
@@ -225,31 +233,42 @@ func normalizeH3(raw map[string]any, upstreamModel string) (*h3Request, error) {
 	return req, nil
 }
 
+// Treat only sub-pixel rounding as equivalent (e.g. 854x480 for 16:9).
+// Do not guess the pixel dimensions of the provider's 2K tier.
+func matchesH3PixelSize(size, resolution, ratio string) bool {
+	pair := func(s, sep string) (int64, int64) {
+		x, y, _ := strings.Cut(s, sep)
+		a, e1 := strconv.ParseUint(x, 10, 16)
+		b, e2 := strconv.ParseUint(y, 10, 16)
+		if e1 != nil || e2 != nil || a == 0 || b == 0 {
+			return 0, 0
+		}
+		return int64(a), int64(b)
+	}
+	w, h := pair(strings.ToLower(size), "x")
+	a, b := pair(ratio, ":")
+	if w == 0 || a == 0 || !strings.EqualFold(resolution, strconv.FormatInt(min(w, h), 10)+"P") {
+		return false
+	}
+	d := w*b - h*a
+	return -min(a, b) < d && d < min(a, b)
+}
+
 // PrepareTaskRequest runs after model mapping, before billing/any paid request.
 func (a *TaskAdaptor) PrepareTaskRequest(c *gin.Context, info *relaycommon.RelayInfo) error {
 	a.h3Body = nil
+	raw, err := a.requestFields(c)
+	if err != nil {
+		return err
+	}
 	if !isH3Family(info.UpstreamModelName) {
-		if strings.HasPrefix(strings.ToLower(c.GetHeader("Content-Type")), "application/json") {
-			var raw map[string]any
-			if err := common.UnmarshalBodyReusable(c, &raw); err != nil {
-				return err
-			}
-			if _, exists := raw["content"]; exists {
-				return fmt.Errorf("content-array video requests require an H3 upstream model")
-			}
+		if _, exists := raw["content"]; exists {
+			return fmt.Errorf("content-array video requests require an H3 upstream model")
 		}
 		return nil
 	}
-	if !strings.HasPrefix(strings.ToLower(c.GetHeader("Content-Type")), "application/json") {
-		return fmt.Errorf("H3 requires application/json")
-	}
-	storage, err := common.GetBodyStorage(c)
-	if err != nil || storage.Size() > 64<<20 {
-		return fmt.Errorf("H3 requires a readable JSON body of at most 64 MiB")
-	}
-	var raw map[string]any
-	if err := common.UnmarshalBodyReusable(c, &raw); err != nil {
-		return fmt.Errorf("invalid H3 JSON request")
+	if c.ContentType() != gin.MIMEJSON && c.ContentType() != gin.MIMEMultipartPOSTForm {
+		return fmt.Errorf("H3 requires application/json or multipart/form-data")
 	}
 	payload, err := normalizeH3(raw, info.UpstreamModelName)
 	if err != nil {
@@ -271,6 +290,10 @@ func (a *TaskAdaptor) PrepareTaskRequest(c *gin.Context, info *relaycommon.Relay
 	a.h3Body, err = common.Marshal(payload)
 	if err != nil {
 		return err
+	}
+	if len(a.h3Body) > maxMiniMaxBodyBytes {
+		a.h3Body = nil
+		return fmt.Errorf("encoded H3 request exceeds 64 MiB")
 	}
 	info.BillingRequestInput = &billingexpr.RequestInput{Body: append([]byte(nil), a.h3Body...), Headers: info.RequestHeaders, EvaluationAt: info.StartTime}
 	return nil

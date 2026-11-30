@@ -294,6 +294,17 @@ class VideoTests(unittest.TestCase):
         with self.assertRaises(video.VideoError):
             video.payload_for(args)
 
+    def test_minimax_reference_defaults_fit_existing_priced_sizes(self):
+        photo = Path(self.tmp.name) / "sample.png"
+        photo.write_bytes(b"\x89PNG\r\n\x1a\nfixture")
+        for name in ("MiniMax-Hailuo-02", "MiniMax-Hailuo-2.3", "MiniMax-Hailuo-2.3-Fast"):
+            with self.subTest(name=name):
+                body = video.payload_for(self.args("--model", name, "--image", str(photo)))
+                self.assertEqual((body["resolution"].lower(), body["seconds"]), ("768p", "6"))
+                self.assertEqual(body["input_reference"], video.reference_data_uri(photo))
+                self.assertNotIn("size", body)
+        self.assertEqual(self.calls, [])
+
     def test_compatible_video_profiles_use_seconds_and_size(self):
         for name, resolution, size in [("flow-video-gemini-omni-flash-1.1", "720p", "1280x720"), ("flow-video-gemini-omni-flash-1.1-1080p", "1080p", "1920x1080"), ("muse-video", "720p", "1280x720"), ("snow-grok-imagine-video", "720p", "1280x720")]:
             args = self.args("--model", name)

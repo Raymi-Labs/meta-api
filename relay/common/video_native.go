@@ -39,6 +39,14 @@ func decodeVideoTask(c *gin.Context, info *RelayInfo, req *TaskSubmitReq) error 
 	if err := common.UnmarshalBodyReusable(c, &raw); err != nil {
 		return err
 	}
+	return DecodeNativeVideoFields(raw, ch, req)
+}
+
+// DecodeNativeVideoFields merges provider fields into the shared task DTO for
+// already-decoded inputs (including MiniMax photo uploads), using JSON's rules.
+func DecodeNativeVideoFields(raw map[string]any, ch int, req *TaskSubmitReq) error {
+	fields := videoNativeFields[ch]
+	veo := ch == constant.ChannelTypeGemini || ch == constant.ChannelTypeVertexAi
 	if ch == constant.ChannelTypeKling {
 		if s, ok := raw["duration"].(string); ok {
 			n, err := strconv.Atoi(s)
