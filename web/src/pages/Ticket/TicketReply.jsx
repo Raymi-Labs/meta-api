@@ -11,6 +11,43 @@ const markdown = new TurndownService({
   codeBlockStyle: 'fenced',
 });
 markdown.remove(['script', 'style']);
+markdown.addRule('ticketTable', {
+  filter: 'table',
+  replacement(content, table) {
+    const rows = Array.from(table.rows);
+    const columns = rows[0]?.cells.length;
+    // GFM represents a rectangular grid. Keep the readable text for layouts
+    // with nested tables or merged cells instead of assigning values to the wrong column.
+    if (
+      !columns ||
+      table.querySelector('table') ||
+      rows.some(
+        (row) =>
+          row.cells.length !== columns ||
+          Array.from(row.cells).some(
+            (cell) => cell.colSpan !== 1 || cell.rowSpan !== 1,
+          ),
+      )
+    ) {
+      return '\n\n' + content + '\n\n';
+    }
+
+    const lines = rows.map((row) => {
+      const cells = Array.from(row.cells, (cell) =>
+        markdown
+          .turndown(cell)
+          .replace(/\s*\n\s*/g, ' ')
+          .replace(/\|/g, '\\|'),
+      );
+      return '| ' + cells.join(' | ') + ' |';
+    });
+    lines.splice(1, 0, '| ' + Array(columns).fill('---').join(' | ') + ' |');
+    const caption = table.caption ? markdown.turndown(table.caption) : '';
+    return (
+      '\n\n' + (caption ? caption + '\n\n' : '') + lines.join('\n') + '\n\n'
+    );
+  },
+});
 
 export default function TicketReply({
   path,

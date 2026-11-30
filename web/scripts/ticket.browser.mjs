@@ -34,6 +34,8 @@ const item={id:1,user_id:2,subject:'QA ticket',category:'api',status:new URLSear
 const files=[];
 const png = window.testPNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WL5CQsAAAAASUVORK5CYII='), c => c.charCodeAt(0));
 const messages=[{id:1,sender_role:'user',body:'**hello**',created_at:1},{id:2,sender_role:'system',sender_id:0,event:'status_waiting_user',body:'hidden system activity',created_at:1}];
+const publicReply = sessionStorage.getItem('staffReply');
+if (publicReply) messages.push({id:3,sender_role:'staff',body:publicReply,created_at:1});
 API.get=async(url,config)=>{
   window.calls.push({method:'GET',url,config});
   if (url.endsWith('/download')) return {data:new Blob([png],{type:'image/png'})};
@@ -43,11 +45,16 @@ API.get=async(url,config)=>{
   return {data:{success:true,data:url.endsWith('/session')?{user_id:1,username:'QA',expires_at:9999999999}:url.endsWith('/attachments')?files:url.endsWith('/unread')?{count:2}:/\\/1$/.test(url)?{ticket:item,messages,logs:[{id:1,request_id:'req-test'}]}:{tickets:url==='/api/appeal/tickets'&&!location.search.includes('state=')?[]:[item],total:url==='/api/appeal/tickets'&&!location.search.includes('state=')?0:1}}};};
 API.post=async(url,body)=>{
   if (url==='/api/admin/ticket/1/reply') item.status='waiting_user';
+  if (url.endsWith('/reply') && !(body instanceof FormData)) {
+    const staff = url === '/api/admin/ticket/1/reply';
+    if (staff && !body.is_internal) sessionStorage.setItem('staffReply',body.body);
+    messages.push({id:messages.length+1,sender_role:staff?'staff':'user',body:body.body,created_at:1});
+  }
   if(body instanceof FormData && url.endsWith('/reply')){
     const file=body.get('file');
     body={body:body.get('body'),filename:file.name,internal:body.get('is_internal')};
     if (window.failReply) {window.failReply=false; return {data:{success:false,message:'retry'}};}
-    messages.push({id:3,sender_role:'user',...body,attachments:[{id:3,filename:file.name,mime_type:file.type}],created_at:1});
+    messages.push({id:messages.length+1,sender_role:'user',...body,attachments:[{id:3,filename:file.name,mime_type:file.type}],created_at:1});
   }
   if(body instanceof FormData){files.push({id:1,filename:body.get('file').name});item.status='open';body={ticket_id:body.get('ticket_id'),filename:body.get('file').name};}window.calls.push({method:'POST',url,body:JSON.parse(JSON.stringify(body))});return {data:{success:true,data:{id:1}}};};
 API.put=async(url,body)=>{window.calls.push({method:'PUT',url,body});return {data:{success:true}};};
@@ -146,12 +153,20 @@ createRoot(document.getElementById('root')).render(<BrowserRouter><Notices/>{mod
 
   await page.goto(url + '?id=1');
   await page.waitForSelector('textarea');
-  await page.type('textarea', 'first line\nsecond line');
+  await page.type(
+    'textarea',
+    'first line\n\n| Key | Value |\n| --- | --- |\n| A | 10 |',
+  );
   await click('发送回复');
   await page.waitForFunction(() =>
     window.calls.some(
       (c) => c.url === '/api/ticket/1/reply' && c.body.body.includes('\n'),
     ),
+  );
+  await page.waitForSelector('.ticket-message table tbody td');
+  assert.equal(
+    await page.$eval('.ticket-message table tbody td', (el) => el.textContent),
+    'A',
   );
   await page.goto(url + '?mode=admin');
   const dot = 'a[href="/console/ticket-admin"] .ticket-pending-dot';
@@ -164,10 +179,55 @@ createRoot(document.getElementById('root')).render(<BrowserRouter><Notices/>{mod
   await click('QA ticket');
   await page.waitForSelector('textarea');
   await click('关联请求日志 (1)');
-  await page.type('textarea', 'staff\nreply');
+  const billingRows = [
+    ['成功时间（北京时间）', '模型及用量', '实际扣费', '折合人民币'],
+    ['22:53:17', 'H3 基础版，768P，4 秒，1 张参考图', '⚡0.50', '¥0.10'],
+    ['23:29:57', 'H3 基础版 | 768P', '⚡0.50', '¥0.10'],
+  ];
+  await page.evaluate((rows) => {
+    const [header, ...items] = rows;
+    const html =
+      '<p><strong>两笔成功的视频</strong></p><table><thead><tr>' +
+      header.map((label) => '<th>' + label + '</th>').join('') +
+      '</tr></thead><tbody>' +
+      items
+        .map(
+          (row) =>
+            '<tr>' +
+            row.map((cell) => '<td><p>' + cell + '</p></td>').join('') +
+            '</tr>',
+        )
+        .join('') +
+      '</tbody></table><p>两笔合计 <code>¥0.20</code></p>';
+    const data = new DataTransfer();
+    data.setData('text/html', html);
+    data.setData('text/plain', rows.flat().join('\n'));
+    document.querySelector('textarea').dispatchEvent(
+      new ClipboardEvent('paste', {
+        clipboardData: data,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }, billingRows);
+  assert.match(await page.$eval('textarea', (el) => el.value), /\| --- \|/);
   await click('发送回复');
   await page.waitForFunction(() =>
     window.calls.some((c) => c.url === '/api/admin/ticket/1/reply'),
+  );
+  const checkBillingTable = async () => {
+    await page.waitForSelector('.ticket-message table tbody tr:nth-child(2)');
+    assert.deepEqual(
+      await page.$$eval('.ticket-message table tr', (rows) =>
+        rows.map((row) => Array.from(row.cells, (cell) => cell.textContent)),
+      ),
+      billingRows,
+    );
+  };
+  await checkBillingTable();
+  assert.equal(
+    await page.$eval('.ticket-message code', (el) => el.textContent),
+    '¥0.20',
   );
   await page.waitForSelector(dot, { hidden: true });
   assert.deepEqual(errors, [], 'admin details runtime including logs');
@@ -225,6 +285,7 @@ createRoot(document.getElementById('root')).render(<BrowserRouter><Notices/>{mod
     if (mode === 'appeal' || mode === 'admin') await click('QA ticket');
     await page.waitForSelector('textarea');
     await page.waitForSelector('.ticket-message strong');
+    await checkBillingTable();
     assert.equal(
       await page.evaluate(() =>
         document
