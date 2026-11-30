@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -17,7 +18,7 @@ const (
 )
 
 func resolveResponsesBridgeMode(info *relaycommon.RelayInfo) responsesBridgeMode {
-	if info == nil {
+	if info == nil || info.ChannelMeta == nil || info.ChannelType == constant.ChannelTypeNewAPI {
 		return responsesBridgeModeDisabled
 	}
 	if model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled {

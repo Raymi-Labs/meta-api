@@ -69,6 +69,9 @@ func normalizeChannelTestEndpoint(channel *model.Channel, modelName, endpointTyp
 	if normalized != "" {
 		return normalized
 	}
+	if channel != nil && channel.Type == constant.ChannelTypeNewAPI {
+		return string(constant.EndpointTypeOpenAI)
+	}
 	if channel != nil && channel.Type == constant.ChannelTypeOpenRouter && common.IsJevDecisionModel(resolveChannelTestMappedModelName(channel, modelName)) {
 		return string(constant.EndpointTypeDecisions)
 	}

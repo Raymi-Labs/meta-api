@@ -1825,7 +1825,7 @@ const EditChannelModal = (props) => {
       return;
     }
     if (
-      localInputs.type === 45 &&
+      [45, 60].includes(localInputs.type) &&
       (!localInputs.base_url || localInputs.base_url.trim() === '')
     ) {
       showInfo(t('请输入API地址！'));
@@ -3429,17 +3429,30 @@ const EditChannelModal = (props) => {
                             <Form.Input
                               field='base_url'
                               label={t('API地址')}
-                              placeholder={t(
-                                '此项可选，用于通过自定义API地址来进行 API 调用，末尾不要带/v1和/',
-                              )}
+                              placeholder={
+                                inputs.type === 60
+                                  ? 'https://api.example.com'
+                                  : t(
+                                      '此项可选，用于通过自定义API地址来进行 API 调用，末尾不要带/v1和/',
+                                    )
+                              }
+                              rules={
+                                inputs.type === 60
+                                  ? [{ required: true, message: t('请输入API地址！') }]
+                                  : undefined
+                              }
                               onChange={(value) =>
                                 handleInputChange('base_url', value)
                               }
                               showClear
                               disabled={isIonetLocked}
-                              extraText={t(
-                                '对于官方渠道，new-api已经内置地址，除非是第三方代理站点或者Azure的特殊接入地址，否则不需要填写',
-                              )}
+                              extraText={
+                                inputs.type === 60
+                                  ? undefined
+                                  : t(
+                                      '对于官方渠道，new-api已经内置地址，除非是第三方代理站点或者Azure的特殊接入地址，否则不需要填写',
+                                    )
+                              }
                             />
                           </div>
                         )}

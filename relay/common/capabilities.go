@@ -99,6 +99,10 @@ var defaultChannelCapabilities = map[int]ChannelCapabilities{
 		SupportsResponsesAPI:           true,
 		SupportsResponsesStreamOptions: true,
 	},
+	constant.ChannelTypeNewAPI: {
+		SupportsChatStreamOptions: true,
+		NativeTextFormats:         NewTextProtocolSet(types.RelayFormatOpenAI, types.RelayFormatClaude),
+	},
 	constant.ChannelTypeMoonshot: {
 		SupportsChatStreamOptions: true,
 		NativeTextFormats: NewTextProtocolSet(

@@ -22,6 +22,10 @@ package controller
 import (
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/stretchr/testify/require"
+
 	"github.com/QuantumNous/new-api/model"
 )
 
@@ -111,4 +115,14 @@ func TestPreserveChannelGroupKeepsCompatibleLegacyUpdates(t *testing.T) {
 	if channel.Group != "Claude · 优质" {
 		t.Fatalf("group = %q, want Claude · 优质", channel.Group)
 	}
+}
+
+func TestNewAPIBaseURLOnPartialUpdate(t *testing.T) {
+	existing := &model.Channel{Type: constant.ChannelTypeNewAPI, BaseURL: common.GetPointer("https://example.test/proxy/v1")}
+	require.NoError(t, validateNewAPIBaseURL(&model.Channel{}, existing))
+	for _, value := range []string{"", "relative/v1", "https://key@example.test", "https://example.test/?key=value"} {
+		require.Error(t, validateNewAPIBaseURL(&model.Channel{BaseURL: &value}, existing))
+	}
+	require.Error(t, validateNewAPIBaseURL(&model.Channel{Type: constant.ChannelTypeNewAPI}, &model.Channel{Type: constant.ChannelTypeAnthropic}))
+	require.NoError(t, validateNewAPIBaseURL(&model.Channel{Type: constant.ChannelTypeAnthropic, BaseURL: common.GetPointer("")}, existing))
 }

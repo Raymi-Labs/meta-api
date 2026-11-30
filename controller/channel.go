@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -525,6 +526,30 @@ func clientRestrictionValidationMessage(err error) string {
 	return ""
 }
 
+// Partial updates inherit the stored type and explicit base URL.
+func validateNewAPIBaseURL(change, original *model.Channel) error {
+	channelType, base := change.Type, change.BaseURL
+	if original != nil {
+		if channelType == 0 {
+			channelType = original.Type
+		}
+		if base == nil {
+			base = original.BaseURL
+		}
+	}
+	if channelType != constant.ChannelTypeNewAPI {
+		return nil
+	}
+	if base == nil || strings.TrimSpace(*base) == "" {
+		return errors.New("请输入API地址！")
+	}
+	u, err := url.Parse(*base)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return errors.New("New API 渠道需要有效的 HTTP(S) 基础地址")
+	}
+	return nil
+}
+
 // validateChannel 通用的渠道校验函数
 func validateChannel(channel *model.Channel, isAdd bool) error {
 	if channel == nil {
@@ -562,6 +587,12 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 			if len(m) > 255 {
 				return fmt.Errorf("模型名称过长: %s", m)
 			}
+		}
+	}
+
+	if isAdd {
+		if err := validateNewAPIBaseURL(channel, nil); err != nil {
+			return err
 		}
 	}
 
@@ -1089,6 +1120,10 @@ func UpdateChannel(c *gin.Context) {
 		return
 	}
 
+	if err := validateNewAPIBaseURL(&channel.Channel, originChannel); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	// Always copy the original ChannelInfo so that fields like IsMultiKey and MultiKeySize are retained.
 	channel.ChannelInfo = originChannel.ChannelInfo
 	preserveChannelGroupIfUntouched(&channel, originChannel)
