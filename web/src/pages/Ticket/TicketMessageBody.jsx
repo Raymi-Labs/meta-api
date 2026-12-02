@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
+import { SKIP, visit } from 'unist-util-visit';
 import { API } from '../../helpers/apiCore';
 import './ticket-message.css';
 
@@ -56,6 +57,46 @@ function ReplyImage({ file, base }) {
   );
 }
 
+// Rich-text editors can put an anchor inside <code>. Turndown then stores
+// the whole Markdown link as inline code, including in older ticket replies.
+function remarkTicketEndpointLinks() {
+  return (tree) => {
+    visit(tree, (node, index, parent) => {
+      if (node.type === 'link' || node.type === 'linkReference') return SKIP;
+      if (
+        node.type !== 'inlineCode' ||
+        !/^\[https?:\/\//i.test(node.value) ||
+        !node.value.endsWith(')')
+      ) {
+        return;
+      }
+
+      const blocks = this.parse(node.value).children;
+      const inline = blocks[0]?.children;
+      const link = inline?.[0];
+      if (
+        blocks.length !== 1 ||
+        inline?.length !== 1 ||
+        link?.type !== 'link' ||
+        link.children.length !== 1 ||
+        link.children[0].type !== 'text' ||
+        !/^https?:\/\//i.test(link.url)
+      ) {
+        return;
+      }
+
+      const label = link.children[0].value;
+      try {
+        if (new URL(label).href === new URL(link.url).href) {
+          parent.children[index] = link;
+        }
+      } catch {
+        // Leave malformed endpoint examples as literal code.
+      }
+    });
+  };
+}
+
 const components = {
   a: ({ href, children }) => (
     <a href={href} target='_blank' rel='noopener noreferrer'>
@@ -77,7 +118,7 @@ export default function TicketMessageBody({ message, base }) {
       style={{ maxWidth: '100%', overflowX: 'auto' }}
     >
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkBreaks]}
+        remarkPlugins={[remarkGfm, remarkBreaks, remarkTicketEndpointLinks]}
         components={components}
       >
         {message.body}

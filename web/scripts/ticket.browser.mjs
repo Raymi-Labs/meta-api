@@ -184,7 +184,13 @@ createRoot(document.getElementById('root')).render(<BrowserRouter><Notices/>{mod
     ['22:53:17', 'H3 基础版，768P，4 秒，1 张参考图', '⚡0.50', '¥0.10'],
     ['23:29:57', 'H3 基础版 | 768P', '⚡0.50', '¥0.10'],
   ];
+  await fs.writeFile(
+    path.join(fixture, 'endpoint.txt'),
+    'ticket link destination',
+  );
+  const localEndpoint = new URL('endpoint.txt', url).href;
   await page.evaluate((rows) => {
+    const localEndpoint = new URL('endpoint.txt', location.href).href;
     const [header, ...items] = rows;
     const html =
       '<p><strong>两笔成功的视频</strong></p><table><thead><tr>' +
@@ -198,7 +204,14 @@ createRoot(document.getElementById('root')).render(<BrowserRouter><Notices/>{mod
             '</tr>',
         )
         .join('') +
-      '</tbody></table><p>两笔合计 <code>¥0.20</code></p>';
+      '</tbody></table><p>两笔合计 <code>¥0.20</code></p>' +
+      '<p>OpenAI：<code>[https://meta-api.com/v1](https://meta-api.com/v1)</code>。' +
+      'Anthropic：<code><a href="https://meta-api.com/">https://meta-api.com</a></code>。</p>' +
+      '<p><code>gpt-6-luna</code> <code>/v1</code></p>' +
+      '<pre><code>[https://meta-api.com](https://meta-api.com)</code></pre>' +
+      '<p><code>[https://meta-api.com](https://example.org)</code></p>' +
+      '<p><a href="https://example.org/help"><code>[https://meta-api.com](https://meta-api.com)</code></a></p>' +
+      `<p><code>[${localEndpoint}](${localEndpoint})</code></p>`;
     const data = new DataTransfer();
     data.setData('text/html', html);
     data.setData('text/plain', rows.flat().join('\n'));
@@ -224,7 +237,46 @@ createRoot(document.getElementById('root')).render(<BrowserRouter><Notices/>{mod
       billingRows,
     );
   };
+  const checkEndpointLinks = async () => {
+    const endpoints = await page.$$eval('.ticket-message a', (links) =>
+      links
+        .filter((link) => link.hostname === 'meta-api.com')
+        .map((link) => [link.textContent, link.href, link.target, link.rel]),
+    );
+    assert.deepEqual(endpoints, [
+      [
+        'https://meta-api.com/v1',
+        'https://meta-api.com/v1',
+        '_blank',
+        'noopener noreferrer',
+      ],
+      [
+        'https://meta-api.com',
+        'https://meta-api.com/',
+        '_blank',
+        'noopener noreferrer',
+      ],
+    ]);
+    assert.equal(
+      await page.$eval('.ticket-message pre code', (code) =>
+        code.textContent.trim(),
+      ),
+      '[https://meta-api.com](https://meta-api.com)',
+    );
+    const literals = await page.$$eval('.ticket-message code', (nodes) =>
+      nodes.map((code) => code.textContent),
+    );
+    for (const literal of [
+      'gpt-6-luna',
+      '/v1',
+      '[https://meta-api.com](https://example.org)',
+    ]) {
+      assert.ok(literals.includes(literal), literal);
+    }
+    assert.equal(await page.$('.ticket-message a a'), null);
+  };
   await checkBillingTable();
+  await checkEndpointLinks();
   assert.equal(
     await page.$eval('.ticket-message code', (el) => el.textContent),
     '¥0.20',
@@ -286,6 +338,19 @@ createRoot(document.getElementById('root')).render(<BrowserRouter><Notices/>{mod
     await page.waitForSelector('textarea');
     await page.waitForSelector('.ticket-message strong');
     await checkBillingTable();
+    await checkEndpointLinks();
+    if (mode === 'user') {
+      const [popup] = await Promise.all([
+        browser.waitForTarget((target) => target.url() === localEndpoint),
+        page.click('.ticket-message a[href="' + localEndpoint + '"]'),
+      ]);
+      const destination = await popup.page();
+      await destination.waitForFunction(() =>
+        document.body.innerText.includes('ticket link destination'),
+      );
+      await destination.close();
+      await page.bringToFront();
+    }
     assert.equal(
       await page.evaluate(() =>
         document
