@@ -1,5 +1,7 @@
 # 功能地图
 
+上游修复（2026-12-03）覆盖[订阅最终结算](../service/billing_session.go)与[异步任务差额](../service/task_billing.go)、[未完成任务筛选](../model/task.go)、[Gemini 按候选结束流](../relay/channel/gemini/relay-gemini.go)和 [OpenAI 首个有效输出计时](../relay/channel/openai/stream_first_output.go)。火山方舟可在渠道编辑中开启上游模型更新检查；Playground 通过原鉴权入口进入 Chat 中继，Redis 限流区分客户端取消和后端错误。见[适配与验证记录](../.agents/notes/implemented/bug-fix/2026-12-03-upstream-settlement-stream.md)。
+
 上游安全与中继兼容修正（2026-11-29）：[密码重置](../controller/misc.go)按完整小写邮箱身份查询候选并在 Go 中精确复核，邮件只发往数据库保存地址，公开响应不暴露账号存在性，令牌常量时间原子消费；[Gemini](../relay/channel/gemini/relay-gemini.go)区分图片与可测量 PCM 音频，缺少 usage 时按媒体类型兜底；[Claude](../relay/channel/claude/schema_union.go)仅扁平化上游拒绝的顶层联合 schema，统一 SSE 帧分隔并映射 thinking token；OpenAI→Gemini 保留缓存 token，DeepSeek 补充原生端点元数据，匿名公共分组查询不访问用户数据库。无数据库迁移，不引入上游 RelayKit/插件架构。见[决策与验证边界](../.agents/notes/implemented/bug-fix/2026-11-29-upstream-auth-relay-corrections.md)。
 
 [模型广场](../web/src/components/table/model-pricing/layout/PricingPage.jsx)标题区可直接打开[社区模型榜](https://metarhub.com/models)；评分由社区维护，本站不采集或重算。[入口取舍](../.agents/notes/implemented/simplification/2026-11-23-community-model-ranking.md)。

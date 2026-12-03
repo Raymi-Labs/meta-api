@@ -68,6 +68,10 @@ type scannedStreamLine struct {
 // Its only worker reads the upstream; closing the body and joining that worker
 // before returning prevents access to a Gin context after it is recycled.
 func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo, dataHandler func(data string) bool) {
+	StreamScannerWithFirstOutput(c, resp, info, nil, dataHandler)
+}
+
+func StreamScannerWithFirstOutput(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo, firstOutput func(string) bool, dataHandler func(data string) bool) {
 	if resp == nil || resp.Body == nil || dataHandler == nil {
 		return
 	}
@@ -201,7 +205,9 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 				return
 			}
 			if info != nil {
-				info.SetFirstResponseTime()
+				if !info.HasSendResponse() && (firstOutput == nil || firstOutput(data)) {
+					info.SetFirstResponseTime()
+				}
 				info.ReceivedResponseCount++
 			}
 			if !dataHandler(data) {

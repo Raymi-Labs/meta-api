@@ -2,6 +2,7 @@ package openai
 
 import (
 	"testing"
+	"time"
 
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -22,7 +23,10 @@ func TestChatStreamHealthRequiresCompletedOutput(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c, _ := newResponsesStreamTestContext()
 			info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gpt-test"}, RelayMode: relayconstant.RelayModeChatCompletions, RelayFormat: types.RelayFormatOpenAI, IsStream: true}
+			info.StartTime = time.Now()
+			info.ResetFirstResponseTime()
 			_, err := OaiStreamHandler(c, info, newResponsesStreamHTTPResponse(tc.body))
+			require.Equal(t, tc.effective, info.HasSendResponse())
 			failed := err != nil || info.StreamStatus.HasErrors() || !info.StreamStatus.IsNormalEnd()
 			require.Equal(t, tc.failed, failed)
 			require.Equal(t, tc.effective, !info.GroupHealthFirstOutputTime.IsZero())

@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"path"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/go-redis/redis/v8"
 )
@@ -66,18 +68,7 @@ func abortWithRateLimit(c *gin.Context, maxRequestNum int, duration int64, mark 
 }
 
 func redisRateLimiter(c *gin.Context, maxRequestNum int, duration int64, mark string) {
-	ctx := context.Background()
-	expiration := getRateLimitExpiration(duration)
-	allowed, err := evalRedisRateLimit(ctx, buildRateLimitRedisKey(mark, c.ClientIP()), time.Now(), maxRequestNum, duration, expiration)
-	if err != nil {
-		fmt.Println(err.Error())
-		c.Status(http.StatusInternalServerError)
-		c.Abort()
-		return
-	}
-	if !allowed {
-		abortWithRateLimit(c, maxRequestNum, duration, mark)
-	}
+	userRedisRateLimiter(c, maxRequestNum, duration, mark, buildRateLimitRedisKey(mark, c.ClientIP()))
 }
 
 func memoryRateLimiter(c *gin.Context, maxRequestNum int, duration int64, mark string) {
@@ -302,10 +293,14 @@ func userRateLimitFactory(maxRequestNum int, duration int64, mark string) func(c
 // userRedisRateLimiter is like redisRateLimiter but accepts a pre-built key
 // (to support user-ID-based keys).
 func userRedisRateLimiter(c *gin.Context, maxRequestNum int, duration int64, mark string, key string) {
-	ctx := context.Background()
+	ctx := c.Request.Context()
 	expiration := getRateLimitExpiration(duration)
 	allowed, err := evalRedisRateLimit(ctx, key, time.Now(), maxRequestNum, duration, expiration)
 	if err != nil {
+		if errors.Is(err, context.Canceled) && errors.Is(ctx.Err(), context.Canceled) {
+			c.AbortWithStatus(types.StatusClientClosedRequest)
+			return
+		}
 		fmt.Println(err.Error())
 		c.Status(http.StatusInternalServerError)
 		c.Abort()

@@ -110,3 +110,21 @@ func TestTaskModeOverrideDoesNotChangeTextRelay(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, relayconstant.RelayModeChatCompletions, info.RelayMode)
 }
+
+func TestRelayInfoPlaygroundPath(t *testing.T) {
+	for _, tc := range []struct {
+		path, want string
+		playground bool
+	}{
+		{"/pg/chat/completions?stream=true", "/v1/chat/completions?stream=true", true},
+		{"/pgx/chat/completions", "/pgx/chat/completions", false},
+	} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, tc.path, nil)
+		info, err := GenRelayInfo(c, types.RelayFormatOpenAI, nil, nil)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, info.RequestURLPath)
+		require.Equal(t, tc.playground, info.IsPlayground)
+		require.Equal(t, tc.path, c.Request.URL.String())
+	}
+}

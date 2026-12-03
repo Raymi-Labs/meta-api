@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -1803,7 +1804,7 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 		}
 
 		var subs []UserSubscription
-		if err := tx.Set("gorm:query_option", "FOR UPDATE").
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("user_id = ? AND status = ? AND end_time > ?", userId, "active", now).
 			Order("end_time asc, id asc").
 			Find(&subs).Error; err != nil {
@@ -1823,6 +1824,9 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 				return err
 			}
 			usedBefore := sub.AmountUsed
+			if usedBefore < 0 || amount > math.MaxInt64-usedBefore {
+				continue
+			}
 			if sub.AmountTotal > 0 {
 				remain := sub.AmountTotal - usedBefore
 				maxAvailable = max(maxAvailable, remain)
@@ -1995,18 +1999,52 @@ func PostConsumeUserSubscriptionDelta(userSubscriptionId int, delta int64) error
 // Reuse the caller's transaction so quota and the refund marker commit (or
 // roll back) together, including on SQLite with a single database connection.
 func postConsumeUserSubscriptionDeltaTx(tx *gorm.DB, userSubscriptionId int, delta int64) error {
+	_, err := applySubscriptionDeltaTx(tx, userSubscriptionId, delta, false)
+	return err
+}
+
+// SettleUserSubscriptionDelta charges delivered work up to the plan balance.
+// Reservations and in-session metering continue to require the full amount.
+func SettleUserSubscriptionDelta(id int, delta int64) (int64, error) {
+	if id <= 0 {
+		return 0, errors.New("invalid userSubscriptionId")
+	}
+	if delta == 0 {
+		return 0, nil
+	}
+	var applied int64
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		applied, err = applySubscriptionDeltaTx(tx, id, delta, true)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	if delta > applied && delta > 0 {
+		common.SysLog(fmt.Sprintf("订阅 %d 最终结算有 %d 额度未被套餐覆盖", id, delta-applied))
+	}
+	return applied, nil
+}
+
+func applySubscriptionDeltaTx(tx *gorm.DB, userSubscriptionId int, delta int64, settlement bool) (int64, error) {
 	var sub UserSubscription
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 		Where("id = ?", userSubscriptionId).
 		First(&sub).Error; err != nil {
-		return err
+		return 0, err
 	}
-	newUsed := max(sub.AmountUsed+delta, 0)
-	if sub.AmountTotal > 0 && newUsed > sub.AmountTotal {
-		return &types.QuotaRejection{Source: "subscription", ResourceID: sub.Id, Available: sub.AmountTotal - sub.AmountUsed, Required: delta, Known: true, Message: fmt.Sprintf("subscription used exceeds total, used=%d total=%d", newUsed, sub.AmountTotal)}
+	used := max(sub.AmountUsed, 0)
+	limit := int64(math.MaxInt64)
+	if sub.AmountTotal > 0 {
+		limit = sub.AmountTotal
 	}
-	sub.AmountUsed = newUsed
-	return tx.Save(&sub).Error
+	remaining := max(limit-used, 0)
+	if delta > remaining && !settlement {
+		return 0, &types.QuotaRejection{Source: "subscription", ResourceID: sub.Id, Available: remaining, Required: delta, Known: true, Message: fmt.Sprintf("subscription used exceeds total, remaining=%d required=%d", remaining, delta)}
+	}
+	applied := max(-used, min(remaining, delta))
+	return applied, tx.Model(&sub).Update("amount_used", used+applied).Error
 }
 
 // bindSubscriptionWithOptionsTx 在指定事务内复用套餐绑定逻辑。

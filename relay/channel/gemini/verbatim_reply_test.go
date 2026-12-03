@@ -21,7 +21,7 @@ func TestGeminiReplyKeepsPartBytes(t *testing.T) {
 	want := "{\"name\":\"模型\"\n}\n" + "```go\nx\n```"
 	require.Equal(t, want, full.StringContent())
 	require.Equal(t, "思考", full.ReasoningContent)
-	chunk, _ := streamResponseGeminiChat2OpenAI(response)
+	chunk := streamResponseGeminiChat2OpenAI(response)
 	require.Equal(t, want+"\n", chunk.Choices[0].Delta.GetContentString())
 	require.Equal(t, "思考", chunk.Choices[0].Delta.GetReasoningContent())
 }

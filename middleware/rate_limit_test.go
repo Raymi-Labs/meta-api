@@ -86,6 +86,42 @@ func TestRedisRateLimiter_ReturnsInternalServerErrorOnEvaluatorFailure(t *testin
 	require.True(t, ctx.IsAborted())
 }
 
+func TestRedisRateLimitRequestCancellation(t *testing.T) {
+	original := evalRedisRateLimit
+	t.Cleanup(func() { evalRedisRateLimit = original })
+	for _, tc := range []struct {
+		name     string
+		deadline bool
+		cause    error
+		code     int
+	}{
+		{"canceled", false, context.Canceled, 499},
+		{"deadline", true, context.DeadlineExceeded, 500},
+		{"redis-failure-after-cancel", false, errors.New("redis unavailable"), 500},
+		{"redis-canceled-only", true, context.Canceled, 500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requestCtx context.Context
+			var cancel context.CancelFunc
+			if tc.deadline {
+				requestCtx, cancel = context.WithDeadline(context.Background(), time.Unix(0, 0))
+			} else {
+				requestCtx, cancel = context.WithCancel(context.Background())
+			}
+			cancel()
+			evalRedisRateLimit = func(ctx context.Context, _ string, _ time.Time, _ int, _ int64, _ time.Duration) (bool, error) {
+				require.Equal(t, requestCtx, ctx)
+				return false, tc.cause
+			}
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequestWithContext(requestCtx, "GET", "/", nil)
+			redisRateLimiter(c, 1, 1, "GW")
+			require.True(t, c.IsAborted())
+			require.Equal(t, tc.code, c.Writer.Status())
+		})
+	}
+}
+
 func TestPulseBenefitRateLimitUsesVerifiedServiceIdentity(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

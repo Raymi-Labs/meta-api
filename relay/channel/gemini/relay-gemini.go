@@ -1410,52 +1410,20 @@ func responseGeminiChat2OpenAI(c *gin.Context, response *dto.GeminiChatResponse)
 	return &fullTextResponse
 }
 
-func streamResponseGeminiChat2OpenAI(geminiResponse *dto.GeminiChatResponse) (*dto.ChatCompletionsStreamResponse, bool) {
+func streamResponseGeminiChat2OpenAI(geminiResponse *dto.GeminiChatResponse) *dto.ChatCompletionsStreamResponse {
 	choices := make([]dto.ChatCompletionsStreamResponseChoice, 0, len(geminiResponse.Candidates))
-	isStop := false
 	for _, candidate := range geminiResponse.Candidates {
-		if candidate.FinishReason != nil && *candidate.FinishReason == "STOP" {
-			isStop = true
-			candidate.FinishReason = nil
-		}
-		choice := dto.ChatCompletionsStreamResponseChoice{
-			Index: int(candidate.Index),
-			Delta: dto.ChatCompletionsStreamResponseChoiceDelta{
-				//Role: "assistant",
-			},
-		}
+		choice := dto.ChatCompletionsStreamResponseChoice{Index: int(candidate.Index)}
 		var content geminiReplyText
 		var thought strings.Builder
-		isTools := false
 		if candidate.FinishReason != nil {
-			// Map Gemini FinishReason to OpenAI finish_reason
 			switch *candidate.FinishReason {
+			case "", "FINISH_REASON_UNSPECIFIED":
 			case "STOP":
-				// Normal completion
 				choice.FinishReason = &constant.FinishReasonStop
 			case "MAX_TOKENS":
-				// Reached maximum token limit
 				choice.FinishReason = &constant.FinishReasonLength
-			case "SAFETY":
-				// Safety filter triggered
-				choice.FinishReason = &constant.FinishReasonContentFilter
-			case "RECITATION":
-				// Recitation (citation) detected
-				choice.FinishReason = &constant.FinishReasonContentFilter
-			case "BLOCKLIST":
-				// Blocklist triggered
-				choice.FinishReason = &constant.FinishReasonContentFilter
-			case "PROHIBITED_CONTENT":
-				// Prohibited content detected
-				choice.FinishReason = &constant.FinishReasonContentFilter
-			case "SPII":
-				// Sensitive personally identifiable information
-				choice.FinishReason = &constant.FinishReasonContentFilter
-			case "OTHER":
-				// Other reasons
-				choice.FinishReason = &constant.FinishReasonContentFilter
 			default:
-				// Unknown reason, treat as content filter
 				choice.FinishReason = &constant.FinishReasonContentFilter
 			}
 		}
@@ -1466,7 +1434,6 @@ func streamResponseGeminiChat2OpenAI(geminiResponse *dto.GeminiChatResponse) (*d
 					content.appendPart(imgText, true)
 				}
 			} else if part.FunctionCall != nil {
-				isTools = true
 				if call := getResponseToolCall(&part); call != nil {
 					call.SetIndex(len(choice.Delta.ToolCalls))
 					choice.Delta.ToolCalls = append(choice.Delta.ToolCalls, *call)
@@ -1487,11 +1454,8 @@ func streamResponseGeminiChat2OpenAI(geminiResponse *dto.GeminiChatResponse) (*d
 		if thought.Len() > 0 {
 			choice.Delta.SetReasoningContent(thought.String())
 		}
-		if content.Len() > 0 || thought.Len() == 0 {
+		if content.Len() > 0 {
 			choice.Delta.SetContentString(content.String())
-		}
-		if isTools {
-			choice.FinishReason = &constant.FinishReasonToolCalls
 		}
 		choices = append(choices, choice)
 	}
@@ -1499,7 +1463,7 @@ func streamResponseGeminiChat2OpenAI(geminiResponse *dto.GeminiChatResponse) (*d
 	var response dto.ChatCompletionsStreamResponse
 	response.Object = "chat.completion.chunk"
 	response.Choices = choices
-	return &response, isStop
+	return &response
 }
 
 func handleStream(c *gin.Context, info *relaycommon.RelayInfo, resp *dto.ChatCompletionsStreamResponse) error {
@@ -1553,7 +1517,7 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 
 		inlineOutput.observe(&geminiResponse)
 		for _, candidate := range geminiResponse.Candidates {
-			completed = completed || (candidate.FinishReason != nil && *candidate.FinishReason != "")
+			completed = completed || (candidate.FinishReason != nil && *candidate.FinishReason != "" && *candidate.FinishReason != "FINISH_REASON_UNSPECIFIED")
 			if candidate.FinishReason != nil && isGeminiFailureFinishReason(*candidate.FinishReason) {
 				info.StreamStatus.RecordError("Gemini generation did not complete: " + *candidate.FinishReason)
 			}
@@ -1620,102 +1584,97 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 	id := helper.GetResponseID(c)
 	createAt := common.GetTimestamp()
 	finishReason := constant.FinishReasonStop
-	toolCallIndexByChoice := make(map[int]map[string]int)
-	nextToolCallIndexByChoice := make(map[int]int)
-
-	usage, err := geminiStreamHandler(c, info, resp, func(data string, geminiResponse *dto.GeminiChatResponse) bool {
-		response, isStop := streamResponseGeminiChat2OpenAI(geminiResponse)
-
-		response.Id = id
-		response.Created = createAt
-		response.Model = info.UpstreamModelName
-		for choiceIdx := range response.Choices {
-			choiceKey := response.Choices[choiceIdx].Index
-			for toolIdx := range response.Choices[choiceIdx].Delta.ToolCalls {
-				tool := &response.Choices[choiceIdx].Delta.ToolCalls[toolIdx]
-				if tool.ID == "" {
-					continue
-				}
-				m := toolCallIndexByChoice[choiceKey]
-				if m == nil {
-					m = make(map[string]int)
-					toolCallIndexByChoice[choiceKey] = m
-				}
-				if idx, ok := m[tool.ID]; ok {
-					tool.SetIndex(idx)
-					continue
-				}
-				idx := nextToolCallIndexByChoice[choiceKey]
-				nextToolCallIndexByChoice[choiceKey] = idx + 1
-				m[tool.ID] = idx
-				tool.SetIndex(idx)
-			}
+	type choiceState struct {
+		started, finished bool
+		nextTool          int
+	}
+	states := make(map[int]*choiceState)
+	var writeErr error
+	send := func(chunk *dto.ChatCompletionsStreamResponse) bool {
+		writeErr = handleStream(c, info, chunk)
+		if writeErr != nil {
+			info.StreamStatus.RecordError(writeErr.Error())
 		}
+		return writeErr == nil
+	}
 
-		// Messages emits its own start frame and needs the final usage in message_delta.
-		if info.RelayFormat == types.RelayFormatClaude {
-			if len(response.Choices) == 0 {
-				return true
+	usage, err := geminiStreamHandler(c, info, resp, func(_ string, frame *dto.GeminiChatResponse) bool {
+		response := streamResponseGeminiChat2OpenAI(frame)
+		response.Id, response.Created, response.Model = id, createAt, info.UpstreamModelName
+		if info.RelayFormat == types.RelayFormatClaude && (len(response.Choices) > 1 || (len(response.Choices) > 0 && response.Choices[0].Index != 0)) {
+			writeErr = errors.New("multiple Gemini candidates cannot be converted to one Claude message")
+			info.StreamStatus.RecordError(writeErr.Error())
+			return false
+		}
+		for _, choice := range response.Choices {
+			state := states[choice.Index]
+			if state == nil {
+				state = &choiceState{}
+				states[choice.Index] = state
 			}
-			for i := range response.Choices {
-				if reason := response.Choices[i].FinishReason; reason != nil {
-					finishReason = *reason
-					response.Choices[i].FinishReason = nil
+			if state.finished {
+				continue
+			}
+			reason := choice.FinishReason
+			choice.FinishReason = nil
+			hasData := choice.Delta.Content != nil || choice.Delta.ReasoningContent != nil || len(choice.Delta.ToolCalls) > 0
+			if !hasData && reason == nil {
+				continue
+			}
+			if !state.started && info.RelayFormat != types.RelayFormatClaude {
+				start := helper.GenerateStartEmptyResponse(id, createAt, response.Model, nil)
+				start.Choices[0].Index = choice.Index
+				if !send(start) {
+					return false
 				}
 			}
-			if err := handleStream(c, info, response); err != nil {
-				info.StreamStatus.RecordError(err.Error())
-				return false
+			state.started = true
+			for i := range choice.Delta.ToolCalls {
+				choice.Delta.ToolCalls[i].SetIndex(state.nextTool)
+				state.nextTool++
 			}
-			return true
-		}
-
-		logger.LogDebug(c, fmt.Sprintf("info.SendResponseCount = %d", info.SendResponseCount))
-		if info.SendResponseCount == 0 {
-			// send first response
-			emptyResponse := helper.GenerateStartEmptyResponse(id, createAt, info.UpstreamModelName, nil)
-			if response.IsToolCall() {
-				if len(emptyResponse.Choices) > 0 && len(response.Choices) > 0 {
-					toolCalls := response.Choices[0].Delta.ToolCalls
-					copiedToolCalls := make([]dto.ToolCallResponse, len(toolCalls))
-					for idx := range toolCalls {
-						copiedToolCalls[idx] = toolCalls[idx]
-						copiedToolCalls[idx].Function.Arguments = ""
+			if hasData {
+				payload := *response
+				payload.Choices = []dto.ChatCompletionsStreamResponseChoice{choice}
+				if !send(&payload) {
+					return false
+				}
+			}
+			if reason != nil {
+				finishReason = *reason
+				if finishReason == constant.FinishReasonStop && state.nextTool > 0 {
+					finishReason = constant.FinishReasonToolCalls
+				}
+				state.finished = true
+				if info.RelayFormat != types.RelayFormatClaude {
+					end := helper.GenerateStopResponse(id, createAt, response.Model, finishReason)
+					end.Choices[0].Index = choice.Index
+					if !send(end) {
+						return false
 					}
-					emptyResponse.Choices[0].Delta.ToolCalls = copiedToolCalls
-				}
-				finishReason = constant.FinishReasonToolCalls
-				err := handleStream(c, info, emptyResponse)
-				if err != nil {
-					logger.LogError(c, err.Error())
-				}
-
-				response.ClearToolCalls()
-				if response.IsFinished() {
-					response.Choices[0].FinishReason = nil
-				}
-			} else {
-				err := handleStream(c, info, emptyResponse)
-				if err != nil {
-					logger.LogError(c, err.Error())
 				}
 			}
-		}
-
-		err := handleStream(c, info, response)
-		if err != nil {
-			logger.LogError(c, err.Error())
-		}
-		if isStop {
-			_ = handleStream(c, info, helper.GenerateStopResponse(id, createAt, info.UpstreamModelName, finishReason))
 		}
 		return true
 	})
+	if writeErr != nil {
+		return usage, openai.FinishChatStreamError(c, info, types.NewOpenAIError(writeErr, types.ErrorCodeBadResponseBody, http.StatusBadGateway))
+	}
 
 	if err != nil {
 		return usage, err
 	}
 
+	for index, state := range states {
+		if state.started && !state.finished {
+			if c.Request.Context().Err() != nil {
+				return usage, types.NewClientCanceledError()
+			}
+			err := fmt.Errorf("Gemini candidate %d ended without a completion marker", index)
+			info.StreamStatus.RecordError(err.Error())
+			return usage, openai.FinishChatStreamError(c, info, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway))
+		}
+	}
 	if info.RelayFormat == types.RelayFormatClaude {
 		if !info.StreamStatus.IsSuccessful() {
 			if c.Request.Context().Err() != nil {

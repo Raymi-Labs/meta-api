@@ -322,9 +322,22 @@ func TaskGetAllTasks(startIdx int, num int, queryParams SyncTaskQueryParams) []*
 	return tasks
 }
 
+// Split the complement of the two terminal values into indexable ranges.
+func unfinishedTasks(tx *gorm.DB) *gorm.DB {
+	const ranges = "(status < ? OR (status > ? AND status < ?) OR status > ?)"
+	if tx.Dialector.Name() == "sqlite" {
+		// A separate ID lookup lets SQLite use the status index even when the
+		// outer poll orders by primary key or the timeout query orders by time.
+		ids := tx.Session(&gorm.Session{NewDB: true}).Model(&Task{}).Select("id").
+			Where(ranges, TaskStatusFailure, TaskStatusFailure, TaskStatusSuccess, TaskStatusSuccess)
+		return tx.Where("id IN (?)", ids)
+	}
+	return tx.Where(ranges, TaskStatusFailure, TaskStatusFailure, TaskStatusSuccess, TaskStatusSuccess)
+}
+
 func GetTimedOutUnfinishedTasks(cutoffUnix int64, limit int) []*Task {
 	var tasks []*Task
-	err := DB.Where("status NOT IN ?", []string{TaskStatusFailure, TaskStatusSuccess}).
+	err := DB.Scopes(unfinishedTasks).
 		Where("submit_time < ?", cutoffUnix).
 		Order("submit_time").
 		Limit(limit).
@@ -337,7 +350,7 @@ func GetTimedOutUnfinishedTasks(cutoffUnix int64, limit int) []*Task {
 
 func GetAllUnFinishSyncTasks(limit int) []*Task {
 	var tasks []*Task
-	err := DB.Where("status NOT IN ?", []string{TaskStatusFailure, TaskStatusSuccess}).Limit(limit).Order("id").Find(&tasks).Error
+	err := DB.Scopes(unfinishedTasks).Limit(limit).Order("id").Find(&tasks).Error
 	if err != nil {
 		return nil
 	}

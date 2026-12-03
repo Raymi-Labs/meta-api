@@ -253,8 +253,15 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	))
 
 	// 调整资金来源
-	if err := taskAdjustFunding(task, quotaDelta); err != nil {
-		logger.LogError(ctx, fmt.Sprintf("差额结算资金调整失败 task %s: %s", task.TaskID, err.Error()))
+	appliedDelta := int64(quotaDelta)
+	var fundingErr error
+	if taskIsSubscription(task) {
+		appliedDelta, fundingErr = model.SettleUserSubscriptionDelta(task.PrivateData.SubscriptionId, appliedDelta)
+	} else {
+		fundingErr = taskAdjustFunding(task, quotaDelta)
+	}
+	if fundingErr != nil {
+		logger.LogError(ctx, fmt.Sprintf("差额结算资金调整失败 task %s: %s", task.TaskID, fundingErr.Error()))
 		return
 	}
 
@@ -285,6 +292,9 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	other["task_id"] = task.TaskID
 	other["reason"] = reason
 	other["pre_consumed_quota"] = preConsumedQuota
+	if taskIsSubscription(task) {
+		other["subscription_post_delta"] = appliedDelta
+	}
 	other["actual_quota"] = actualQuota
 	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
 		UserId:    task.UserId,
