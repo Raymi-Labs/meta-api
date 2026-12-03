@@ -90,32 +90,39 @@ type ModelAttributeSource struct {
 	URL      string `json:"url"`
 }
 
+func (s modelCapabilityState) attributeSource(key string) (ModelAttributeSource, bool) {
+	source, ok := s.FieldSources[key]
+	if !ok {
+		source = ModelAttributeSource{Kind: "community", URL: s.Source}
+	}
+	parsed, err := url.Parse(source.URL)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
+		return ModelAttributeSource{}, false
+	}
+	parsed.User = nil
+	parsed.RawQuery = ""
+	parsed.Fragment = ""
+	source.URL = parsed.String()
+	return source, true
+}
+
 // Sources are derived from private snapshots, never trusted from an admin payload.
 // Only fields still equal to their last automatic value retain that attribution.
 func (m Model) DisplayAttributeSources() map[string]ModelAttributeSource {
 	s := readModelCapabilityState(m.ModelCapabilitySyncState)
 	out := map[string]ModelAttributeSource{}
 	add := func(key string, same bool) {
-		if !same {
-			return
-		}
-		source, ok := s.FieldSources[key]
-		if !ok {
-			source = ModelAttributeSource{Kind: "community", URL: s.Source}
-		}
-		if parsed, err := url.Parse(source.URL); err == nil && (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Host != "" {
-			parsed.User = nil
-			parsed.RawQuery = ""
-			parsed.Fragment = ""
-			source.URL = parsed.String()
-			out[key] = source
+		if same {
+			if source, ok := s.attributeSource(key); ok {
+				out[key] = source
+			}
 		}
 	}
 	add("description", s.Description != nil && m.Description == *s.Description)
 	add("tags", s.Tags != nil && m.Tags == *s.Tags)
 	add("vendor_id", s.VendorID != nil && m.VendorID == *s.VendorID)
 	add("context_length", s.ContextLength != nil && m.ContextLength == *s.ContextLength)
-	add("max_output_tokens", s.MaxOutputTokens != nil && m.MaxOutputTokens == *s.MaxOutputTokens)
+	add("max_output_tokens", s.MaxOutputTokens != nil && m.MaxOutputTokens == *s.MaxOutputTokens && (s.VerifiedOutputModel == "" || s.VerifiedOutputModel == m.ModelName))
 	add("input_modalities", len(s.InputModalities) > 0 && slices.Equal(s.InputModalities, m.InputModalities))
 	add("output_modalities", len(s.OutputModalities) > 0 && slices.Equal(s.OutputModalities, m.OutputModalities))
 	add("release_date", s.ReleaseDate != nil && m.ReleaseDate == *s.ReleaseDate)

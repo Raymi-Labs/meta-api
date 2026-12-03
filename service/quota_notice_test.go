@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/outputbudget"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/QuantumNous/new-api/types"
@@ -91,6 +92,34 @@ func TestQuotaNoticeFinalOutcome(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestRepeatedOutputLimitDoesNotEnqueueQuotaNotice(t *testing.T) {
+	previousQueue, running := quotaNoticeQueue, quotaNoticeRunning.Load()
+	quotaNoticeQueue = make(chan quotaNoticeInput, 8)
+	quotaNoticeRunning.Store(true)
+	t.Cleanup(func() { quotaNoticeQueue = previousQueue; quotaNoticeRunning.Store(running) })
+	for i := range 7 {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		c.Set("id", 7)
+		c.Set(common.RequestIdKey, fmt.Sprintf("test-notice-%d", i))
+		var err *types.NewAPIError
+		if i < 6 {
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"gpt-6.2-sol","input":"test","max_output_tokens":899905181}`))
+			c.Request.Header.Set("Content-Type", "application/json")
+			err = outputbudget.ValidateRequest(c, "gpt-6.2-sol")
+			require.NotNil(t, err)
+			common.CleanupBodyStorage(c)
+		} else {
+			err = types.NewErrorWithStatusCode(&types.QuotaRejection{Source: "wallet", Known: true, Available: 1, Required: 5}, types.ErrorCodeInsufficientUserQuota, http.StatusForbidden)
+		}
+		err.SetMessage(common.MessageWithRequestId(err.Error(), c.GetString(common.RequestIdKey)))
+		MarkRequestFailure(c, err)
+		ObserveQuotaNoticeOutcome(c)
+	}
+	require.Len(t, quotaNoticeQueue, 1)
+	require.Equal(t, "test-notice-6", (<-quotaNoticeQueue).Resource.RequestID)
 }
 
 func TestQuotaNoticeRedisFallback(t *testing.T) {
@@ -196,7 +225,7 @@ func TestQuotaNoticeAuthRestrictionsAndDisabledDelivery(t *testing.T) {
 	require.NoError(t, db.AutoMigrate(&model.User{}))
 	user := model.User{Id: 900090, Username: "quota-auth", Status: common.UserStatusEnabled, Role: common.RoleCommonUser, Group: "default", AffCode: "quota-auth"}
 	require.NoError(t, db.Create(&user).Error)
-	for _, kind := range []string{"valid", "expired", "disabled_token", "ip", "model", "channel", "user_disabled", "opt_out", "not_quota"} {
+	for _, kind := range []string{"valid", "expired", "disabled_token", "ip", "model", "channel", "user_disabled", "opt_out", "not_quota", "over_budget", "valid_completion_shadows_legacy"} {
 		t.Run(kind, func(t *testing.T) {
 			require.NoError(t, db.Model(&model.User{}).Where("id = ?", user.Id).Updates(map[string]interface{}{"status": common.UserStatusEnabled, "setting": "{}"}).Error)
 			token := model.Token{Id: 4, UserId: user.Id, Status: common.TokenStatusExhausted, ExpiredTime: -1}
@@ -223,10 +252,14 @@ func TestQuotaNoticeAuthRestrictionsAndDisabledDelivery(t *testing.T) {
 				require.NoError(t, db.Model(&model.User{}).Where("id = ?", user.Id).Update("setting", `{"quota_blocked_notify_enabled":false}`).Error)
 			case "not_quota":
 				rejected = errors.New("invalid token")
+			case "valid_completion_shadows_legacy":
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-6.2-sol","max_tokens":200000,"max_completion_tokens":8192}`))
+			case "over_budget":
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-6.2-sol","max_tokens":128001}`))
 			}
 			MarkQuotaNoticeAuthRejection(c, &token, rejected)
 			_, ok := c.Get("quota_notice_auth_rejection")
-			require.Equal(t, kind == "valid", ok)
+			require.Equal(t, kind == "valid" || kind == "valid_completion_shadows_legacy", ok)
 		})
 	}
 	require.NoError(t, db.Model(&model.User{}).Where("id = ?", user.Id).Update("setting", `{"quota_blocked_notify_enabled":false}`).Error)

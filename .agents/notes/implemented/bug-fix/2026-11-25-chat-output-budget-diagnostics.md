@@ -24,3 +24,5 @@ Status: implemented
 只在共用 HTTP 上游返回 4xx/5xx 时提取字段名；原始输入的元数据在本次请求内复用。出站模型取自实际 JSON，仅接受有界的模型标识。空数组表示没有这些字段，null 表示未取得对应请求体。发生重定向、出站路径不明、独立 SDK、HTTP 200 内的流错误或未收到 HTTP 响应时没有这份快照。历史日志及上游内部的二次转发不可追溯。
 
 [GPT 预算能力](2026-10-12-upstream-security-static-compat.md)和[渠道参数适配](../feature/2026-10-25-channel-reasoning-profiles.md)仍控制原有字段转换、覆盖及透传。本次只补拒绝证据和提示；Kimi 历史预算策略不在本次范围。
+
+[老客户端双字段兼容](2026-12-03-chat-budget-alias-compatibility.md)将这里记录的原生转换、透传与桥接区别用于预扣前和换渠道时的模型上限判定。

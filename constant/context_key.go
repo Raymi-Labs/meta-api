@@ -1,5 +1,7 @@
 package constant
 
+const RequestLogStreamKey = "request_log_stream"
+
 type ContextKey string
 
 const (

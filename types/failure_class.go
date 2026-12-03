@@ -58,8 +58,8 @@ func ClassifyFailure(err *NewAPIError) FailureClass {
 	// Structured upstream parameter errors are narrower than generic 400/404.
 	// Model-not-found and permission failures may be gateway configuration faults.
 	if err.StatusCode == 400 || err.StatusCode == 422 {
-		switch string(code) {
-		case "context_length_exceeded", "max_tokens_exceeded", "invalid_image_format", "invalid_base64":
+		switch code {
+		case "context_length_exceeded", ErrorCodeMaxTokensExceeded, "invalid_image_format", "invalid_base64":
 			return FailureUserRequest
 		}
 	}

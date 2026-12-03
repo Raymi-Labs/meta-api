@@ -20,7 +20,7 @@ const requestFailureKey = "final_request_failure"
 const requestFailureAttemptsKey = "request_failure_attempts"
 const disabledTokenAuthRejectionKey = "disabled_token_auth_rejection"
 const requestUnbilledUsageKey = "request_unbilled_usage"
-const RequestLogStreamKey = "request_log_stream"
+const RequestLogStreamKey = constant.RequestLogStreamKey
 const RequestOutcomeKey = "relay_request_succeeded"
 const RequestDeliveredCompletionKey = "relay_completion_delivered"
 
@@ -139,6 +139,10 @@ func AppendRequestAdjustmentAttempt(c *gin.Context, channel types.ChannelError, 
 func describeRequestFailure(err *types.NewAPIError, upstream bool) (category, reason, hint string) {
 	if category, reason, hint := describeInputFailure(err); category != "" {
 		return category, reason, hint
+	}
+	var outputLimit *types.OutputTokenParamError
+	if err.GetErrorCode() == types.ErrorCodeMaxTokensExceeded && errors.As(err, &outputLimit) {
+		return "invalid_request", outputLimit.Error(), "请在客户端调整最大输出 token 数。"
 	}
 	code := string(err.GetErrorCode())
 	message := strings.ToLower(err.Error())

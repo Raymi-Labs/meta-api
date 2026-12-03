@@ -45,22 +45,23 @@ type ModelCapabilitySyncResult struct {
 }
 
 type modelCapabilityState struct {
-	Description      *string                         `json:"description,omitempty"`
-	Tags             *string                         `json:"tags,omitempty"`
-	VendorID         *int                            `json:"vendor_id,omitempty"`
-	OfficialPricing  *OfficialPricing                `json:"official_pricing,omitempty"`
-	PricingSyncedAt  int64                           `json:"pricing_synced_at,omitempty"`
-	Version          int                             `json:"version"`
-	Source           string                          `json:"source"`
-	Provider         string                          `json:"provider,omitempty"`
-	SyncedAt         int64                           `json:"synced_at"`
-	ReleaseDate      *string                         `json:"release_date,omitempty"`
-	MaxOutputTokens  *int64                          `json:"max_output_tokens,omitempty"`
-	Capabilities     ModelCapabilities               `json:"capabilities,omitempty"`
-	FieldSources     map[string]ModelAttributeSource `json:"field_sources,omitempty"`
-	ContextLength    *int64                          `json:"context_length,omitempty"`
-	InputModalities  ModelModalities                 `json:"input_modalities,omitempty"`
-	OutputModalities ModelModalities                 `json:"output_modalities,omitempty"`
+	Description         *string                         `json:"description,omitempty"`
+	Tags                *string                         `json:"tags,omitempty"`
+	VendorID            *int                            `json:"vendor_id,omitempty"`
+	OfficialPricing     *OfficialPricing                `json:"official_pricing,omitempty"`
+	PricingSyncedAt     int64                           `json:"pricing_synced_at,omitempty"`
+	Version             int                             `json:"version"`
+	Source              string                          `json:"source"`
+	Provider            string                          `json:"provider,omitempty"`
+	SyncedAt            int64                           `json:"synced_at"`
+	ReleaseDate         *string                         `json:"release_date,omitempty"`
+	VerifiedOutputModel string                          `json:"verified_output_model,omitempty"`
+	MaxOutputTokens     *int64                          `json:"max_output_tokens,omitempty"`
+	Capabilities        ModelCapabilities               `json:"capabilities,omitempty"`
+	FieldSources        map[string]ModelAttributeSource `json:"field_sources,omitempty"`
+	ContextLength       *int64                          `json:"context_length,omitempty"`
+	InputModalities     ModelModalities                 `json:"input_modalities,omitempty"`
+	OutputModalities    ModelModalities                 `json:"output_modalities,omitempty"`
 }
 
 // Preserve SQL NULL and legacy serialization exactly for optimistic comparisons.
@@ -133,6 +134,7 @@ func modelCapabilityChanges(local Model, entry ModelCapabilityMetadata, source s
 	changes := map[string]interface{}{}
 	released, applied := false, false
 	previousSources := maps.Clone(state.FieldSources)
+	previousOutputModel := state.VerifiedOutputModel
 	if state.FieldSources == nil {
 		state.FieldSources = map[string]ModelAttributeSource{}
 	}
@@ -196,6 +198,7 @@ func modelCapabilityChanges(local Model, entry ModelCapabilityMetadata, source s
 	}
 	if state.MaxOutputTokens != nil && local.MaxOutputTokens != *state.MaxOutputTokens {
 		state.MaxOutputTokens = nil
+		state.VerifiedOutputModel = ""
 		release("max_output_tokens")
 	}
 	if len(state.InputModalities) > 0 && !slices.Equal(local.InputModalities, state.InputModalities) {
@@ -235,6 +238,9 @@ func modelCapabilityChanges(local Model, entry ModelCapabilityMetadata, source s
 			value := field.incoming
 			*field.owned = &value
 			appliedField(field.key)
+			if field.key == "max_output_tokens" && state.FieldSources[field.key].Kind == "official" {
+				state.VerifiedOutputModel = local.ModelName
+			}
 		}
 	}
 	for _, field := range []struct {
@@ -286,7 +292,7 @@ func modelCapabilityChanges(local Model, entry ModelCapabilityMetadata, source s
 		state.OfficialPricing = &price
 		appliedField("official_pricing")
 	}
-	provenanceChanged := applied && (state.Source != source || state.Provider != entry.Provider || !maps.Equal(previousSources, state.FieldSources))
+	provenanceChanged := applied && (state.Source != source || state.Provider != entry.Provider || state.VerifiedOutputModel != previousOutputModel || !maps.Equal(previousSources, state.FieldSources))
 	if len(changes) == 0 && !released && !provenanceChanged {
 		return nil, nil
 	}

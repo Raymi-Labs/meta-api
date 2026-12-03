@@ -41,6 +41,9 @@ func newAPIErrorFromParamOverride(err error) *types.NewAPIError {
 
 func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
 	info.InitChannelMeta(c)
+	if budgetErr := ValidateSelectedChatBudget(c, info); budgetErr != nil {
+		return budgetErr
+	}
 
 	textReq, ok := info.Request.(*dto.GeneralOpenAIRequest)
 	if !ok {
