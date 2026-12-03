@@ -57,6 +57,14 @@ const MODEL_CHANNEL_RANGE_OPTIONS = [
   { label: '近30天', value: 30 },
 ];
 
+const channelLabel = (channel, t) => {
+  const name = channel.channel_name?.trim();
+  if (channel.channel_id > 0) {
+    return name ? `#${channel.channel_id} ${name}` : `#${channel.channel_id}`;
+  }
+  return t('未知渠道');
+};
+
 const formatDateTime = (timestamp) => {
   const date = new Date(Number(timestamp || 0) * 1000);
   if (Number.isNaN(date.getTime())) return '-';
@@ -100,11 +108,11 @@ const ChartsPanel = ({
     () => (modelChannelStats?.models || []).filter((item) => item.quota > 0),
     [modelChannelStats],
   );
-  const channelTagRows = useMemo(
+  const channelRows = useMemo(
     () =>
-      (modelChannelStats?.channel_tags || [])
-        .filter((item) => item.model_name === selectedModel && item.quota > 0)
-        .sort((a, b) => b.quota - a.quota),
+      (modelChannelStats?.channels || []).filter(
+        (item) => item.model_name === selectedModel && item.quota > 0,
+      ),
     [modelChannelStats, selectedModel],
   );
 
@@ -120,6 +128,7 @@ const ChartsPanel = ({
   const modelShareSpec = useMemo(() => {
     const values = modelSpendRows.map((item) => ({
       type: item.model_name,
+      modelName: item.is_other ? null : item.model_name,
       value: item.quota,
       request_count: item.request_count,
       share: item.share,
@@ -163,10 +172,10 @@ const ChartsPanel = ({
       },
       color: { specified: colors },
     };
-  }, [modelChannelStats?.total_quota, modelSpendRows, t]);
+  }, [modelChannelStats, modelSpendRows, t]);
 
-  const channelTagShareSpec = useMemo(() => {
-    const tagColors = [
+  const channelShareSpec = useMemo(() => {
+    const channelColors = [
       '#1664FF',
       '#3CC780',
       '#FF8A00',
@@ -176,15 +185,15 @@ const ChartsPanel = ({
       '#009488',
       '#FF7DDA',
     ];
-    const values = channelTagRows.map((item) => ({
-      type: item.tag,
+    const values = channelRows.map((item) => ({
+      type: channelLabel(item, t),
       value: item.quota,
       request_count: item.request_count,
       share: item.share,
     }));
     return {
       type: 'pie',
-      data: [{ id: 'channelTagShare', values }],
+      data: [{ id: 'channelShare', values }],
       outerRadius: 0.78,
       innerRadius: 0.52,
       padAngle: 0.8,
@@ -197,7 +206,7 @@ const ChartsPanel = ({
       },
       title: {
         visible: true,
-        text: t('渠道标签占比'),
+        text: t('渠道金额占比'),
         subtext: selectedModel
           ? `${selectedModel} · ${formatDateTime(modelChannelStats?.start_timestamp)} ~ ${formatDateTime(modelChannelStats?.end_timestamp)}`
           : t('请选择模型'),
@@ -217,10 +226,10 @@ const ChartsPanel = ({
           ],
         },
       },
-      color: { type: 'ordinal', range: tagColors },
+      color: { type: 'ordinal', range: channelColors },
     };
   }, [
-    channelTagRows,
+    channelRows,
     modelChannelStats?.end_timestamp,
     modelChannelStats?.start_timestamp,
     selectedModel,
@@ -363,13 +372,17 @@ const ChartsPanel = ({
                   <>
                     <div className='grid grid-cols-1 xl:grid-cols-2 gap-3'>
                       <div className='h-64 rounded-xl border border-gray-100 bg-white p-2'>
-                        <VChart spec={modelShareSpec} option={CHART_CONFIG} />
+                        <VChart
+                          spec={modelShareSpec}
+                          option={CHART_CONFIG}
+                          onClick={({ datum }) => {
+                            if (datum?.modelName)
+                              setSelectedModel(datum.modelName);
+                          }}
+                        />
                       </div>
                       <div className='h-64 rounded-xl border border-gray-100 bg-white p-2'>
-                        <VChart
-                          spec={channelTagShareSpec}
-                          option={CHART_CONFIG}
-                        />
+                        <VChart spec={channelShareSpec} option={CHART_CONFIG} />
                       </div>
                     </div>
                     <div className='grid grid-cols-1 xl:grid-cols-2 gap-3'>
@@ -380,10 +393,16 @@ const ChartsPanel = ({
                         <div className='space-y-2'>
                           {modelSpendRows.map((item, index) => (
                             <button
-                              key={item.model_name}
+                              key={
+                                item.is_other
+                                  ? 'other'
+                                  : `model-${item.model_name}`
+                              }
+                              disabled={item.is_other}
                               type='button'
                               onClick={() => setSelectedModel(item.model_name)}
                               className={`w-full rounded-lg p-2 text-left transition-colors ${
+                                !item.is_other &&
                                 selectedModel === item.model_name
                                   ? 'bg-blue-50 ring-1 ring-blue-200'
                                   : 'bg-white hover:bg-gray-100'
@@ -414,18 +433,18 @@ const ChartsPanel = ({
                       <div className='rounded-xl border border-gray-100 bg-gray-50 p-3'>
                         <div className='mb-2 text-sm font-semibold text-gray-700'>
                           {selectedModel
-                            ? `${selectedModel} · ${t('渠道标签占比')}`
-                            : t('渠道标签占比')}
+                            ? `${selectedModel} · ${t('渠道金额占比')}`
+                            : t('渠道金额占比')}
                         </div>
                         <div className='space-y-2'>
-                          {channelTagRows.map((item) => (
+                          {channelRows.map((item) => (
                             <div
-                              key={`${item.model_name}-${item.tag}`}
+                              key={item.channel_id}
                               className='rounded-lg bg-white p-2'
                             >
                               <div className='flex items-center justify-between gap-3'>
                                 <span className='truncate text-sm font-medium'>
-                                  {item.tag}
+                                  {channelLabel(item, t)}
                                 </span>
                                 <span className='text-sm font-semibold text-gray-900'>
                                   {renderQuota(item.quota, 2)}

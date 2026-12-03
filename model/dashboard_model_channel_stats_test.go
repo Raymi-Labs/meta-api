@@ -2,6 +2,7 @@ package model
 
 import (
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -138,7 +139,45 @@ func TestGetDashboardModelChannelTagStatsFiltersUsername(t *testing.T) {
 	if stats.TotalQuota != 100 {
 		t.Fatalf("expected alice quota 100, got %d", stats.TotalQuota)
 	}
+	if len(stats.Channels) != 1 || stats.Channels[0].Quota != 100 || stats.Channels[0].Share != 1 {
+		t.Fatalf("unexpected filtered channels: %#v", stats.Channels)
+	}
 	if len(stats.ChannelTagShares) != 1 || stats.ChannelTagShares[0].Quota != 100 {
 		t.Fatalf("unexpected tag shares: %#v", stats.ChannelTagShares)
+	}
+}
+
+func TestDashboardModelChannelSpendKeepsChannelIdentity(t *testing.T) {
+	mainDB, logDB := setupDashboardModelChannelStatsTestDB(t)
+	channels := []Channel{{Id: 1, Name: "shared"}, {Id: 2, Name: "shared"}}
+	if err := mainDB.Create(&channels).Error; err != nil {
+		t.Fatal(err)
+	}
+	logs := []Log{
+		{Type: LogTypeConsume, ModelName: "a", ChannelId: 1, CreatedAt: 101, Quota: 5},
+		{Type: LogTypeConsume, ModelName: "a", ChannelId: 1, CreatedAt: 102, Quota: 3},
+		{Type: LogTypeConsume, ModelName: "a", ChannelId: 2, CreatedAt: 103, Quota: 4},
+		{Type: LogTypeConsume, ModelName: "a", ChannelId: 99, CreatedAt: 104, Quota: 2},
+		{Type: LogTypeConsume, ModelName: "a", ChannelId: 0, CreatedAt: 105, Quota: 2},
+		{Type: LogTypeConsume, ModelName: "b", ChannelId: 2, CreatedAt: 105, Quota: 1},
+	}
+	if err := logDB.Create(&logs).Error; err != nil {
+		t.Fatal(err)
+	}
+	stats, err := GetDashboardModelChannelTagStats(100, 200, "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []DashboardChannelSpendStat{
+		{ModelName: "a", ChannelID: 1, ChannelName: "shared", Quota: 8, RequestCount: 2, Share: 0.5},
+		{ModelName: "a", ChannelID: 2, ChannelName: "shared", Quota: 4, RequestCount: 1, Share: 0.25},
+		{ModelName: "a", ChannelID: 0, Quota: 2, RequestCount: 1, Share: 0.125},
+		{ModelName: "a", ChannelID: 99, Quota: 2, RequestCount: 1, Share: 0.125},
+	}
+	if !slices.Equal(stats.Channels, want) {
+		t.Fatalf("channels = %#v, want %#v", stats.Channels, want)
+	}
+	if len(stats.Models) != 2 || !stats.Models[1].IsOther || stats.Models[1].Quota != 1 {
+		t.Fatalf("unexpected models: %#v", stats.Models)
 	}
 }

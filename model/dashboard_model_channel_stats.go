@@ -15,6 +15,7 @@ import (
 const dashboardModelChannelUntaggedLabel = "未设置标签"
 
 type DashboardModelSpendStat struct {
+	IsOther      bool    `json:"is_other,omitempty" gorm:"-"`
 	ModelName    string  `json:"model_name" gorm:"column:model_name"`
 	Quota        int64   `json:"quota" gorm:"column:quota"`
 	RequestCount int64   `json:"request_count" gorm:"column:request_count"`
@@ -35,14 +36,17 @@ type DashboardModelChannelStats struct {
 	TotalQuota       int64                          `json:"total_quota"`
 	TotalRequest     int64                          `json:"total_request"`
 	Models           []DashboardModelSpendStat      `json:"models"`
+	Channels         []DashboardChannelSpendStat    `json:"channels"`
 	ChannelTagShares []DashboardChannelTagSpendStat `json:"channel_tags"`
 }
 
-type dashboardModelChannelUsageRow struct {
-	ModelName    string `gorm:"column:model_name"`
-	ChannelID    int    `gorm:"column:channel_id"`
-	Quota        int64  `gorm:"column:quota"`
-	RequestCount int64  `gorm:"column:request_count"`
+type DashboardChannelSpendStat struct {
+	ChannelName  string  `json:"channel_name" gorm:"-"`
+	Share        float64 `json:"share" gorm:"-"`
+	ModelName    string  `json:"model_name" gorm:"column:model_name"`
+	ChannelID    int     `json:"channel_id" gorm:"column:channel_id"`
+	Quota        int64   `json:"quota" gorm:"column:quota"`
+	RequestCount int64   `json:"request_count" gorm:"column:request_count"`
 }
 
 type dashboardSpendTotalRow struct {
@@ -75,7 +79,7 @@ func getDashboardModelChannelStatsCache() *cachex.HybridCache[DashboardModelChan
 	dashboardModelChannelStatsCacheOnce.Do(func() {
 		ttl := dashboardModelChannelStatsCacheTTL()
 		dashboardModelChannelStatsCache = cachex.NewHybridCache[DashboardModelChannelStats](cachex.HybridCacheConfig[DashboardModelChannelStats]{
-			Namespace: cachex.Namespace("dashboard_model_channel_stats:v1"),
+			Namespace: cachex.Namespace("dashboard_model_channel_stats:v2"),
 			Redis:     common.RDB,
 			RedisEnabled: func() bool {
 				return common.RedisEnabled && common.RDB != nil
@@ -154,6 +158,7 @@ func loadDashboardModelChannelTagStats(startTime int64, endTime int64, username 
 		StartTimestamp: startTime,
 		EndTimestamp:   endTime,
 		Models:         models,
+		Channels:       []DashboardChannelSpendStat{},
 		TotalQuota:     total.Quota,
 		TotalRequest:   total.RequestCount,
 	}
@@ -175,6 +180,7 @@ func loadDashboardModelChannelTagStats(startTime int64, endTime int64, username 
 		}
 		result.Models = append(result.Models, DashboardModelSpendStat{
 			ModelName:    "其他",
+			IsOther:      true,
 			Quota:        otherQuota,
 			RequestCount: otherRequest,
 		})
@@ -193,14 +199,24 @@ func loadDashboardModelChannelTagStats(startTime int64, endTime int64, username 
 		return nil, err
 	}
 
-	channelTagMap, err := getDashboardChannelTagMap(channelRows)
+	channels, err := getDashboardChannelMetadata(channelRows)
 	if err != nil {
 		return nil, err
 	}
 
 	tagAgg := make(map[string]*DashboardChannelTagSpendStat)
-	for _, row := range channelRows {
-		tag := channelTagMap[row.ChannelID]
+	result.Channels = channelRows
+	for i := range channelRows {
+		row := &channelRows[i]
+		channel := channels[row.ChannelID]
+		row.ChannelName = channel.Name
+		if modelQuota := modelQuotaMap[row.ModelName]; modelQuota > 0 {
+			row.Share = float64(row.Quota) / float64(modelQuota)
+		}
+		tag := strings.TrimSpace(channel.GetTag())
+		if tag == "" {
+			tag = dashboardModelChannelUntaggedLabel
+		}
 		key := row.ModelName + "\x00" + tag
 		item := tagAgg[key]
 		if item == nil {
@@ -269,8 +285,8 @@ func queryDashboardSpendTotal(startTime int64, endTime int64, username string) (
 	return total, err
 }
 
-func queryDashboardModelChannelUsageRows(startTime int64, endTime int64, username string, modelNames []string) ([]dashboardModelChannelUsageRow, error) {
-	rows := make([]dashboardModelChannelUsageRow, 0)
+func queryDashboardModelChannelUsageRows(startTime int64, endTime int64, username string, modelNames []string) ([]DashboardChannelSpendStat, error) {
+	rows := make([]DashboardChannelSpendStat, 0)
 	tx := LOG_DB.Table("logs").
 		Select("model_name, channel_id, COUNT(*) as request_count, COALESCE(SUM(quota), 0) as quota").
 		Where("type = ?", LogTypeConsume).
@@ -281,11 +297,12 @@ func queryDashboardModelChannelUsageRows(startTime int64, endTime int64, usernam
 	}
 	err := tx.Group("model_name, channel_id").
 		Having("COALESCE(SUM(quota), 0) > 0").
+		Order("model_name, quota DESC, channel_id").
 		Scan(&rows).Error
 	return rows, err
 }
 
-func getDashboardChannelTagMap(rows []dashboardModelChannelUsageRow) (map[int]string, error) {
+func getDashboardChannelMetadata(rows []DashboardChannelSpendStat) (map[int]Channel, error) {
 	channelIDs := make([]int, 0)
 	seen := make(map[int]struct{})
 	for _, row := range rows {
@@ -299,25 +316,15 @@ func getDashboardChannelTagMap(rows []dashboardModelChannelUsageRow) (map[int]st
 		channelIDs = append(channelIDs, row.ChannelID)
 	}
 
-	tagMap := make(map[int]string, len(channelIDs))
+	byID := make(map[int]Channel, len(channelIDs))
 	if len(channelIDs) > 0 {
 		var channels []Channel
-		if err := DB.Model(&Channel{}).Select("id, tag").Where("id IN ?", channelIDs).Find(&channels).Error; err != nil {
+		if err := DB.Model(&Channel{}).Select("id, name, tag").Where("id IN ?", channelIDs).Find(&channels).Error; err != nil {
 			return nil, err
 		}
 		for _, channel := range channels {
-			tag := strings.TrimSpace(channel.GetTag())
-			if tag == "" {
-				tag = dashboardModelChannelUntaggedLabel
-			}
-			tagMap[channel.Id] = tag
+			byID[channel.Id] = channel
 		}
 	}
-
-	for _, row := range rows {
-		if _, ok := tagMap[row.ChannelID]; !ok {
-			tagMap[row.ChannelID] = dashboardModelChannelUntaggedLabel
-		}
-	}
-	return tagMap, nil
+	return byID, nil
 }
