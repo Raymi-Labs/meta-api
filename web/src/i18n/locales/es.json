@@ -4476,6 +4476,7 @@
     "渠道最大并发": "simultaneidad máxima de canales",
     "渠道权重": "Peso del canal",
     "渠道标签": "Etiqueta de canal",
+    "渠道金额占比": "Porcentaje de gasto por canal",
     "渠道标签占比": "proporción de etiqueta de canal",
     "渠道模型信息不完整": "La información del modelo de canal está incompleta.",
     "渠道每分钟请求上限": "límite de solicitud de canal por minuto",
