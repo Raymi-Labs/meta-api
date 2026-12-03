@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/outputbudget"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/QuantumNous/new-api/types"
@@ -115,8 +117,13 @@ func MarkQuotaNoticeAuthRejection(c *gin.Context, token *model.Token, err error)
 	var envelope struct {
 		Model string `json:"model"`
 	}
+	var body []byte
+	var complete bool
 	if c.Request.Body != nil {
-		_ = common.DecodeJson(io.LimitReader(c.Request.Body, 1<<20), &envelope)
+		const limit = 1 << 20
+		data, readErr := io.ReadAll(io.LimitReader(c.Request.Body, limit+1))
+		body = data
+		complete = common.DecodeJson(bytes.NewReader(body), &envelope) == nil && readErr == nil && len(body) <= limit
 	}
 	if envelope.Model == "" {
 		path := c.Request.URL.Path
@@ -134,6 +141,11 @@ func MarkQuotaNoticeAuthRejection(c *gin.Context, token *model.Token, err error)
 	MarkTokenQuotaIdentity(c, token)
 	c.Set("token_quota_auth_rejection", rejected)
 	if !u.GetSetting().QuotaBlockedNotificationsEnabled() {
+		return
+	}
+	// Keep authentication's real quota error. Only advise recharging when the
+	// bounded request envelope supplies no known output parameter error.
+	if complete && outputbudget.SupportsPath(c.Request.URL.Path) && outputbudget.CheckJSON(c.Request.URL.Path, envelope.Model, body) != nil {
 		return
 	}
 	c.Set("quota_notice_auth_rejection", rejected)

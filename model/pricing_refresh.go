@@ -5,6 +5,7 @@ package model
 // 因此会绕过默认的 1 分钟延迟刷新。
 func RefreshPricing() {
 	InvalidateModelPermissionCache()
+	invalidateOutputLimits()
 
 	updatePricingLock.Lock()
 	defer updatePricingLock.Unlock()

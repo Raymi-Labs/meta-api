@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -14,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/pkg/outputbudget"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/types"
 
@@ -123,6 +123,9 @@ func GetAndValidateEmbeddingRequest(c *gin.Context, relayMode int) (*dto.Embeddi
 }
 
 func GetAndValidateResponsesRequest(c *gin.Context) (*dto.OpenAIResponsesRequest, error) {
+	if err := outputbudget.ValidateRequest(c, c.GetString("original_model")); err != nil {
+		return nil, err
+	}
 	request := &dto.OpenAIResponsesRequest{}
 	err := common.UnmarshalBodyReusable(c, request)
 	if err != nil {
@@ -130,6 +133,11 @@ func GetAndValidateResponsesRequest(c *gin.Context) (*dto.OpenAIResponsesRequest
 	}
 	if request.Model == "" {
 		return nil, errors.New("model is required")
+	}
+	if c.ContentType() != "application/json" {
+		if err := outputbudget.ValidateValue(request.Model, "max_output_tokens", request.MaxOutputTokens); err != nil {
+			return request, err
+		}
 	}
 	if request.Input == nil {
 		return nil, errors.New("input is required")
@@ -288,6 +296,11 @@ func GetAndValidateClaudeRequest(c *gin.Context) (textRequest *dto.ClaudeRequest
 }
 
 func GetAndValidateTextRequest(c *gin.Context, relayMode int) (*dto.GeneralOpenAIRequest, error) {
+	if relayMode == relayconstant.RelayModeChatCompletions {
+		if err := outputbudget.ValidateRequest(c, c.GetString("original_model")); err != nil {
+			return nil, err
+		}
+	}
 	textRequest := &dto.GeneralOpenAIRequest{}
 	err := common.UnmarshalBodyReusable(c, textRequest)
 	if err != nil {
@@ -301,11 +314,22 @@ func GetAndValidateTextRequest(c *gin.Context, relayMode int) (*dto.GeneralOpenA
 		textRequest.Model = c.Param("model")
 	}
 
-	if textRequest.MaxTokens > math.MaxInt32/2 {
-		return nil, errors.New("max_tokens is invalid")
-	}
-	if textRequest.MaxCompletionTokens > math.MaxInt32/2 {
-		return nil, errors.New("max_completion_tokens is invalid")
+	if relayMode == relayconstant.RelayModeChatCompletions {
+		if c.ContentType() != "application/json" {
+			if err := outputbudget.ValidateValue(textRequest.Model, "max_completion_tokens", textRequest.MaxCompletionTokens); err != nil {
+				return textRequest, err
+			}
+			if err := outputbudget.ValidateValue(textRequest.Model, "max_tokens", textRequest.MaxTokens); err != nil {
+				return textRequest, err
+			}
+		}
+	} else {
+		if textRequest.MaxTokens > outputbudget.GatewayLimit {
+			return nil, errors.New("max_tokens is invalid")
+		}
+		if textRequest.MaxCompletionTokens > outputbudget.GatewayLimit {
+			return nil, errors.New("max_completion_tokens is invalid")
+		}
 	}
 	if textRequest.Model == "" {
 		return nil, errors.New("model is required")

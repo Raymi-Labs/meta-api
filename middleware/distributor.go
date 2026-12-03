@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	grouphealth "github.com/QuantumNous/new-api/pkg/group_health"
+	"github.com/QuantumNous/new-api/pkg/outputbudget"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/model_setting"
@@ -143,6 +144,12 @@ func Distribute() func(c *gin.Context) {
 			}
 			if service.HasTokenRoutingConfig(c) && len(service.RequestModelRoutingGroups(c, usingGroup, modelRequest.Model)) == 0 {
 				abortWithOpenAiMessage(c, http.StatusForbidden, "当前模型没有可用的授权分组", types.ErrorCodeAccessDenied)
+				return
+			}
+			if budgetErr := outputbudget.ValidateRequest(c, modelRequest.Model); budgetErr != nil {
+				service.MarkRequestFailure(c, budgetErr)
+				budgetErr.SetMessage(common.MessageWithRequestId(budgetErr.Error(), c.GetString(common.RequestIdKey)))
+				c.AbortWithStatusJSON(budgetErr.StatusCode, gin.H{"error": budgetErr.ToOpenAIError()})
 				return
 			}
 			service.PrepareSlowTTFTRequest(
