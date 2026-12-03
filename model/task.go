@@ -18,7 +18,7 @@ type TaskStatus string
 func (t TaskStatus) ToVideoStatus() string {
 	var status string
 	switch t {
-	case TaskStatusNotStart, TaskStatusQueued, TaskStatusSubmitted:
+	case TaskStatusNotStart, TaskStatusQueued, TaskStatusSubmitted, TaskStatusLocalVideo:
 		status = dto.VideoStatusQueued
 	case TaskStatusInProgress:
 		status = dto.VideoStatusInProgress
@@ -105,6 +105,7 @@ func (m Properties) Value() (driver.Value, error) {
 }
 
 type TaskPrivateData struct {
+	SubmissionBaseURL string `json:"submission_base_url,omitempty"`
 	EnterpriseBaseURL string `json:"enterprise_base_url,omitempty"`
 	Key               string `json:"key,omitempty"`
 	UpstreamTaskID    string `json:"upstream_task_id,omitempty"` // 上游真实 task ID
@@ -139,6 +140,9 @@ type TaskBillingContext struct {
 // GetUpstreamTaskID 获取上游真实 task ID（用于与 provider 通信）
 // 旧数据没有 UpstreamTaskID 时，TaskID 本身就是上游 ID
 func (t *Task) GetUpstreamTaskID() string {
+	if t.Status == TaskStatusLocalVideo || t.Status == TaskStatusVideoReview {
+		return ""
+	}
 	if t.PrivateData.UpstreamTaskID != "" {
 		return t.PrivateData.UpstreamTaskID
 	}
@@ -324,6 +328,7 @@ func TaskGetAllTasks(startIdx int, num int, queryParams SyncTaskQueryParams) []*
 
 // Split the complement of the two terminal values into indexable ranges.
 func unfinishedTasks(tx *gorm.DB) *gorm.DB {
+	tx = tx.Where("status NOT IN ?", []TaskStatus{TaskStatusLocalVideo, TaskStatusVideoReview})
 	const ranges = "(status < ? OR (status > ? AND status < ?) OR status > ?)"
 	if tx.Dialector.Name() == "sqlite" {
 		// A separate ID lookup lets SQLite use the status index even when the
@@ -401,12 +406,11 @@ func GetByTaskIds(userId int, taskIds []any) ([]*Task, error) {
 }
 
 func (task *Task) Insert() error {
-	if task.EnterpriseId <= 0 {
-		return DB.Create(task).Error
-	}
-	// Persist accepted work under the same member lock used by archive. Frozen
-	// or disabled members may still own an accepted task; archived ones cannot.
-	return DB.Transaction(func(tx *gorm.DB) error {
+	return DB.Transaction(task.insertTx)
+}
+
+func (task *Task) insertTx(tx *gorm.DB) error {
+	if task.EnterpriseId > 0 {
 		member, err := lockEnterpriseMemberTx(tx, task.EnterpriseMemberId)
 		if err != nil {
 			return err
@@ -414,8 +418,8 @@ func (task *Task) Insert() error {
 		if member.EnterpriseId != task.EnterpriseId || member.UserId != task.UserId {
 			return ErrEnterpriseSubject
 		}
-		return tx.Create(task).Error
-	})
+	}
+	return tx.Create(task).Error
 }
 
 type taskSnapshot struct {

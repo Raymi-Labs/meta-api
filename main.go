@@ -175,6 +175,9 @@ func main() {
 		return admission.Release, admission.Acquired
 	}
 
+	if common.IsMasterNode {
+		go controller.RecoverH3Submissions()
+	}
 	if common.IsMasterNode && constant.UpdateTask {
 		gopool.Go(func() {
 			controller.UpdateMidjourneyTaskBulk()

@@ -1012,6 +1012,12 @@ func RelayTask(c *gin.Context) {
 		return
 	}
 
+	var dispatchSlot func()
+	defer func() {
+		if dispatchSlot != nil && !c.GetBool("video_slot_transferred") {
+			dispatchSlot()
+		}
+	}()
 	var result *relay.TaskSubmitResult
 	var taskErr *dto.TaskError
 	defer func() {
@@ -1069,7 +1075,13 @@ func RelayTask(c *gin.Context) {
 		breakLoop := false
 		func() {
 			if releaseSlot != nil {
-				defer releaseSlot()
+				defer func() {
+					if result != nil && len(result.DispatchPayload) > 0 {
+						dispatchSlot = releaseSlot
+					} else {
+						releaseSlot()
+					}
+				}()
 			}
 			addUsedChannel(c, channel.Id)
 			bodyStorage, bodyErr := common.GetBodyStorage(c)
@@ -1126,8 +1138,10 @@ func RelayTask(c *gin.Context) {
 
 	// ── 成功：结算 + 日志 + 插入任务 ──
 	if taskErr == nil {
-		service.ClearUserScopedCircuit(c, lastTaskChannel)
-		if relayInfo.EnterpriseId <= 0 {
+		if len(result.DispatchPayload) == 0 {
+			service.ClearUserScopedCircuit(c, lastTaskChannel)
+		}
+		if len(result.DispatchPayload) == 0 && relayInfo.EnterpriseId <= 0 {
 			if settleErr := service.SettleBilling(c, relayInfo, result.Quota); settleErr != nil {
 				common.SysError("settle task billing error: " + settleErr.Error())
 			}
@@ -1166,6 +1180,10 @@ func RelayTask(c *gin.Context) {
 		}
 		task.Data = result.TaskData
 		task.Action = relayInfo.Action
+		if len(result.DispatchPayload) > 0 {
+			acceptH3Dispatch(c, relayInfo, task, result.DispatchPayload, dispatchSlot)
+			return
+		}
 		if insertErr := task.Insert(); insertErr != nil {
 			common.SysError("insert task error: " + insertErr.Error())
 			if relayInfo.EnterpriseId > 0 {

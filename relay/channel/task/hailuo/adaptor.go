@@ -122,31 +122,9 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 	}
 	_ = resp.Body.Close()
 
-	var hResp VideoResponse
-	if err := common.Unmarshal(responseBody, &hResp); err != nil {
-		if isH3Family(info.UpstreamModelName) {
-			return "", nil, service.TaskErrorWrapper(fmt.Errorf("invalid H3 submission JSON; provider acceptance is unknown"), "invalid_response", http.StatusBadGateway)
-		}
-		taskErr = service.TaskErrorWrapper(errors.Wrapf(err, "body: %s", responseBody), "unmarshal_response_body_failed", http.StatusInternalServerError)
-		return
-	}
-	if isH3Family(info.UpstreamModelName) {
-		var envelope map[string]any
-		if err := common.Unmarshal(responseBody, &envelope); err != nil || envelope["error"] != nil || !validH3TaskID(hResp.TaskID) {
-			return "", nil, service.TaskErrorWrapper(fmt.Errorf("invalid H3 submission response; missing task_id or error response"), "invalid_response", http.StatusBadGateway)
-		}
-	}
-
-	if hResp.BaseResp.StatusCode != StatusSuccess {
-		taskErr = service.TaskErrorWrapper(
-			fmt.Errorf("hailuo api error: %s", hResp.BaseResp.StatusMsg),
-			strconv.Itoa(hResp.BaseResp.StatusCode),
-			http.StatusBadRequest,
-		)
-		return
-	}
-	if strings.TrimSpace(hResp.TaskID) == "" {
-		return "", nil, service.TaskErrorWrapper(fmt.Errorf("hailuo submission missing task_id"), "invalid_response", http.StatusBadGateway)
+	upstreamID, data, parseErr := ParseSubmitResponse(responseBody, isH3Family(info.UpstreamModelName))
+	if parseErr != nil {
+		return "", nil, parseErr
 	}
 
 	ov := dto.NewOpenAIVideo()
@@ -156,6 +134,35 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 	ov.Model = info.OriginModelName
 
 	c.JSON(http.StatusOK, ov)
+	return upstreamID, data, nil
+}
+
+func ParseSubmitResponse(responseBody []byte, h3 bool) (string, []byte, *dto.TaskError) {
+	var hResp VideoResponse
+	if err := common.Unmarshal(responseBody, &hResp); err != nil {
+		if h3 {
+			return "", nil, service.TaskErrorWrapper(fmt.Errorf("invalid H3 submission JSON; provider acceptance is unknown"), "invalid_response", http.StatusBadGateway)
+		}
+		return "", nil, service.TaskErrorWrapper(errors.Wrapf(err, "body: %s", responseBody), "unmarshal_response_body_failed", http.StatusInternalServerError)
+	}
+	if h3 {
+		var envelope map[string]any
+		if err := common.Unmarshal(responseBody, &envelope); err != nil || envelope["error"] != nil || !validH3TaskID(hResp.TaskID) {
+			return "", nil, service.TaskErrorWrapper(fmt.Errorf("invalid H3 submission response; missing task_id or error response"), "invalid_response", http.StatusBadGateway)
+		}
+	}
+
+	if hResp.BaseResp.StatusCode != StatusSuccess {
+		return "", nil, service.TaskErrorWrapper(
+			fmt.Errorf("hailuo api error: %s", hResp.BaseResp.StatusMsg),
+			strconv.Itoa(hResp.BaseResp.StatusCode),
+			http.StatusBadRequest,
+		)
+	}
+	if strings.TrimSpace(hResp.TaskID) == "" {
+		return "", nil, service.TaskErrorWrapper(fmt.Errorf("hailuo submission missing task_id"), "invalid_response", http.StatusBadGateway)
+	}
+
 	return hResp.TaskID, responseBody, nil
 }
 

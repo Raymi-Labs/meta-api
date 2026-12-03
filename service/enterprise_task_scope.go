@@ -24,11 +24,17 @@ func TaskPayerAllowed(c *gin.Context, task *model.Task) bool {
 // EnterpriseTaskChannel pins a stored credential to the endpoint that accepted
 // the task. Editing a channel must not send the old secret to a new destination.
 func EnterpriseTaskChannel(channel *model.Channel, task *model.Task) *model.Channel {
-	if channel == nil || task == nil || task.EnterpriseId <= 0 || task.PrivateData.EnterpriseBaseURL == "" {
+	if channel == nil || task == nil {
+		return channel
+	}
+	endpoint := task.PrivateData.SubmissionBaseURL
+	if endpoint == "" && task.EnterpriseId > 0 {
+		endpoint = task.PrivateData.EnterpriseBaseURL
+	}
+	if endpoint == "" {
 		return channel
 	}
 	copied := *channel
-	endpoint := task.PrivateData.EnterpriseBaseURL
 	copied.BaseURL = &endpoint
 	return &copied
 }

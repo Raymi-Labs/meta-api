@@ -26,10 +26,11 @@ import (
 )
 
 type TaskSubmitResult struct {
-	UpstreamTaskID string
-	TaskData       []byte
-	Platform       constant.TaskPlatform
-	Quota          int
+	DispatchPayload []byte
+	UpstreamTaskID  string
+	TaskData        []byte
+	Platform        constant.TaskPlatform
+	Quota           int
 	//PerCallPrice   types.PriceData
 }
 
@@ -63,6 +64,10 @@ func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskErr
 	}
 	if !exist || !service.TaskPayerAllowed(c, originTask) {
 		return service.TaskErrorWrapperLocal(errors.New("task_origin_not_exist"), "task_not_exist", http.StatusBadRequest)
+	}
+
+	if originTask.Status == model.TaskStatusLocalVideo || originTask.Status == model.TaskStatusVideoReview {
+		return service.TaskErrorWrapperLocal(errors.New("original video submission is pending"), "video_submission_pending", 409)
 	}
 
 	// 从原始任务推导模型名称
@@ -227,6 +232,23 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 				info.PriceData.Quota = int(float64(info.PriceData.Quota) * ra)
 			}
 		}
+	}
+
+	if receiptID := c.GetString("video_receipt_task"); receiptID != "" {
+		if info.ChannelType != constant.ChannelTypeMiniMax || !common.IsMiniMaxH3Model(info.UpstreamModelName) {
+			return nil, service.TaskErrorWrapperLocal(errors.New("async submission requires a native MiniMax H3 video route"), "unsupported_video_route", 400)
+		}
+		info.PublicTaskID = receiptID
+		payload, err := prepareH3Dispatch(c, info, adaptor, preparedBody)
+		if err != nil {
+			return nil, service.TaskErrorWrapperLocal(err, "prepare_video_dispatch_failed", 500)
+		}
+		if apiErr := service.PrepareTaskBilling(c, info); apiErr != nil {
+			e := service.TaskErrorFromAPIError(apiErr)
+			e.LocalError = true
+			return nil, e
+		}
+		return &TaskSubmitResult{Platform: platform, Quota: info.PriceData.Quota, DispatchPayload: payload}, nil
 	}
 
 	// 7. A retry may select a more expensive group/channel. Reserve before
@@ -433,6 +455,18 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 	}
 
 	isOpenAIVideoAPI := strings.HasPrefix(c.Request.RequestURI, "/v1/videos/")
+
+	if originTask.Status == model.TaskStatusLocalVideo || originTask.Status == model.TaskStatusVideoReview {
+		var receipt any = service.VideoReceipt(originTask)
+		if !isOpenAIVideoAPI {
+			receipt = dto.TaskResponse[any]{Code: "success", Data: PublicTaskModel2Dto(originTask)}
+		}
+		data, err := common.Marshal(receipt)
+		if err != nil {
+			return nil, service.TaskErrorWrapper(err, "marshal_video_receipt", 500)
+		}
+		return data, nil
+	}
 
 	// Gemini/Vertex 支持实时查询：用户 fetch 时直接从上游拉取最新状态
 	if realtimeResp := tryRealtimeFetch(c, originTask, isOpenAIVideoAPI); len(realtimeResp) > 0 {

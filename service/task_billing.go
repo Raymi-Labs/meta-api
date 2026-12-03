@@ -204,7 +204,11 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) {
 		return
 	}
 
-	// 3. 记录日志
+	LogTaskRefund(task, reason)
+}
+
+func LogTaskRefund(task *model.Task, reason string) {
+	quota := task.Quota
 	other := taskBillingOther(task)
 	other["task_id"] = task.TaskID
 	other["reason"] = reason
@@ -396,4 +400,17 @@ func finalizeEnterpriseTask(ctx context.Context, task *model.Task) error {
 	}
 	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{UserId: task.UserId, LogType: kind, ChannelId: task.ChannelId, ModelName: taskModelName(task), Quota: amount, TokenId: task.PrivateData.TokenId, Group: task.Group, RequestId: task.PrivateData.RequestId, Other: other})
 	return nil
+}
+
+func CompleteRejectedVideoRefund(task *model.Task) error {
+	if task.EnterpriseId > 0 {
+		if err := finalizeEnterpriseTask(context.Background(), task); err != nil {
+			return err
+		}
+	}
+	won, err := model.RefundRejectedVideo(task)
+	if won && task.EnterpriseId == 0 && task.Quota > 0 {
+		LogTaskRefund(task, task.FailReason)
+	}
+	return err
 }
