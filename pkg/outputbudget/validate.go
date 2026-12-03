@@ -20,6 +20,19 @@ import (
 const GatewayLimit = math.MaxInt32 / 2
 const outputBudgetCheckedKey = "verified_output_budget_model"
 
+type checkedRequest struct {
+	model             string
+	legacyIfForwarded *types.NewAPIError
+}
+
+// LegacyIfForwarded is set only when a feasible explicit completion budget
+// shadows an out-of-spec legacy value. Each selected route decides if it is used.
+func LegacyIfForwarded(c *gin.Context) *types.NewAPIError {
+	v, _ := c.Get(outputBudgetCheckedKey)
+	checked, _ := v.(checkedRequest)
+	return checked.legacyIfForwarded
+}
+
 func isChatInputPath(path string) bool {
 	return path == "/v1/chat/completions" || path == "/pg/chat/completions"
 }
@@ -52,8 +65,10 @@ func ValidateRequest(c *gin.Context, modelName string) *types.NewAPIError {
 	if !SupportsPath(path) || !strings.HasPrefix(c.ContentType(), "application/json") {
 		return nil
 	}
-	if checked, ok := c.Get(outputBudgetCheckedKey); ok && checked == modelName {
-		return nil
+	if v, ok := c.Get(outputBudgetCheckedKey); ok {
+		if checked, valid := v.(checkedRequest); valid && checked.model == modelName {
+			return nil
+		}
 	}
 	storage, err := common.GetBodyStorage(c)
 	if err != nil {
@@ -63,19 +78,27 @@ func ValidateRequest(c *gin.Context, modelName string) *types.NewAPIError {
 	if err != nil {
 		return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
-	if rejection := CheckJSON(path, modelName, body); rejection != nil {
+	rejection, conditional := inspectJSON(path, modelName, body)
+	if rejection != nil {
 		c.Set(constant.RequestLogStreamKey, gjson.GetBytes(body, "stream").Bool())
 		return rejection
 	}
-	c.Set(outputBudgetCheckedKey, modelName)
+	c.Set(outputBudgetCheckedKey, checkedRequest{model: modelName, legacyIfForwarded: conditional})
 	return nil
+}
+
+// CheckJSON reports only a certain parameter error when no route is available.
+// An exhausted token can legitimately need a quota reminder for a valid budget.
+func CheckJSON(path, modelName string, body []byte) *types.NewAPIError {
+	immediate, _ := inspectJSON(path, modelName, body)
+	return immediate
 }
 
 // A raw-body channel may interpret repeated top-level fields differently from
 // the DTO. Decode only their presence and bounded numeric values, never messages.
-func CheckJSON(path, modelName string, body []byte) *types.NewAPIError {
+func inspectJSON(path, modelName string, body []byte) (immediate, legacyIfForwarded *types.NewAPIError) {
 	if !SupportsPath(path) {
-		return nil
+		return nil, nil
 	}
 	var wire struct {
 		Model      wireModel  `json:"model"`
@@ -85,18 +108,34 @@ func CheckJSON(path, modelName string, body []byte) *types.NewAPIError {
 	}
 	// The normal request decoder reports malformed JSON and other parameter errors.
 	if err := common.Unmarshal(body, &wire); err != nil {
-		return nil
+		return nil, nil
 	}
 	if modelName == "" {
 		modelName = wire.Model.name
 	}
 	if path == "/v1/responses" {
-		return wire.Output.validate(modelName, "max_output_tokens", wire.Model.duplicate)
+		return wire.Output.validate(modelName, "max_output_tokens", wire.Model.duplicate), nil
 	}
-	if err := wire.Completion.validate(modelName, "max_completion_tokens", wire.Model.duplicate); err != nil {
-		return err
+	return inspectChat(modelName, wire.Legacy, wire.Completion, wire.Model.duplicate)
+}
+
+func inspectChat(modelName string, legacy, completion wireBudget, duplicateModel bool) (immediate, legacyIfForwarded *types.NewAPIError) {
+	if err := completion.validate(modelName, "max_completion_tokens", duplicateModel); err != nil {
+		return err, nil
 	}
-	return wire.Legacy.validate(modelName, "max_tokens", wire.Model.duplicate)
+	err := legacy.validate(modelName, "max_tokens", duplicateModel)
+	// The historic integer bound applied to both fields, even on converted routes.
+	if err != nil && err.GetErrorCode() == types.ErrorCodeMaxTokensExceeded && completion.value > 0 && legacy.overflow == "" && legacy.value <= GatewayLimit {
+		return nil, err
+	}
+	return err, nil
+}
+
+// ValidateChatValues shares the JSON budget rules for decoded form requests.
+func ValidateChatValues(c *gin.Context, modelName string, legacy, completion uint) *types.NewAPIError {
+	err, conditional := inspectChat(modelName, wireBudget{count: 1, value: uint64(legacy)}, wireBudget{count: 1, value: uint64(completion)}, false)
+	c.Set(outputBudgetCheckedKey, checkedRequest{model: modelName, legacyIfForwarded: conditional})
+	return err
 }
 
 type wireModel struct {

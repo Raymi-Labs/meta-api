@@ -181,6 +181,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		perfmetrics.RecordRelaySample(relayInfo, success, relayInfo.PerformanceOutputTokens)
 	}()
 
+	if budgetErr := relay.ValidateSelectedChatBudget(c, relayInfo); budgetErr != nil {
+		newAPIError = budgetErr
+		return
+	}
+
 	startRequestKeepAlive := func() {
 		if !relayInfo.IsStream || (relayFormat != types.RelayFormatClaude && relayFormat != types.RelayFormatOpenAI && relayFormat != types.RelayFormatOpenAIResponses) {
 			return

@@ -316,10 +316,7 @@ func GetAndValidateTextRequest(c *gin.Context, relayMode int) (*dto.GeneralOpenA
 
 	if relayMode == relayconstant.RelayModeChatCompletions {
 		if c.ContentType() != "application/json" {
-			if err := outputbudget.ValidateValue(textRequest.Model, "max_completion_tokens", textRequest.MaxCompletionTokens); err != nil {
-				return textRequest, err
-			}
-			if err := outputbudget.ValidateValue(textRequest.Model, "max_tokens", textRequest.MaxTokens); err != nil {
+			if err := outputbudget.ValidateChatValues(c, textRequest.Model, textRequest.MaxTokens, textRequest.MaxCompletionTokens); err != nil {
 				return textRequest, err
 			}
 		}

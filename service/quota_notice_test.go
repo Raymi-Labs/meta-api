@@ -225,7 +225,7 @@ func TestQuotaNoticeAuthRestrictionsAndDisabledDelivery(t *testing.T) {
 	require.NoError(t, db.AutoMigrate(&model.User{}))
 	user := model.User{Id: 900090, Username: "quota-auth", Status: common.UserStatusEnabled, Role: common.RoleCommonUser, Group: "default", AffCode: "quota-auth"}
 	require.NoError(t, db.Create(&user).Error)
-	for _, kind := range []string{"valid", "expired", "disabled_token", "ip", "model", "channel", "user_disabled", "opt_out", "not_quota", "over_budget"} {
+	for _, kind := range []string{"valid", "expired", "disabled_token", "ip", "model", "channel", "user_disabled", "opt_out", "not_quota", "over_budget", "valid_completion_shadows_legacy"} {
 		t.Run(kind, func(t *testing.T) {
 			require.NoError(t, db.Model(&model.User{}).Where("id = ?", user.Id).Updates(map[string]interface{}{"status": common.UserStatusEnabled, "setting": "{}"}).Error)
 			token := model.Token{Id: 4, UserId: user.Id, Status: common.TokenStatusExhausted, ExpiredTime: -1}
@@ -252,12 +252,14 @@ func TestQuotaNoticeAuthRestrictionsAndDisabledDelivery(t *testing.T) {
 				require.NoError(t, db.Model(&model.User{}).Where("id = ?", user.Id).Update("setting", `{"quota_blocked_notify_enabled":false}`).Error)
 			case "not_quota":
 				rejected = errors.New("invalid token")
+			case "valid_completion_shadows_legacy":
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-6.2-sol","max_tokens":200000,"max_completion_tokens":8192}`))
 			case "over_budget":
 				c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-6.2-sol","max_tokens":128001}`))
 			}
 			MarkQuotaNoticeAuthRejection(c, &token, rejected)
 			_, ok := c.Get("quota_notice_auth_rejection")
-			require.Equal(t, kind == "valid", ok)
+			require.Equal(t, kind == "valid" || kind == "valid_completion_shadows_legacy", ok)
 		})
 	}
 	require.NoError(t, db.Model(&model.User{}).Where("id = ?", user.Id).Update("setting", `{"quota_blocked_notify_enabled":false}`).Error)

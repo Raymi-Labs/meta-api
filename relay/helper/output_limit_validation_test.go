@@ -76,7 +76,7 @@ func TestVerifiedOutputLimitAtRequestBoundary(t *testing.T) {
 
 func TestOutputLimitInvalidNumbersAndMixedChatFields(t *testing.T) {
 	for _, tc := range []struct{ path, fields, wantParam string }{
-		{"/v1/chat/completions", `"max_tokens":128001,"max_completion_tokens":12`, "max_tokens"},
+		{"/v1/chat/completions", `"max_tokens":1073741824,"max_completion_tokens":12`, "max_tokens"},
 		{"/v1/chat/completions", `"max_tokens":12,"max_completion_tokens":128001`, "max_completion_tokens"},
 		{"/v1/chat/completions", `"MaX_TOKENS":12,"max_tokens":128001`, "max_tokens"},
 		{"/v1/responses", `"max_output_tokens":128001,"MAX_OUTPUT_TOKENS":8`, "max_output_tokens"},
