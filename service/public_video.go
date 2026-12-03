@@ -5,6 +5,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 )
 
@@ -27,4 +28,16 @@ func PublicVideo(v *dto.OpenAIVideo, taskID, model string) *dto.OpenAIVideo {
 		out.SetMetadata("url", VideoContentURL(taskID))
 	}
 	return out
+}
+
+// VideoReceipt uses the last durable state and does not contact the provider.
+func VideoReceipt(task *model.Task) *dto.OpenAIVideo {
+	v := PublicVideo(task.ToOpenAIVideo(), task.TaskID, task.Properties.OriginModelName)
+	if task.Status != model.TaskStatusSuccess && task.Status != model.TaskStatusFailure {
+		v.CompletedAt = 0
+	}
+	if task.Status == model.TaskStatusVideoReview {
+		v.SetMetadata("submission_state", "reconciling")
+	}
+	return v
 }

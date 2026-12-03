@@ -276,17 +276,7 @@ func adjustPulseWalletReservation(userID int, requestID string, target int, stat
 
 func adjustUnattributedWalletQuota(userID, delta int, reason string) error {
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		if err := InvalidatePulsePaidFundingTx(tx, userID, reason); err != nil {
-			return err
-		}
-		res := tx.Model(&User{}).Where("id = ?", userID).Update("quota", gorm.Expr("quota + ?", delta))
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected != 1 {
-			return gorm.ErrRecordNotFound
-		}
-		return nil
+		return adjustUnattributedWalletQuotaTx(tx, userID, delta, reason)
 	})
 	if err == nil {
 		if cacheErr := invalidateUserCache(userID); cacheErr != nil {
@@ -294,4 +284,18 @@ func adjustUnattributedWalletQuota(userID, delta int, reason string) error {
 		}
 	}
 	return err
+}
+
+func adjustUnattributedWalletQuotaTx(tx *gorm.DB, userID, delta int, reason string) error {
+	if err := InvalidatePulsePaidFundingTx(tx, userID, reason); err != nil {
+		return err
+	}
+	res := tx.Model(&User{}).Where("id = ?", userID).Update("quota", gorm.Expr("quota + ?", delta))
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }

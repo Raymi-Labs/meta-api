@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/types"
 	"github.com/bytedance/gopkg/util/gopool"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const TokenSourceTypeImagePlayground = "image_playground"
@@ -806,48 +807,12 @@ func increaseTokenQuotaWithPackage(token *Token, quota int) error {
 	if quota <= 0 {
 		return nil
 	}
-	now := common.GetTimestamp()
 	var updated Token
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		query := tx.Where("id = ?", token.Id)
-		if !common.UsingSQLite {
-			query = query.Set("gorm:query_option", "FOR UPDATE")
-		}
-		if err := query.First(&updated).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&updated, token.Id).Error; err != nil {
 			return err
 		}
-		changed, err := MaybeResetTokenPackageState(&updated, GetDBTimestampTx(tx))
-		if err != nil {
-			return err
-		}
-
-		updates := map[string]interface{}{
-			"used_quota":    gorm.Expr("used_quota - ?", quota),
-			"accessed_time": now,
-		}
-		if !updated.UnlimitedQuota {
-			updates["remain_quota"] = gorm.Expr("remain_quota + ?", quota)
-		}
-		if changed {
-			updates["package_next_reset_time"] = updated.PackageNextResetTime
-			updates["package_used_quota"] = updated.PackageUsedQuota
-		}
-		nextUsed := updated.PackageUsedQuota - quota
-		if nextUsed < 0 {
-			nextUsed = 0
-		}
-		updates["package_used_quota"] = nextUsed
-		updated.PackageUsedQuota = nextUsed
-
-		if err := tx.Model(&Token{}).Where("id = ?", token.Id).Updates(updates).Error; err != nil {
-			return err
-		}
-		if !updated.UnlimitedQuota {
-			updated.RemainQuota += quota
-		}
-		updated.UsedQuota -= quota
-		updated.AccessedTime = now
-		return nil
+		return refundTokenPackageTx(tx, &updated, quota)
 	})
 	if err != nil {
 		return err
@@ -859,6 +824,42 @@ func increaseTokenQuotaWithPackage(token *Token, quota int) error {
 			}
 		})
 	}
+	return nil
+}
+
+func refundTokenPackageTx(tx *gorm.DB, updated *Token, quota int) error {
+	now := common.GetTimestamp()
+	changed, err := MaybeResetTokenPackageState(updated, GetDBTimestampTx(tx))
+	if err != nil {
+		return err
+	}
+
+	updates := map[string]interface{}{
+		"used_quota":    gorm.Expr("used_quota - ?", quota),
+		"accessed_time": now,
+	}
+	if !updated.UnlimitedQuota {
+		updates["remain_quota"] = gorm.Expr("remain_quota + ?", quota)
+	}
+	if changed {
+		updates["package_next_reset_time"] = updated.PackageNextResetTime
+		updates["package_used_quota"] = updated.PackageUsedQuota
+	}
+	nextUsed := updated.PackageUsedQuota - quota
+	if nextUsed < 0 {
+		nextUsed = 0
+	}
+	updates["package_used_quota"] = nextUsed
+	updated.PackageUsedQuota = nextUsed
+
+	if err := tx.Model(&Token{}).Where("id = ?", updated.Id).Updates(updates).Error; err != nil {
+		return err
+	}
+	if !updated.UnlimitedQuota {
+		updated.RemainQuota += quota
+	}
+	updated.UsedQuota -= quota
+	updated.AccessedTime = now
 	return nil
 }
 
