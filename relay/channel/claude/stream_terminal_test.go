@@ -20,6 +20,41 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestClaudeFrameDeliveryCommitsOnlyActualWrites(t *testing.T) {
+	const overloaded = `{"type":"error","error":{"type":"overloaded_error","message":"synthetic overloaded"}}`
+	for _, format := range []types.RelayFormat{types.RelayFormatClaude, types.RelayFormatOpenAI} {
+		for _, tc := range []struct {
+			name      string
+			hold      bool
+			events    []string
+			delivered bool
+		}{
+			{"error_first", false, nil, false},
+			{"ping", false, []string{`{"type":"ping"}`}, false},
+			{"held_start", true, []string{usageStart}, false},
+			{"start", false, []string{usageStart}, true},
+			{"released", true, []string{usageStart, usageText}, true},
+		} {
+			t.Run(string(format)+"/"+tc.name, func(t *testing.T) {
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest("POST", "/", nil)
+				info := &relaycommon.RelayInfo{RelayFormat: format, ChannelMeta: &relaycommon.ChannelMeta{}}
+				state := &ClaudeResponseInfo{RequireMessageStop: true}
+				if tc.hold {
+					state.StartRefusalHold()
+				}
+				for _, frame := range tc.events {
+					require.Nil(t, HandleStreamResponseData(c, info, state, frame))
+				}
+				err := HandleStreamResponseData(c, info, state, overloaded)
+				require.NotNil(t, err)
+				require.Equal(t, "overloaded_error", err.ToClaudeError().Type)
+				require.Equal(t, tc.delivered, info.ClaudeStreamFrameDelivered)
+			})
+		}
+	}
+}
+
 func TestClaudeStreamIncompleteReturnsFailure(t *testing.T) {
 	for _, format := range []types.RelayFormat{types.RelayFormatClaude, types.RelayFormatOpenAI} {
 		for _, suffix := range []string{"", `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":20}}`, "[DONE]"} {

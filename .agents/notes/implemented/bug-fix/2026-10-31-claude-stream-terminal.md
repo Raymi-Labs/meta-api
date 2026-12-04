@@ -12,6 +12,8 @@ Status: implemented
 
 原生Messages只记录允许的客户端请求思考设置（requested，不宣称是覆盖后上游生效值）与流结束摘要，不记录请求正文、工具参数或任意上游内容。Chat来源不冒充原生effort证据。客户端错误信息不包含上游地址、原始读错误或凭据。完整流现有价格、工具调用、缓存usage语义保持；失败沿用钱包/订阅/独立令牌退款，不追溯历史余额。隔离工作树不包含主工作区视频修改，不改生产配置、超时、渠道路由或上游HTTP版本。
 
+上游 `080997bf2`（#8550）的防重放语义适配于原生与 Bedrock 的共用 Claude 帧处理器。Messages 的非心跳事件或转换后的 Chat 分片实际刷新后，整个请求不再选第二个渠道或换 Key。缓存在拒答窗口内的开场帧、未转换为 Chat 分片的上游帧，以及心跳不是输出交付证据。保留现有错误封装和上游失败退款；不移植上游部分输出收费或未支持的 Claude→Responses。
+
 ## Existing notes audit
 
 - [流式交付](../../implemented/bug-fix/2026-10-24-stream-delivery-lifecycle.md)：扩展相同的终态交付与worker回收规则到Claude HTTP解析器，原Responses规则不变。
@@ -25,6 +27,8 @@ Status: implemented
 - 保留部分结算并仅发送error可以少改账务，但会让调用者收到失败却承担不完整结果，且未知最终usage无法证明结算完整性；采用现有显式上游失败路径并说明成本影响。
 
 ## Verification
+
+针对 #8550 的隔离 SQLite 与假上游回归：恢复旧重试循环时，Messages 与 Chat 在已输出文本后遇到 overload 均发起两次上游请求；本地实现只发一次，传回一次协议错误，钱包、订阅、独立令牌均退预扣。首个事件就报错时，备用渠道仍可完成请求。暂存、刷新开场帧、心跳以及暂存释放分别覆盖。未访问生产或真实 Bedrock。
 
 初始回归两项八个子场景复现旧版截断返回nil以及完成后继续读上游。修复后模拟EOF/reset/空流/超时/只有stop_reason/只有DONE均明确失败，不重放，不输出成功终态；思考和工具部分输出也不能重放。message_stop交付后即使上游不关闭或Close导致取消也保持成功。写/短写/flush失败不算完成，不归罪上游。真实loopback HTTP上游发送message_stop后故意不关连接，处理器立即关闭上游、上游handler退出。
 

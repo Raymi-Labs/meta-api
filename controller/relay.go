@@ -309,7 +309,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	refusalRetries := 0
 	safeFailureRetry := false
 
-	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
+	// A delivered Claude frame commits this message. All special retry paths
+	// return here, after the normal failure diagnostics and before replay.
+	for ; !relayInfo.ClaudeStreamFrameDelivered && retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
 		if safeFailureRetry && len(c.GetStringSlice("use_channel")) >= common.RetryTimes+1 {
 			break
 		}

@@ -52,7 +52,7 @@ func TestRelayClaudeStreamFailureRefundAndCompletion(t *testing.T) {
 	require.NoError(t, e)
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
-	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.User{}, &model.Token{}, &model.ContentSafetyViolation{}, &model.PulseWalletReservation{}, &model.PulseFundingLedger{}, &model.SubscriptionPlan{}, &model.UserSubscription{}, &model.SubscriptionPreConsumeRecord{}, &model.GroupHealthMetric{}, &model.GroupHealthHalfHourMetric{}))
+	require.NoError(t, db.AutoMigrate(&model.Ability{}, &model.Model{}, &model.ModelPermission{}, &model.Log{}, &model.User{}, &model.Token{}, &model.ContentSafetyViolation{}, &model.PulseWalletReservation{}, &model.PulseFundingLedger{}, &model.SubscriptionPlan{}, &model.UserSubscription{}, &model.SubscriptionPreConsumeRecord{}, &model.GroupHealthMetric{}, &model.GroupHealthHalfHourMetric{}))
 	oldLog, oldRedis, oldCount, oldRetry, oldBatch, oldConsume, oldSQLite := constant.ErrorLogEnabled, common.RedisEnabled, constant.CountToken, common.RetryTimes, common.BatchUpdateEnabled, common.LogConsumeEnabled, common.UsingSQLite
 	constant.ErrorLogEnabled, common.RedisEnabled, constant.CountToken, common.RetryTimes, common.BatchUpdateEnabled, common.LogConsumeEnabled, common.UsingSQLite = true, false, false, 3, false, true, true
 	t.Cleanup(func() {
@@ -66,6 +66,7 @@ func TestRelayClaudeStreamFailureRefundAndCompletion(t *testing.T) {
 	text := "data: " + `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}` + "\n\n"
 	thinking := "data: " + `{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"synthetic thinking"}}` + "\n\n"
 	tool := "data: " + `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"synthetic-tool","name":"noop","input":{}}}` + "\n\n"
+	overloaded := "data: " + `{"type":"error","error":{"type":"overloaded_error","message":"synthetic overloaded"}}` + "\n\n"
 	stop := "data: " + `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":20}}` + "\n\ndata: " + `{"type":"message_stop"}` + "\n\n"
 	for _, format := range []types.RelayFormat{types.RelayFormatClaude, types.RelayFormatOpenAI} {
 		for _, funding := range []string{service.BillingSourceWallet, service.BillingSourceSubscription, service.BillingSourceToken} {
@@ -74,6 +75,8 @@ func TestRelayClaudeStreamFailureRefundAndCompletion(t *testing.T) {
 				success, cancelAfterStop bool
 			}{
 				{"partial_text", start + text, false, false},
+				{"explicit_error_first", overloaded, true, false},
+				{"explicit_error_after_text", start + text + overloaded, false, false},
 				{"partial_thinking", start + thinking, false, false},
 				{"partial_tool", start + tool, false, false},
 				{"empty", "", false, false},
@@ -105,6 +108,15 @@ func TestRelayClaudeStreamFailureRefundAndCompletion(t *testing.T) {
 						}
 						return nil
 					}}
+					if tc.name == "explicit_error_first" {
+						firstRequest := transport.onRequest
+						transport.onRequest = func() error {
+							if transport.calls == 2 {
+								transport.body = start + text + stop
+							}
+							return firstRequest()
+						}
+					}
 					if tc.cancelAfterStop {
 						transport.onClose = cancel
 					}
@@ -122,6 +134,14 @@ func TestRelayClaudeStreamFailureRefundAndCompletion(t *testing.T) {
 						path = "/v1/chat/completions"
 					}
 					requestID := "claude-stream-" + string(format) + funding + tc.name
+					hasAlternate := tc.name == "explicit_error_after_text" || tc.name == "explicit_error_first"
+					if hasAlternate {
+						// An eligible second channel distinguishes no replay from a retry that
+						// simply failed to find another candidate.
+						alternate := &model.Channel{Id: id + 6, Name: "alternate-stream", Type: constant.ChannelTypeAnthropic, Status: common.ChannelStatusEnabled, Key: "synthetic-alternate"}
+						require.NoError(t, db.Create(alternate).Error)
+						require.NoError(t, db.Create(&model.Ability{Group: requestID, Model: "claude-stream-audit", ChannelId: alternate.Id, Enabled: true}).Error)
+					}
 					r := gin.New()
 					r.Use(middleware.RequestFailureLog(), middleware.RouteTag("relay"))
 					r.POST(path, func(c *gin.Context) {
@@ -129,6 +149,9 @@ func TestRelayClaudeStreamFailureRefundAndCompletion(t *testing.T) {
 						common.SetContextKey(c, constant.ContextKeyTokenId, token.Id)
 						common.SetContextKey(c, constant.ContextKeyTokenKey, token.Key)
 						common.SetContextKey(c, constant.ContextKeyUsingGroup, requestID)
+						if hasAlternate {
+							common.SetContextKey(c, constant.ContextKeyTokenGroup, requestID)
+						}
 						c.Set(common.RequestIdKey, requestID)
 						pref := "wallet_only"
 						if funding == service.BillingSourceSubscription {
@@ -147,7 +170,20 @@ func TestRelayClaudeStreamFailureRefundAndCompletion(t *testing.T) {
 					req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"model":"claude-stream-audit","messages":[{"role":"user","content":"synthetic"}],"stream":true,"max_tokens":2048,"thinking":{"type":"adaptive"},"output_config":{"effort":"max"}}`)).WithContext(ctx)
 					req.Header.Set("Content-Type", "application/json")
 					r.ServeHTTP(w, req)
-					require.Equal(t, 1, transport.calls, "partial text/thinking/tools must never be replayed")
+					if tc.name == "explicit_error_first" {
+						require.Equal(t, 2, transport.calls)
+						require.NotContains(t, w.Body.String(), "synthetic overloaded")
+					} else {
+						require.Equal(t, 1, transport.calls, "partial text/thinking/tools must never be replayed")
+					}
+					if tc.name == "explicit_error_after_text" {
+						require.Contains(t, w.Body.String(), "partial")
+						require.Equal(t, 1, strings.Count(w.Body.String(), "synthetic overloaded"))
+						if format == types.RelayFormatClaude {
+							require.Equal(t, 1, strings.Count(w.Body.String(), "event: message_start"))
+							require.Equal(t, 1, strings.Count(w.Body.String(), "event: error"))
+						}
+					}
 					if format == types.RelayFormatClaude {
 						require.Equal(t, "max", gjson.GetBytes(capture.request.OutputConfig, "effort").String())
 						require.Equal(t, "adaptive", capture.request.Thinking.Type)
@@ -191,7 +227,9 @@ func TestRelayClaudeStreamFailureRefundAndCompletion(t *testing.T) {
 						require.Zero(t, health.SuccessCount)
 						require.Zero(t, health.UsageSampleCount)
 						require.Contains(t, w.Body.String(), "error")
-						require.Contains(t, w.Body.String(), requestID)
+						if tc.name != "explicit_error_after_text" || format != types.RelayFormatClaude {
+							require.Contains(t, w.Body.String(), requestID)
+						}
 						require.NotContains(t, w.Body.String(), "event: message_stop")
 						require.NotContains(t, w.Body.String(), `"finish_reason":"stop"`)
 						require.False(t, gjson.Get(logs[0].Other, "admin_info.unbilled_usage.charged").Bool())

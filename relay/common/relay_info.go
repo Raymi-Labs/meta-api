@@ -301,6 +301,9 @@ type RelayInfo struct {
 	ChatToolProtocol                      dto.ChatToolProtocol
 	ChatToolCount                         int
 
+	// Monotonic for this request, including Claude streams received through Bedrock.
+	ClaudeStreamFrameDelivered bool
+
 	PriceData types.PriceData
 
 	// TieredBillingSnapshot is a frozen snapshot of tiered billing rules

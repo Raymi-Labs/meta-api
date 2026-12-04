@@ -985,7 +985,11 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		}
 
 		writeOut := func() error {
-			return helper.ClaudeChunkData(c, claudeResponse, data)
+			err := helper.ClaudeChunkData(c, claudeResponse, data)
+			if err == nil && claudeResponse.Type != "ping" {
+				info.ClaudeStreamFrameDelivered = true
+			}
+			return err
 		}
 		if claudeInfo.refusalHold {
 			claudeInfo.heldWrites = append(claudeInfo.heldWrites, writeOut)
@@ -1017,7 +1021,11 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		}
 
 		writeOut := func() error {
-			return helper.ObjectData(c, response)
+			err := helper.ObjectData(c, response)
+			if err == nil {
+				info.ClaudeStreamFrameDelivered = true
+			}
+			return err
 		}
 		if claudeInfo.refusalHold {
 			claudeInfo.heldWrites = append(claudeInfo.heldWrites, writeOut)
