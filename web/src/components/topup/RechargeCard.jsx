@@ -17,34 +17,30 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import WalletAutoTopup from './WalletAutoTopup';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
-  Avatar,
-  Typography,
-  Tag,
-  Card,
   Button,
   Banner,
-  Form,
-  Space,
-  Row,
-  Col,
-  Spin,
   Skeleton,
-  Tooltip,
+  Spin,
   Tabs,
   TabPane,
+  Tooltip,
 } from '@douyinfe/semi-ui';
-import { CreditCard, Coins, Wallet, Sparkles, Receipt } from 'lucide-react';
-
 import { getCurrencyConfig, getQuotaPerUnit } from '../../helpers/render';
+import { formatPaymentMoney } from '../../helpers/paymentCurrency';
+import { getEpayCryptoMethod } from '../../helpers/epayMethods';
 import SubscriptionPlansCard from './SubscriptionPlansCard';
 import CryptoPaymentNotice from './CryptoPaymentNotice';
 import PaymentMethodIcon from './PaymentMethodIcon';
-import { getEpayCryptoMethod } from '../../helpers/epayMethods';
-
-const { Text } = Typography;
+import {
+  formatInteger,
+  formatPresetQuota,
+  estimatePrice,
+  paymentBucket,
+  recommendedPreset,
+  presetGrid,
+} from './walletFormat';
 
 const RechargeCard = ({
   t,
@@ -57,25 +53,22 @@ const RechargeCard = ({
   presetAmounts,
   selectedPreset,
   selectPresetAmount,
-  formatLargeNumber,
   topUpCount,
   minTopUp,
   renderQuotaWithAmount,
   setTopUpCount,
   setSelectedPreset,
-  renderAmount,
   amountLoading,
   payMethods,
   selectPayMethod,
   openPaymentConfirm,
   paymentLoading,
   payWay,
-  renderQuota,
+  basis,
+  locale,
+  paymentQuote,
+  discounts,
   statusLoading,
-  topupInfo,
-  overview,
-  onOpenHistory,
-  onOpenInvoices,
   topupInfoError = false,
   onRetryTopupInfo,
   subscriptionLoading = false,
@@ -89,476 +82,360 @@ const RechargeCard = ({
   stripeSubscriptionsEnabled = false,
   reloadSubscriptionSelf,
 }) => {
-  const onlineFormApiRef = useRef(null);
-  const [activeTab, setActiveTab] = useState('topup');
-  const shouldShowSubscription =
-    !subscriptionLoading && (subscriptionPlans.length > 0 || stripeRenewals.length > 0);
-  const shouldShowTabs = shouldShowSubscription;
-
-  useEffect(() => {
-    if (!shouldShowTabs && activeTab !== 'topup') {
-      setActiveTab('topup');
-    }
-    if (!shouldShowSubscription && activeTab === 'subscription') {
-      setActiveTab('topup');
-    }
-  }, [shouldShowSubscription, shouldShowTabs, activeTab]);
-  const hasSelectedPayMethod = Boolean(payWay);
-  const topupContent = (
-    <Space vertical style={{ width: '100%' }}>
-      <WalletAutoTopup t={t} enabled={enableStripeTopUp} />
-      <div className='wallet-recharge-form'>
-        {/* 在线充值表单 */}
-        {statusLoading ? (
-          <div className='py-8' role='status' aria-label={t('加载中')}>
-            <Skeleton.Title active style={{ width: '40%' }} />
-            <Skeleton.Paragraph active rows={3} style={{ marginTop: 16 }} />
-            <Skeleton.Button active style={{ width: '100%', marginTop: 16 }} />
-          </div>
-        ) : topupInfoError ? (
-          <div role='alert' className='py-8 flex flex-col items-center gap-4'>
-            <Text type='secondary'>{t('加载失败')}</Text>
-            <Button onClick={onRetryTopupInfo}>{t('重试')}</Button>
-          </div>
-        ) : enableOnlineTopUp ||
-          enableStripeTopUp ||
-          enableCreemTopUp ||
-          enableWaffoTopUp ? (
-          <Form
-            getFormApi={(api) => (onlineFormApiRef.current = api)}
-            initValues={{ topUpCount: topUpCount }}
-          >
-            <div className='space-y-6'>
-              {(enableOnlineTopUp || enableStripeTopUp || enableWaffoTopUp) && (
-                <Row gutter={12}>
-                  <Col xs={24} sm={24} md={24} lg={10} xl={10}>
-                    <Form.InputNumber
-                      field='topUpCount'
-                      label={t('充值数量')}
-                      disabled={
-                        !enableOnlineTopUp &&
-                        !enableStripeTopUp &&
-                        !enableWaffoTopUp
-                      }
-                      placeholder={
-                        t('充值数量，最低 ') + renderQuotaWithAmount(minTopUp)
-                      }
-                      value={topUpCount}
-                      min={minTopUp}
-                      max={999999999}
-                      step={1}
-                      precision={0}
-                      onChange={(value) => {
-                        if (value && value >= 1) {
-                          setTopUpCount(value);
-                          setSelectedPreset(null);
-                        }
-                      }}
-                      onBlur={(e) => {
-                        const value = parseInt(e.target.value);
-                        if (!value || value < minTopUp) {
-                          setTopUpCount(minTopUp);
-                          return;
-                        }
-                      }}
-                      formatter={(value) => (value ? `${value}` : '')}
-                      parser={(value) =>
-                        value ? parseInt(value.replace(/[^\d]/g, '')) : 0
-                      }
-                      extraText={
-                        <div className='min-h-[44px]'>
-                          <div className='mb-1'>
-                            <Text type='secondary'>
-                              {t('到账额度：')}
-                              {renderQuota(
-                                getCurrencyConfig().type === 'TOKENS'
-                                  ? Number(topUpCount || 0)
-                                  : Number(topUpCount || 0) * getQuotaPerUnit(),
+  const [tab, setTab] = useState('topup');
+  const shouldShowTabs =
+    !subscriptionLoading &&
+    (subscriptionPlans.length > 0 || stripeRenewals.length > 0);
+  const activeTab = shouldShowTabs ? tab : 'topup';
+  const currency = getCurrencyConfig();
+  const recommended = recommendedPreset(presetAmounts);
+  const grid = presetGrid(presetAmounts.length);
+  const selectedMethod = payMethods.find((method) => method.type === payWay);
+  const minimum = Math.max(minTopUp, Number(selectedMethod?.min_topup) || 0);
+  const currentQuote =
+    !amountLoading &&
+    paymentQuote.count === topUpCount &&
+    paymentQuote.method === payWay &&
+    paymentQuote.amount > 0
+      ? paymentQuote
+      : null;
+  const quoteDiscount = discounts?.[topUpCount] || 1;
+  const formatMoney = (value, code) =>
+    value > 0 ? formatPaymentMoney(value, code, locale) : '—';
+  const estimated = (count, discount) =>
+    count === topUpCount && currentQuote
+      ? currentQuote.amount
+      : estimatePrice(basis, count, discount);
+  const price = (count, discount) =>
+    formatMoney(
+      estimated(count, discount),
+      count === topUpCount && currentQuote
+        ? currentQuote.currency
+        : basis?.currency,
+    );
+  const overMaximum = payWay === 'stripe' && topUpCount > 10000;
+  const belowStripeMinimum =
+    payWay === 'stripe' &&
+    (topUpCount < minimum ||
+      (currentQuote?.currency === 'USD' && currentQuote.amount < 0.5));
+  const conversion = activeTab === 'topup' && currency.type !== 'USD' && (
+    <small>
+      1 $ ={' '}
+      {(currency.type === 'TOKENS'
+        ? getQuotaPerUnit()
+        : Number(currency.rate)
+      ).toLocaleString('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}{' '}
+      {currency.type === 'TOKENS' ? 'Tokens' : currency.symbol}
+    </small>
+  );
+  const form = (
+    <>
+      {statusLoading ? (
+        <Skeleton.Paragraph active rows={3} />
+      ) : topupInfoError ? (
+        <div role='alert' className='wallet-actions'>
+          {t('加载失败')}
+          <Button onClick={onRetryTopupInfo}>{t('重试')}</Button>
+        </div>
+      ) : (
+        <>
+          {(enableOnlineTopUp || enableStripeTopUp || enableWaffoTopUp) && (
+            <>
+              <h3>{t('选择充值额度')}</h3>
+              <div
+                className='wallet-preset-grid'
+                style={{
+                  '--columns': grid.columns,
+                  '--custom-span': grid.span,
+                  '--mobile-span': grid.mobileSpan,
+                }}
+              >
+                {presetAmounts.map((preset) => {
+                  const { value, discount } = preset;
+                  const limit =
+                    value < minimum
+                      ? t('此支付方式最低充值金额为') +
+                        ' ' +
+                        formatInteger(minimum)
+                      : payWay === 'stripe' && value > 10000
+                        ? '≤ 10,000'
+                        : '';
+                  const discountLabel = t('折');
+                  return (
+                    <button
+                      type='button'
+                      className='wallet-preset'
+                      key={value}
+                      aria-pressed={selectedPreset === value}
+                      onClick={() => selectPresetAmount(preset)}
+                    >
+                      <span className='wallet-preset-title'>
+                        <strong>{formatPresetQuota(value, currency)}</strong>
+                        {discount < 1 ? (
+                          <small className='wallet-discount'>
+                            {discountLabel !== '折'
+                              ? ((1 - discount) * 100).toFixed(1)
+                              : (discount * 10).toFixed(1)}
+                            {discountLabel === 'скидка'
+                              ? '% ' + discountLabel
+                              : discountLabel}
+                          </small>
+                        ) : (
+                          value === recommended && <small>{t('推荐')}</small>
+                        )}
+                      </span>
+                      <span className='wallet-preset-price'>
+                        {limit || price(value, discount)}{' '}
+                        {!limit &&
+                          discount < 1 &&
+                          estimated(value, discount) > 0 && (
+                            <del>
+                              {formatMoney(
+                                estimated(value, discount) / discount,
+                                basis?.currency,
                               )}
-                            </Text>
-                          </div>
-                          <Text type='secondary'>
-                            {t('预计支付金额：')}
-                            <span className='wallet-quoted-amount'>
-                              {amountLoading
-                                ? t('价格重新计算中...')
-                                : hasSelectedPayMethod
-                                  ? renderAmount()
-                                  : t('请选择支付方式')}
-                            </span>
-                          </Text>
-                          {payWay === 'stripe' && (
-                            <div
-                              className='mt-2 rounded-lg border px-3 py-2'
-                              style={{
-                                backgroundColor:
-                                  'var(--semi-color-danger-light-default)',
-                                borderColor: 'var(--semi-color-danger)',
-                              }}
-                            >
-                              <Text type='danger' strong>
-                                {t(
-                                  '{{method}} 最低支付金额为 US$0.50，请调整充值数量，使预计支付金额不低于 US$0.50。',
-                                  {
-                                    method:
-                                      payMethods.find(
-                                        (method) => method.type === 'stripe',
-                                      )?.name || 'Stripe',
-                                  },
-                                )}
-                              </Text>
-                            </div>
+                            </del>
                           )}
-                          <div className='mt-1 h-5 flex items-center'>
-                            {amountLoading ? (
-                              <>
-                                <Spin size='small' />
-                                <Text
-                                  type='quaternary'
-                                  size='small'
-                                  className='ml-2'
-                                >
-                                  {t('价格重新计算中...')}
-                                </Text>
-                              </>
-                            ) : null}
-                          </div>
-                        </div>
-                      }
-                      style={{ width: '100%' }}
+                      </span>
+                    </button>
+                  );
+                })}
+                {selectedPreset !== null ? (
+                  <button
+                    type='button'
+                    className='wallet-preset wallet-custom'
+                    onClick={() => setSelectedPreset(null)}
+                  >
+                    <strong>{t('自定义金额')}</strong>
+                    <span>
+                      {t('最低')} {renderQuotaWithAmount(minTopUp)}
+                    </span>
+                  </button>
+                ) : (
+                  <label className='wallet-preset wallet-custom is-selected'>
+                    <input
+                      autoFocus
+                      inputMode='numeric'
+                      pattern='[0-9]*'
+                      aria-label={t('自定义金额')}
+                      placeholder={t('自定义金额')}
+                      value={topUpCount}
+                      onChange={(event) => {
+                        const raw = event.target.value;
+                        if (/^\d*$/.test(raw))
+                          setTopUpCount(
+                            raw ? Math.min(Number(raw), 999999999) || '' : '',
+                          );
+                      }}
+                      onBlur={(event) => {
+                        if (
+                          topUpCount === '' &&
+                          event.relatedTarget?.closest(
+                            '[data-wallet-payment-method]',
+                          )
+                        )
+                          return;
+                        if (topUpCount < minTopUp) setTopUpCount(minTopUp);
+                      }}
                     />
-                  </Col>
-                  <Col xs={24} sm={24} md={24} lg={14} xl={14}>
-                    <Form.Slot label={t('选择支付方式')}>
-                      {payMethods && payMethods.length > 0 ? (
-                        <div className='flex flex-col items-start gap-2'>
-                          <Space wrap>
-                            {payMethods.map((payMethod) => {
-                              const minTopupVal =
-                                Number(payMethod.min_topup) || 0;
-                              const isStripe = payMethod.type === 'stripe';
-                              const isWaffo =
-                                typeof payMethod.type === 'string' &&
-                                (payMethod.type === 'waffo' ||
-                                  payMethod.type.startsWith('waffo:'));
-                              const isSelected = payWay === payMethod.type;
-                              const disabled =
-                                (!enableOnlineTopUp && !isStripe && !isWaffo) ||
-                                (!enableStripeTopUp && isStripe) ||
-                                (!enableWaffoTopUp && isWaffo) ||
-                                minTopupVal > Number(topUpCount || 0) ||
-                                amountLoading;
-
-                              const buttonEl = (
-                                <Button
-                                  key={payMethod.type}
-                                  theme={isSelected ? 'solid' : 'outline'}
-                                  type={isSelected ? 'primary' : 'tertiary'}
-                                  onClick={() =>
-                                    selectPayMethod(payMethod.type)
-                                  }
-                                  disabled={disabled}
-                                  aria-pressed={isSelected}
-                                  icon={
-                                    <PaymentMethodIcon method={payMethod} />
-                                  }
-                                  className='!rounded-lg !px-4 !py-2 transition-colors'
-                                >
-                                  {payMethod.name}
-                                </Button>
-                              );
-
-                              return disabled &&
-                                minTopupVal > Number(topUpCount || 0) ? (
-                                <Tooltip
-                                  content={
-                                    t('此支付方式最低充值金额为') +
-                                    ' ' +
-                                    minTopupVal
-                                  }
-                                  key={payMethod.type}
-                                >
-                                  {buttonEl}
-                                </Tooltip>
-                              ) : (
-                                <React.Fragment key={payMethod.type}>
-                                  {buttonEl}
-                                </React.Fragment>
-                              );
-                            })}
-                          </Space>
-                          <Text type='tertiary' size='small'>
-                            {t('预计支付金额会按当前支付方式实时计算')}
-                          </Text>
-                        </div>
-                      ) : (
-                        <div className='text-gray-500 text-sm p-3 bg-gray-50 rounded-lg border border-dashed border-gray-300'>
-                          {t('暂无可用的支付方式，请联系管理员配置')}
-                        </div>
-                      )}
-                    </Form.Slot>
-                  </Col>
-                  {getEpayCryptoMethod(payWay) && (
-                    <Col span={24} className='mb-4'>
-                      <CryptoPaymentNotice method={payWay} />
-                    </Col>
-                  )}
-                </Row>
-              )}
-
-              {(enableOnlineTopUp || enableStripeTopUp || enableWaffoTopUp) && (
-                <Form.Slot
-                  label={
-                    <div className='flex items-center gap-2'>
-                      <span>{t('选择充值额度')}</span>
-                      {(() => {
-                        const { symbol, rate, type } = getCurrencyConfig();
-                        if (type === 'USD') return null;
-
-                        return (
-                          <span
-                            style={{
-                              color: 'var(--semi-color-text-2)',
-                              fontSize: '12px',
-                              fontWeight: 'normal',
-                            }}
-                          >
-                            (1 $ = {rate.toFixed(2)} {symbol})
-                          </span>
-                        );
-                      })()}
-                    </div>
-                  }
-                >
-                  <div className='grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2'>
-                    {presetAmounts.map((preset, index) => {
-                      const discount =
-                        preset.discount ||
-                        topupInfo?.discount?.[preset.value] ||
-                        1.0;
-                      const hasDiscount = discount < 1.0;
-
-                      // 按当前货币模式转换展示的金额与份数。
-                      const { symbol, rate, type } = getCurrencyConfig();
-                      const statusStr = localStorage.getItem('status');
-                      let usdRate = 7; // Default CNY exchange rate
-                      try {
-                        if (statusStr) {
-                          const s = JSON.parse(statusStr);
-                          usdRate = s?.usd_exchange_rate || 7;
-                        }
-                      } catch (e) {}
-
-                      let displayValue = preset.value; // Displayed quantity
-
-                      if (type === 'USD') {
-                        // 数量保持 USD。
-                      } else if (type === 'CNY') {
-                        // 将数量换算为 CNY；价格本身已是 CNY。
-                        displayValue = preset.value * usdRate;
-                      } else if (type === 'CUSTOM') {
-                        // 将数量换算为自定义货币。
-                        displayValue = preset.value * rate;
-                      }
-
-                      return (
-                        <Card
-                          key={index}
-                          style={{
-                            cursor: 'pointer',
-                            border:
-                              selectedPreset === preset.value
-                                ? '2px solid var(--semi-color-primary)'
-                                : '1px solid var(--semi-color-border)',
-                            height: '100%',
-                            width: '100%',
-                          }}
-                          bodyStyle={{ padding: '12px' }}
-                          onClick={() => {
-                            selectPresetAmount(preset);
-                            onlineFormApiRef.current?.setValue(
-                              'topUpCount',
-                              preset.value,
-                            );
-                          }}
+                    <span className='wallet-preset-price'>
+                      {price(topUpCount, quoteDiscount)}
+                    </span>
+                  </label>
+                )}
+              </div>
+              <div className='wallet-pay-footer'>
+                <div>
+                  <h3>{t('选择支付方式')}</h3>
+                  <div className='wallet-actions'>
+                    {payMethods.map((method) => {
+                      const bucket = paymentBucket(method.type);
+                      const enabled = {
+                        epay: enableOnlineTopUp,
+                        stripe: enableStripeTopUp,
+                        waffo: enableWaffoTopUp,
+                      }[bucket];
+                      const below =
+                        topUpCount !== '' &&
+                        Number(method.min_topup) > Number(topUpCount);
+                      const button = (
+                        <Button
+                          key={method.type}
+                          data-wallet-payment-method
+                          aria-pressed={payWay === method.type}
+                          disabled={!enabled || below || amountLoading}
+                          onClick={() => selectPayMethod(method.type)}
+                          icon={<PaymentMethodIcon method={method} />}
                         >
-                          <div style={{ textAlign: 'center' }}>
-                            <Typography.Title
-                              heading={6}
-                              style={{ margin: '0 0 8px 0' }}
-                            >
-                              <Coins size={18} />
-                              {formatLargeNumber(displayValue)} {symbol}
-                              {hasDiscount && (
-                                <Tag style={{ marginLeft: 4 }} color='green'>
-                                  {t('折').includes('off')
-                                    ? (
-                                        (1 - parseFloat(discount)) *
-                                        100
-                                      ).toFixed(1)
-                                    : (discount * 10).toFixed(1)}
-                                  {t('折')}
-                                </Tag>
-                              )}
-                            </Typography.Title>
-                            <div
-                              style={{
-                                color: 'var(--semi-color-text-2)',
-                                fontSize: '12px',
-                                margin: '4px 0',
-                              }}
-                            >
-                              {t('点击后按当前支付方式计算实付金额')}
-                            </div>
-                          </div>
-                        </Card>
+                          {method.name}
+                        </Button>
+                      );
+                      return below ? (
+                        <Tooltip
+                          key={method.type}
+                          content={
+                            t('此支付方式最低充值金额为') +
+                            ' ' +
+                            formatInteger(Number(method.min_topup))
+                          }
+                        >
+                          <span>{button}</span>
+                        </Tooltip>
+                      ) : (
+                        button
                       );
                     })}
+                    {!payMethods.length &&
+                      t('暂无可用的支付方式，请联系管理员配置')}
                   </div>
-                </Form.Slot>
-              )}
-
-              {(enableOnlineTopUp || enableStripeTopUp || enableWaffoTopUp) && (
-                <div className='flex justify-end'>
+                  <span className='wallet-pay-method-note'>
+                    {t('预计支付金额会按当前支付方式实时计算')}
+                  </span>
+                  {getEpayCryptoMethod(payWay) && (
+                    <CryptoPaymentNotice method={payWay} />
+                  )}
+                  {belowStripeMinimum && (
+                    <p className='wallet-warning'>
+                      {topUpCount < minimum
+                        ? t('此支付方式最低充值金额为') +
+                          ' ' +
+                          formatInteger(minimum)
+                        : t(
+                            '{{method}} 最低支付金额为 US$0.50，请调整充值数量，使预计支付金额不低于 US$0.50。',
+                            { method: selectedMethod?.name || 'Stripe' },
+                          )}
+                    </p>
+                  )}
+                </div>
+                <div className='wallet-checkout'>
+                  <div>
+                    <span>
+                      {t('到账额度：')}
+                      <b>
+                        {formatPresetQuota(Number(topUpCount), currency, 2)}
+                      </b>
+                    </span>
+                    <span>
+                      {t('预计支付金额：')}
+                      <strong>
+                        {amountLoading ? (
+                          <Spin
+                            size='small'
+                            aria-label={t('价格重新计算中...')}
+                          />
+                        ) : payWay ? (
+                          price(topUpCount, quoteDiscount)
+                        ) : (
+                          t('请选择支付方式')
+                        )}
+                      </strong>
+                    </span>
+                  </div>
                   <Button
                     theme='solid'
                     type='primary'
+                    disabled={
+                      !payWay ||
+                      amountLoading ||
+                      topUpCount < minimum ||
+                      belowStripeMinimum ||
+                      overMaximum
+                    }
                     onClick={openPaymentConfirm}
-                    disabled={!hasSelectedPayMethod || amountLoading}
                     loading={paymentLoading}
-                    icon={<CreditCard size={16} />}
-                    className='!rounded-lg !px-5'
                   >
                     {t('充值')}
                   </Button>
                 </div>
+              </div>
+            </>
+          )}
+          {enableCreemTopUp && creemProducts.length > 0 && (
+            <section>
+              <h3>{t('Creem 充值')}</h3>
+              <div className='wallet-creem'>
+                {creemProducts.map((product) => (
+                  <button
+                    type='button'
+                    className='wallet-preset'
+                    key={product.productId}
+                    onClick={() => creemPreTopUp(product)}
+                  >
+                    <strong>{product.name}</strong>
+                    <span>
+                      {t('充值额度')}: {formatInteger(Number(product.quota))}
+                    </span>
+                    <b>
+                      {formatMoney(product.price, product.currency || 'USD')}
+                    </b>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+          {!(
+            enableOnlineTopUp ||
+            enableStripeTopUp ||
+            enableCreemTopUp ||
+            enableWaffoTopUp
+          ) && (
+            <Banner
+              type='info'
+              closeIcon={null}
+              description={t(
+                '管理员未开启在线充值功能，请联系管理员开启或使用兑换码充值。',
               )}
-
-              {/* Creem 充值区 */}
-              {enableCreemTopUp && creemProducts.length > 0 && (
-                <Form.Slot label={t('Creem 充值')}>
-                  <div className='grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3'>
-                    {creemProducts.map((product, index) => (
-                      <Card
-                        key={index}
-                        onClick={() => creemPreTopUp(product)}
-                        className='cursor-pointer !rounded-2xl transition-all hover:shadow-md border-gray-200 hover:border-gray-300'
-                        bodyStyle={{ textAlign: 'center', padding: '16px' }}
-                      >
-                        <div className='font-medium text-lg mb-2'>
-                          {product.name}
-                        </div>
-                        <div className='text-sm text-gray-600 mb-2'>
-                          {t('充值额度')}: {product.quota}
-                        </div>
-                        <div className='text-lg font-semibold text-blue-600'>
-                          {product.currency === 'EUR' ? '€' : '$'}
-                          {product.price}
-                        </div>
-                      </Card>
-                    ))}
-                  </div>
-                </Form.Slot>
-              )}
-            </div>
-          </Form>
-        ) : (
-          <Banner
-            type='info'
-            description={t(
-              '管理员未开启在线充值功能，请联系管理员开启或使用兑换码充值。',
-            )}
-            className='!rounded-xl'
-            closeIcon={null}
-          />
-        )}
-      </div>
-    </Space>
+            />
+          )}
+        </>
+      )}
+    </>
   );
-
   return (
-    <Card className='wallet-recharge-card !rounded-2xl shadow-sm border-0'>
-      <div className='wallet-recharge-heading'>
-        <div className='flex items-center'>
-          <Avatar size='small' color='blue' className='mr-3 shadow-md'>
-            <CreditCard size={16} />
-          </Avatar>
-          <div>
-            <Typography.Text className='text-lg font-medium'>
-              {t('账户充值')}
-            </Typography.Text>
-            <div className='text-xs'>{t('多种充值方式，安全便捷')}</div>
-          </div>
-        </div>
-        <Space>
-          <Button
-            icon={<Receipt size={16} />}
-            theme='outline'
-            onClick={onOpenInvoices}
-          >
-            {t('申请发票')}
-          </Button>
-          <Button
-            icon={<Receipt size={16} />}
-            theme='solid'
-            onClick={onOpenHistory}
-          >
-            {t('账单')}
-          </Button>
-        </Space>
-      </div>
-      <Card className='!rounded-xl w-full' cover={overview}>
-        {shouldShowTabs ? (
-          <Tabs type='card' activeKey={activeTab} onChange={setActiveTab}>
-            <TabPane
-              tab={
-                <div className='flex items-center gap-2'>
-                  <Wallet size={16} />
-                  {t('额度充值')}
-                </div>
-              }
-              itemKey='topup'
-            >
-              <div className='py-2'>{topupContent}</div>
-            </TabPane>
-            {shouldShowSubscription ? (
-              <TabPane
-                tab={
-                  <div className='flex items-center gap-2'>
-                    <Sparkles size={16} />
-                    {t('订阅套餐')}
-                  </div>
-                }
-                itemKey='subscription'
-              >
-                <div className='py-2'>
-                  <SubscriptionPlansCard
-                    t={t}
-                    loading={subscriptionLoading}
-                    plans={subscriptionPlans}
-                    payMethods={payMethods}
-                    enableOnlineTopUp={enableOnlineTopUp}
-                    enableStripeTopUp={stripeSubscriptionsEnabled}
-                    stripeRenewals={stripeRenewals}
-                    enableCreemTopUp={enableCreemTopUp}
-                    billingPreference={billingPreference}
-                    onChangeBillingPreference={onChangeBillingPreference}
-                    activeSubscriptions={activeSubscriptions}
-                    activeQuantityByPlan={activeQuantityByPlan}
-                    allSubscriptions={allSubscriptions}
-                    reloadSubscriptionSelf={reloadSubscriptionSelf}
-                    withCard={false}
-                  />
-                </div>
-              </TabPane>
-            ) : null}
-          </Tabs>
-        ) : (
-          topupContent
-        )}
-      </Card>
-    </Card>
+    <section className='wallet-panel wallet-recharge'>
+      {shouldShowTabs ? (
+        <Tabs
+          type='line'
+          activeKey={activeTab}
+          onChange={setTab}
+          tabBarExtraContent={conversion}
+        >
+          <TabPane tab={t('额度充值')} itemKey='topup'>
+            {form}
+          </TabPane>
+          <TabPane tab={t('订阅套餐')} itemKey='subscription'>
+            <SubscriptionPlansCard
+              t={t}
+              loading={subscriptionLoading}
+              plans={subscriptionPlans}
+              payMethods={payMethods}
+              enableOnlineTopUp={enableOnlineTopUp}
+              enableStripeTopUp={stripeSubscriptionsEnabled}
+              stripeRenewals={stripeRenewals}
+              enableCreemTopUp={enableCreemTopUp}
+              billingPreference={billingPreference}
+              onChangeBillingPreference={onChangeBillingPreference}
+              activeSubscriptions={activeSubscriptions}
+              activeQuantityByPlan={activeQuantityByPlan}
+              allSubscriptions={allSubscriptions}
+              reloadSubscriptionSelf={reloadSubscriptionSelf}
+              withCard={false}
+            />
+          </TabPane>
+        </Tabs>
+      ) : (
+        <>
+          <header className='wallet-heading'>
+            <h2>{t('账户充值')}</h2>
+            {conversion}
+          </header>
+          {form}
+        </>
+      )}
+    </section>
   );
 };
-
 export default RechargeCard;

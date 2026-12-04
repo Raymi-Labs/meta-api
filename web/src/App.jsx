@@ -569,6 +569,19 @@ function App() {
           }
         />
         <Route
+          path='/console/ticket'
+          element={
+            <Navigate
+              replace
+              to={{
+                pathname: '/console/tickets',
+                search: location.search,
+                hash: location.hash,
+              }}
+            />
+          }
+        />
+        <Route
           path='/console/tickets'
           element={
             <PrivateRoute>

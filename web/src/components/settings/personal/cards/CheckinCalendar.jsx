@@ -19,11 +19,9 @@ For commercial licensing, please contact support@quantumnous.com
 
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Card,
   Calendar,
   Button,
   Typography,
-  Avatar,
   Spin,
   Tooltip,
   Collapsible,
@@ -133,7 +131,11 @@ const CheckinCalendar = ({ t, status, turnstileEnabled, turnstileSiteKey }) => {
       const { success, data, message } = res.data;
       if (success) {
         showSuccess(
-          t('签到成功！获得') + ' ' + renderQuota(data.quota_awarded),
+          t('签到成功！获得') +
+            ' ' +
+            renderQuota(data.quota_awarded, 2, {
+              groupThousands: true,
+            }),
         );
         // 刷新签到状态
         fetchCheckinStatus(currentMonth);
@@ -189,7 +191,7 @@ const CheckinCalendar = ({ t, status, turnstileEnabled, turnstileSiteKey }) => {
     if (isCheckedIn) {
       return (
         <Tooltip
-          content={`${t('获得')} ${renderQuota(quotaAwarded)}`}
+          content={`${t('获得')} ${renderQuota(quotaAwarded, 2, { groupThousands: true })}`}
           position='top'
         >
           <div className='absolute inset-0 flex flex-col items-center justify-center cursor-pointer'>
@@ -197,7 +199,7 @@ const CheckinCalendar = ({ t, status, turnstileEnabled, turnstileSiteKey }) => {
               <Check size={14} className='text-white' strokeWidth={3} />
             </div>
             <div className='text-[10px] font-medium text-green-600 dark:text-green-400 leading-none'>
-              {renderQuota(quotaAwarded)}
+              {renderQuota(quotaAwarded, 2, { groupThousands: true })}
             </div>
           </div>
         </Tooltip>
@@ -213,7 +215,7 @@ const CheckinCalendar = ({ t, status, turnstileEnabled, turnstileSiteKey }) => {
   };
 
   return (
-    <Card className='!rounded-2xl'>
+    <section className='personal-panel'>
       <Modal
         title='Security Check'
         visible={turnstileModalVisible}
@@ -240,25 +242,31 @@ const CheckinCalendar = ({ t, status, turnstileEnabled, turnstileSiteKey }) => {
 
       {/* 卡片头部 */}
       <div className='flex items-center justify-between'>
-        <div
-          className='flex items-center flex-1 cursor-pointer'
+        <button
+          type='button'
+          aria-expanded={!isCollapsed}
+          className='flex items-center flex-1 cursor-pointer text-left'
           onClick={() => setIsCollapsed(!isCollapsed)}
         >
-          <Avatar size='small' color='green' className='mr-3 shadow-md'>
-            <CalendarCheck size={16} />
-          </Avatar>
-          <div className='flex-1'>
-            <div className='flex items-center gap-2'>
+          <CalendarCheck size={18} className='mr-2' />
+          <span className='flex-1'>
+            <span className='flex items-center gap-2'>
               <Typography.Text className='text-lg font-medium'>
                 {t('每日签到')}
               </Typography.Text>
               {isCollapsed ? (
-                <ChevronDown size={16} className='text-gray-400' />
+                <ChevronDown
+                  size={16}
+                  className='text-[var(--semi-color-text-2)]'
+                />
               ) : (
-                <ChevronUp size={16} className='text-gray-400' />
+                <ChevronUp
+                  size={16}
+                  className='text-[var(--semi-color-text-2)]'
+                />
               )}
-            </div>
-            <div className='text-xs text-gray-500 dark:text-gray-400'>
+            </span>
+            <span className='text-xs text-[var(--semi-color-text-2)]'>
               {!initialLoaded
                 ? t('正在加载签到状态...')
                 : checkinData.stats?.checked_in_today
@@ -266,9 +274,9 @@ const CheckinCalendar = ({ t, status, turnstileEnabled, turnstileSiteKey }) => {
                     ` ${checkinData.stats?.total_checkins || 0} ` +
                     t('天')
                   : t('每日签到可获得随机额度奖励')}
-            </div>
-          </div>
-        </div>
+            </span>
+          </span>
+        </button>
         <Button
           type='primary'
           theme='solid'
@@ -276,7 +284,6 @@ const CheckinCalendar = ({ t, status, turnstileEnabled, turnstileSiteKey }) => {
           onClick={() => doCheckin()}
           loading={checkinLoading || !initialLoaded}
           disabled={!initialLoaded || checkinData.stats?.checked_in_today}
-          className='!bg-green-600 hover:!bg-green-700'
         >
           {!initialLoaded
             ? t('加载中...')
@@ -290,23 +297,31 @@ const CheckinCalendar = ({ t, status, turnstileEnabled, turnstileSiteKey }) => {
       <Collapsible isOpen={isCollapsed === false} keepDOM>
         {/* 签到统计 */}
         <div className='grid grid-cols-3 gap-3 mb-4 mt-4'>
-          <div className='text-center p-2.5 bg-slate-50 dark:bg-slate-800 rounded-lg'>
+          <div className='text-center p-2.5 bg-[var(--semi-color-fill-0)] rounded-lg'>
             <div className='text-xl font-bold text-green-600'>
               {checkinData.stats?.total_checkins || 0}
             </div>
-            <div className='text-xs text-gray-500'>{t('累计签到')}</div>
-          </div>
-          <div className='text-center p-2.5 bg-slate-50 dark:bg-slate-800 rounded-lg'>
-            <div className='text-xl font-bold text-orange-600'>
-              {renderQuota(monthlyQuota, 6)}
+            <div className='text-xs text-[var(--semi-color-text-2)]'>
+              {t('累计签到')}
             </div>
-            <div className='text-xs text-gray-500'>{t('本月获得')}</div>
           </div>
-          <div className='text-center p-2.5 bg-slate-50 dark:bg-slate-800 rounded-lg'>
-            <div className='text-xl font-bold text-blue-600'>
-              {renderQuota(checkinData.stats?.total_quota || 0, 6)}
+          <div className='text-center p-2.5 bg-[var(--semi-color-fill-0)] rounded-lg'>
+            <div className='text-xl font-bold text-[var(--semi-color-text-0)]'>
+              {renderQuota(monthlyQuota, 6, { groupThousands: true })}
             </div>
-            <div className='text-xs text-gray-500'>{t('累计获得')}</div>
+            <div className='text-xs text-[var(--semi-color-text-2)]'>
+              {t('本月获得')}
+            </div>
+          </div>
+          <div className='text-center p-2.5 bg-[var(--semi-color-fill-0)] rounded-lg'>
+            <div className='text-xl font-bold text-[var(--semi-color-text-0)]'>
+              {renderQuota(checkinData.stats?.total_quota || 0, 6, {
+                groupThousands: true,
+              })}
+            </div>
+            <div className='text-xs text-[var(--semi-color-text-2)]'>
+              {t('累计获得')}
+            </div>
           </div>
         </div>
 
@@ -367,7 +382,7 @@ const CheckinCalendar = ({ t, status, turnstileEnabled, turnstileSiteKey }) => {
         </Spin>
 
         {/* 签到说明 */}
-        <div className='mt-3 p-2.5 bg-slate-50 dark:bg-slate-800 rounded-lg'>
+        <div className='mt-3 p-2.5 bg-[var(--semi-color-fill-0)] rounded-lg'>
           <Typography.Text type='tertiary' className='text-xs'>
             <ul className='list-disc list-inside space-y-0.5'>
               <li>{t('每日签到可获得随机额度奖励')}</li>
@@ -377,7 +392,7 @@ const CheckinCalendar = ({ t, status, turnstileEnabled, turnstileSiteKey }) => {
           </Typography.Text>
         </div>
       </Collapsible>
-    </Card>
+    </section>
   );
 };
 

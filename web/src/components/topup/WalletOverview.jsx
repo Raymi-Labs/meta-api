@@ -19,57 +19,53 @@ For commercial licensing, please contact support@quantumnous.com
 
 import React from 'react';
 import { Button, Skeleton } from '@douyinfe/semi-ui';
-import { BarChart2, RefreshCw, TrendingUp, Wallet } from 'lucide-react';
+import { Activity, TrendingUp, Wallet } from 'lucide-react';
 import { renderQuota } from '../../helpers';
+
+import { formatInteger } from './walletFormat';
 
 export default function WalletOverview({ user, loading, error, onRefresh, t }) {
   const quota = (value) =>
     typeof value === 'number' && Number.isFinite(value)
-      ? renderQuota(value)
+      ? renderQuota(value, 2, { groupThousands: true })
       : '—';
   const stats = [
     { label: '当前余额', value: quota(user?.quota), Icon: Wallet },
     { label: '历史消耗', value: quota(user?.used_quota), Icon: TrendingUp },
     {
       label: '请求次数',
-      value: Number.isFinite(user?.request_count) ? user.request_count : '—',
-      Icon: BarChart2,
+      value: formatInteger(user?.request_count),
+      Icon: Activity,
     },
   ];
   return (
-    <section className='wallet-account-summary'>
-      <div className='wallet-summary-heading'>
-        <h2>{t('账户统计')}</h2>
-        <Button
-          theme='borderless'
-          icon={<RefreshCw size={14} />}
-          loading={loading}
-          aria-label={t('刷新')}
-          title={t('刷新')}
-          onClick={onRefresh}
-          className='wallet-refresh'
-          size='small'
-        />
-      </div>
+    <section aria-label={t('账户统计')}>
       <div className='wallet-statistics'>
         {stats.map(({ label, value, Icon }) => (
-          <div key={label}>
+          <div
+            className='wallet-panel wallet-stat'
+            key={label}
+            aria-busy={loading}
+          >
+            <div>
+              {t(label)}
+              <Icon size={17} aria-hidden />
+            </div>
             {loading ? (
-              <Skeleton.Title active style={{ width: '80%', height: 28 }} />
+              <Skeleton.Title active style={{ width: 110, height: 30 }} />
             ) : (
               <strong>{error ? '—' : value}</strong>
             )}
-            <span>
-              <Icon size={14} />
-              {t(label)}
-            </span>
           </div>
         ))}
       </div>
       {error && (
-        <p role='alert' className='wallet-balance-error'>
+        <div className='wallet-pending' role='alert'>
           {t('加载失败，请重试')}
-        </p>
+          <Button size='small' onClick={onRefresh}>
+            {t('重试')}
+          </Button>
+        </div>
       )}
     </section>
   );

@@ -301,15 +301,10 @@ export const getTaskLogsColumns = ({
         const displayText = String(record.username || userId || '?');
         return (
           <Space>
-            <Avatar
-              size='extra-small'
-              color={stringToColor(displayText)}
-            >
+            <Avatar size='extra-small' color={stringToColor(displayText)}>
               {displayText.slice(0, 1)}
             </Avatar>
-            <Typography.Text>
-              {displayText}
-            </Typography.Text>
+            <Typography.Text>{displayText}</Typography.Text>
           </Space>
         );
       },
@@ -359,9 +354,10 @@ export const getTaskLogsColumns = ({
       key: COLUMN_KEYS.PROGRESS,
       title: t('进度'),
       dataIndex: 'progress',
+      width: 210,
       render: (text, record, index) => {
         return (
-          <div>
+          <div className='pr-3'>
             {isNaN(text?.replace('%', '')) ? (
               text || '-'
             ) : (
@@ -374,7 +370,7 @@ export const getTaskLogsColumns = ({
                 percent={text ? parseInt(text.replace('%', '')) : 0}
                 showInfo={true}
                 aria-label='task progress'
-                style={{ minWidth: '160px' }}
+                style={{ minWidth: '150px' }}
               />
             )}
           </div>
@@ -385,6 +381,7 @@ export const getTaskLogsColumns = ({
       key: COLUMN_KEYS.FAIL_REASON,
       title: t('详情'),
       dataIndex: 'fail_reason',
+      width: 120,
       fixed: 'right',
       render: (text, record, index) => {
         // Suno audio preview
@@ -416,7 +413,8 @@ export const getTaskLogsColumns = ({
           record.action === TASK_ACTION_REMIX_GENERATE;
         const isSuccess = record.status === 'SUCCESS';
         const resultUrl = record.result_url;
-        const hasResultUrl = typeof resultUrl === 'string' && /^https?:\/\//.test(resultUrl);
+        const hasResultUrl =
+          typeof resultUrl === 'string' && /^https?:\/\//.test(resultUrl);
         if (isSuccess && isVideoTask && hasResultUrl) {
           return (
             <a

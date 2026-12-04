@@ -1,5 +1,12 @@
 {
   "translation": {
+    "计费问题": "Ücretlendirme sorunları",
+    "接口问题": "API sorunları",
+    "账号问题": "Hesap sorunları",
+    "发票问题": "Fatura sorunları",
+    "企业功能": "Kurumsal özellikler",
+    "其他问题": "Diğer sorunlar",
+    "通知与界面设置": "Bildirimler ve arayüz",
     "首个 API 请求": "İlk API isteği",
     "创建 API 密钥以解锁真实请求": "Gerçek isteği göndermek için bir API anahtarı oluşturun",
     "已创建": "Oluşturuldu",
@@ -5256,6 +5263,7 @@
     "自动选择分组，表现按实际调用分组统计": "Grup otomatik olarak seçilir; gerçekte kullanılan grup için performans kaydedilir",
     "自动重试状态码": "Durum kodlarını otomatik olarak yeniden dene",
     "自动重试状态码格式不正确": "Geçersiz otomatik yeniden deneme durum kodu biçimi",
+    "自定义金额": "Özel tutar",
     "自定义": "Özel",
     "自定义 OAuth 提供商": "Özel OAuth Sağlayıcıları",
     "自定义充值数量选项": "Özel Yükleme Tutarı Seçenekleri",

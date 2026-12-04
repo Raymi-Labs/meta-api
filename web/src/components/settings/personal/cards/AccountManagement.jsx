@@ -20,11 +20,8 @@ For commercial licensing, please contact support@quantumnous.com
 import React from 'react';
 import {
   Button,
-  Card,
   Input,
-  Space,
   Typography,
-  Avatar,
   Tabs,
   TabPane,
   Popover,
@@ -74,7 +71,9 @@ const AccountManagement = ({
 }) => {
   const renderAccountInfo = (accountId, label) => {
     if (!accountId || accountId === '') {
-      return <span className='text-gray-500'>{t('未绑定')}</span>;
+      return (
+        <span className='text-[var(--semi-color-text-2)]'>{t('未绑定')}</span>
+      );
     }
 
     const popContent = (
@@ -83,14 +82,16 @@ const AccountManagement = ({
           {accountId}
         </Typography.Paragraph>
         {label ? (
-          <div className='mt-1 text-[11px] text-gray-500'>{label}</div>
+          <div className='mt-1 text-[11px] text-[var(--semi-color-text-2)]'>
+            {label}
+          </div>
         ) : null}
       </div>
     );
 
     return (
       <Popover content={popContent} position='top' trigger='hover'>
-        <span className='block max-w-full truncate text-gray-600 hover:text-blue-600 cursor-pointer'>
+        <span className='block max-w-full truncate text-[var(--semi-color-text-2)] hover:text-[var(--semi-color-primary)] cursor-pointer'>
           {accountId}
         </span>
       </Popover>
@@ -112,7 +113,9 @@ const AccountManagement = ({
         showError(res.data.message || t('获取绑定信息失败'));
       }
     } catch (error) {
-      showError(error.response?.data?.message || error.message || t('获取绑定信息失败'));
+      showError(
+        error.response?.data?.message || error.message || t('获取绑定信息失败'),
+      );
     }
   };
 
@@ -126,7 +129,9 @@ const AccountManagement = ({
       onOk: async () => {
         setCustomOAuthLoading((prev) => ({ ...prev, [providerId]: true }));
         try {
-          const res = await API.delete(`/api/user/oauth/bindings/${providerId}`);
+          const res = await API.delete(
+            `/api/user/oauth/bindings/${providerId}`,
+          );
           if (res.data.success) {
             showSuccess(t('解绑成功'));
             await loadCustomOAuthBindings();
@@ -134,7 +139,9 @@ const AccountManagement = ({
             showError(res.data.message);
           }
         } catch (error) {
-          showError(error.response?.data?.message || error.message || t('操作失败'));
+          showError(
+            error.response?.data?.message || error.message || t('操作失败'),
+          );
         } finally {
           setCustomOAuthLoading((prev) => ({ ...prev, [providerId]: false }));
         }
@@ -150,13 +157,17 @@ const AccountManagement = ({
   // Check if custom OAuth provider is bound
   const isCustomOAuthBound = (providerId) => {
     const normalizedId = Number(providerId);
-    return customOAuthBindings.some((b) => Number(b.provider_id) === normalizedId);
+    return customOAuthBindings.some(
+      (b) => Number(b.provider_id) === normalizedId,
+    );
   };
 
   // Get binding info for a provider
   const getCustomOAuthBinding = (providerId) => {
     const normalizedId = Number(providerId);
-    return customOAuthBindings.find((b) => Number(b.provider_id) === normalizedId);
+    return customOAuthBindings.find(
+      (b) => Number(b.provider_id) === normalizedId,
+    );
   };
 
   React.useEffect(() => {
@@ -169,23 +180,12 @@ const AccountManagement = ({
     : t('尚未使用');
 
   return (
-    <Card className='!rounded-2xl'>
-      {/* 卡片头部 */}
-      <div className='flex items-center mb-4'>
-        <Avatar size='small' color='teal' className='mr-3 shadow-md'>
-          <UserPlus size={16} />
-        </Avatar>
-        <div>
-          <Typography.Text className='text-lg font-medium'>
-            {t('账户管理')}
-          </Typography.Text>
-          <div className='text-xs text-gray-600'>
-            {t('账户绑定、安全设置和身份验证')}
-          </div>
-        </div>
-      </div>
-
-      <Tabs type='card' defaultActiveKey='binding'>
+    <section className='personal-panel'>
+      <h2 className='personal-heading'>
+        <UserPlus size={18} />
+        {t('账户管理')}
+      </h2>
+      <Tabs type='line' defaultActiveKey='binding'>
         {/* 账户绑定 Tab */}
         <TabPane
           tab={
@@ -197,22 +197,22 @@ const AccountManagement = ({
           itemKey='binding'
         >
           <div className='py-4'>
-            <div className='grid grid-cols-1 lg:grid-cols-2 gap-4'>
+            <div className='personal-bindings'>
               {/* 邮箱绑定 */}
-              <Card className='!rounded-xl'>
+              <div className='personal-item-card'>
                 <div className='flex items-center justify-between gap-3'>
                   <div className='flex items-center flex-1 min-w-0'>
-                    <div className='w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center mr-3 flex-shrink-0'>
+                    <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
                       <IconMail
                         size='default'
-                        className='text-slate-600 dark:text-slate-300'
+                        className='text-[var(--semi-color-text-2)]'
                       />
                     </div>
                     <div className='flex-1 min-w-0'>
-                      <div className='font-medium text-gray-900'>
+                      <div className='font-medium text-[var(--semi-color-text-0)]'>
                         {t('邮箱')}
                       </div>
-                      <div className='text-sm text-gray-500 truncate'>
+                      <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
                         {renderAccountInfo(
                           userState.user?.email,
                           t('邮箱地址'),
@@ -233,23 +233,23 @@ const AccountManagement = ({
                     </Button>
                   </div>
                 </div>
-              </Card>
+              </div>
 
               {/* 微信绑定 */}
-              <Card className='!rounded-xl'>
+              <div className='personal-item-card'>
                 <div className='flex items-center justify-between gap-3'>
                   <div className='flex items-center flex-1 min-w-0'>
-                    <div className='w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center mr-3 flex-shrink-0'>
+                    <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
                       <SiWechat
                         size={20}
-                        className='text-slate-600 dark:text-slate-300'
+                        className='text-[var(--semi-color-text-2)]'
                       />
                     </div>
                     <div className='flex-1 min-w-0'>
-                      <div className='font-medium text-gray-900'>
+                      <div className='font-medium text-[var(--semi-color-text-0)]'>
                         {t('微信')}
                       </div>
-                      <div className='text-sm text-gray-500 truncate'>
+                      <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
                         {!status.wechat_login
                           ? t('未启用')
                           : isBound(userState.user?.wechat_id)
@@ -274,23 +274,23 @@ const AccountManagement = ({
                     </Button>
                   </div>
                 </div>
-              </Card>
+              </div>
 
               {/* GitHub绑定 */}
-              <Card className='!rounded-xl'>
+              <div className='personal-item-card'>
                 <div className='flex items-center justify-between gap-3'>
                   <div className='flex items-center flex-1 min-w-0'>
-                    <div className='w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center mr-3 flex-shrink-0'>
+                    <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
                       <IconGithubLogo
                         size='default'
-                        className='text-slate-600 dark:text-slate-300'
+                        className='text-[var(--semi-color-text-2)]'
                       />
                     </div>
                     <div className='flex-1 min-w-0'>
-                      <div className='font-medium text-gray-900'>
+                      <div className='font-medium text-[var(--semi-color-text-0)]'>
                         {t('GitHub')}
                       </div>
-                      <div className='text-sm text-gray-500 truncate'>
+                      <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
                         {renderAccountInfo(
                           userState.user?.github_id,
                           t('GitHub ID'),
@@ -315,23 +315,23 @@ const AccountManagement = ({
                     </Button>
                   </div>
                 </div>
-              </Card>
+              </div>
 
               {/* Discord绑定 */}
-              <Card className='!rounded-xl'>
+              <div className='personal-item-card'>
                 <div className='flex items-center justify-between gap-3'>
                   <div className='flex items-center flex-1 min-w-0'>
-                    <div className='w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center mr-3 flex-shrink-0'>
+                    <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
                       <SiDiscord
                         size={20}
-                        className='text-slate-600 dark:text-slate-300'
+                        className='text-[var(--semi-color-text-2)]'
                       />
                     </div>
                     <div className='flex-1 min-w-0'>
-                      <div className='font-medium text-gray-900'>
+                      <div className='font-medium text-[var(--semi-color-text-0)]'>
                         {t('Discord')}
                       </div>
-                      <div className='text-sm text-gray-500 truncate'>
+                      <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
                         {renderAccountInfo(
                           userState.user?.discord_id,
                           t('Discord ID'),
@@ -356,23 +356,23 @@ const AccountManagement = ({
                     </Button>
                   </div>
                 </div>
-              </Card>
+              </div>
 
               {/* OIDC绑定 */}
-              <Card className='!rounded-xl'>
+              <div className='personal-item-card'>
                 <div className='flex items-center justify-between gap-3'>
                   <div className='flex items-center flex-1 min-w-0'>
-                    <div className='w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center mr-3 flex-shrink-0'>
+                    <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
                       <IconShield
                         size='default'
-                        className='text-slate-600 dark:text-slate-300'
+                        className='text-[var(--semi-color-text-2)]'
                       />
                     </div>
                     <div className='flex-1 min-w-0'>
-                      <div className='font-medium text-gray-900'>
+                      <div className='font-medium text-[var(--semi-color-text-0)]'>
                         {t('OIDC')}
                       </div>
-                      <div className='text-sm text-gray-500 truncate'>
+                      <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
                         {renderAccountInfo(
                           userState.user?.oidc_id,
                           t('OIDC ID'),
@@ -399,23 +399,23 @@ const AccountManagement = ({
                     </Button>
                   </div>
                 </div>
-              </Card>
+              </div>
 
               {/* Telegram绑定 */}
-              <Card className='!rounded-xl'>
+              <div className='personal-item-card'>
                 <div className='flex items-center justify-between gap-3'>
                   <div className='flex items-center flex-1 min-w-0'>
-                    <div className='w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center mr-3 flex-shrink-0'>
+                    <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
                       <SiTelegram
                         size={20}
-                        className='text-slate-600 dark:text-slate-300'
+                        className='text-[var(--semi-color-text-2)]'
                       />
                     </div>
                     <div className='flex-1 min-w-0'>
-                      <div className='font-medium text-gray-900'>
+                      <div className='font-medium text-[var(--semi-color-text-0)]'>
                         {t('Telegram')}
                       </div>
-                      <div className='text-sm text-gray-500 truncate'>
+                      <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
                         {renderAccountInfo(
                           userState.user?.telegram_id,
                           t('Telegram ID'),
@@ -456,14 +456,14 @@ const AccountManagement = ({
                     )}
                   </div>
                 </div>
-              </Card>
+              </div>
               <Modal
                 title={t('绑定 Telegram')}
                 visible={showTelegramBindModal}
                 onCancel={() => setShowTelegramBindModal(false)}
                 footer={null}
               >
-                <div className='my-3 text-sm text-gray-600'>
+                <div className='my-3 text-sm text-[var(--semi-color-text-2)]'>
                   {t('点击下方按钮通过 Telegram 完成绑定')}
                 </div>
                 <div className='flex justify-center'>
@@ -477,20 +477,20 @@ const AccountManagement = ({
               </Modal>
 
               {/* LinuxDO绑定 */}
-              <Card className='!rounded-xl'>
+              <div className='personal-item-card'>
                 <div className='flex items-center justify-between gap-3'>
                   <div className='flex items-center flex-1 min-w-0'>
-                    <div className='w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center mr-3 flex-shrink-0'>
+                    <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
                       <SiLinux
                         size={20}
-                        className='text-slate-600 dark:text-slate-300'
+                        className='text-[var(--semi-color-text-2)]'
                       />
                     </div>
                     <div className='flex-1 min-w-0'>
-                      <div className='font-medium text-gray-900'>
+                      <div className='font-medium text-[var(--semi-color-text-0)]'>
                         {t('LinuxDO')}
                       </div>
-                      <div className='text-sm text-gray-500 truncate'>
+                      <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
                         {renderAccountInfo(
                           userState.user?.linux_do_id,
                           t('LinuxDO ID'),
@@ -515,7 +515,7 @@ const AccountManagement = ({
                     </Button>
                   </div>
                 </div>
-              </Card>
+              </div>
 
               {/* 自定义 OAuth 提供商绑定 */}
               {status.custom_oauth_providers &&
@@ -523,20 +523,20 @@ const AccountManagement = ({
                   const bound = isCustomOAuthBound(provider.id);
                   const binding = getCustomOAuthBinding(provider.id);
                   return (
-                    <Card key={provider.slug} className='!rounded-xl'>
+                    <div key={provider.slug} className='personal-item-card'>
                       <div className='flex items-center justify-between gap-3'>
                         <div className='flex items-center flex-1 min-w-0'>
-                          <div className='w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center mr-3 flex-shrink-0'>
+                          <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
                             {getOAuthProviderIcon(
                               provider.icon || binding?.provider_icon || '',
                               20,
                             )}
                           </div>
                           <div className='flex-1 min-w-0'>
-                            <div className='font-medium text-gray-900'>
+                            <div className='font-medium text-[var(--semi-color-text-0)]'>
                               {provider.name}
                             </div>
-                            <div className='text-sm text-gray-500 truncate'>
+                            <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
                               {bound
                                 ? renderAccountInfo(
                                     binding?.provider_user_id,
@@ -554,7 +554,10 @@ const AccountManagement = ({
                               size='small'
                               loading={customOAuthLoading[provider.id]}
                               onClick={() =>
-                                handleUnbindCustomOAuth(provider.id, provider.name)
+                                handleUnbindCustomOAuth(
+                                  provider.id,
+                                  provider.name,
+                                )
                               }
                             >
                               {t('解绑')}
@@ -571,7 +574,7 @@ const AccountManagement = ({
                           )}
                         </div>
                       </div>
-                    </Card>
+                    </div>
                   );
                 })}
             </div>
@@ -588,186 +591,194 @@ const AccountManagement = ({
           }
           itemKey='security'
         >
-          <div className='py-4'>
-            <div className='space-y-6'>
-              <Space vertical className='w-full'>
-                {/* 系统访问令牌 */}
-                <Card className='!rounded-xl w-full'>
-                  <div className='flex flex-col sm:flex-row items-start sm:justify-between gap-4'>
-                    <div className='flex items-start w-full sm:w-auto'>
-                      <div className='w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center mr-4 flex-shrink-0'>
-                        <IconKey size='large' className='text-slate-600' />
-                      </div>
-                      <div className='flex-1'>
-                        <Typography.Title heading={6} className='mb-1'>
-                          {t('系统访问令牌')}
-                        </Typography.Title>
-                        <Typography.Text type='tertiary' className='text-sm'>
-                          {t('用于API调用的身份验证令牌，请妥善保管')}
-                        </Typography.Text>
-                        {systemToken && (
-                          <div className='mt-3'>
-                            <Input
-                              readonly
-                              value={systemToken}
-                              onClick={handleSystemTokenClick}
-                              size='large'
-                              prefix={<IconKey />}
-                            />
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                    <Button
-                      type='primary'
-                      theme='solid'
-                      onClick={generateAccessToken}
-                      className='!bg-slate-600 hover:!bg-slate-700 w-full sm:w-auto'
-                      icon={<IconKey />}
-                    >
-                      {systemToken ? t('重新生成') : t('生成令牌')}
-                    </Button>
+          <div className='personal-stack'>
+            {/* 系统访问令牌 */}
+            <div className='personal-item-card w-full'>
+              <div className='flex flex-col sm:flex-row items-start sm:justify-between gap-4'>
+                <div className='flex items-start w-full sm:w-auto'>
+                  <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-4 flex-shrink-0'>
+                    <IconKey
+                      size='large'
+                      className='text-[var(--semi-color-text-2)]'
+                    />
                   </div>
-                </Card>
-
-                {/* 密码管理 */}
-                <Card className='!rounded-xl w-full'>
-                  <div className='flex flex-col sm:flex-row items-start sm:justify-between gap-4'>
-                    <div className='flex items-start w-full sm:w-auto'>
-                      <div className='w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center mr-4 flex-shrink-0'>
-                        <IconLock size='large' className='text-slate-600' />
+                  <div className='flex-1'>
+                    <Typography.Title heading={6} className='mb-1'>
+                      {t('系统访问令牌')}
+                    </Typography.Title>
+                    <Typography.Text type='tertiary' className='text-sm'>
+                      {t('用于API调用的身份验证令牌，请妥善保管')}
+                    </Typography.Text>
+                    {systemToken && (
+                      <div className='mt-3'>
+                        <Input
+                          readonly
+                          value={systemToken}
+                          onClick={handleSystemTokenClick}
+                          size='large'
+                          prefix={<IconKey />}
+                        />
                       </div>
-                      <div>
-                        <Typography.Title heading={6} className='mb-1'>
-                          {t('密码管理')}
-                        </Typography.Title>
-                        <Typography.Text type='tertiary' className='text-sm'>
-                          {t('定期更改密码可以提高账户安全性')}
-                        </Typography.Text>
-                      </div>
-                    </div>
-                    <Button
-                      type='primary'
-                      theme='solid'
-                      onClick={() => setShowChangePasswordModal(true)}
-                      className='!bg-slate-600 hover:!bg-slate-700 w-full sm:w-auto'
-                      icon={<IconLock />}
-                    >
-                      {t('修改密码')}
-                    </Button>
+                    )}
                   </div>
-                </Card>
+                </div>
+                <Button
+                  type='primary'
+                  theme='light'
+                  onClick={generateAccessToken}
+                  className='w-full sm:w-auto'
+                  icon={<IconKey />}
+                >
+                  {systemToken ? t('重新生成') : t('生成令牌')}
+                </Button>
+              </div>
+            </div>
 
-                {/* Passkey 设置 */}
-                <Card className='!rounded-xl w-full'>
-                  <div className='flex flex-col sm:flex-row items-start sm:justify-between gap-4'>
-                    <div className='flex items-start w-full sm:w-auto'>
-                      <div className='w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center mr-4 flex-shrink-0'>
-                        <IconKey size='large' className='text-slate-600' />
-                      </div>
+            {/* 密码管理 */}
+            <div className='personal-item-card w-full'>
+              <div className='flex flex-col sm:flex-row items-start sm:justify-between gap-4'>
+                <div className='flex items-start w-full sm:w-auto'>
+                  <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-4 flex-shrink-0'>
+                    <IconLock
+                      size='large'
+                      className='text-[var(--semi-color-text-2)]'
+                    />
+                  </div>
+                  <div>
+                    <Typography.Title heading={6} className='mb-1'>
+                      {t('密码管理')}
+                    </Typography.Title>
+                    <Typography.Text type='tertiary' className='text-sm'>
+                      {t('定期更改密码可以提高账户安全性')}
+                    </Typography.Text>
+                  </div>
+                </div>
+                <Button
+                  type='primary'
+                  theme='light'
+                  onClick={() => setShowChangePasswordModal(true)}
+                  className='w-full sm:w-auto'
+                  icon={<IconLock />}
+                >
+                  {t('修改密码')}
+                </Button>
+              </div>
+            </div>
+
+            {/* Passkey 设置 */}
+            <div className='personal-item-card w-full'>
+              <div className='flex flex-col sm:flex-row items-start sm:justify-between gap-4'>
+                <div className='flex items-start w-full sm:w-auto'>
+                  <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-4 flex-shrink-0'>
+                    <IconKey
+                      size='large'
+                      className='text-[var(--semi-color-text-2)]'
+                    />
+                  </div>
+                  <div>
+                    <Typography.Title heading={6} className='mb-1'>
+                      {t('Passkey 登录')}
+                    </Typography.Title>
+                    <Typography.Text type='tertiary' className='text-sm'>
+                      {passkeyEnabled
+                        ? t('已启用 Passkey，无需密码即可登录')
+                        : t('使用 Passkey 实现免密且更安全的登录体验')}
+                    </Typography.Text>
+                    <div className='mt-2 text-xs text-[var(--semi-color-text-2)] space-y-1'>
                       <div>
-                        <Typography.Title heading={6} className='mb-1'>
-                          {t('Passkey 登录')}
-                        </Typography.Title>
-                        <Typography.Text type='tertiary' className='text-sm'>
-                          {passkeyEnabled
-                            ? t('已启用 Passkey，无需密码即可登录')
-                            : t('使用 Passkey 实现免密且更安全的登录体验')}
-                        </Typography.Text>
-                        <div className='mt-2 text-xs text-gray-500 space-y-1'>
-                          <div>
-                            {t('最后使用时间')}：{lastUsedLabel}
-                          </div>
-                          {/*{passkeyEnabled && (*/}
-                          {/*  <div>*/}
-                          {/*    {t('备份支持')}：*/}
-                          {/*    {passkeyStatus?.backup_eligible*/}
-                          {/*      ? t('支持备份')*/}
-                          {/*      : t('不支持')}*/}
-                          {/*    ，{t('备份状态')}：*/}
-                          {/*    {passkeyStatus?.backup_state ? t('已备份') : t('未备份')}*/}
-                          {/*  </div>*/}
-                          {/*)}*/}
-                          {!passkeySupported && (
-                            <div className='text-amber-600'>
-                              {t('当前设备不支持 Passkey')}
-                            </div>
-                          )}
+                        {t('最后使用时间')}：{lastUsedLabel}
+                      </div>
+                      {/*{passkeyEnabled && (*/}
+                      {/*  <div>*/}
+                      {/*    {t('备份支持')}：*/}
+                      {/*    {passkeyStatus?.backup_eligible*/}
+                      {/*      ? t('支持备份')*/}
+                      {/*      : t('不支持')}*/}
+                      {/*    ，{t('备份状态')}：*/}
+                      {/*    {passkeyStatus?.backup_state ? t('已备份') : t('未备份')}*/}
+                      {/*  </div>*/}
+                      {/*)}*/}
+                      {!passkeySupported && (
+                        <div className='text-[var(--semi-color-warning)]'>
+                          {t('当前设备不支持 Passkey')}
                         </div>
-                      </div>
+                      )}
                     </div>
-                    <Button
-                      type={passkeyEnabled ? 'danger' : 'primary'}
-                      theme={passkeyEnabled ? 'solid' : 'solid'}
-                      onClick={
-                        passkeyEnabled
-                          ? () => {
-                              Modal.confirm({
-                                title: t('确认解绑 Passkey'),
-                                content: t(
-                                  '解绑后将无法使用 Passkey 登录，确定要继续吗？',
-                                ),
-                                okText: t('确认解绑'),
-                                cancelText: t('取消'),
-                                okType: 'danger',
-                                onOk: onPasskeyDelete,
-                              });
-                            }
-                          : onPasskeyRegister
-                      }
-                      className={`w-full sm:w-auto ${passkeyEnabled ? '!bg-slate-500 hover:!bg-slate-600' : ''}`}
-                      icon={<IconKey />}
-                      disabled={!passkeySupported && !passkeyEnabled}
-                      loading={
-                        passkeyEnabled
-                          ? passkeyDeleteLoading
-                          : passkeyRegisterLoading
-                      }
-                    >
-                      {passkeyEnabled ? t('解绑 Passkey') : t('注册 Passkey')}
-                    </Button>
                   </div>
-                </Card>
+                </div>
+                <Button
+                  type={passkeyEnabled ? 'danger' : 'primary'}
+                  theme='outline'
+                  onClick={
+                    passkeyEnabled
+                      ? () => {
+                          Modal.confirm({
+                            title: t('确认解绑 Passkey'),
+                            content: t(
+                              '解绑后将无法使用 Passkey 登录，确定要继续吗？',
+                            ),
+                            okText: t('确认解绑'),
+                            cancelText: t('取消'),
+                            okType: 'danger',
+                            onOk: onPasskeyDelete,
+                          });
+                        }
+                      : onPasskeyRegister
+                  }
+                  className='w-full sm:w-auto'
+                  icon={<IconKey />}
+                  disabled={!passkeySupported && !passkeyEnabled}
+                  loading={
+                    passkeyEnabled
+                      ? passkeyDeleteLoading
+                      : passkeyRegisterLoading
+                  }
+                >
+                  {passkeyEnabled ? t('解绑 Passkey') : t('注册 Passkey')}
+                </Button>
+              </div>
+            </div>
 
-                {/* 两步验证设置 */}
-                <TwoFASetting t={t} />
+            {/* 两步验证设置 */}
+            <TwoFASetting t={t} />
 
-                {/* 危险区域 */}
-                <Card className='!rounded-xl w-full'>
-                  <div className='flex flex-col sm:flex-row items-start sm:justify-between gap-4'>
-                    <div className='flex items-start w-full sm:w-auto'>
-                      <div className='w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center mr-4 flex-shrink-0'>
-                        <IconDelete size='large' className='text-slate-600' />
-                      </div>
-                      <div>
-                        <Typography.Title
-                          heading={6}
-                          className='mb-1 text-slate-700'
-                        >
-                          {t('删除账户')}
-                        </Typography.Title>
-                        <Typography.Text type='tertiary' className='text-sm'>
-                          {t('此操作不可逆，所有数据将被永久删除')}
-                        </Typography.Text>
-                      </div>
-                    </div>
-                    <Button
-                      type='danger'
-                      theme='solid'
-                      onClick={() => setShowAccountDeleteModal(true)}
-                      className='w-full sm:w-auto !bg-slate-500 hover:!bg-slate-600'
-                      icon={<IconDelete />}
+            {/* 危险区域 */}
+            <div className='personal-danger-item'>
+              <div className='flex flex-col sm:flex-row items-start sm:justify-between gap-4'>
+                <div className='flex items-start w-full sm:w-auto'>
+                  <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-4 flex-shrink-0'>
+                    <IconDelete
+                      size='large'
+                      className='text-[var(--semi-color-text-2)]'
+                    />
+                  </div>
+                  <div>
+                    <Typography.Title
+                      heading={6}
+                      className='mb-1 text-[var(--semi-color-text-0)]'
                     >
                       {t('删除账户')}
-                    </Button>
+                    </Typography.Title>
+                    <Typography.Text type='tertiary' className='text-sm'>
+                      {t('此操作不可逆，所有数据将被永久删除')}
+                    </Typography.Text>
                   </div>
-                </Card>
-              </Space>
+                </div>
+                <Button
+                  type='danger'
+                  theme='outline'
+                  onClick={() => setShowAccountDeleteModal(true)}
+                  className='w-full sm:w-auto'
+                  icon={<IconDelete />}
+                >
+                  {t('删除账户')}
+                </Button>
+              </div>
             </div>
           </div>
         </TabPane>
       </Tabs>
-    </Card>
+    </section>
   );
 };
 

@@ -1,5 +1,12 @@
 {
   "translation": {
+    "计费问题": "Problemi di addebito",
+    "接口问题": "Problemi con le API",
+    "账号问题": "Problemi con l’account",
+    "发票问题": "Problemi con le fatture",
+    "企业功能": "Funzionalità aziendali",
+    "其他问题": "Altri problemi",
+    "通知与界面设置": "Notifiche e interfaccia",
     "首个 API 请求": "Prima richiesta API",
     "创建 API 密钥以解锁真实请求": "Crea una chiave API per inviare la richiesta",
     "已创建": "Creata",
@@ -5256,6 +5263,7 @@
     "自动选择分组，表现按实际调用分组统计": "Il gruppo viene selezionato automaticamente; la prestazione viene registrata per il gruppo effettivamente utilizzato",
     "自动重试状态码": "Codici di stato del tentativo automatico",
     "自动重试状态码格式不正确": "Formato del codice di stato del tentativo automatico non valido",
+    "自定义金额": "Importo personalizzato",
     "自定义": "Personalizzato",
     "自定义 OAuth 提供商": "Provider OAuth personalizzati",
     "自定义充值数量选项": "Opzioni di importo di ricarica personalizzato",

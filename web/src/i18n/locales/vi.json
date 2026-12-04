@@ -1,5 +1,12 @@
 {
   "translation": {
+    "计费问题": "Vấn đề tính phí",
+    "接口问题": "Vấn đề API",
+    "账号问题": "Vấn đề tài khoản",
+    "发票问题": "Vấn đề hóa đơn",
+    "企业功能": "Tính năng doanh nghiệp",
+    "其他问题": "Vấn đề khác",
+    "通知与界面设置": "Thông báo và giao diện",
     "首个 API 请求": "Yêu cầu API đầu tiên",
     "创建 API 密钥以解锁真实请求": "Tạo khóa API để mở yêu cầu thật",
     "已创建": "Đã tạo",
@@ -5739,6 +5746,7 @@
     "字段速查": "kiểm tra nhanh hiện trường",
     "字段透传控制": "Kiểm soát truyền qua trường",
     "字段映射": "lập bản đồ trường",
+    "自定义金额": "Số tiền tùy chọn",
     "自定义": "Tùy chỉnh",
     "自定义 OAuth 提供商": "Nhà cung cấp OAuth tùy chỉnh",
     "自定义变焦-提交": "Thu phóng tùy chỉnh-Gửi",

@@ -34,7 +34,6 @@ import {
   getCurrencyConfig,
   renderQuota,
   renderQuotaWithAmount,
-  handleCopyUrl,
   getQuotaPerUnit,
   setUserData,
   timestamp2string,
@@ -51,22 +50,20 @@ import {
   redirectToPayment,
   submitPaymentForm,
 } from '../../helpers/paymentNavigation';
-import {
-  Button,
-  Card,
-  Form,
-  Modal,
-  Select,
-  Space,
-  Tag,
-  Toast,
-  Typography,
-  Divider,
-} from '@douyinfe/semi-ui';
+import { Button, Modal, Select } from '@douyinfe/semi-ui';
 import { useTranslation } from 'react-i18next';
 import { useDebouncedCallback } from 'use-debounce';
-import { Sparkles, BellRing } from 'lucide-react';
-import { IconGift } from '@douyinfe/semi-icons';
+import { BellRing } from 'lucide-react';
+import { copy } from '../../helpers/clipboard';
+import RedemptionCard from './RedemptionCard';
+import WalletToolbar from './WalletToolbar';
+import {
+  paymentBucket,
+  quoteBasis,
+  formatInteger,
+  meetsPaymentMinimum,
+  resolvePayMethod,
+} from './walletFormat';
 import { UserContext } from '../../context/User';
 import { StatusContext } from '../../context/Status';
 import {
@@ -88,8 +85,6 @@ import InviteCommissionModal from './modals/InviteCommissionModal';
 import WalletRedemptionModal from './modals/WalletRedemptionModal';
 import SubscriptionIssuanceModal from '../subscriptions/SubscriptionIssuanceModal';
 
-const { Text, Title } = Typography;
-
 const EMPTY_PAYMENT_QUOTE = Object.freeze({
   amount: 0,
   currency: '',
@@ -106,21 +101,6 @@ const roundCurrencyAmountDown = (amount) => {
   const numericAmount = Number(amount || 0);
   return Math.floor(numericAmount * 100 + 1e-8) / 100;
 };
-
-const PERIOD_LABELS = {
-  hourly: '每小时',
-  daily: '每日',
-  weekly: '每周',
-  monthly: '每月',
-  custom: '自定义',
-};
-
-const renderPeriodLabel = (t, period) =>
-  t(PERIOD_LABELS[period] || PERIOD_LABELS.custom);
-const renderValidityLabel = (t, validitySeconds) =>
-  Number(validitySeconds || 0) > 0
-    ? `${Number(validitySeconds || 0)}s`
-    : t('长期有效');
 
 const getInviteOrigin = (serverAddress = '') => {
   const configuredOrigin = String(serverAddress || '')
@@ -161,7 +141,7 @@ const TopUpContent = () => {
   const [creemOpen, setCreemOpen] = useState(false);
   const [selectedCreemProduct, setSelectedCreemProduct] = useState(null);
   const [enableWaffoTopUp, setEnableWaffoTopUp] = useState(false);
-  const [waffoMinTopUp, setWaffoMinTopUp] = useState(1);
+  const [quoteBases, setQuoteBases] = useState({});
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [open, setOpen] = useState(false);
@@ -242,7 +222,8 @@ const TopUpContent = () => {
   const [activeSubscriptions, setActiveSubscriptions] = useState([]);
   const [activeQuantityByPlan, setActiveQuantityByPlan] = useState({});
   const [stripeRenewals, setStripeRenewals] = useState([]);
-  const [stripeSubscriptionsEnabled, setStripeSubscriptionsEnabled] = useState(false);
+  const [stripeSubscriptionsEnabled, setStripeSubscriptionsEnabled] =
+    useState(false);
   const [allSubscriptions, setAllSubscriptions] = useState([]);
 
   // 预设充值金额选项
@@ -267,17 +248,13 @@ const TopUpContent = () => {
   const canUsePayMethodForAmount = (paymentMethod, amountValue) => {
     if (!paymentMethod || !isPayMethodEnabled(paymentMethod)) return false;
     const payMethod = payMethods.find((item) => item.type === paymentMethod);
-    if (!payMethod) return false;
-    const minTopupVal = Number(payMethod.min_topup) || 0;
-    return Number(amountValue || 0) >= minTopupVal;
+    return !!payMethod && meetsPaymentMinimum(payMethod, amountValue);
   };
-
-  const pickAvailablePayMethod = (amountValue) =>
-    payMethods.find((item) => canUsePayMethodForAmount(item.type, amountValue));
 
   const topUp = async (renewTargetSubscriptionId = 0, purchaseMode = '') => {
     if (!aliveRef.current || redeemBusyRef.current) return;
-    if (redemptionCode === '') {
+    const code = redemptionCode.trim();
+    if (!code) {
       showInfo(t('请输入兑换码！'));
       return;
     }
@@ -285,7 +262,7 @@ const TopUpContent = () => {
     setIsSubmitting(true);
     try {
       const payload = {
-        key: redemptionCode,
+        key: code,
         renew_target_subscription_id: renewTargetSubscriptionId || 0,
       };
       if (purchaseMode) {
@@ -408,7 +385,18 @@ const TopUpContent = () => {
           res.data.estimated,
         );
         if (quote) {
-          setPaymentQuote(quote);
+          setPaymentQuote({
+            ...quote,
+            count: normalizedValue,
+            method: paymentMethod,
+          });
+          const bucket = paymentBucket(paymentMethod);
+          const basis = quoteBasis(
+            quote,
+            normalizedValue,
+            topupInfo.discount?.[normalizedValue],
+          );
+          setQuoteBases((previous) => ({ ...previous, [bucket]: basis }));
           return quote;
         }
       }
@@ -430,7 +418,12 @@ const TopUpContent = () => {
   }, 400);
 
   const selectPayMethod = (payment) => {
-    if (!payment || !canUsePayMethodForAmount(payment, topUpCount)) return;
+    if (
+      topUpCount === ''
+        ? !isPayMethodEnabled(payment)
+        : !canUsePayMethodForAmount(payment, topUpCount)
+    )
+      return;
     setPayWay(payment);
   };
 
@@ -687,7 +680,7 @@ const TopUpContent = () => {
       setEnableOnlineTopUp(!!data.enable_online_topup);
       setEnableCreemTopUp(!!data.enable_creem_topup);
       setEnableWaffoTopUp(enableWaffo);
-      setWaffoMinTopUp(data.waffo_min_topup || 1);
+
       const mTopUp = data.enable_online_topup
         ? data.min_topup
         : data.enable_stripe_topup
@@ -696,22 +689,17 @@ const TopUpContent = () => {
             ? data.waffo_min_topup
             : 1;
       setMinTopUp(mTopUp);
-      setTopUpCount(mTopUp);
       setCreemProducts(JSON.parse(data.creem_products || '[]'));
-      if (data.amount_options?.length > 0) {
-        setPresetAmounts(
-          data.amount_options.map((v) => ({
-            value: v,
-            discount: data.discount[v] || 1.0,
-          })),
-        );
-      } else {
-        setPresetAmounts(
-          [1, 5, 10, 30, 50, 100, 300, 500].map((m) => ({
-            value: mTopUp * m,
-          })),
-        );
-      }
+      const values = data.amount_options?.length
+        ? data.amount_options.map(Number)
+        : [1, 5, 10, 30, 50, 100, 300, 500].map((m) => mTopUp * m);
+      const presets = values
+        .filter((value) => Number.isSafeInteger(value) && value > 0)
+        .map((value) => ({ value, discount: data.discount?.[value] || 1 }));
+      setPresetAmounts(presets);
+      const first = presets.find((preset) => preset.value >= mTopUp);
+      setSelectedPreset(first?.value ?? null);
+      setTopUpCount(first?.value ?? mTopUp);
     } catch (e) {
       setTopupInfoError(true);
     } finally {
@@ -748,7 +736,9 @@ const TopUpContent = () => {
       showError(t('查询失败，请稍后重试'));
       return;
     }
-    await handleCopyUrl(affLink, t);
+    const copied = await copy(affLink);
+    if (copied) showSuccess(t('复制成功'));
+    return copied;
   };
 
   const transfer = async () => {
@@ -908,8 +898,6 @@ const TopUpContent = () => {
     setSelectedPreset(preset.value);
   };
 
-  const formatLargeNumber = (num) => num.toString();
-
   useEffect(() => {
     aliveRef.current = true;
     return () => {
@@ -941,26 +929,20 @@ const TopUpContent = () => {
   }, [statusState?.status]);
 
   useEffect(() => {
-    if (!payMethods.length) {
-      if (payWay) setPayWay('');
-      resetPaymentQuote();
-      return;
-    }
-
-    if (payWay && canUsePayMethodForAmount(payWay, topUpCount)) return;
-
-    const nextPayMethod = pickAvailablePayMethod(topUpCount);
-    if (nextPayMethod) {
-      if (nextPayMethod.type !== payWay) setPayWay(nextPayMethod.type);
-      return;
-    }
-
-    if (payWay) setPayWay('');
-    resetPaymentQuote();
+    const nextPayMethod = resolvePayMethod(
+      payMethods,
+      payWay,
+      topUpCount,
+      selectedPreset,
+      isPayMethodEnabled,
+    );
+    if (nextPayMethod !== payWay) setPayWay(nextPayMethod);
+    if (!nextPayMethod) resetPaymentQuote();
   }, [
     payMethods,
     payWay,
     topUpCount,
+    selectedPreset,
     enableOnlineTopUp,
     enableStripeTopUp,
     enableWaffoTopUp,
@@ -973,22 +955,18 @@ const TopUpContent = () => {
     setOpen(false);
     setConfirmedPayment(null);
     resetPaymentQuote();
-    if (!payWay || !canUsePayMethodForAmount(payWay, topUpCount)) {
+    if (
+      !payWay ||
+      topUpCount < minTopUp ||
+      (payWay === 'stripe' && topUpCount > 10000) ||
+      !canUsePayMethodForAmount(payWay, topUpCount)
+    ) {
       return;
     }
 
     debouncedGetAmount(topUpCount, { paymentMethod: payWay });
     return () => debouncedGetAmount.cancel();
   }, [payWay, topUpCount, resetPaymentQuote]);
-
-  const renderAmount = (value = paymentQuote.amount) =>
-    Number.isFinite(Number(value)) && Number(value) > 0
-      ? formatPaymentMoney(
-          value,
-          paymentQuote.currency,
-          i18n.resolvedLanguage || i18n.language || 'zh-CN',
-        )
-      : '—';
 
   const updateWalletQuota = (remainingQuota, remainingTransferableQuota) => {
     if (!aliveRef.current || !userState.user) return;
@@ -1093,201 +1071,120 @@ const TopUpContent = () => {
         }}
       />
 
-      <div className='wallet-content-grid'>
-        <div>
-          <RechargeCard
-            overview={
-              <WalletOverview
-                user={userState?.user}
-                loading={balanceLoading}
-                error={balanceError}
-                onRefresh={refreshWallet}
-                t={t}
-              />
-            }
-            t={t}
-            enableOnlineTopUp={enableOnlineTopUp}
-            enableStripeTopUp={enableStripeTopUp}
-            enableCreemTopUp={enableCreemTopUp}
-            enableWaffoTopUp={enableWaffoTopUp}
-            waffoMinTopUp={waffoMinTopUp}
-            creemProducts={creemProducts}
-            creemPreTopUp={creemPreTopUp}
-            presetAmounts={presetAmounts}
-            selectedPreset={selectedPreset}
-            selectPresetAmount={selectPresetAmount}
-            formatLargeNumber={formatLargeNumber}
-            topUpCount={topUpCount}
-            minTopUp={minTopUp}
-            renderQuotaWithAmount={renderQuotaWithAmount}
-            setTopUpCount={setTopUpCount}
-            setSelectedPreset={setSelectedPreset}
-            renderAmount={renderAmount}
-            amountLoading={amountLoading}
-            payMethods={payMethods}
-            selectPayMethod={selectPayMethod}
-            openPaymentConfirm={openPaymentConfirm}
-            paymentLoading={paymentLoading}
-            payWay={payWay}
-            userState={userState}
-            renderQuota={renderQuota}
-            statusLoading={statusLoading || topupInfoLoading}
-            topupInfo={topupInfo}
-            topupInfoError={topupInfoError}
-            onRetryTopupInfo={getTopupInfo}
-            onOpenHistory={() => openHistoryTab('records')}
-            onOpenInvoices={() => openHistoryTab('invoices')}
-            subscriptionLoading={subscriptionLoading}
-            subscriptionPlans={subscriptionPlans}
-            billingPreference={billingPreference}
-            onChangeBillingPreference={updateBillingPreference}
-            activeSubscriptions={activeSubscriptions}
-            activeQuantityByPlan={activeQuantityByPlan}
-            allSubscriptions={allSubscriptions}
-            stripeRenewals={stripeRenewals}
-            stripeSubscriptionsEnabled={stripeSubscriptionsEnabled}
-            reloadSubscriptionSelf={getSubscriptionSelf}
-          />
-        </div>
-        <aside className='wallet-secondary'>
-          {/* 待发放动作卡片 - 移至侧边栏顶部 */}
-          {pendingSubscriptionIssuances.length > 0 && (
-            <Card
-              className='!rounded-xl border border-orange-100 bg-orange-50/10'
-              bodyStyle={{ padding: '12px' }}
-            >
-              <div className='flex items-center gap-2 mb-3'>
-                <BellRing size={16} className='text-orange-500' />
-                <Text strong size='small'>
-                  {t('待完成动作')}
-                </Text>
-              </div>
-              <div className='space-y-2'>
-                {pendingSubscriptionIssuances.length > 0 && (
-                  <div className='flex items-center justify-between gap-3 p-2 rounded-lg bg-white border border-purple-100'>
-                    <div className='flex items-center gap-2 overflow-hidden'>
-                      <div className='flex h-6 w-6 items-center justify-center rounded-full bg-purple-50 text-purple-600 flex-shrink-0'>
-                        <Sparkles size={12} />
-                      </div>
-                      <Text size='small' className='truncate'>
-                        {t('套餐待发放')} ({pendingSubscriptionIssuances.length}
-                        )
-                      </Text>
-                    </div>
-                    <Button
-                      theme='solid'
-                      type='primary'
-                      size='extra-small'
-                      className='!rounded-full'
-                      onClick={() => {
-                        const nextId = Number(
-                          pendingSubscriptionIssuances?.[0]?.id || 0,
-                        );
-                        setSubscriptionIssuanceId(nextId);
-                        setSubscriptionIssuanceVisible(true);
-                      }}
-                    >
-                      {t('继续')}
-                    </Button>
-                  </div>
-                )}
-              </div>
-            </Card>
-          )}
-
-          <InvitationCard
-            t={t}
-            userState={userState}
-            renderQuota={renderQuota}
-            onOpenTransfer={tryOpenTransfer}
-            onOpenWithdrawal={tryOpenWithdrawal}
-            openWithdrawalHistory={() => openHistoryTab('my-withdrawals')}
-            affLink={affLink}
-            affCode={affCode}
-            onSaveAffCode={saveAffCode}
-            handleAffLinkClick={handleAffLinkClick}
-            onOpenInviteCommissions={() => setOpenInviteCommissions(true)}
-          />
-          <Card
-            className='!rounded-xl shadow-sm border border-slate-200'
-            title={
-              <Text type='tertiary' strong size='small'>
-                {t('兑换码充值')}
-              </Text>
-            }
-            bodyStyle={{ padding: '12px' }}
+      <WalletToolbar
+        t={t}
+        enableStripeTopUp={enableStripeTopUp}
+        balanceLoading={balanceLoading}
+        refreshWallet={refreshWallet}
+        openHistoryTab={openHistoryTab}
+      />
+      {pendingSubscriptionIssuances.length > 0 && (
+        <section className='wallet-panel wallet-pending'>
+          <BellRing size={16} />
+          <strong>{t('待完成动作')}</strong>
+          <span>
+            {t('套餐待发放')} (
+            {formatInteger(pendingSubscriptionIssuances.length)})
+          </span>
+          <Button
+            size='small'
+            onClick={() => {
+              setSubscriptionIssuanceId(
+                Number(pendingSubscriptionIssuances[0].id),
+              );
+              setSubscriptionIssuanceVisible(true);
+            }}
           >
-            <Form initValues={{ redemptionCode }}>
-              <Form.Input
-                field='redemptionCode'
-                noLabel
-                placeholder={t('请输入兑换码')}
-                value={redemptionCode}
-                onChange={setRedemptionCode}
-                prefix={<IconGift />}
-                suffix={
-                  <Button
-                    type='primary'
-                    theme='solid'
-                    size='small'
-                    onClick={() => topUp()}
-                    loading={isSubmitting}
-                  >
-                    {t('立即兑换')}
-                  </Button>
+            {t('继续')}
+          </Button>
+        </section>
+      )}
+      <WalletOverview
+        user={userState?.user}
+        loading={balanceLoading}
+        error={balanceError}
+        onRefresh={refreshWallet}
+        t={t}
+      />
+      <RechargeCard
+        t={t}
+        enableOnlineTopUp={enableOnlineTopUp}
+        enableStripeTopUp={enableStripeTopUp}
+        enableCreemTopUp={enableCreemTopUp}
+        enableWaffoTopUp={enableWaffoTopUp}
+        creemProducts={creemProducts}
+        creemPreTopUp={creemPreTopUp}
+        presetAmounts={presetAmounts}
+        selectedPreset={selectedPreset}
+        selectPresetAmount={selectPresetAmount}
+        discounts={topupInfo.discount}
+        paymentQuote={paymentQuote}
+        basis={
+          payWay &&
+          (quoteBases[paymentBucket(payWay)] ??
+            (paymentBucket(payWay) === 'epay'
+              ? {
+                  unitRate:
+                    Number(statusState?.status?.price) /
+                    (getCurrencyConfig().type === 'TOKENS'
+                      ? getQuotaPerUnit()
+                      : 1),
+                  currency: 'CNY',
                 }
-                showClear
-                style={{ width: '100%' }}
-                extraText={
-                  topUpLink && (
-                    <Text type='tertiary' size='extra-small'>
-                      {t('在找兑换码？')}
-                      <Text
-                        type='secondary'
-                        underline
-                        className='cursor-pointer'
-                        onClick={openTopUpLink}
-                      >
-                        {t('购买兑换码')}
-                      </Text>
-                    </Text>
-                  )
-                }
-              />
-            </Form>
-            <div className='wallet-create-redemption'>
-              <div>
-                <Text type='tertiary' size='small'>
-                  {t('将可转赠额度生成兑换码，赠送给其他用户')}
-                </Text>
-                <div className='wallet-transferable-quota'>
-                  {t('可创建兑换码额度')}:{' '}
-                  {balanceLoading ||
-                  balanceError ||
-                  !Number.isFinite(userState?.user?.transferable_quota)
-                    ? '—'
-                    : renderQuota(userState.user.transferable_quota)}
-                </div>
-              </div>
-              <Button
-                type='primary'
-                theme='outline'
-                className='shrink-0'
-                style={{ borderColor: 'var(--semi-color-primary)' }}
-                icon={<IconGift />}
-                onClick={() => setOpenWalletRedemption(true)}
-                disabled={
-                  balanceLoading ||
-                  balanceError ||
-                  !Number.isFinite(userState?.user?.quota) ||
-                  !Number.isFinite(userState?.user?.transferable_quota)
-                }
-              >
-                {t('创建兑换码')}
-              </Button>
-            </div>
-          </Card>
-        </aside>
+              : null))
+        }
+        locale={i18n.resolvedLanguage || i18n.language}
+        topUpCount={topUpCount}
+        minTopUp={minTopUp}
+        renderQuotaWithAmount={renderQuotaWithAmount}
+        setTopUpCount={setTopUpCount}
+        setSelectedPreset={setSelectedPreset}
+        amountLoading={amountLoading}
+        payMethods={payMethods}
+        selectPayMethod={selectPayMethod}
+        openPaymentConfirm={openPaymentConfirm}
+        paymentLoading={paymentLoading}
+        payWay={payWay}
+        statusLoading={statusLoading || topupInfoLoading}
+        topupInfoError={topupInfoError}
+        onRetryTopupInfo={getTopupInfo}
+        subscriptionLoading={subscriptionLoading}
+        subscriptionPlans={subscriptionPlans}
+        billingPreference={billingPreference}
+        onChangeBillingPreference={updateBillingPreference}
+        activeSubscriptions={activeSubscriptions}
+        activeQuantityByPlan={activeQuantityByPlan}
+        allSubscriptions={allSubscriptions}
+        stripeRenewals={stripeRenewals}
+        stripeSubscriptionsEnabled={stripeSubscriptionsEnabled}
+        reloadSubscriptionSelf={getSubscriptionSelf}
+      />
+      <div className='wallet-secondary'>
+        <RedemptionCard
+          t={t}
+          topUpLink={topUpLink}
+          openTopUpLink={openTopUpLink}
+          code={redemptionCode}
+          onCodeChange={setRedemptionCode}
+          onRedeem={() => topUp()}
+          submitting={isSubmitting}
+          user={userState?.user}
+          unavailable={balanceLoading || balanceError}
+          onCreate={() => setOpenWalletRedemption(true)}
+        />
+        <InvitationCard
+          t={t}
+          userState={userState}
+          renderQuota={renderQuota}
+          onOpenTransfer={tryOpenTransfer}
+          onOpenWithdrawal={tryOpenWithdrawal}
+          openWithdrawalHistory={() => openHistoryTab('my-withdrawals')}
+          affLink={affLink}
+          affCode={affCode}
+          onSaveAffCode={saveAffCode}
+          handleAffLinkClick={handleAffLinkClick}
+          onOpenInviteCommissions={() => setOpenInviteCommissions(true)}
+        />
       </div>
 
       <Modal

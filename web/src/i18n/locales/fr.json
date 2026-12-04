@@ -1,5 +1,12 @@
 {
   "translation": {
+    "计费问题": "Problèmes de facturation",
+    "接口问题": "Problèmes d’API",
+    "账号问题": "Problèmes de compte",
+    "发票问题": "Problèmes de facture",
+    "企业功能": "Fonctionnalités d’entreprise",
+    "其他问题": "Autres problèmes",
+    "通知与界面设置": "Notifications et interface",
     "首个 API 请求": "Première requête API",
     "创建 API 密钥以解锁真实请求": "Créez une clé API pour débloquer la requête réelle",
     "已创建": "Créé",
@@ -5460,6 +5467,7 @@
     "字段速查": "vérification rapide sur le terrain",
     "字段透传控制": "Contrôle du passage des champs",
     "字段映射": "cartographie des champs",
+    "自定义金额": "Montant personnalisé",
     "自定义": "Personnalisé",
     "自定义 OAuth 提供商": "Fournisseurs OAuth personnalisés",
     "自定义变焦-提交": "Zoom personnalisé-Soumettre",

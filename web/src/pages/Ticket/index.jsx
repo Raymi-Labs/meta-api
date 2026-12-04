@@ -18,29 +18,25 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React, { useEffect, useState, useRef } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
-  Card,
   Table,
   Button,
   Tag,
   Modal,
   Form,
-  Select,
-  TextArea,
-  Input,
   Typography,
   Space,
   Empty,
-  Spin,
 } from '@douyinfe/semi-ui';
 import { API } from '../../helpers/apiCore';
 import { showError, showSuccess } from '../../helpers/toast';
 import { IconPlus, IconRefresh } from '@douyinfe/semi-icons';
+import './ticket-message.css';
 import TicketDetail from './TicketDetail';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 
 const TICKET_CATEGORIES = [
   { value: 'billing', label: '计费问题' },
@@ -68,8 +64,7 @@ const STATUS_LABELS = {
 };
 
 function Ticket() {
-  const { t } = useTranslation();
-  const navigate = useNavigate();
+  const { t, i18n } = useTranslation();
   const [searchParams] = useSearchParams();
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -157,7 +152,7 @@ function Ticket() {
       width: 120,
       render: (category) => {
         const cat = TICKET_CATEGORIES.find((c) => c.value === category);
-        return cat ? cat.label : category;
+        return cat ? t(cat.label) : category;
       },
     },
     {
@@ -174,22 +169,18 @@ function Ticket() {
       title: t('创建时间'),
       dataIndex: 'created_at',
       width: 180,
-      render: (timestamp) => new Date(timestamp * 1000).toLocaleString('zh-CN'),
+      render: (timestamp) =>
+        new Date(timestamp * 1000).toLocaleString(
+          i18n.resolvedLanguage || i18n.language,
+        ),
     },
   ];
 
   return (
-    <div style={{ padding: 24 }}>
-      <Card>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginBottom: 20,
-          }}
-        >
-          <Title heading={3}>{t('我的工单')}</Title>
+    <div className='ticket-page'>
+      <section className='ticket-panel'>
+        <header className='ticket-toolbar'>
+          <h1>{t('我的工单')}</h1>
           <Space>
             <Button
               icon={<IconRefresh />}
@@ -206,9 +197,10 @@ function Ticket() {
               {t('创建工单')}
             </Button>
           </Space>
-        </div>
+        </header>
 
         <Table
+          scroll={{ x: 'max-content' }}
           columns={columns}
           dataSource={tickets}
           pagination={{
@@ -220,7 +212,7 @@ function Ticket() {
           loading={loading}
           empty={<Empty description={t('暂无工单')} />}
         />
-      </Card>
+      </section>
 
       <CreateTicketModal
         visible={createModalVisible}
@@ -323,6 +315,7 @@ function CreateTicketModal({
         />
         <Form.Input
           field='request_id'
+          initValue={initialRequestId || ''}
           label={t('请求ID')}
           placeholder={t('选填，关联具体请求')}
           maxLength={64}

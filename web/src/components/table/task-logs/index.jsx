@@ -18,10 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React from 'react';
-import { Layout } from '@douyinfe/semi-ui';
 import CardPro from '../../common/ui/CardPro';
 import TaskLogsTable from './TaskLogsTable';
-import TaskLogsActions from './TaskLogsActions';
 import TaskLogsFilters from './TaskLogsFilters';
 import ColumnSelectorModal from './modals/ColumnSelectorModal';
 import ContentModal from './modals/ContentModal';
@@ -52,10 +50,10 @@ const TaskLogsPage = () => {
         audioClips={taskLogsData.audioClips}
       />
 
-      <Layout>
+      <section className='task-logs-page'>
+        <h1>{taskLogsData.t('任务日志')}</h1>
         <CardPro
           type='type2'
-          statsArea={<TaskLogsActions {...taskLogsData} />}
           searchArea={<TaskLogsFilters {...taskLogsData} />}
           paginationArea={createCardProPagination({
             currentPage: taskLogsData.activePage,
@@ -70,7 +68,7 @@ const TaskLogsPage = () => {
         >
           <TaskLogsTable {...taskLogsData} />
         </CardPro>
-      </Layout>
+      </section>
     </>
   );
 };

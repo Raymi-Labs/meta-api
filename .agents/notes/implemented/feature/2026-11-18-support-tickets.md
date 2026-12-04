@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-复用原三张工单表、UserAuth/AdminAuth、NotifyUser及Semi UI，不增加角色或外部系统。普通用户页面 `/console/tickets`、管理页面 `/console/ticket-admin` 与公开 `/appeal` 对应 `/api/ticket`、`/api/admin/ticket`、`/api/appeal`。SetApiRouter在统一/api组的RouteTag、gzip、BodyStorageCleanup及GlobalAPIRateLimit之后登记工单路由；两种生产迁移登记三张表，main启动主节点定时任务。
+复用原三张工单表、UserAuth/AdminAuth、NotifyUser及Semi UI，不增加角色或外部系统。普通用户页面 `/console/tickets`（兼容 `/console/ticket` 保留参数跳转）、管理页面 `/console/ticket-admin` 与公开 `/appeal` 对应 `/api/ticket`、`/api/admin/ticket`、`/api/appeal`。SetApiRouter在统一/api组的RouteTag、gzip、BodyStorageCleanup及GlobalAPIRateLimit之后登记工单路由；两种生产迁移登记三张表，main启动主节点定时任务。
 
 ### 身份与数据隔离
 

@@ -1,5 +1,12 @@
 {
   "translation": {
+    "计费问题": "Billing issues",
+    "接口问题": "API issues",
+    "账号问题": "Account issues",
+    "发票问题": "Invoice issues",
+    "企业功能": "Enterprise features",
+    "其他问题": "Other issues",
+    "通知与界面设置": "Notifications and interface",
     "首个 API 请求": "First API request",
     "创建 API 密钥以解锁真实请求": "Create an API key to unlock the real request",
     "已创建": "Created",
@@ -5372,6 +5379,7 @@
     "字段速查": "field quick check",
     "字段透传控制": "Field Pass-through Control",
     "字段映射": "field mapping",
+    "自定义金额": "Custom amount",
     "自定义": "Custom",
     "自定义 OAuth 提供商": "Custom OAuth Providers",
     "自定义变焦-提交": "Custom Zoom-Submit",

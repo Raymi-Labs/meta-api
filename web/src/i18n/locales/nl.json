@@ -1,5 +1,12 @@
 {
   "translation": {
+    "计费问题": "Problemen met kosten",
+    "接口问题": "API-problemen",
+    "账号问题": "Accountproblemen",
+    "发票问题": "Factuurproblemen",
+    "企业功能": "Bedrijfsfuncties",
+    "其他问题": "Overige problemen",
+    "通知与界面设置": "Meldingen en interface",
     "首个 API 请求": "Eerste API-aanvraag",
     "创建 API 密钥以解锁真实请求": "Maak een API-sleutel om de aanvraag te verzenden",
     "已创建": "Aangemaakt",
@@ -5256,6 +5263,7 @@
     "自动选择分组，表现按实际调用分组统计": "De groep wordt automatisch geselecteerd; de uitvoering wordt opgenomen voor de feitelijk gebruikte groep",
     "自动重试状态码": "Statuscodes voor automatisch opnieuw proberen",
     "自动重试状态码格式不正确": "Ongeldige indeling van de statuscode voor automatisch opnieuw proberen",
+    "自定义金额": "Aangepast bedrag",
     "自定义": "Aangepast",
     "自定义 OAuth 提供商": "Aangepaste OAuth-providers",
     "自定义充值数量选项": "Aangepaste opties voor opwaarderingsbedragen",

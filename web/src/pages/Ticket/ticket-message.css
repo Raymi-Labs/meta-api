@@ -48,3 +48,53 @@
   padding: 3px 8px;
   border: 1px solid var(--semi-color-border);
 }
+
+.ticket-page {
+  max-width: 1280px;
+  margin: 0 auto;
+  color: var(--semi-color-text-0);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+.ticket-panel {
+  border: 1px solid var(--semi-color-border);
+  border-radius: 12px;
+  background: var(--semi-color-bg-0);
+  padding: 20px;
+  min-width: 0;
+}
+.ticket-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.ticket-toolbar h1 {
+  font-size: 20px;
+  font-weight: 650;
+  margin: 0;
+}
+.ticket-toolbar .semi-button {
+  border-radius: 8px !important;
+}
+.ticket-toolbar .semi-button-light {
+  border: 1px solid var(--semi-color-border);
+  background: var(--semi-color-fill-0);
+  color: var(--semi-color-text-0);
+}
+.ticket-panel .semi-table {
+  min-width: 100%;
+}
+.ticket-panel .semi-table-thead th {
+  background: var(--semi-color-fill-0);
+}
+.ticket-panel .semi-table-pagination-outer {
+  flex-wrap: wrap;
+}
+@media (max-width: 639px) {
+  .ticket-panel {
+    padding: 14px;
+  }
+}

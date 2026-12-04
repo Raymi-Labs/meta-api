@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React from 'react';
-import { Button, Card, Select, Typography, Avatar } from '@douyinfe/semi-ui';
+import { Button, Select, Typography } from '@douyinfe/semi-ui';
 import { Languages } from 'lucide-react';
 import { SITE_LANGUAGES } from '../../../../helpers/siteLanguage';
 import { useSiteLanguage } from '../../../../hooks/common/useSiteLanguage';
@@ -54,69 +54,50 @@ const PreferencesSettings = ({ t }) => {
   const hasError = Boolean(error || accountError || storageError);
 
   return (
-    <Card className='!rounded-2xl shadow-sm border-0'>
-      <div className='flex items-center mb-4'>
-        <Avatar size='small' color='violet' className='mr-3 shadow-md'>
-          <Languages size={16} />
-        </Avatar>
+    <section className='personal-panel'>
+      <h2 className='personal-heading'>
+        <Languages size={18} />
+        {t('偏好设置')}
+      </h2>
+      <div className='personal-preference'>
         <div>
-          <Typography.Text className='text-lg font-medium'>
-            {t('偏好设置')}
+          <Typography.Title heading={6} className='mb-1'>
+            {t('语言偏好')}
+          </Typography.Title>
+          <Typography.Text type='tertiary' className='text-sm'>
+            {t('选择界面语言；加载完成后在本站生效，登录后会保存到账户。')}
           </Typography.Text>
-          <div className='text-xs text-gray-600 dark:text-gray-400'>
-            {t('界面语言和其他个人偏好')}
-          </div>
         </div>
+        <Select
+          aria-label={t('语言偏好')}
+          value={language}
+          onChange={changeLanguage}
+          style={{ width: 180 }}
+          loading={Boolean(pending || accountSaving)}
+          optionList={languageOptions}
+        />
       </div>
-      <Card className='!rounded-xl border dark:border-gray-700'>
-        <div className='flex flex-col sm:flex-row items-start sm:items-center sm:justify-between gap-4'>
-          <div className='flex items-start w-full sm:w-auto'>
-            <div className='w-12 h-12 rounded-full bg-violet-50 dark:bg-violet-900/30 flex items-center justify-center mr-4 flex-shrink-0'>
-              <Languages
-                size={20}
-                className='text-violet-600 dark:text-violet-400'
-              />
-            </div>
-            <div>
-              <Typography.Title heading={6} className='mb-1'>
-                {t('语言偏好')}
-              </Typography.Title>
-              <Typography.Text type='tertiary' className='text-sm'>
-                {t('选择界面语言；加载完成后在本站生效，登录后会保存到账户。')}
-              </Typography.Text>
-            </div>
-          </div>
-          <Select
-            aria-label={t('语言偏好')}
-            value={language}
-            onChange={changeLanguage}
-            style={{ width: 180 }}
-            loading={Boolean(pending || accountSaving)}
-            optionList={languageOptions}
-          />
+      {status && (
+        <div className='mt-4 text-xs' role={hasError ? 'alert' : 'status'}>
+          <Typography.Text type={hasError ? 'danger' : 'tertiary'}>
+            {status}
+          </Typography.Text>
+          {(accountError || storageError) &&
+            !pending &&
+            !accountSaving &&
+            !error && (
+              <Button
+                type='tertiary'
+                theme='borderless'
+                size='small'
+                onClick={() => changeLanguage(language)}
+              >
+                {t('重试')}
+              </Button>
+            )}
         </div>
-        {status && (
-          <div className='mt-4 text-xs' role={hasError ? 'alert' : 'status'}>
-            <Typography.Text type={hasError ? 'danger' : 'tertiary'}>
-              {status}
-            </Typography.Text>
-            {(accountError || storageError) &&
-              !pending &&
-              !accountSaving &&
-              !error && (
-                <Button
-                  type='tertiary'
-                  theme='borderless'
-                  size='small'
-                  onClick={() => changeLanguage(language)}
-                >
-                  {t('重试')}
-                </Button>
-              )}
-          </div>
-        )}
-      </Card>
-    </Card>
+      )}
+    </section>
   );
 };
 

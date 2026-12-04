@@ -21,8 +21,6 @@ import React, { useRef, useEffect, useState, useContext } from 'react';
 import {
   Button,
   Typography,
-  Card,
-  Avatar,
   Form,
   Radio,
   Toast,
@@ -377,53 +375,11 @@ const NotificationSettings = ({
   };
 
   return (
-    <Card
-      className='!rounded-2xl shadow-sm border-0'
-      footer={
-        <div className='flex justify-end gap-3'>
-          {activeTabKey === 'sidebar' ? (
-            // 边栏设置标签页的按钮
-            <>
-              <Button
-                type='tertiary'
-                onClick={resetSidebarModules}
-                className='!rounded-lg'
-              >
-                {t('重置为默认')}
-              </Button>
-              <Button
-                type='primary'
-                onClick={saveSidebarSettings}
-                loading={sidebarLoading}
-                className='!rounded-lg'
-              >
-                {t('保存设置')}
-              </Button>
-            </>
-          ) : (
-            // 其他标签页的通用保存按钮
-            <Button type='primary' onClick={handleSubmit}>
-              {t('保存设置')}
-            </Button>
-          )}
-        </div>
-      }
-    >
-      {/* 卡片头部 */}
-      <div className='flex items-center mb-4'>
-        <Avatar size='small' color='blue' className='mr-3 shadow-md'>
-          <Bell size={16} />
-        </Avatar>
-        <div>
-          <Typography.Text className='text-lg font-medium'>
-            {t('其他设置')}
-          </Typography.Text>
-          <div className='text-xs text-gray-600'>
-            {t('通知、价格和隐私相关设置')}
-          </div>
-        </div>
-      </div>
-
+    <section className='personal-panel'>
+      <h2 className='personal-heading'>
+        <Bell size={18} />
+        {t('通知与界面设置')}
+      </h2>
       <Form
         getFormApi={(api) => (formApiRef.current = api)}
         initValues={notificationSettings}
@@ -431,7 +387,7 @@ const NotificationSettings = ({
       >
         {() => (
           <Tabs
-            type='card'
+            type='line'
             defaultActiveKey='notification'
             onChange={(key) => setActiveTabKey(key)}
           >
@@ -601,7 +557,7 @@ const NotificationSettings = ({
                             language='json'
                           />
                         </div>
-                        <div className='text-xs text-gray-500 leading-relaxed'>
+                        <div className='text-xs text-[var(--semi-color-text-2)] leading-relaxed'>
                           <div>
                             <strong>type:</strong>{' '}
                             {t('通知类型 (quota_exceed: 额度预警)')}{' '}
@@ -653,30 +609,30 @@ const NotificationSettings = ({
                       ]}
                     />
 
-                    <div className='mt-3 p-4 bg-gray-50/50 rounded-xl'>
-                      <div className='text-sm text-gray-700 mb-3'>
+                    <div className='mt-3 p-4 bg-[var(--semi-color-fill-0)] rounded-xl'>
+                      <div className='text-sm text-[var(--semi-color-text-0)] mb-3'>
                         <strong>{t('模板示例')}</strong>
                       </div>
-                      <div className='text-xs text-gray-600 font-mono bg-white p-3 rounded-lg shadow-sm mb-4'>
+                      <div className='text-xs text-[var(--semi-color-text-2)] font-mono bg-[var(--semi-color-bg-0)] p-3 rounded-lg shadow-sm mb-4'>
                         https://api.day.app/yourkey/{'{{title}}'}/
                         {'{{content}}'}?sound=alarm&group=quota
                       </div>
-                      <div className='text-xs text-gray-500 space-y-2'>
+                      <div className='text-xs text-[var(--semi-color-text-2)] space-y-2'>
                         <div>
                           • <strong>{'title'}:</strong> {t('通知标题')}
                         </div>
                         <div>
                           • <strong>{'content'}:</strong> {t('通知内容')}
                         </div>
-                        <div className='mt-3 pt-3 border-t border-gray-200'>
-                          <span className='text-gray-400'>
+                        <div className='mt-3 pt-3 border-t border-[var(--semi-color-border)]'>
+                          <span className='text-[var(--semi-color-text-2)]'>
                             {t('更多参数请参考')}
                           </span>{' '}
                           <a
                             href='https://github.com/Finb/Bark'
                             target='_blank'
                             rel='noopener noreferrer'
-                            className='text-blue-500 hover:text-blue-600 font-medium'
+                            className='text-[var(--semi-color-primary)] hover:text-[var(--semi-color-primary)] font-medium'
                           >
                             Bark {t('官方文档')}
                           </a>
@@ -754,11 +710,11 @@ const NotificationSettings = ({
                       style={{ width: '100%', maxWidth: '300px' }}
                     />
 
-                    <div className='mt-3 p-4 bg-gray-50/50 rounded-xl'>
-                      <div className='text-sm text-gray-700 mb-3'>
+                    <div className='mt-3 p-4 bg-[var(--semi-color-fill-0)] rounded-xl'>
+                      <div className='text-sm text-[var(--semi-color-text-0)] mb-3'>
                         <strong>{t('配置说明')}</strong>
                       </div>
-                      <div className='text-xs text-gray-500 space-y-2'>
+                      <div className='text-xs text-[var(--semi-color-text-2)] space-y-2'>
                         <div>
                           1. {t('在Gotify服务器的应用管理中创建新应用')}
                         </div>
@@ -769,15 +725,15 @@ const NotificationSettings = ({
                           )}
                         </div>
                         <div>3. {t('填写Gotify服务器的完整URL地址')}</div>
-                        <div className='mt-3 pt-3 border-t border-gray-200'>
-                          <span className='text-gray-400'>
+                        <div className='mt-3 pt-3 border-t border-[var(--semi-color-border)]'>
+                          <span className='text-[var(--semi-color-text-2)]'>
                             {t('更多信息请参考')}
                           </span>{' '}
                           <a
                             href='https://gotify.net/'
                             target='_blank'
                             rel='noopener noreferrer'
-                            className='text-blue-500 hover:text-blue-600 font-medium'
+                            className='text-[var(--semi-color-primary)] hover:text-[var(--semi-color-primary)] font-medium'
                           >
                             Gotify {t('官方文档')}
                           </a>
@@ -884,7 +840,7 @@ const NotificationSettings = ({
                           }}
                         >
                           <div>
-                            <div className='font-semibold text-base text-gray-900 mb-1'>
+                            <div className='font-semibold text-base text-[var(--semi-color-text-0)] mb-1'>
                               {section.title}
                             </div>
                             {section.description && (
@@ -926,19 +882,17 @@ const NotificationSettings = ({
                                 lg={8}
                                 xl={8}
                               >
-                                <Card
-                                  className={`!rounded-xl border border-gray-200 hover:border-blue-300 transition-all duration-200 ${
+                                <div
+                                  className={`personal-item-card ${
                                     sidebarModulesUser[section.key]?.enabled !==
                                     false
                                       ? ''
                                       : 'opacity-50'
                                   }`}
-                                  bodyStyle={{ padding: '16px' }}
-                                  hoverable
                                 >
                                   <div className='flex justify-between items-center h-full'>
                                     <div className='flex-1 text-left'>
-                                      <div className='font-semibold text-sm text-gray-900 mb-1'>
+                                      <div className='font-semibold text-sm text-[var(--semi-color-text-0)] mb-1'>
                                         {module.title}
                                       </div>
                                       {module.description && (
@@ -977,7 +931,7 @@ const NotificationSettings = ({
                                       />
                                     </div>
                                   </div>
-                                </Card>
+                                </div>
                               </Col>
                             ))}
                         </Row>
@@ -991,7 +945,35 @@ const NotificationSettings = ({
           </Tabs>
         )}
       </Form>
-    </Card>
+      <div className='personal-footer'>
+        {activeTabKey === 'sidebar' ? (
+          // 边栏设置标签页的按钮
+          <>
+            <Button
+              type='tertiary'
+              onClick={resetSidebarModules}
+              className='!rounded-lg'
+            >
+              {t('重置为默认')}
+            </Button>
+            <Button
+              type='primary'
+              theme='solid'
+              onClick={saveSidebarSettings}
+              loading={sidebarLoading}
+              className='!rounded-lg'
+            >
+              {t('保存设置')}
+            </Button>
+          </>
+        ) : (
+          // 其他标签页的通用保存按钮
+          <Button type='primary' theme='solid' onClick={handleSubmit}>
+            {t('保存设置')}
+          </Button>
+        )}
+      </div>
+    </section>
   );
 };
 
