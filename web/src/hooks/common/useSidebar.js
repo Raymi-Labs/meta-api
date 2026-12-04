@@ -44,6 +44,7 @@ export const DEFAULT_ADMIN_CONFIG = {
     overview: true,
     enabled: true,
     topup: true,
+    partnerApply: true,
     personal: true,
   },
   admin: {
@@ -56,7 +57,6 @@ export const DEFAULT_ADMIN_CONFIG = {
     user: true,
     ticketAdmin: true,
     subscription: true,
-    desktopFeedback: true,
     smartRouting: true,
     enterpriseAdmin: true,
     setting: true,
@@ -80,6 +80,8 @@ export const migrateSidebarConfig = (savedConfig) => {
     }
     delete admin.profitBoard;
     delete admin.pulseOps;
+    // 客户端反馈已并入「工单管理」页签，旧配置中的独立入口不再生效。
+    delete admin.desktopFeedback;
   }
   return migrated;
 };

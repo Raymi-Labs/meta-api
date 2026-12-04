@@ -13,7 +13,9 @@ import {
   Tag,
   Typography,
 } from '@douyinfe/semi-ui';
+import { IconRefresh } from '@douyinfe/semi-icons';
 import { API } from '../../helpers/apiCore';
+import { TICKET_QUEUE_CHANGED } from '../../hooks/common/useNotifications';
 
 const timeText = (value) =>
   value ? new Date(value * 1000).toLocaleString() : '-';
@@ -26,7 +28,13 @@ export const feedbackQuery = (page, filters) => {
   return `/api/desktop-feedback/?${params}`;
 };
 
-export default function DesktopFeedback() {
+// embedded：嵌入「工单管理 → 客户端反馈」页签时去掉外层卡片与标题；
+// initialId/onIdChange 与工作台 ?id= 深链双向同步。
+export default function DesktopFeedback({
+  embedded = false,
+  initialId,
+  onIdChange,
+}) {
   const { t } = useTranslation();
   const [filters, setFilters] = useState({
     status: '',
@@ -48,6 +56,7 @@ export default function DesktopFeedback() {
   const [saving, setSaving] = useState(false);
   const listGeneration = useRef(0);
   const detailGeneration = useRef(0);
+  const openedId = useRef(null);
   const statuses = [
     { value: 'pending', label: t('待处理'), color: 'amber' },
     { value: 'in_progress', label: t('处理中'), color: 'blue' },
@@ -90,6 +99,8 @@ export default function DesktopFeedback() {
   }, [load]);
 
   const openDetail = async (id) => {
+    openedId.current = id;
+    onIdChange?.(id);
     const generation = ++detailGeneration.current;
     setSelectedId(id);
     setDetail(null);
@@ -115,9 +126,25 @@ export default function DesktopFeedback() {
   const closeDetail = () => {
     if (saving) return;
     detailGeneration.current += 1;
+    openedId.current = null;
     setSelectedId(null);
     setDetail(null);
+    onIdChange?.(null);
   };
+
+  // 深链 id 变化（挂载或站内跳转到另一条）时打开对应详情；自身回写的 id 不重复请求。
+  useEffect(() => {
+    const id = Number(initialId);
+    if (id > 0 && id !== openedId.current) void openDetail(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialId]);
+
+  useEffect(
+    () => () => {
+      detailGeneration.current += 1;
+    },
+    [],
+  );
 
   const saveStatus = async () => {
     if (!detail || saving) return;
@@ -131,6 +158,7 @@ export default function DesktopFeedback() {
         throw new Error(response.data?.message || t('保存失败'));
       setDetail(response.data.data);
       setNextStatus(response.data.data.status);
+      window.dispatchEvent(new Event(TICKET_QUEUE_CHANGED));
       void load();
     } catch (failure) {
       setDetailError(
@@ -177,86 +205,99 @@ export default function DesktopFeedback() {
     },
   ];
 
-  return (
-    <div className='p-4 md:p-6'>
-      <Card
-        title={t('客户端反馈')}
-        headerExtraContent={
-          <Button loading={loading} onClick={() => void load()}>
-            {t('刷新')}
-          </Button>
-        }
+  const refreshButton = (
+    <Button
+      icon={<IconRefresh />}
+      loading={loading}
+      onClick={() => void load()}
+    >
+      {t('刷新')}
+    </Button>
+  );
+  const content = (
+    <>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          setPage(1);
+          setAppliedFilters({ ...filters });
+        }}
       >
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            setPage(1);
-            setAppliedFilters({ ...filters });
-          }}
-        >
-          <Space wrap className='mb-4'>
-            <Select
-              aria-label={t('状态')}
-              value={filters.status}
-              onChange={(status) => setFilters({ ...filters, status })}
-              optionList={[
-                { value: '', label: `${t('状态')} · ${t('全部')}` },
-                ...statuses,
-              ]}
-              style={{ width: 170 }}
-            />
-            <Select
-              aria-label={t('操作系统')}
-              value={filters.platform}
-              onChange={(platform) => setFilters({ ...filters, platform })}
-              optionList={[
-                { value: '', label: `${t('操作系统')} · ${t('全部')}` },
-                ...platforms.map((value) => ({ value, label: value })),
-              ]}
-              style={{ width: 170 }}
-            />
-            <Input
-              aria-label={t('版本')}
-              placeholder={t('版本')}
-              value={filters.appVersion}
-              maxLength={32}
-              onChange={(appVersion) => setFilters({ ...filters, appVersion })}
-              style={{ width: 140 }}
-            />
-            <Input
-              aria-label={t('用户 ID')}
-              placeholder={t('用户 ID')}
-              value={filters.userId}
-              onChange={(userId) => setFilters({ ...filters, userId })}
-              style={{ width: 140 }}
-            />
-            <Button htmlType='submit'>{t('查询')}</Button>
-          </Space>
-        </form>
-        {error && (
-          <Banner
-            type='danger'
-            description={error}
-            className='mb-4'
-            closeIcon={null}
+        <Space wrap className='mb-4'>
+          <Select
+            aria-label={t('状态')}
+            value={filters.status}
+            onChange={(status) => setFilters({ ...filters, status })}
+            optionList={[
+              { value: '', label: `${t('状态')} · ${t('全部')}` },
+              ...statuses,
+            ]}
+            style={{ width: 170 }}
           />
-        )}
-        <Table
-          rowKey='id'
-          columns={columns}
-          dataSource={rows}
-          loading={loading}
-          empty={t('暂无数据')}
-          scroll={{ x: 1000 }}
-          pagination={{
-            currentPage: page,
-            pageSize: 20,
-            total,
-            showSizeChanger: false,
-            onPageChange: setPage,
-          }}
+          <Select
+            aria-label={t('操作系统')}
+            value={filters.platform}
+            onChange={(platform) => setFilters({ ...filters, platform })}
+            optionList={[
+              { value: '', label: `${t('操作系统')} · ${t('全部')}` },
+              ...platforms.map((value) => ({ value, label: value })),
+            ]}
+            style={{ width: 170 }}
+          />
+          <Input
+            aria-label={t('版本')}
+            placeholder={t('版本')}
+            value={filters.appVersion}
+            maxLength={32}
+            onChange={(appVersion) => setFilters({ ...filters, appVersion })}
+            style={{ width: 140 }}
+          />
+          <Input
+            aria-label={t('用户 ID')}
+            placeholder={t('用户 ID')}
+            value={filters.userId}
+            onChange={(userId) => setFilters({ ...filters, userId })}
+            style={{ width: 140 }}
+          />
+          <Button htmlType='submit'>{t('查询')}</Button>
+          {embedded && refreshButton}
+        </Space>
+      </form>
+      {error && (
+        <Banner
+          type='danger'
+          description={error}
+          className='mb-4'
+          closeIcon={null}
         />
-      </Card>
+      )}
+      <Table
+        rowKey='id'
+        columns={columns}
+        dataSource={rows}
+        loading={loading}
+        empty={t('暂无数据')}
+        scroll={{ x: 1000 }}
+        pagination={{
+          currentPage: page,
+          pageSize: 20,
+          total,
+          showSizeChanger: false,
+          onPageChange: setPage,
+        }}
+      />
+    </>
+  );
+
+  return (
+    <div className={embedded ? 'desktop-feedback-embedded' : 'p-4 md:p-6'}>
+      {embedded ? (
+        content
+      ) : (
+        <Card title={t('客户端反馈')} headerExtraContent={refreshButton}>
+          {content}
+        </Card>
+      )}
       <Modal
         title={`${t('反馈详情')}${selectedId ? ` #${selectedId}` : ''}`}
         visible={selectedId !== null}

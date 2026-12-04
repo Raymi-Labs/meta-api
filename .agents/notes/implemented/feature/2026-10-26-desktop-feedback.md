@@ -32,4 +32,4 @@ Status: implemented
 
 脱敏是防御措施，无法识别任意自然语言中的秘密；客户端必须让用户预览。版本发布与生产部署分离，未部署接收 API 时客户端需保留草稿并明确失败。新表不改变既有业务数据；暂不自动删除记录或发送通知。
 
-完整对话与封禁申诉由独立的[工单系统](2026-11-18-support-tickets.md)承载；客户端单向反馈入口继续保留。
+完整对话与封禁申诉由独立的[工单系统](2026-11-18-support-tickets.md)承载；客户端单向反馈入口继续保留。管理面板现为「工单管理」的「客户端反馈」页签（`/console/ticket-admin?tab=desktop-feedback`），旧 `/console/desktop-feedback` 跳转至此，待处理数计入工单管理红点与铃铛，见[工作台](2026-12-05-partner-apply-and-ticket-workbench.md)；数据与接口不变。

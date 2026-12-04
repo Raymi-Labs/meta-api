@@ -56,6 +56,10 @@ const NoticeModal = ({
   defaultTab = 'inApp',
   ticketUnread = 0,
   staffTicketUnread = 0,
+  staffTicketPendingCount = 0,
+  partnerPendingCount = 0,
+  desktopFeedbackPendingCount = 0,
+  showStaffQueues = false,
   showTicketTab = false,
   unreadKeys = [],
   pendingWithdrawalCount = 0,
@@ -272,16 +276,45 @@ const NoticeModal = ({
           >
             {t('我的工单')} ({ticketUnread})
           </Button>
-          {showWithdrawalTab && (
-            <Button
-              onClick={() => {
-                closeNotice();
-                navigate('/console/ticket-admin');
-              }}
-            >
-              {t('工单管理')} ({staffTicketUnread})
-            </Button>
-          )}
+          {(showStaffQueues || showWithdrawalTab) &&
+            [
+              {
+                tab: 'tickets',
+                label: t('工单管理'),
+                count: staffTicketUnread,
+                title: t('待处理工单 {{count}} 条', {
+                  count: staffTicketPendingCount,
+                }),
+              },
+              {
+                tab: 'partner',
+                label: t('供货商申请'),
+                count: partnerPendingCount,
+                title: t('待处理供货商申请 {{count}} 条', {
+                  count: partnerPendingCount,
+                }),
+              },
+              {
+                tab: 'desktop-feedback',
+                label: t('客户端反馈'),
+                count: desktopFeedbackPendingCount,
+                title: t('待处理客户端反馈 {{count}} 条', {
+                  count: desktopFeedbackPendingCount,
+                }),
+              },
+            ].map((queue) => (
+              <Button
+                key={queue.tab}
+                title={queue.title}
+                aria-label={`${queue.label} (${queue.count})`}
+                onClick={() => {
+                  closeNotice();
+                  navigate(`/console/ticket-admin?tab=${queue.tab}`);
+                }}
+              >
+                {queue.label} ({formatBadgeCount(queue.count)})
+              </Button>
+            ))}
         </div>
       );
     if (activeTab === 'inApp') {
@@ -475,7 +508,16 @@ const NoticeModal = ({
           <Tabs activeKey={activeTab} onChange={setActiveTab} type='button'>
             {showTicketTab && (
               <TabPane
-                tab={t('我的工单') + ` (${ticketUnread + staffTicketUnread})`}
+                tab={
+                  t('我的工单') +
+                  ` (${formatBadgeCount(
+                    ticketUnread +
+                      staffTicketUnread +
+                      (showStaffQueues
+                        ? partnerPendingCount + desktopFeedbackPendingCount
+                        : 0),
+                  )})`
+                }
                 itemKey='tickets'
               />
             )}

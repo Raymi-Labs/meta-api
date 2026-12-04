@@ -54,7 +54,7 @@ const routerMap = {
   imagePlayground: '/console/image-playground',
   overview: '/console/overview',
   personal: '/console/personal',
-  desktopFeedback: '/console/desktop-feedback',
+  partnerApply: '/console/partner-apply',
   smartRouting: '/console/smart-routing',
   enterpriseQuota: '/console/enterprise',
   enterpriseWorkspace: '/enterprise/console',
@@ -193,6 +193,11 @@ const SiderBar = ({ onNavigate = () => {}, hasPendingStaffTickets }) => {
         to: '/topup',
       },
       {
+        text: t('供货商申请'),
+        itemKey: 'partnerApply',
+        to: '/console/partner-apply',
+      },
+      {
         text: t('个人设置'),
         itemKey: 'personal',
         to: '/personal',
@@ -262,12 +267,6 @@ const SiderBar = ({ onNavigate = () => {}, hasPendingStaffTickets }) => {
         text: t('智能路由'),
         itemKey: 'smartRouting',
         to: '/smart-routing',
-        className: isAdmin() ? '' : 'tableHiddle',
-      },
-      {
-        text: t('客户端反馈'),
-        itemKey: 'desktopFeedback',
-        to: '/desktop-feedback',
         className: isAdmin() ? '' : 'tableHiddle',
       },
       {

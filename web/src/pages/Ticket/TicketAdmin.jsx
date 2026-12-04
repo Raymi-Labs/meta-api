@@ -17,7 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, { useEffect, useState, useRef } from 'react';
+import React, {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useState,
+  useRef,
+} from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -28,11 +35,31 @@ import {
   Space,
   Select,
   Empty,
+  Spin,
+  Tabs,
+  TabPane,
 } from '@douyinfe/semi-ui';
 import { API } from '../../helpers/apiCore';
 import { showError } from '../../helpers/toast';
 import { IconRefresh } from '@douyinfe/semi-icons';
+import { TICKET_QUEUE_CHANGED } from '../../hooks/common/useNotifications';
 import TicketAdminDetail from './TicketAdminDetail';
+import '../PartnerApply/partner-apply.css';
+
+const PartnerApplicationAdmin = lazy(() => import('./PartnerApplicationAdmin'));
+const DesktopFeedback = lazy(() => import('../DesktopFeedback'));
+
+export const TICKET_ADMIN_TABS = ['tickets', 'partner', 'desktop-feedback'];
+
+export const resolveTicketAdminTab = (value) =>
+  TICKET_ADMIN_TABS.includes(value) ? value : 'tickets';
+
+const positiveId = (value) => {
+  const id = Number(value);
+  return Number.isInteger(id) && id > 0 ? id : null;
+};
+
+const formatCount = (count) => (count > 99 ? '99+' : String(count));
 
 const { Text } = Typography;
 
@@ -62,9 +89,8 @@ const CATEGORY_LABELS = {
   other: '其他问题',
 };
 
-function TicketAdmin() {
+function TicketQueue({ initialId, onIdChange }) {
   const { t, i18n } = useTranslation();
-  const [params] = useSearchParams();
   const [statuses, setStatuses] = useState([
     'open',
     'in_progress',
@@ -73,9 +99,19 @@ function TicketAdmin() {
   const [tickets, setTickets] = useState([]);
   const listRequest = useRef(0);
   const [loading, setLoading] = useState(true);
-  const [selectedTicketId, setSelectedTicketId] = useState(
-    Number(params.get('id')) > 0 ? Number(params.get('id')) : null,
+  const [selectedTicketId, setSelectedTicketIdState] = useState(
+    positiveId(initialId),
   );
+  const setSelectedTicketId = (id) => {
+    setSelectedTicketIdState(id);
+    onIdChange?.(id);
+  };
+  // 站内跳转到另一条工单深链时切换详情；自身回写的 id 与当前选择一致，不重复打开。
+  useEffect(() => {
+    const id = positiveId(initialId);
+    if (id)
+      setSelectedTicketIdState((current) => (current === id ? current : id));
+  }, [initialId]);
   const [pagination, setPagination] = useState({
     currentPage: 1,
     pageSize: 20,
@@ -196,49 +232,44 @@ function TicketAdmin() {
   ];
 
   return (
-    <div className='ticket-page'>
-      <section className='ticket-panel'>
-        <div className='ticket-toolbar'>
-          <h1>{t('工单管理')}</h1>
-          <Space>
-            <Select
-              multiple
-              showClear
-              aria-label={t('状态')}
-              placeholder={t('全部')}
-              value={statuses}
-              onChange={setStatuses}
-              style={{ width: 280, maxWidth: '60vw' }}
-              optionList={Object.entries(STATUS_LABELS).map(
-                ([value, label]) => ({
-                  value,
-                  label: t(label),
-                }),
-              )}
-            />
-            <Button
-              icon={<IconRefresh />}
-              onClick={() => loadTickets(pagination.currentPage)}
-            >
-              {t('刷新')}
-            </Button>
-          </Space>
-        </div>
+    <>
+      <div className='ticket-toolbar'>
+        <Space wrap>
+          <Select
+            multiple
+            showClear
+            aria-label={t('状态')}
+            placeholder={t('全部')}
+            value={statuses}
+            onChange={setStatuses}
+            style={{ width: 280, maxWidth: '60vw' }}
+            optionList={Object.entries(STATUS_LABELS).map(([value, label]) => ({
+              value,
+              label: t(label),
+            }))}
+          />
+          <Button
+            icon={<IconRefresh />}
+            onClick={() => loadTickets(pagination.currentPage)}
+          >
+            {t('刷新')}
+          </Button>
+        </Space>
+      </div>
 
-        <Table
-          scroll={{ x: 'max-content' }}
-          columns={columns}
-          dataSource={tickets}
-          pagination={{
-            currentPage: pagination.currentPage,
-            pageSize: pagination.pageSize,
-            total: pagination.total,
-            onPageChange: handlePageChange,
-          }}
-          loading={loading}
-          empty={<Empty description={t('暂无工单')} />}
-        />
-      </section>
+      <Table
+        scroll={{ x: 'max-content' }}
+        columns={columns}
+        dataSource={tickets}
+        pagination={{
+          currentPage: pagination.currentPage,
+          pageSize: pagination.pageSize,
+          total: pagination.total,
+          onPageChange: handlePageChange,
+        }}
+        loading={loading}
+        empty={<Empty description={t('暂无工单')} />}
+      />
 
       {selectedTicketId && (
         <TicketAdminDetail
@@ -248,6 +279,152 @@ function TicketAdmin() {
           onUpdate={() => loadTickets(pagination.currentPage)}
         />
       )}
+    </>
+  );
+}
+
+// 管理端统一工作台：工单、供货商申请与客户端反馈共用一个侧栏入口与一次计数查询。
+function TicketAdmin() {
+  const { t } = useTranslation();
+  const [params, setParams] = useSearchParams();
+  const tab = resolveTicketAdminTab(params.get('tab'));
+  const initialId = positiveId(params.get('id'));
+  const [counts, setCounts] = useState(null);
+  const countRequest = useRef(0);
+
+  const loadCounts = useCallback(async () => {
+    const request = ++countRequest.current;
+    try {
+      const res = await API.get('/api/admin/ticket/unread', {
+        disableDuplicate: true,
+        skipErrorHandler: true,
+        skipGlobalLoading: true,
+      });
+      if (request !== countRequest.current || !res?.data?.success) return;
+      const data = res.data.data || {};
+      setCounts({
+        tickets: Number(data.pending_count) || 0,
+        partner: Number(data.partner_pending_count) || 0,
+        'desktop-feedback': Number(data.desktop_feedback_pending_count) || 0,
+      });
+    } catch (_) {
+      // 计数失败不影响列表处理，保留上次结果。
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadCounts();
+    window.addEventListener(TICKET_QUEUE_CHANGED, loadCounts);
+    return () => {
+      countRequest.current += 1;
+      window.removeEventListener(TICKET_QUEUE_CHANGED, loadCounts);
+    };
+  }, [loadCounts]);
+
+  const changeTab = (next) => {
+    if (next === tab) return;
+    setParams(
+      (current) => {
+        const updated = new URLSearchParams(current);
+        updated.set('tab', next);
+        updated.delete('id');
+        return updated;
+      },
+      { replace: false },
+    );
+  };
+
+  const syncId = useCallback(
+    (id) => {
+      setParams(
+        (current) => {
+          const updated = new URLSearchParams(current);
+          if (id) updated.set('id', String(id));
+          else updated.delete('id');
+          if (updated.toString() === current.toString()) return current;
+          return updated;
+        },
+        { replace: true },
+      );
+    },
+    [setParams],
+  );
+
+  const tabLabel = (key, label) => {
+    const count = counts?.[key] || 0;
+    return (
+      <span className='ticket-workbench-tab'>
+        {label}
+        {count > 0 && (
+          <span
+            className='ticket-workbench-count'
+            aria-label={t('待处理 {{count}} 条', { count })}
+          >
+            {formatCount(count)}
+          </span>
+        )}
+      </span>
+    );
+  };
+
+  return (
+    <div className='ticket-page'>
+      <section className='ticket-panel'>
+        <div className='ticket-workbench-head'>
+          <h1>{t('工单管理')}</h1>
+        </div>
+        <Tabs
+          className='ticket-workbench-tabs'
+          type='line'
+          activeKey={tab}
+          onChange={changeTab}
+          lazyRender
+          keepDOM={false}
+        >
+          <TabPane itemKey='tickets' tab={tabLabel('tickets', t('工单'))} />
+          <TabPane
+            itemKey='partner'
+            tab={tabLabel('partner', t('供货商申请'))}
+          />
+          <TabPane
+            itemKey='desktop-feedback'
+            tab={tabLabel('desktop-feedback', t('客户端反馈'))}
+          />
+        </Tabs>
+        {/* 仅挂载当前页签，避免非激活列表请求或干扰页面选择器；key 让深链切换时重新挂载。 */}
+        {tab === 'tickets' && (
+          <TicketQueue
+            key='tickets'
+            initialId={initialId}
+            onIdChange={syncId}
+          />
+        )}
+        {tab !== 'tickets' && (
+          <Suspense
+            fallback={
+              <div className='partner-apply-history-state'>
+                <Spin />
+              </div>
+            }
+          >
+            {tab === 'partner' && (
+              <PartnerApplicationAdmin
+                key='partner'
+                initialId={initialId}
+                onIdChange={syncId}
+              />
+            )}
+            {tab === 'desktop-feedback' && (
+              <DesktopFeedback
+                key='desktop-feedback'
+                embedded
+                initialId={initialId}
+                onIdChange={syncId}
+              />
+            )}
+          </Suspense>
+        )}
+      </section>
     </div>
   );
 }
