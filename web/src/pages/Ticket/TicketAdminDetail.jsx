@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Modal,
@@ -82,17 +82,25 @@ const SENDER_ROLE_LABELS = {
 };
 
 function TicketAdminDetail({ ticketId, onClose, onUpdate }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [loading, setLoading] = useState(true);
   const [ticket, setTicket] = useState(null);
   const [messages, setMessages] = useState([]);
   const [logs, setLogs] = useState([]);
   const [statusUpdating, setStatusUpdating] = useState(false);
 
+  const detailRequestRef = useRef(0);
+  const activeTicketRef = useRef(null);
   const loadTicketDetail = async () => {
+    if (activeTicketRef.current !== ticketId) return;
+    const request = ++detailRequestRef.current;
     try {
       setLoading(true);
-      const res = await API.get(`/api/admin/ticket/${ticketId}`);
+      const res = await API.get(`/api/admin/ticket/${ticketId}`, {
+        skipErrorHandler: true,
+        disableDuplicate: true,
+      });
+      if (request !== detailRequestRef.current) return;
       if (res.data.success) {
         setTicket(res.data.data.ticket);
         setMessages(conversationMessages(res.data.data.messages));
@@ -102,17 +110,23 @@ function TicketAdminDetail({ ticketId, onClose, onUpdate }) {
         onClose();
       }
     } catch (error) {
+      if (request !== detailRequestRef.current) return;
       showError(error.message);
       onClose();
     } finally {
-      setLoading(false);
+      if (request === detailRequestRef.current) setLoading(false);
     }
   };
 
   useEffect(() => {
+    activeTicketRef.current = ticketId;
     if (ticketId) {
       loadTicketDetail();
     }
+    return () => {
+      activeTicketRef.current = null;
+      detailRequestRef.current += 1;
+    };
   }, [ticketId]);
 
   const handleStatusChange = async (newStatus) => {
@@ -167,7 +181,7 @@ function TicketAdminDetail({ ticketId, onClose, onUpdate }) {
         visible={true}
         onCancel={onClose}
         footer={null}
-        width={900}
+        width='min(900px, calc(100vw - 16px))'
       >
         <div style={{ textAlign: 'center', padding: 40 }}>
           <Spin size='large' />
@@ -187,7 +201,12 @@ function TicketAdminDetail({ ticketId, onClose, onUpdate }) {
       title: t('时间'),
       dataIndex: 'created_at',
       width: 180,
-      render: (timestamp) => new Date(timestamp * 1000).toLocaleString('zh-CN'),
+      render: (timestamp) =>
+        timestamp > 0
+          ? new Date(timestamp * 1000).toLocaleString(
+              i18n.resolvedLanguage || i18n.language,
+            )
+          : '-',
     },
     {
       title: t('请求ID'),
@@ -217,7 +236,7 @@ function TicketAdminDetail({ ticketId, onClose, onUpdate }) {
       visible={true}
       onCancel={onClose}
       footer={null}
-      width={900}
+      width='min(900px, calc(100vw - 16px))'
       bodyStyle={{ maxHeight: '75vh', overflow: 'auto' }}
     >
       <div>
@@ -259,7 +278,9 @@ function TicketAdminDetail({ ticketId, onClose, onUpdate }) {
             <Divider layout='vertical' />
             <Text type='tertiary'>
               {t('创建时间')}:{' '}
-              {new Date(ticket.created_at * 1000).toLocaleString('zh-CN')}
+              {new Date(ticket.created_at * 1000).toLocaleString(
+                i18n.resolvedLanguage || i18n.language,
+              )}
             </Text>
           </Space>
           {ticket.request_id && (
@@ -308,6 +329,7 @@ function TicketAdminDetail({ ticketId, onClose, onUpdate }) {
                 itemKey='logs'
               >
                 <Table
+                  scroll={{ x: 'max-content' }}
                   columns={logColumns}
                   dataSource={logs}
                   pagination={false}
@@ -333,7 +355,9 @@ function TicketAdminDetail({ ticketId, onClose, onUpdate }) {
               {messages.map((msg) => (
                 <Timeline.Item
                   key={msg.id}
-                  time={new Date(msg.created_at * 1000).toLocaleString('zh-CN')}
+                  time={new Date(msg.created_at * 1000).toLocaleString(
+                    i18n.resolvedLanguage || i18n.language,
+                  )}
                   type={msg.sender_role === 'staff' ? 'ongoing' : 'default'}
                 >
                   <div style={{ marginBottom: 8 }}>

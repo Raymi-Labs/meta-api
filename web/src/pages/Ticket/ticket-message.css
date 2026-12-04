@@ -98,3 +98,8 @@
     padding: 14px;
   }
 }
+
+.appeal-page :is(.semi-button, .semi-select),
+.ticket-toolbar .semi-select {
+  border-radius: 8px;
+}

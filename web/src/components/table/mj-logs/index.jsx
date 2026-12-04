@@ -18,10 +18,9 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React from 'react';
-import { Layout } from '@douyinfe/semi-ui';
+import { Banner } from '@douyinfe/semi-ui';
 import CardPro from '../../common/ui/CardPro';
 import MjLogsTable from './MjLogsTable';
-import MjLogsActions from './MjLogsActions';
 import MjLogsFilters from './MjLogsFilters';
 import ColumnSelectorModal from './modals/ColumnSelectorModal';
 import ContentModal from './modals/ContentModal';
@@ -39,10 +38,20 @@ const MjLogsPage = () => {
       <ColumnSelectorModal {...mjLogsData} />
       <ContentModal {...mjLogsData} />
 
-      <Layout>
+      <section className='mj-logs-page'>
+        <h1>{mjLogsData.t('Midjourney 任务记录')}</h1>
+        {mjLogsData.isAdminUser && mjLogsData.showBanner && (
+          <Banner
+            type='warning'
+            closeIcon={null}
+            className='mb-3 !rounded-lg'
+            description={mjLogsData.t(
+              '当前未开启Midjourney回调，部分项目可能无法获得绘图结果，可在运营设置中开启。',
+            )}
+          />
+        )}
         <CardPro
           type='type2'
-          statsArea={<MjLogsActions {...mjLogsData} />}
           searchArea={<MjLogsFilters {...mjLogsData} />}
           paginationArea={createCardProPagination({
             currentPage: mjLogsData.activePage,
@@ -57,7 +66,7 @@ const MjLogsPage = () => {
         >
           <MjLogsTable {...mjLogsData} />
         </CardPro>
-      </Layout>
+      </section>
     </>
   );
 };

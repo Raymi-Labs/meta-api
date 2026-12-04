@@ -25,7 +25,6 @@ import {
   showSuccess,
   timestamp2string,
   getModelCategories,
-  selectFilter,
   isAdmin,
 } from '../../../../helpers';
 import { quotaToUSDAmount, usdAmountToQuota } from '../../../../helpers/quota';
@@ -34,29 +33,24 @@ import { useGroupHealth } from '../../../../hooks/group-health/useGroupHealth';
 import { TokenGroupHealth } from '../TokenGroupHealth';
 import {
   Button,
-  Checkbox,
   SideSheet,
   Modal,
-  Select,
   Space,
   Spin,
-  Switch,
   Typography,
   Card,
   Tag,
-  Avatar,
   Form,
   Col,
   Row,
 } from '@douyinfe/semi-ui';
-import { IconCreditCard, IconLink, IconSave } from '@douyinfe/semi-icons';
+import { IconSave } from '@douyinfe/semi-icons';
 import { useTranslation } from 'react-i18next';
 import TokenGroupMultiPicker from '../TokenGroupMultiPicker';
 import {
   formPatchForSelection,
   selectionFromForm,
 } from '../tokenGroupSelection';
-import TokenRoutingEditor from '../TokenRoutingEditor';
 import {
   catalogGroupNames,
   loadTokenGroupCatalog,
@@ -75,6 +69,14 @@ import {
   filterTokenGroupsByHealth,
   resolveTokenGroupVendor,
 } from '../tokenGroupUtils';
+import {
+  normalizeChannelLimitValues,
+  sortChannelOptions,
+  hasAccessLimits,
+  hasQuotaSettings,
+} from './editor/tokenEditorHelpers';
+import TokenQuotaExpirySection from './editor/TokenQuotaExpirySection';
+import TokenAccessLimitsSection from './editor/TokenAccessLimitsSection';
 
 const { Text, Title } = Typography;
 const TOKEN_CHANNEL_LIMIT_TAG_MODE_KEY = 'token-channel-limit-tag-mode';
@@ -188,6 +190,12 @@ const EditTokenModal = (props) => {
     const values = loadedTokenValuesRef.current;
     if (!values) return;
     formApiRef.current.setValues(values);
+    if (isEdit) {
+      if (quotaSectionRef.current)
+        quotaSectionRef.current.open = hasQuotaSettings(values);
+      if (advancedSectionRef.current)
+        advancedSectionRef.current.open = hasAccessLimits(values);
+    }
     if (values.package_limit_amount !== undefined) {
       // 首次挂载时显式回填套餐额度，避免初始 0.00 残留。
       formApiRef.current.setValue(
@@ -320,38 +328,6 @@ const EditTokenModal = (props) => {
         matchedGroups: matchedGroupsArray,
         matchedModels: matchedModelsArray,
       };
-    });
-  };
-
-  const normalizeChannelLimitValues = (channelLimits) => {
-    const seen = new Set();
-    return (channelLimits || []).reduce((values, channelId) => {
-      const normalized = String(channelId || '').trim();
-      if (!normalized || seen.has(normalized)) {
-        return values;
-      }
-      seen.add(normalized);
-      values.push(normalized);
-      return values;
-    }, []);
-  };
-
-  const sortChannelOptions = (optionList) => {
-    return [...optionList].sort((a, b) => {
-      const aAvailable = a?.available !== false;
-      const bAvailable = b?.available !== false;
-      if (aAvailable !== bAvailable) {
-        return aAvailable ? -1 : 1;
-      }
-      if (a.channelName === b.channelName) {
-        return String(b.value).localeCompare(String(a.value), 'zh-CN', {
-          numeric: true,
-        });
-      }
-      return String(a.channelName || '').localeCompare(
-        String(b.channelName || ''),
-        'zh-CN',
-      );
     });
   };
 
@@ -1602,7 +1578,7 @@ const EditTokenModal = (props) => {
                       footer={
                         !isSellableToken &&
                         values.group !== 'auto' && (
-                          <div className='token-group-multi__fallback'>
+                          <div className='token-group-multi__fallback token-editor__auto-choice'>
                             <Form.Checkbox
                               field='auto_group_fallback'
                               noLabel
@@ -1686,797 +1662,42 @@ const EditTokenModal = (props) => {
 
               {!isSellableToken && (
                 <>
-                  <details
-                    className='token-editor__section'
-                    ref={quotaSectionRef}
-                  >
-                    <summary>
-                      {t('额度与有效期')}
-                      <span>
-                        {tokenMode === 'package' ? t('套餐令牌') + ' · ' : ''}
-                        {values.unlimited_quota
-                          ? t('无限额度')
-                          : String(values.remain_amount ?? 0) + ' USD'}{' '}
-                        ·{' '}
-                        {values.expired_time === -1
-                          ? t('永不过期')
-                          : String(values.expired_time || '')}
-                      </span>
-                    </summary>
-                    {!isSellableToken && values.payer !== 'enterprise' && (
-                      <Card className='!rounded-2xl shadow-sm border-0'>
-                        <div className='flex items-center mb-2'>
-                          <Avatar
-                            size='small'
-                            color='orange'
-                            className='mr-2 shadow-md'
-                          >
-                            <IconCreditCard size={16} />
-                          </Avatar>
-                          <div>
-                            <Text className='text-lg font-medium'>
-                              {t('创建模式')}
-                            </Text>
-                            <div className='text-xs text-gray-600'>
-                              {t(
-                                '标准令牌保持现有体验；套餐令牌可按周期配置额度',
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                        <Space wrap>
-                          <Button
-                            type={
-                              tokenMode === 'standard' ? 'primary' : 'tertiary'
-                            }
-                            theme={tokenMode === 'standard' ? 'solid' : 'light'}
-                            onClick={() => switchTokenMode('standard')}
-                          >
-                            {t('标准令牌')}
-                          </Button>
-                          <Button
-                            type={
-                              tokenMode === 'package' ? 'primary' : 'tertiary'
-                            }
-                            theme={tokenMode === 'package' ? 'solid' : 'light'}
-                            onClick={() => switchTokenMode('package')}
-                          >
-                            {t('套餐令牌')}
-                          </Button>
-                        </Space>
-                      </Card>
-                    )}
+                  <TokenQuotaExpirySection
+                    quotaSectionRef={quotaSectionRef}
+                    t={t}
+                    tokenMode={tokenMode}
+                    values={values}
+                    isSellableToken={isSellableToken}
+                    switchTokenMode={switchTokenMode}
+                    setExpiredTime={setExpiredTime}
+                    isEdit={isEdit}
+                  />
 
-                    <Card className='!rounded-lg shadow-none border-0'>
-                      <Row gutter={12}>
-                        {!isSellableToken && (
-                          <>
-                            <Col xs={24} sm={24} md={24} lg={10} xl={10}>
-                              <Form.DatePicker
-                                field='expired_time'
-                                label={t('过期时间')}
-                                type='dateTime'
-                                placeholder={t('请选择过期时间')}
-                                rules={[
-                                  {
-                                    required: true,
-                                    message: t('请选择过期时间'),
-                                  },
-                                  {
-                                    validator: (rule, value) => {
-                                      // 允许 -1 表示永不过期，空值交给必填校验处理。
-                                      if (value === -1 || !value)
-                                        return Promise.resolve();
-                                      const time = Date.parse(value);
-                                      if (isNaN(time)) {
-                                        return Promise.reject(
-                                          t('过期时间格式错误！'),
-                                        );
-                                      }
-                                      if (time <= Date.now()) {
-                                        return Promise.reject(
-                                          t('过期时间不能早于当前时间！'),
-                                        );
-                                      }
-                                      return Promise.resolve();
-                                    },
-                                  },
-                                ]}
-                                showClear
-                                style={{ width: '100%' }}
-                              />
-                            </Col>
-                            <Col xs={24} sm={24} md={24} lg={14} xl={14}>
-                              <Form.Slot label={t('过期时间快捷设置')}>
-                                <Space wrap>
-                                  <Button
-                                    theme='light'
-                                    type='primary'
-                                    onClick={() => setExpiredTime(0, 0, 0, 0)}
-                                  >
-                                    {t('永不过期')}
-                                  </Button>
-                                  <Button
-                                    theme='light'
-                                    type='tertiary'
-                                    onClick={() => setExpiredTime(1, 0, 0, 0)}
-                                  >
-                                    {t('一个月')}
-                                  </Button>
-                                  <Button
-                                    theme='light'
-                                    type='tertiary'
-                                    onClick={() => setExpiredTime(0, 1, 0, 0)}
-                                  >
-                                    {t('一天')}
-                                  </Button>
-                                  <Button
-                                    theme='light'
-                                    type='tertiary'
-                                    onClick={() => setExpiredTime(0, 0, 1, 0)}
-                                  >
-                                    {t('一小时')}
-                                  </Button>
-                                </Space>
-                              </Form.Slot>
-                            </Col>
-                            {!isEdit && (
-                              <Col span={24}>
-                                <Form.InputNumber
-                                  field='tokenCount'
-                                  label={t('新建数量')}
-                                  min={1}
-                                  extraText={t(
-                                    '批量创建时会在名称后自动添加随机后缀',
-                                  )}
-                                  rules={[
-                                    {
-                                      required: true,
-                                      message: t('请输入新建数量'),
-                                    },
-                                  ]}
-                                  style={{ width: '100%' }}
-                                />
-                              </Col>
-                            )}
-                          </>
-                        )}
-                      </Row>
-                    </Card>
-                    {/* 额度设置 */}
-                    {values.payer === 'enterprise' ? (
-                      <Card className='!rounded-2xl shadow-sm border-0'>
-                        <Row gutter={12}>
-                          <Col span={24}>
-                            <Form.InputNumber
-                              field='enterprise_limit_amount'
-                              label={t('令牌额度上限 (USD)')}
-                              prefix='$'
-                              min={0}
-                              precision={2}
-                              extraText={t('0 表示不单独限制，只受成员额度约束')}
-                              style={{ width: '100%' }}
-                            />
-                          </Col>
-                        </Row>
-                      </Card>
-                    ) : (
-                    <Card className='!rounded-2xl shadow-sm border-0'>
-                      <div className='flex items-center mb-2'>
-                        <Avatar
-                          size='small'
-                          color='green'
-                          className='mr-2 shadow-md'
-                        >
-                          <IconCreditCard size={16} />
-                        </Avatar>
-                        <div>
-                          <Text className='text-lg font-medium'>
-                            {t('额度设置')}
-                          </Text>
-                          <div className='text-xs text-gray-600'>
-                            {t('设置令牌可用额度和数量')}
-                          </div>
-                        </div>
-                      </div>
-                      <Row gutter={12}>
-                        <Col span={24}>
-                          <Form.InputNumber
-                            field='remain_amount'
-                            label={t('总额度金额 (USD)')}
-                            placeholder={t('例如 500（USD）')}
-                            prefix='$'
-                            min={0}
-                            precision={2}
-                            disabled={values.unlimited_quota}
-                            rules={
-                              values.unlimited_quota
-                                ? []
-                                : [
-                                    {
-                                      required: true,
-                                      message: t('请输入总额度金额（USD）'),
-                                    },
-                                  ]
-                            }
-                            extraText={t(
-                              '按 USD 输入，仅用于换算，实际保存的是额度',
-                            )}
-                            style={{ width: '100%' }}
-                          />
-                        </Col>
-                        <Col span={24}>
-                          <Form.Switch
-                            field='unlimited_quota'
-                            label={t('无限额度')}
-                            size='default'
-                            extraText={t(
-                              '令牌的额度仅用于限制令牌本身的最大额度使用量，实际的使用受到账户的剩余额度限制',
-                            )}
-                          />
-                        </Col>
-                      </Row>
-                    </Card>
-                    )}
-
-                    {tokenMode === 'package' && values.payer !== 'enterprise' && (
-                      <Card className='!rounded-2xl shadow-sm border-0'>
-                        <div className='flex items-center mb-2'>
-                          <Avatar
-                            size='small'
-                            color='red'
-                            className='mr-2 shadow-md'
-                          >
-                            <IconCreditCard size={16} />
-                          </Avatar>
-                          <div>
-                            <Text className='text-lg font-medium'>
-                              {t('套餐配置')}
-                            </Text>
-                            <div className='text-xs text-gray-600'>
-                              {t('仅设置周期和每周期额度，计费规则保持不变')}
-                            </div>
-                          </div>
-                        </div>
-                        <Row gutter={12}>
-                          <Col span={24}>
-                            <Form.Select
-                              field='package_period'
-                              label={t('套餐周期')}
-                              optionList={[
-                                { label: t('每小时'), value: 'hourly' },
-                                { label: t('每日'), value: 'daily' },
-                                { label: t('每周'), value: 'weekly' },
-                                { label: t('每月'), value: 'monthly' },
-                                { label: t('自定义'), value: 'custom' },
-                              ]}
-                              style={{ width: '100%' }}
-                            />
-                          </Col>
-                          <Col
-                            span={24}
-                            style={{
-                              display:
-                                values.package_period === 'custom'
-                                  ? 'none'
-                                  : 'block',
-                            }}
-                          >
-                            <Form.Select
-                              field='package_period_mode'
-                              label={t('周期模式')}
-                              optionList={[
-                                { label: t('相对周期'), value: 'relative' },
-                                { label: t('自然周期'), value: 'natural' },
-                              ]}
-                              extraText={
-                                values.package_period_mode === 'natural'
-                                  ? t('每日/每周一/每月1号 00:00 重置')
-                                  : t('从激活时间起按固定间隔重置')
-                              }
-                              style={{ width: '100%' }}
-                            />
-                          </Col>
-                          <Col span={24}>
-                            <Form.InputNumber
-                              field='package_limit_amount'
-                              label={t('周期金额 (USD)')}
-                              placeholder={t('例如 10（USD）')}
-                              prefix='$'
-                              min={0}
-                              precision={2}
-                              style={{ width: '100%' }}
-                              rules={[
-                                {
-                                  required: true,
-                                  message: t('请输入周期金额（USD）'),
-                                },
-                              ]}
-                            />
-                          </Col>
-                          <Col
-                            span={24}
-                            style={{
-                              display:
-                                values.package_period === 'custom'
-                                  ? 'block'
-                                  : 'none',
-                            }}
-                          >
-                            <Form.InputNumber
-                              field='package_custom_seconds'
-                              label={t('自定义周期秒数')}
-                              min={1}
-                              extraText={t('例如 86400 表示每天重置')}
-                              style={{ width: '100%' }}
-                            />
-                          </Col>
-                        </Row>
-                      </Card>
-                    )}
-                  </details>
-                  <details
-                    className='token-editor__section'
-                    ref={advancedSectionRef}
-                  >
-                    <summary>
-                      {t('高级设置')}
-                      <span>
-                        {values.model_limits?.length ||
-                        (values.payer !== 'enterprise' &&
-                          values.channel_limits?.length) ||
-                        values.allow_ips ||
-                        values.max_concurrency ||
-                        values.window_request_limit
-                          ? t('已设置访问限制')
-                          : t('未设置额外限制')}
-                      </span>
-                    </summary>
-                    {/* 访问限制 */}
-                    <Card className='!rounded-2xl shadow-sm border-0'>
-                      <div className='flex items-center mb-2'>
-                        <Avatar
-                          size='small'
-                          color='purple'
-                          className='mr-2 shadow-md'
-                        >
-                          <IconLink size={16} />
-                        </Avatar>
-                        <div>
-                          <Text className='text-lg font-medium'>
-                            {t('访问限制')}
-                          </Text>
-                          <div className='text-xs text-gray-600'>
-                            {t('设置令牌的访问限制')}
-                          </div>
-                        </div>
-                      </div>
-                      <Row gutter={12}>
-                        <Col span={24}>
-                          <Form.Select
-                            field='model_limits'
-                            label={t('模型限制列表')}
-                            placeholder={t(
-                              '请选择该令牌支持的模型，留空支持所有模型',
-                            )}
-                            multiple
-                            optionList={models}
-                            extraText={t(
-                              '留空允许所选分组内全部模型；选择多个模型后可分别指定分组。',
-                            )}
-                            filter={selectFilter}
-                            autoClearSearchValue={false}
-                            searchPosition='dropdown'
-                            showClear
-                            style={{ width: '100%' }}
-                          />
-                          {/* Two or more groups chosen in the picker turn this on. */}
-                          <Form.Switch
-                            field='routing_enabled'
-                            noLabel
-                            fieldStyle={{ display: 'none' }}
-                          />
-                          <Form.Input
-                            field='routing_config'
-                            noLabel
-                            fieldStyle={{ display: 'none' }}
-                          />
-                          {values.routing_enabled && (
-                            <TokenRoutingEditor
-                              showGroupSelect={false}
-                              value={values.routing_config}
-                              groups={selectableGroups(values)}
-                              models={values.model_limits || []}
-                              modelGroups={modelGroups}
-                              disabled={
-                                groupsLoading || healthPending || groupsError
-                              }
-                              onChange={(raw) => {
-                                formApiRef.current?.setValue(
-                                  'routing_config',
-                                  raw,
-                                );
-                                formApiRef.current?.setValue(
-                                  'group',
-                                  readTokenRouting(raw).groups[0] || '',
-                                );
-                              }}
-                            />
-                          )}
-                        </Col>
-                        <Col
-                          span={24}
-                          style={{
-                            display: values.routing_enabled ? 'none' : 'block',
-                          }}
-                        >
-                          <div
-                            style={{
-                              display:
-                                values.group === 'auto' ? 'block' : 'none',
-                            }}
-                          >
-                            <Form.Switch
-                              field='cross_group_retry'
-                              label={t('跨分组重试')}
-                              extraText={t(
-                                '开启后，当前分组渠道失败时会按顺序尝试下一个分组的渠道',
-                              )}
-                            />
-                          </div>
-                        </Col>
-                        {isAdminUser && values.payer !== 'enterprise' && (
-                          <Col span={24}>
-                            <Form.Slot
-                              label={
-                                <div className='flex w-full items-center justify-between gap-3'>
-                                  <span>{t('渠道限制列表')}</span>
-                                  <div className='flex items-center gap-2'>
-                                    <Text className='text-xs text-gray-500'>
-                                      {t('标签聚合显示')}
-                                    </Text>
-                                    <Switch
-                                      size='small'
-                                      checked={channelLimitTagMode}
-                                      onChange={updateChannelLimitTagMode}
-                                    />
-                                  </div>
-                                </div>
-                              }
-                            >
-                              {(() => {
-                                const selectedChannelValues =
-                                  sanitizeChannelLimits(
-                                    getStoredChannelLimitValues(),
-                                  );
-                                const selectedChannelSet = new Set(
-                                  selectedChannelValues.map((channelId) =>
-                                    String(channelId),
-                                  ),
-                                );
-                                const selectedUnavailableChannels =
-                                  channelOptions.filter(
-                                    (option) =>
-                                      option.available === false &&
-                                      selectedChannelSet.has(option.value),
-                                  );
-                                const selectedTagItems =
-                                  channelTagGroups.tagGroups
-                                    .map((tagGroup) => {
-                                      const selectedCount =
-                                        getChannelTagSelectionCount(
-                                          selectedChannelSet,
-                                          tagGroup.channelIds,
-                                        );
-                                      if (selectedCount <= 0) {
-                                        return null;
-                                      }
-                                      return {
-                                        ...tagGroup,
-                                        selectedCount,
-                                        selectedChannelIds:
-                                          tagGroup.channelIds.filter(
-                                            (channelId) =>
-                                              selectedChannelSet.has(
-                                                String(channelId),
-                                              ),
-                                          ),
-                                      };
-                                    })
-                                    .filter(Boolean);
-                                const selectedUntaggedChannels =
-                                  channelTagGroups.untaggedChannels.filter(
-                                    (option) =>
-                                      selectedChannelSet.has(option.value),
-                                  );
-
-                                if (!channelLimitTagMode) {
-                                  return (
-                                    <Select
-                                      value={selectedChannelValues}
-                                      placeholder={t(
-                                        '请选择该令牌允许使用的渠道，留空表示不限制渠道',
-                                      )}
-                                      multiple
-                                      optionList={channelOptions}
-                                      filter={selectFilter}
-                                      autoClearSearchValue={false}
-                                      searchPosition='dropdown'
-                                      renderSelectedItem={(optionNode) => {
-                                        const channelName =
-                                          optionNode?.channelName ||
-                                          optionNode?.value ||
-                                          t('未知渠道');
-                                        return {
-                                          isRenderInTag: true,
-                                          content: (
-                                            <span
-                                              className='cursor-default select-none'
-                                              title={
-                                                optionNode?.channelSummary ||
-                                                channelName
-                                              }
-                                            >
-                                              {channelName}
-                                            </span>
-                                          ),
-                                        };
-                                      }}
-                                      onChange={(nextValues) =>
-                                        applyChannelLimitValues(
-                                          nextValues || [],
-                                        )
-                                      }
-                                      showClear
-                                      style={{ width: '100%' }}
-                                    />
-                                  );
-                                }
-
-                                return (
-                                  <div className='rounded-xl border border-[var(--semi-color-border)] bg-[var(--semi-color-fill-0)] px-3 py-3'>
-                                    {selectedTagItems.length > 0 ||
-                                    selectedUntaggedChannels.length > 0 ||
-                                    selectedUnavailableChannels.length > 0 ? (
-                                      <div className='mb-3 flex flex-wrap gap-2'>
-                                        {selectedTagItems.map((tagGroup) => (
-                                          <Tag
-                                            key={tagGroup.value}
-                                            closable
-                                            size='small'
-                                            color={
-                                              tagGroup.selectedCount ===
-                                              tagGroup.channelIds.length
-                                                ? 'blue'
-                                                : 'orange'
-                                            }
-                                            shape='circle'
-                                            onClose={() =>
-                                              removeChannelLimitValues(
-                                                tagGroup.selectedChannelIds,
-                                              )
-                                            }
-                                          >
-                                            {tagGroup.selectedCount ===
-                                            tagGroup.channelIds.length
-                                              ? tagGroup.tag
-                                              : t(
-                                                  '{{tag}}（已选 {{selected}}/{{total}}）',
-                                                  {
-                                                    tag: tagGroup.tag,
-                                                    selected:
-                                                      tagGroup.selectedCount,
-                                                    total:
-                                                      tagGroup.channelIds
-                                                        .length,
-                                                  },
-                                                )}
-                                          </Tag>
-                                        ))}
-                                        {selectedUntaggedChannels.map(
-                                          (option) => (
-                                            <Tag
-                                              key={option.value}
-                                              closable
-                                              size='small'
-                                              color='cyan'
-                                              shape='circle'
-                                              onClose={() =>
-                                                removeChannelLimitValues([
-                                                  option.value,
-                                                ])
-                                              }
-                                            >
-                                              {option.channelName}
-                                            </Tag>
-                                          ),
-                                        )}
-                                        {selectedUnavailableChannels.map(
-                                          (option) => (
-                                            <Tag
-                                              key={option.value}
-                                              closable
-                                              size='small'
-                                              color='grey'
-                                              shape='circle'
-                                              onClose={() =>
-                                                removeChannelLimitValues([
-                                                  option.value,
-                                                ])
-                                              }
-                                            >
-                                              {option.channelName}
-                                            </Tag>
-                                          ),
-                                        )}
-                                      </div>
-                                    ) : (
-                                      <div className='mb-3 text-xs text-gray-500'>
-                                        {t('当前未选择任何渠道限制')}
-                                      </div>
-                                    )}
-
-                                    <div className='flex max-h-64 flex-col gap-2 overflow-y-auto pr-1'>
-                                      {channelTagGroups.tagGroups.map(
-                                        (tagGroup) => {
-                                          const selectedCount =
-                                            getChannelTagSelectionCount(
-                                              selectedChannelSet,
-                                              tagGroup.channelIds,
-                                            );
-                                          return (
-                                            <div
-                                              key={tagGroup.value}
-                                              className='rounded-xl border border-[var(--semi-color-border)] bg-white px-3 py-2'
-                                            >
-                                              <Checkbox
-                                                checked={
-                                                  selectedCount ===
-                                                    tagGroup.channelIds
-                                                      .length &&
-                                                  tagGroup.channelIds.length > 0
-                                                }
-                                                indeterminate={
-                                                  selectedCount > 0 &&
-                                                  selectedCount <
-                                                    tagGroup.channelIds.length
-                                                }
-                                                onChange={(e) =>
-                                                  toggleChannelTagGroup(
-                                                    tagGroup,
-                                                    e.target.checked,
-                                                  )
-                                                }
-                                              >
-                                                <div className='flex flex-col gap-1'>
-                                                  <span className='text-sm font-medium'>
-                                                    {tagGroup.tag}
-                                                  </span>
-                                                  <span className='text-xs text-gray-500'>
-                                                    {selectedCount > 0
-                                                      ? `${t('已选')} ${selectedCount}/${tagGroup.channelIds.length} | `
-                                                      : ''}
-                                                    {getChannelTagSummary(
-                                                      tagGroup,
-                                                    )}
-                                                  </span>
-                                                </div>
-                                              </Checkbox>
-                                            </div>
-                                          );
-                                        },
-                                      )}
-
-                                      {channelTagGroups.untaggedChannels.map(
-                                        (option) => (
-                                          <div
-                                            key={option.value}
-                                            className='rounded-xl border border-[var(--semi-color-border)] bg-white px-3 py-2'
-                                          >
-                                            <Checkbox
-                                              checked={selectedChannelSet.has(
-                                                option.value,
-                                              )}
-                                              onChange={(e) =>
-                                                toggleSingleChannelLimit(
-                                                  option.value,
-                                                  e.target.checked,
-                                                )
-                                              }
-                                            >
-                                              <div className='flex flex-col gap-1'>
-                                                <span className='text-sm font-medium'>
-                                                  {option.channelName}
-                                                </span>
-                                                {option.channelSummary ? (
-                                                  <span className='text-xs text-gray-500'>
-                                                    {option.channelSummary}
-                                                  </span>
-                                                ) : null}
-                                              </div>
-                                            </Checkbox>
-                                          </div>
-                                        ),
-                                      )}
-
-                                      {channelTagGroups.tagGroups.length ===
-                                        0 &&
-                                      channelTagGroups.untaggedChannels
-                                        .length === 0 ? (
-                                        <div className='py-2 text-sm text-gray-500'>
-                                          {t(
-                                            '当前分组和模型限制下暂无可选渠道',
-                                          )}
-                                        </div>
-                                      ) : null}
-                                    </div>
-
-                                    {channelTagGroups.tagGroups.length > 0 ? (
-                                      <div className='mt-3 text-xs text-gray-500'>
-                                        {t(
-                                          '勾选标签会一次性选中该标签下全部渠道；关闭已选标签会移除该标签下当前已选渠道',
-                                        )}
-                                      </div>
-                                    ) : null}
-                                  </div>
-                                );
-                              })()}
-                              <div className='mt-1 text-xs text-gray-600'>
-                                {t(
-                                  '仅管理员可配置；可选渠道会随分组和模型限制自动联动',
-                                )}
-                              </div>
-                            </Form.Slot>
-                          </Col>
-                        )}
-                        <Col span={24}>
-                          <Form.TextArea
-                            field='allow_ips'
-                            label={t('IP白名单（支持CIDR表达式）')}
-                            placeholder={t(
-                              '允许的IP，一行一个，不填写则不限制',
-                            )}
-                            autosize
-                            rows={1}
-                            extraText={t(
-                              '请勿过度信任此功能，IP可能被伪造，请配合nginx和cdn等网关使用',
-                            )}
-                            showClear
-                            style={{ width: '100%' }}
-                          />
-                        </Col>
-                        <Col span={8}>
-                          <Form.InputNumber
-                            field='max_concurrency'
-                            label={t('并发上限')}
-                            min={0}
-                            style={{ width: '100%' }}
-                            extraText={t('0 表示不限制')}
-                          />
-                        </Col>
-                        <Col span={8}>
-                          <Form.InputNumber
-                            field='window_request_limit'
-                            label={t('窗口请求上限')}
-                            min={0}
-                            style={{ width: '100%' }}
-                            extraText={t('0 表示不限制')}
-                          />
-                        </Col>
-                        <Col span={8}>
-                          <Form.InputNumber
-                            field='window_seconds'
-                            label={t('窗口时长（秒）')}
-                            min={0}
-                            style={{ width: '100%' }}
-                            extraText={t(
-                              '与窗口请求上限配合使用，0 表示不限制',
-                            )}
-                          />
-                        </Col>
-                      </Row>
-                    </Card>
-                  </details>
+                  <TokenAccessLimitsSection
+                    advancedSectionRef={advancedSectionRef}
+                    t={t}
+                    values={values}
+                    models={models}
+                    selectableGroups={selectableGroups}
+                    modelGroups={modelGroups}
+                    groupsLoading={groupsLoading}
+                    healthPending={healthPending}
+                    groupsError={groupsError}
+                    formApiRef={formApiRef}
+                    isAdminUser={isAdminUser}
+                    channelLimitTagMode={channelLimitTagMode}
+                    updateChannelLimitTagMode={updateChannelLimitTagMode}
+                    sanitizeChannelLimits={sanitizeChannelLimits}
+                    getStoredChannelLimitValues={getStoredChannelLimitValues}
+                    channelOptions={channelOptions}
+                    channelTagGroups={channelTagGroups}
+                    getChannelTagSelectionCount={getChannelTagSelectionCount}
+                    applyChannelLimitValues={applyChannelLimitValues}
+                    removeChannelLimitValues={removeChannelLimitValues}
+                    toggleChannelTagGroup={toggleChannelTagGroup}
+                    getChannelTagSummary={getChannelTagSummary}
+                    toggleSingleChannelLimit={toggleSingleChannelLimit}
+                  />
                 </>
               )}
             </div>

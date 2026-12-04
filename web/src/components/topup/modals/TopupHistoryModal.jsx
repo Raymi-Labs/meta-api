@@ -16,24 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+
 import React, { useEffect, useMemo, useState, useContext, useRef } from 'react';
 import {
-  Avatar,
   Badge,
   Button,
-  Card,
-  Checkbox,
-  Collapsible,
-  DatePicker,
   Empty,
-  Input,
   Modal,
-  Select,
   Space,
-  Table,
   Tabs,
   Tag,
-  TextArea,
   Toast,
   Typography,
 } from '@douyinfe/semi-ui';
@@ -41,15 +33,7 @@ import {
   IllustrationNoResult,
   IllustrationNoResultDark,
 } from '@douyinfe/semi-illustrations';
-import { IconFilter, IconSearch } from '@douyinfe/semi-icons';
-import { Coins } from 'lucide-react';
-import {
-  API,
-  renderQuota,
-  renderQuotaWithAmount,
-  stringToColor,
-  timestamp2string,
-} from '../../../helpers';
+import { API, renderQuota } from '../../../helpers';
 import { isAdmin } from '../../../helpers/utils';
 import { getQuotaPerUnit } from '../../../helpers/quota';
 import {
@@ -58,7 +42,6 @@ import {
   prepareInvoiceAttachmentFiles,
 } from '../../../helpers/invoicePdf';
 import {
-  PAYMENT_STATUS_CONFIG,
   resolveOrderType,
   formatPaymentRecordMoney as formatMoney,
 } from '../../../helpers/paymentRecordView';
@@ -68,13 +51,42 @@ import PaymentRiskCaseDetailModal from './PaymentRiskCaseDetailModal';
 import { EPAY_CRYPTO_METHODS } from '../../../helpers/epayMethods';
 import i18n from '../../../i18n/i18n';
 import { createInvoiceTemplateTranslator } from '../../../helpers/invoiceTemplateLanguage';
-
+import {
+  STATUS_CONFIG,
+  MIN_INVOICE_AMOUNT_CNY,
+  RISK_STATUS_CONFIG,
+  RISK_REASON_MAP,
+  EMPTY_FILTERS,
+  EMPTY_RISK_FILTERS,
+  EMPTY_WITHDRAWAL_FILTERS,
+  STATUS_OPTIONS,
+  PAYMENT_OPTIONS,
+  WITHDRAWAL_STATUS_CONFIG,
+  INVOICE_STATUS_CONFIG,
+  INVOICE_SEND_STATUS_CONFIG,
+  INVOICE_MANUAL_PAYEE_NAME,
+  EMPTY_INVOICE_FILTERS,
+  pickInvoiceStatus,
+  createDashboardDateRange,
+  toTimestampSeconds,
+  normalizeDashboardStats,
+} from './history/historyConfig';
+import PaymentRecordsTab from './history/PaymentRecordsTab';
+import InvoicesTab from './history/InvoicesTab';
+import ReconciliationDashboardTab from './history/ReconciliationDashboardTab';
+import RiskCasesTab from './history/RiskCasesTab';
+import WithdrawalsTab from './history/WithdrawalsTab';
+import InvoiceDetailModal from './history/InvoiceDetailModal';
+import InvoiceApplyModal from './history/InvoiceApplyModal';
+import {
+  InvoiceReviewModal,
+  InvoiceResendModal,
+} from './history/InvoiceAdminModals';
+import { WithdrawalReviewModal } from './history/WithdrawalsTab';
+import './history/topupHistory.css';
 const invoiceText = createInvoiceTemplateTranslator((source) => i18n.t(source));
 
 const { Text } = Typography;
-
-const STATUS_CONFIG = PAYMENT_STATUS_CONFIG;
-const MIN_INVOICE_AMOUNT_CNY = 20;
 
 const PAYMENT_METHOD_MAP = {
   stripe: 'Stripe',
@@ -88,128 +100,11 @@ const PAYMENT_METHOD_MAP = {
   ),
 };
 
-const RISK_STATUS_CONFIG = {
-  open: { color: 'red', label: '待处理' },
-  confirmed: { color: 'green', label: '已确认' },
-  reversed: { color: 'orange', label: '已回退' },
-  voided: { color: 'grey', label: '已作废' },
-};
-
-const RISK_REASON_MAP = {
-  manual_review: '人工标记',
-  order_not_found: '订单不存在',
-  order_status_invalid: '订单状态异常',
-  payment_method_mismatch: '支付方式不匹配',
-  amount_mismatch: '支付金额不匹配',
-  unsupported_order_type: '订单类型不支持',
-};
-
 const RECORD_TYPE_MAP = {
   topup: '在线充值',
   subscription: '订阅套餐',
   sellable_token_purchase: '钱包购买',
   manual_transfer: '转账',
-};
-
-const EMPTY_FILTERS = {
-  keyword: '',
-  username: '',
-  status: '',
-  paymentMethod: '',
-};
-
-const EMPTY_RISK_FILTERS = {
-  keyword: '',
-  username: '',
-  status: 'open',
-  recordType: '',
-  reason: '',
-};
-
-const EMPTY_WITHDRAWAL_FILTERS = {
-  username: '',
-  status: '',
-};
-
-const STATUS_OPTIONS = [
-  { label: '全部状态', value: '' },
-  { label: '待支付', value: 'pending' },
-  { label: '成功', value: 'success' },
-  { label: '已过期', value: 'expired' },
-  { label: '已取消', value: 'cancelled' },
-];
-
-const PAYMENT_OPTIONS = [
-  { label: '全部支付方式', value: '' },
-  { label: '钱包', value: 'wallet' },
-  { label: '微信', value: 'wxpay' },
-  { label: '支付宝', value: 'alipay' },
-  ...EPAY_CRYPTO_METHODS.map(({ name, type }) => ({
-    label: name,
-    value: type,
-  })),
-  { label: 'Stripe', value: 'stripe' },
-  { label: 'Creem', value: 'creem' },
-];
-
-const DASHBOARD_PRESET_OPTIONS = [
-  { key: 'today', label: '今天' },
-  { key: 'week', label: '近7天' },
-  { key: 'month', label: '近30天' },
-];
-
-const DASHBOARD_RANK_LIMIT_OPTIONS = [
-  { label: 'Top 10', value: 10 },
-  { label: 'Top 20', value: 20 },
-  { label: 'Top 50', value: 50 },
-];
-
-const RISK_STATUS_OPTIONS = [
-  { label: '全部状态', value: '' },
-  { label: '待处理', value: 'open' },
-  { label: '已确认', value: 'confirmed' },
-  { label: '已回退', value: 'reversed' },
-  { label: '已作废', value: 'voided' },
-];
-
-const WITHDRAWAL_STATUS_CONFIG = {
-  pending: { color: 'orange', label: '待审核' },
-  approved: { color: 'green', label: '已通过' },
-  rejected: { color: 'red', label: '已驳回' },
-};
-
-const WITHDRAWAL_STATUS_OPTIONS = [
-  { label: '全部状态', value: '' },
-  { label: '待审核', value: 'pending' },
-  { label: '已通过', value: 'approved' },
-  { label: '已驳回', value: 'rejected' },
-];
-
-const INVOICE_STATUS_CONFIG = {
-  pending: { color: 'orange', label: '申请中' },
-  invoiced: { color: 'green', label: '已开票' },
-  rejected: { color: 'red', label: '已驳回' },
-};
-
-const INVOICE_SEND_STATUS_CONFIG = {
-  pending: { color: 'orange', label: '待发送' },
-  sent: { color: 'green', label: '已发送' },
-  failed: { color: 'red', label: '发送失败' },
-};
-
-const INVOICE_STATUS_OPTIONS = [
-  { label: '全部状态', value: '' },
-  { label: '待审核', value: 'pending' },
-  { label: '已开票', value: 'invoiced' },
-  { label: '已驳回', value: 'rejected' },
-];
-
-const INVOICE_MANUAL_PAYEE_NAME = '上海曜算智能科技有限公司';
-const MAX_MANUAL_INVOICE_ROWS = 50;
-
-const EMPTY_INVOICE_FILTERS = {
-  username: '',
-  status: '',
 };
 
 let invoiceRowSequence = 0;
@@ -251,21 +146,6 @@ function createEmptyInvoiceForm() {
     manualTransactions: [createManualInvoiceTransaction()],
   };
 }
-
-const RISK_RECORD_TYPE_OPTIONS = [
-  { label: '全部订单类型', value: '' },
-  { label: '充值订单', value: 'topup' },
-  { label: '订阅订单', value: 'subscription' },
-];
-
-const RISK_REASON_OPTIONS = [
-  { label: '全部原因', value: '' },
-  { label: '人工标记', value: 'manual_review' },
-  { label: '订单不存在', value: 'order_not_found' },
-  { label: '订单状态异常', value: 'order_status_invalid' },
-  { label: '支付方式不匹配', value: 'payment_method_mismatch' },
-  { label: '支付金额不匹配', value: 'amount_mismatch' },
-];
 
 function formatMoneyAmounts(amounts, fallbackMoney, fallbackCurrency = 'CNY') {
   if (amounts && typeof amounts === 'object') {
@@ -872,19 +752,6 @@ function buildInvoiceServiceConfirmationHtml(
 </html>`;
 }
 
-function pickInvoiceStatus(current, next) {
-  const priority = { invoiced: 3, pending: 2, rejected: 1 };
-  if (!current) return next || '';
-  if (!next) return current;
-  return (priority[next] || 0) > (priority[current] || 0) ? next : current;
-}
-
-function maskAlipayAccount(account) {
-  const text = String(account || '');
-  if (text.length <= 4) return text ? '****' : '-';
-  return `${text.slice(0, 2)}****${text.slice(-2)}`;
-}
-
 function buildTableEmpty(t, description) {
   return (
     <Empty
@@ -896,54 +763,6 @@ function buildTableEmpty(t, description) {
       style={{ padding: 30 }}
     />
   );
-}
-
-function createDashboardDateRange(preset) {
-  const now = new Date();
-  const start = new Date(now);
-  start.setMilliseconds(0);
-
-  switch (preset) {
-    case 'month':
-      start.setDate(start.getDate() - 29);
-      start.setHours(0, 0, 0, 0);
-      return [start, now];
-    case 'week':
-      start.setDate(start.getDate() - 6);
-      start.setHours(0, 0, 0, 0);
-      return [start, now];
-    case 'today':
-    default:
-      start.setHours(0, 0, 0, 0);
-      return [start, now];
-  }
-}
-
-function toTimestampSeconds(value) {
-  if (!value) {
-    return 0;
-  }
-  const time = new Date(value).getTime();
-  if (!Number.isFinite(time) || time <= 0) {
-    return 0;
-  }
-  return Math.floor(time / 1000);
-}
-
-function formatCount(value) {
-  const count = Number(value || 0);
-  if (!Number.isFinite(count)) {
-    return '0';
-  }
-  return count.toLocaleString();
-}
-
-function normalizeDashboardStats(stats) {
-  return {
-    totals: stats?.totals || { money: 0, order_count: 0 },
-    statuses: stats?.statuses || {},
-    payment_methods: stats?.payment_methods || {},
-  };
 }
 
 const TopupHistoryModal = ({
@@ -2287,7 +2106,7 @@ const TopupHistoryModal = ({
         record?.need_detail_bill !== false,
       sendServiceConfirmation: Boolean(
         record?.service_confirmation_file_name ||
-        record?.need_service_confirmation,
+          record?.need_service_confirmation,
       ),
       detailBillFile: null,
       serviceConfirmationFile: null,
@@ -2730,2007 +2549,10 @@ const TopupHistoryModal = ({
     );
   };
 
-  const recordColumns = useMemo(() => {
-    const columns = [
-      {
-        title: t('订单号'),
-        dataIndex: 'trade_no',
-        key: 'trade_no',
-        width: 200,
-        render: (_, record) => renderRecordNo(record),
-      },
-      {
-        title: t('类型 / 商品'),
-        key: 'record_type',
-        width: 200,
-        render: (_, record) => renderRecordType(record),
-      },
-    ];
-
-    if (userIsAdmin) {
-      columns.push({
-        title: t('用户名'),
-        dataIndex: 'username',
-        key: 'username',
-        render: (_, record) => {
-          const username = record?.username || '';
-          const displayName = record?.display_name || '';
-          if (!username) {
-            return <Text type='tertiary'>-</Text>;
-          }
-
-          return (
-            <Space spacing={8} align='center'>
-              <Avatar size='extra-small' color={stringToColor(username)}>
-                {username.slice(0, 1).toUpperCase()}
-              </Avatar>
-              <div className='flex flex-col leading-5'>
-                {record?.user_id > 0 ? (
-                  <Text type='tertiary' size='small'>
-                    ID: {record.user_id}
-                  </Text>
-                ) : null}
-                <Text
-                  link
-                  size='small'
-                  style={{ cursor: 'pointer' }}
-                  onClick={() => filterByUsername(username)}
-                >
-                  {username}
-                </Text>
-                {displayName ? (
-                  <Text type='tertiary'>{displayName}</Text>
-                ) : null}
-              </div>
-            </Space>
-          );
-        },
-      });
-    }
-
-    columns.push(
-      {
-        title: t('支付方式'),
-        dataIndex: 'payment_method',
-        key: 'payment_method',
-        render: renderPaymentMethod,
-      },
-      {
-        title: t('充值额度'),
-        dataIndex: 'amount',
-        key: 'amount',
-        render: (amount, record) => {
-          if (isSellableTokenPurchase(record)) {
-            return <Text type='tertiary'>-</Text>;
-          }
-          if (isSubscriptionTopup(record)) {
-            return (
-              <Tag color='purple' shape='circle' size='small'>
-                SUB
-              </Tag>
-            );
-          }
-          return (
-            <span className='flex items-center gap-1'>
-              <Coins size={16} />
-              <Text>{renderQuotaWithAmount(amount ?? 0)}</Text>
-            </span>
-          );
-        },
-      },
-      {
-        title: t('支付金额'),
-        dataIndex: 'money',
-        key: 'money',
-        render: (money, record) => {
-          if (isSellableTokenPurchase(record)) {
-            return (
-              <Text type='danger'>{renderQuota(record?.amount ?? 0)}</Text>
-            );
-          }
-          if (record?.payment_amount_known === false) {
-            return <Text type='tertiary'>-</Text>;
-          }
-          const currency = record?.currency || 'CNY';
-          const paidCurrency = record?.paid_currency || '';
-          const showSettlement =
-            Number(record?.paid_money || 0) > 0 &&
-            paidCurrency &&
-            (paidCurrency !== currency ||
-              Math.abs(Number(record.paid_money) - Number(money || 0)) > 1e-6);
-          return (
-            <div className='flex flex-col'>
-              <Text type='danger'>{formatMoney(money, currency)}</Text>
-              {showSettlement ? (
-                <Text type='tertiary' size='small'>
-                  {t('渠道结算')}：
-                  {formatMoney(record.paid_money, paidCurrency)}
-                </Text>
-              ) : null}
-            </div>
-          );
-        },
-      },
-      {
-        title: t('状态'),
-        dataIndex: 'status',
-        key: 'status',
-        render: renderStatusBadge,
-      },
-      {
-        title: t('发票'),
-        key: 'invoice',
-        width: 130,
-        render: (_, record) => renderInvoiceRecordStatus(record),
-      },
-      {
-        title: t('创建时间'),
-        dataIndex: 'create_time',
-        key: 'create_time',
-        render: (time) => (time ? timestamp2string(time) : '-'),
-      },
-    );
-
-    if (userIsAdmin) {
-      columns.push({
-        title: t('风控'),
-        key: 'risk',
-        width: 150,
-        render: (_, record) => renderRiskSummary(record),
-      });
-      columns.push({
-        title: t('操作'),
-        key: 'action',
-        width: 220,
-        render: (_, record) => {
-          const actionButtons = [];
-
-          if (
-            record?.record_type === 'topup' &&
-            record?.status === 'pending' &&
-            !record?.risk_case_id
-          ) {
-            actionButtons.push(
-              <Button
-                key='complete'
-                size='small'
-                type='primary'
-                theme='outline'
-                onClick={() => confirmAdminComplete(record.trade_no)}
-              >
-                {t('补单')}
-              </Button>,
-            );
-          }
-
-          if (record?.risk_case_id) {
-            actionButtons.push(
-              <Button
-                key='detail'
-                size='small'
-                theme='outline'
-                onClick={() =>
-                  openRiskCaseDetail(record.risk_case_id, {
-                    id: record.risk_case_id,
-                    trade_no: record.trade_no,
-                    record_type:
-                      resolveRiskRecordType(record) || resolveOrderType(record),
-                    status: record.risk_status,
-                    reason: record.risk_reason,
-                    user_id: record.user_id,
-                    username: record.username,
-                    display_name: record.display_name,
-                    payment_method: record.payment_method,
-                    expected_amount: record.amount,
-                    expected_money: record.paid_money || record.money,
-                    currency: record.paid_currency || record.currency,
-                    order_status: record.status,
-                  })
-                }
-              >
-                {t('查看异常')}
-              </Button>,
-            );
-          } else if (canCreateRiskCase(record)) {
-            actionButtons.push(
-              <Button
-                key='mark-risk'
-                size='small'
-                theme='outline'
-                type='danger'
-                onClick={() => confirmCreateRiskCase(record)}
-              >
-                {t('标记异常')}
-              </Button>,
-            );
-          }
-
-          if (actionButtons.length === 0) {
-            return null;
-          }
-          return <Space wrap>{actionButtons}</Space>;
-        },
-      });
-    }
-
-    return columns;
-  }, [userIsAdmin, filters, riskFilters, invoiceStatusMap]);
-
-  const dashboardData = useMemo(
-    () => normalizeDashboardStats(dashboardStats),
-    [dashboardStats],
-  );
-
-  const dashboardSummaryCards = useMemo(() => {
-    const totals = dashboardData.totals;
-    const statuses = dashboardData.statuses || {};
-    return [
-      {
-        key: 'total-money',
-        label: '总支付金额',
-        value: formatMoneyAmounts(totals.amounts, totals.money),
-        helper: `${t('总订单数')} ${formatCount(totals.order_count)}`,
-      },
-      {
-        key: 'success-money',
-        label: '成功支付金额',
-        value: formatMoneyAmounts(
-          statuses.success?.amounts,
-          statuses.success?.money,
-        ),
-        helper: `${t('成功订单')} ${formatCount(statuses.success?.order_count)}`,
-      },
-      {
-        key: 'pending-money',
-        label: '待支付金额',
-        value: formatMoneyAmounts(
-          statuses.pending?.amounts,
-          statuses.pending?.money,
-        ),
-        helper: `${t('待支付订单')} ${formatCount(statuses.pending?.order_count)}`,
-      },
-      {
-        key: 'expired-money',
-        label: '失效金额',
-        value: formatMoneyAmounts(
-          statuses.expired?.amounts,
-          statuses.expired?.money,
-        ),
-        helper: `${t('失效订单')} ${formatCount(statuses.expired?.order_count)}`,
-      },
-      {
-        key: 'cancelled-money',
-        label: '已取消金额',
-        value: formatMoneyAmounts(
-          statuses.cancelled?.amounts,
-          statuses.cancelled?.money,
-        ),
-        helper: `${t('已取消订单')} ${formatCount(statuses.cancelled?.order_count)}`,
-      },
-    ];
-  }, [dashboardData, t]);
-
-  const dashboardPaymentMethods = useMemo(() => {
-    const items = Object.entries(dashboardData.payment_methods || {}).map(
-      ([method, stats]) => ({
-        method,
-        money: Number(stats?.money || 0),
-        amounts: stats?.amounts,
-        orderCount: Number(stats?.order_count || 0),
-      }),
-    );
-    items.sort((left, right) => {
-      if (left.orderCount !== right.orderCount) {
-        return right.orderCount - left.orderCount;
-      }
-      return right.money - left.money;
-    });
-    return items;
-  }, [dashboardData]);
-
-  const dashboardRankingColumns = useMemo(
-    () => [
-      {
-        title: t('排名'),
-        key: 'rank',
-        width: 72,
-        render: (_, __, index) => (
-          <Tag color={index < 3 ? 'orange' : 'grey'} shape='circle'>
-            #{index + 1}
-          </Tag>
-        ),
-      },
-      {
-        title: t('用户'),
-        key: 'username',
-        render: (_, record) => {
-          if (!record?.username) {
-            return <Text type='tertiary'>-</Text>;
-          }
-          return (
-            <Space spacing={8} align='center'>
-              <Avatar size='extra-small' color={stringToColor(record.username)}>
-                {record.username.slice(0, 1).toUpperCase()}
-              </Avatar>
-              <div className='flex flex-col leading-5'>
-                <Text
-                  link
-                  size='small'
-                  style={{ cursor: 'pointer' }}
-                  onClick={() => openRecordTabForUsername(record.username)}
-                >
-                  {record.username}
-                </Text>
-                {record.user_id ? (
-                  <Text type='tertiary' size='small'>
-                    ID: {record.user_id}
-                  </Text>
-                ) : null}
-                {record.display_name ? (
-                  <Text type='tertiary'>{record.display_name}</Text>
-                ) : null}
-              </div>
-            </Space>
-          );
-        },
-      },
-      {
-        title: t('充值金额'),
-        key: 'money',
-        width: 120,
-        render: (_, record) => (
-          <Text strong>
-            {formatMoneyAmounts(record?.amounts, record?.money)}
-          </Text>
-        ),
-      },
-      {
-        title: t('成功金额'),
-        key: 'success_money',
-        width: 120,
-        render: (_, record) => (
-          <Text type='success'>
-            {formatMoneyAmounts(record?.success_amounts, record?.success_money)}
-          </Text>
-        ),
-      },
-      {
-        title: t('订单数'),
-        key: 'order_count',
-        width: 100,
-        render: (_, record) => formatCount(record?.order_count),
-      },
-      {
-        title: t('待支付金额'),
-        key: 'pending_money',
-        width: 120,
-        render: (_, record) => (
-          <Text type='warning'>
-            {formatMoneyAmounts(record?.pending_amounts, record?.pending_money)}
-          </Text>
-        ),
-      },
-    ],
-    [t, openRecordTabForUsername],
-  );
-
-  const riskCaseColumns = useMemo(() => {
-    return [
-      {
-        title: t('异常单'),
-        key: 'trade',
-        width: 260,
-        render: (_, record) => (
-          <div className='flex flex-col gap-1'>
-            <Space wrap>
-              <Tag shape='circle' color='grey' size='small'>
-                {t(
-                  RECORD_TYPE_MAP[record.record_type] ||
-                    record.record_type ||
-                    '-',
-                )}
-              </Tag>
-              {renderRiskStatusTag(record.status)}
-            </Space>
-            <Text copyable>{record.trade_no || '-'}</Text>
-          </div>
-        ),
-      },
-      {
-        title: t('用户'),
-        key: 'username',
-        render: (_, record) => {
-          if (!record?.username) {
-            return <Text type='tertiary'>-</Text>;
-          }
-          return (
-            <Space spacing={8} align='center'>
-              <Avatar size='extra-small' color={stringToColor(record.username)}>
-                {record.username.slice(0, 1).toUpperCase()}
-              </Avatar>
-              <div className='flex flex-col leading-5'>
-                <Text
-                  link
-                  size='small'
-                  style={{ cursor: 'pointer' }}
-                  onClick={() => filterByUsername(record.username)}
-                >
-                  {record.username}
-                </Text>
-                {record.user_id ? (
-                  <Text type='tertiary' size='small'>
-                    ID: {record.user_id}
-                  </Text>
-                ) : null}
-                {record.display_name ? (
-                  <Text type='tertiary'>{record.display_name}</Text>
-                ) : null}
-              </div>
-            </Space>
-          );
-        },
-      },
-      {
-        title: t('异常原因'),
-        key: 'reason',
-        render: (_, record) => (
-          <div className='flex flex-col gap-1'>
-            <Text>{renderRiskReason(record.reason)}</Text>
-            <Text type='tertiary' size='small'>
-              {t('订单状态')}:{' '}
-              {t(
-                STATUS_CONFIG[record.order_status]?.label ||
-                  record.order_status ||
-                  '-',
-              )}
-            </Text>
-          </div>
-        ),
-      },
-      {
-        title: t('金额对比'),
-        key: 'money',
-        render: (_, record) => (
-          <div className='flex flex-col gap-1'>
-            <Text type='tertiary' size='small'>
-              {t('预期')}: {formatMoney(record.expected_money, record.currency)}
-            </Text>
-            <Text size='small'>
-              {t('回调')}: {formatMoney(record.received_money, record.currency)}
-            </Text>
-          </div>
-        ),
-      },
-      {
-        title: t('创建时间'),
-        dataIndex: 'created_at',
-        key: 'created_at',
-        render: (value) => (value ? timestamp2string(value) : '-'),
-      },
-      {
-        title: t('操作'),
-        key: 'action',
-        render: (_, record) => (
-          <Button
-            size='small'
-            theme='outline'
-            onClick={() => openRiskCaseDetail(record.id, record)}
-          >
-            {t('查看详情')}
-          </Button>
-        ),
-      },
-    ];
-  }, [riskFilters]);
-
-  const withdrawalColumns = useMemo(() => {
-    const isReviewMode = userIsAdmin && activeTab === 'withdrawals';
-    const columns = [
-      {
-        title: t('状态'),
-        dataIndex: 'status',
-        key: 'status',
-        width: 100,
-        render: renderWithdrawalStatusTag,
-      },
-    ];
-
-    if (isReviewMode) {
-      columns.push({
-        title: t('用户'),
-        key: 'username',
-        width: 180,
-        render: (_, record) => {
-          if (!record?.username) {
-            return <Text type='tertiary'>-</Text>;
-          }
-          return (
-            <Space spacing={8} align='center'>
-              <Avatar size='extra-small' color={stringToColor(record.username)}>
-                {record.username.slice(0, 1).toUpperCase()}
-              </Avatar>
-              <div className='flex flex-col leading-5'>
-                <Text type='tertiary' size='small'>
-                  ID: {record.user_id}
-                </Text>
-                <Text
-                  link
-                  size='small'
-                  style={{ cursor: 'pointer' }}
-                  onClick={() => filterByUsername(record.username)}
-                >
-                  {record.username}
-                </Text>
-                {record.display_name ? (
-                  <Text type='tertiary'>{record.display_name}</Text>
-                ) : null}
-              </div>
-            </Space>
-          );
-        },
-      });
-    }
-
-    columns.push(
-      {
-        title: t('提现额度'),
-        dataIndex: 'quota',
-        key: 'quota',
-        width: 130,
-        render: (quota) => <Text strong>{renderQuota(quota || 0)}</Text>,
-      },
-      {
-        title: t('预计到账'),
-        dataIndex: 'amount_cents',
-        key: 'amount_cents',
-        width: 120,
-        render: (amountCents) => (
-          <Text type='danger'>{formatAmountCents(amountCents)}</Text>
-        ),
-      },
-      {
-        title: t('支付宝信息'),
-        key: 'alipay',
-        width: 220,
-        render: (_, record) => (
-          <div className='flex flex-col gap-1'>
-            <Text copyable={userIsAdmin}>
-              {userIsAdmin
-                ? record?.alipay_account || '-'
-                : maskAlipayAccount(record?.alipay_account)}
-            </Text>
-            <Text type='tertiary' size='small'>
-              {record?.alipay_name || '-'}
-            </Text>
-          </div>
-        ),
-      },
-      {
-        title: t('提交时间'),
-        dataIndex: 'created_at',
-        key: 'created_at',
-        width: 150,
-        render: (value) => (value ? timestamp2string(value) : '-'),
-      },
-      {
-        title: t('审核时间'),
-        dataIndex: 'reviewed_at',
-        key: 'reviewed_at',
-        width: 150,
-        render: (value) => (value ? timestamp2string(value) : '-'),
-      },
-      {
-        title: t('备注'),
-        dataIndex: 'admin_remark',
-        key: 'admin_remark',
-        render: (value) => value || <Text type='tertiary'>-</Text>,
-      },
-    );
-
-    if (isReviewMode) {
-      columns.push({
-        title: t('操作'),
-        key: 'action',
-        width: 150,
-        render: (_, record) => {
-          if (record?.status !== 'pending') {
-            return <Text type='tertiary'>-</Text>;
-          }
-          return (
-            <Space wrap>
-              <Button
-                size='small'
-                type='primary'
-                theme='outline'
-                onClick={() => confirmApproveWithdrawal(record)}
-              >
-                {t('通过')}
-              </Button>
-              <Button
-                size='small'
-                type='danger'
-                theme='outline'
-                onClick={() => confirmRejectWithdrawal(record)}
-              >
-                {t('驳回')}
-              </Button>
-            </Space>
-          );
-        },
-      });
-    }
-
-    return columns;
-  }, [
-    userIsAdmin,
-    activeTab,
-    withdrawalFilters,
-    withdrawalPage,
-    withdrawalPageSize,
-    withdrawalAppliedFilters,
-    t,
-  ]);
-
-  const invoiceOrderColumns = useMemo(
-    () => [
-      {
-        title: t('订单号'),
-        dataIndex: 'trade_no',
-        key: 'trade_no',
-        width: 220,
-        render: (_, record) => renderRecordNo(record),
-      },
-      {
-        title: t('类型 / 商品'),
-        key: 'record_type',
-        render: (_, record) => renderRecordType(record),
-      },
-      {
-        title: t('支付金额'),
-        key: 'money',
-        width: 140,
-        render: (_, record) =>
-          isSellableTokenPurchase(record) ? (
-            <Text type='danger'>{renderQuota(record?.amount || 0)}</Text>
-          ) : (
-            <Text type='danger'>{formatMoney(record?.money)}</Text>
-          ),
-      },
-      {
-        title: t('支付时间'),
-        dataIndex: 'complete_time',
-        key: 'complete_time',
-        width: 160,
-        render: (value) => (value ? timestamp2string(value) : '-'),
-      },
-    ],
-    [t],
-  );
-
-  const invoiceDetailItemColumns = useMemo(
-    () => [
-      {
-        title: t('交易类型'),
-        dataIndex: 'order_type',
-        key: 'order_type',
-        width: 110,
-        render: (value) => (
-          <Tag shape='circle' size='small' color='blue'>
-            {t(getInvoiceOrderTypeLabel(value))}
-          </Tag>
-        ),
-      },
-      {
-        title: t('业务编号'),
-        key: 'order_id',
-        width: 100,
-        render: (_, item) => formatInvoiceBusinessId(item),
-      },
-      {
-        title: t('付款方 / 收款方'),
-        key: 'transfer_parties',
-        width: 200,
-        render: (_, item) =>
-          item?.payer_name || item?.payee_name ? (
-            <div>
-              <div>{item?.payer_name || '-'}</div>
-              <Text type='tertiary' size='small'>
-                → {item?.payee_name || '-'}
-              </Text>
-            </div>
-          ) : (
-            <Text type='tertiary'>-</Text>
-          ),
-      },
-      {
-        title: t('订单编码/交易号'),
-        key: 'trade_no',
-        width: 220,
-        render: (_, item) => (
-          <Text copyable ellipsis style={{ maxWidth: 190 }}>
-            {formatInvoiceCode(item)}
-          </Text>
-        ),
-      },
-      {
-        title: t('商品/套餐'),
-        dataIndex: 'product_name',
-        key: 'product_name',
-        width: 160,
-        render: (value) => value || <Text type='tertiary'>-</Text>,
-      },
-      {
-        title: t('支付渠道'),
-        dataIndex: 'payment_method',
-        key: 'payment_method',
-        width: 120,
-        render: (_, item) => (
-          <Tag shape='circle' color='grey'>
-            {t(getInvoicePaymentLabelForItem(item))}
-          </Tag>
-        ),
-      },
-      {
-        title: t('支付金额'),
-        dataIndex: 'money',
-        key: 'money',
-        width: 120,
-        render: (value) => <Text type='danger'>{formatMoney(value)}</Text>,
-      },
-      {
-        title: t('额度'),
-        dataIndex: 'amount',
-        key: 'amount',
-        width: 120,
-        render: (value) =>
-          Number(value || 0) > 0 ? (
-            <Text>{renderQuota(value)}</Text>
-          ) : (
-            <Text type='tertiary'>-</Text>
-          ),
-      },
-      {
-        title: t('支付时间'),
-        key: 'complete_time',
-        width: 160,
-        render: (_, item) =>
-          formatInvoiceTime(item?.complete_time || item?.create_time),
-      },
-    ],
-    [t],
-  );
-
-  const invoiceProductItemColumns = useMemo(
-    () => [
-      {
-        title: t('产品名称'),
-        dataIndex: 'product_name',
-        key: 'product_name',
-        width: 180,
-      },
-      {
-        title: t('规格说明'),
-        dataIndex: 'specification',
-        key: 'specification',
-        width: 180,
-        render: (value) => value || <Text type='tertiary'>-</Text>,
-      },
-      {
-        title: t('数量'),
-        key: 'quantity',
-        width: 110,
-        render: (_, item) => formatInvoiceProductQuantity(item),
-      },
-      {
-        title: t('单价'),
-        dataIndex: 'unit_price',
-        key: 'unit_price',
-        width: 120,
-        render: (value) => formatMoney(value),
-      },
-      {
-        title: t('金额'),
-        dataIndex: 'money',
-        key: 'money',
-        width: 120,
-        render: (value) => <Text type='danger'>{formatMoney(value)}</Text>,
-      },
-      {
-        title: t('额度'),
-        dataIndex: 'quota',
-        key: 'quota',
-        width: 130,
-        render: (value) => (Number(value || 0) > 0 ? renderQuota(value) : '-'),
-      },
-      {
-        title: t('产品备注'),
-        dataIndex: 'remark',
-        key: 'remark',
-        width: 180,
-        render: (value) => value || <Text type='tertiary'>-</Text>,
-      },
-    ],
-    [t],
-  );
-
-  const invoiceColumns = useMemo(() => {
-    const isReviewMode = userIsAdmin && activeTab === 'invoices';
-    const columns = [
-      {
-        title: t('状态'),
-        dataIndex: 'status',
-        key: 'status',
-        width: 100,
-        render: renderInvoiceStatusTag,
-      },
-    ];
-
-    if (isReviewMode) {
-      columns.push({
-        title: t('用户'),
-        key: 'username',
-        width: 180,
-        render: (_, record) => {
-          if (!record?.username) {
-            return <Text type='tertiary'>-</Text>;
-          }
-          return (
-            <Space spacing={8} align='center'>
-              <Avatar size='extra-small' color={stringToColor(record.username)}>
-                {record.username.slice(0, 1).toUpperCase()}
-              </Avatar>
-              <div className='flex flex-col leading-5'>
-                <Text type='tertiary' size='small'>
-                  ID: {record.user_id}
-                </Text>
-                <Text
-                  link
-                  size='small'
-                  style={{ cursor: 'pointer' }}
-                  onClick={() => filterByUsername(record.username)}
-                >
-                  {record.username}
-                </Text>
-                {record.display_name ? (
-                  <Text type='tertiary'>{record.display_name}</Text>
-                ) : null}
-              </div>
-            </Space>
-          );
-        },
-      });
-    }
-
-    columns.push(
-      {
-        title: t('发票抬头'),
-        key: 'title',
-        width: 240,
-        render: (_, record) => (
-          <div className='flex flex-col gap-1'>
-            <Space wrap>
-              <Tag
-                shape='circle'
-                size='small'
-                color={record?.invoice_type === 'special' ? 'red' : 'green'}
-              >
-                {t(getInvoiceTypeLabel(record?.invoice_type))}
-              </Tag>
-              <Tag shape='circle' size='small' color='blue'>
-                {t(record?.title_type === 'company' ? '企业' : '个人')}
-              </Tag>
-              <Tag
-                shape='circle'
-                size='small'
-                color={
-                  record?.source_type === 'manual_transfer' ? 'orange' : 'grey'
-                }
-              >
-                {t(
-                  record?.source_type === 'manual_transfer'
-                    ? '转账'
-                    : '平台订单',
-                )}
-              </Tag>
-              <Text
-                strong
-                copyable={{ content: buildInvoiceTitleCopyText(record) }}
-              >
-                {record?.title || '-'}
-              </Text>
-            </Space>
-            {record?.need_detail_bill !== false ? (
-              <Tag shape='circle' size='small' color='cyan'>
-                {t('已申请明细账单')}
-              </Tag>
-            ) : null}
-            {record?.need_service_confirmation ? (
-              <Tag shape='circle' size='small' color='purple'>
-                {t('已申请产品明细清单')}
-              </Tag>
-            ) : null}
-            {record?.tax_number ? (
-              <Text
-                type='tertiary'
-                size='small'
-                copyable={{ content: buildInvoiceTitleCopyText(record) }}
-              >
-                {record.tax_number}
-              </Text>
-            ) : null}
-          </div>
-        ),
-      },
-      {
-        title: t('申请金额'),
-        key: 'total',
-        width: 140,
-        render: (_, record) => (
-          <div className='flex flex-col gap-1'>
-            <Text type='danger'>{formatMoney(record?.total_money)}</Text>
-            {Number(record?.total_quota || 0) > 0 ? (
-              <Text type='tertiary' size='small'>
-                {renderQuota(record.total_quota)}
-              </Text>
-            ) : null}
-          </div>
-        ),
-      },
-      {
-        title: t('订单'),
-        key: 'items',
-        width: 260,
-        render: (_, record) => (
-          <div className='flex flex-col gap-1'>
-            <Text type='tertiary' size='small'>
-              {(record?.items || []).length} {t('笔订单')}
-            </Text>
-            {(record?.items || []).slice(0, 2).map((item) => (
-              <Text key={item.id} copyable ellipsis style={{ maxWidth: 220 }}>
-                {item.trade_no || `${item.order_type}-${item.order_id}`}
-              </Text>
-            ))}
-          </div>
-        ),
-      },
-      {
-        title: t('接收方式'),
-        key: 'contact',
-        width: 180,
-        render: (_, record) => (
-          <div className='flex flex-col gap-1'>
-            <Text copyable>{record?.email || '-'}</Text>
-            {record?.phone ? (
-              <Text type='tertiary' size='small'>
-                {record.phone}
-              </Text>
-            ) : null}
-          </div>
-        ),
-      },
-      {
-        title: t('发票信息'),
-        key: 'invoice_info',
-        width: 240,
-        render: (_, record) => {
-          const fileUrl = getInvoiceFileUrl(record);
-          const hasInvoiceInfo =
-            fileUrl ||
-            record?.invoice_url ||
-            record?.invoice_send_status ||
-            record?.invoice_send_error;
-          return (
-            <div className='flex flex-col gap-1'>
-              {!hasInvoiceInfo ? <Text type='tertiary'>-</Text> : null}
-              <Space wrap spacing={4}>
-                {fileUrl ? (
-                  <Button
-                    size='small'
-                    theme='borderless'
-                    style={{ padding: 0 }}
-                    onClick={() => viewInvoicePdf(record)}
-                  >
-                    {t('查看 PDF')}
-                  </Button>
-                ) : null}
-                {record?.invoice_url ? (
-                  <a href={record.invoice_url} target='_blank' rel='noreferrer'>
-                    {t('查看链接')}
-                  </a>
-                ) : null}
-              </Space>
-              {record?.invoice_send_status ? (
-                <Space wrap spacing={4}>
-                  {renderInvoiceSendStatusTag(record.invoice_send_status)}
-                  {record?.invoice_sent_to ? (
-                    <Text type='tertiary' size='small' copyable>
-                      {record.invoice_sent_to}
-                    </Text>
-                  ) : null}
-                </Space>
-              ) : null}
-              {record?.invoice_send_status === 'failed' &&
-              record?.invoice_send_error ? (
-                <Text
-                  type='danger'
-                  size='small'
-                  ellipsis={{ showTooltip: true }}
-                  style={{ maxWidth: 200 }}
-                >
-                  {record.invoice_send_error}
-                </Text>
-              ) : null}
-            </div>
-          );
-        },
-      },
-      {
-        title: t('提交时间'),
-        dataIndex: 'created_at',
-        key: 'created_at',
-        width: 150,
-        render: (value) => (value ? timestamp2string(value) : '-'),
-      },
-      {
-        title: t('备注'),
-        key: 'remark',
-        render: (_, record) => record?.admin_remark || record?.remark || '-',
-      },
-    );
-
-    if (isReviewMode) {
-      columns.push({
-        title: t('操作'),
-        key: 'action',
-        width: 260,
-        render: (_, record) => (
-          <Space wrap>
-            <Button
-              size='small'
-              theme='outline'
-              onClick={() => viewInvoiceDetailBill(record)}
-            >
-              {t('明细账单')}
-            </Button>
-            <Button
-              size='small'
-              theme='outline'
-              onClick={() => viewInvoiceServiceConfirmation(record)}
-            >
-              {t('产品明细清单')}
-            </Button>
-            {record?.status === 'pending' ? (
-              <>
-                <Button
-                  size='small'
-                  type='primary'
-                  theme='outline'
-                  onClick={() => openInvoiceReviewModal(record, 'approve')}
-                >
-                  {t('通过')}
-                </Button>
-                <Button
-                  size='small'
-                  type='danger'
-                  theme='outline'
-                  onClick={() => openInvoiceReviewModal(record, 'reject')}
-                >
-                  {t('驳回')}
-                </Button>
-              </>
-            ) : null}
-            {record?.status === 'invoiced' && record?.invoice_file_name ? (
-              <Button
-                size='small'
-                type='warning'
-                theme='outline'
-                onClick={() => openResendInvoiceEmailModal(record)}
-              >
-                {t('重新发送')}
-              </Button>
-            ) : null}
-          </Space>
-        ),
-      });
-    }
-
-    return columns;
-  }, [userIsAdmin, activeTab, t]);
-
-  const renderRecordFilterPanel = () => (
-    <div className='mb-3'>
-      <div className='flex items-center gap-2'>
-        <Input
-          prefix={<IconSearch />}
-          placeholder={t('订单号 / 商品名')}
-          value={filters.keyword}
-          onChange={(value) => handleFilterChange('keyword', value)}
-          onEnterPress={() => applyFilters()}
-          showClear
-          style={{ flex: 1 }}
-        />
-        <Button
-          icon={<IconFilter />}
-          theme={showFilters ? 'solid' : 'light'}
-          type={activeFilterTags.length > 0 ? 'primary' : 'tertiary'}
-          onClick={() => setShowFilters((current) => !current)}
-        >
-          {t('筛选')}
-          {activeFilterTags.length > 0 ? ` (${activeFilterTags.length})` : ''}
-        </Button>
-        <Button type='primary' onClick={() => applyFilters()}>
-          {t('搜索')}
-        </Button>
-        {activeFilterTags.length > 0 ? (
-          <Button theme='borderless' type='tertiary' onClick={resetFilters}>
-            {t('重置')}
-          </Button>
-        ) : null}
-      </div>
-
-      {!showFilters && activeFilterTags.length > 0 ? (
-        <div className='flex flex-wrap items-center gap-1 mt-2'>
-          {activeFilterTags.map((tag) => (
-            <Tag
-              key={tag.key}
-              closable
-              size='small'
-              color='blue'
-              shape='circle'
-              onClose={() => removeFilterTag(tag.key)}
-            >
-              {tag.label}
-            </Tag>
-          ))}
-        </div>
-      ) : null}
-
-      <Collapsible isOpen={showFilters} keepDOM>
-        <div
-          className='mt-2 rounded-lg p-3 flex flex-wrap items-end gap-3'
-          style={{
-            background: 'var(--semi-color-fill-0)',
-            border: '1px solid var(--semi-color-border)',
-          }}
-        >
-          {userIsAdmin ? (
-            <div style={{ minWidth: 160, flex: 1 }}>
-              <div
-                className='text-xs mb-1'
-                style={{ color: 'var(--semi-color-text-2)' }}
-              >
-                {t('ID/用户名')}
-              </div>
-              <Input
-                placeholder={t('ID/用户名')}
-                value={filters.username}
-                onChange={(value) => handleFilterChange('username', value)}
-                onEnterPress={() => applyFilters()}
-                showClear
-                size='small'
-              />
-            </div>
-          ) : null}
-          <div style={{ minWidth: 120, flex: 1 }}>
-            <div
-              className='text-xs mb-1'
-              style={{ color: 'var(--semi-color-text-2)' }}
-            >
-              {t('状态')}
-            </div>
-            <Select
-              value={filters.status}
-              optionList={STATUS_OPTIONS.map((item) => ({
-                ...item,
-                label: t(item.label),
-              }))}
-              onChange={(value) => handleFilterChange('status', value)}
-              size='small'
-              style={{ width: '100%' }}
-            />
-          </div>
-          <div style={{ minWidth: 130, flex: 1 }}>
-            <div
-              className='text-xs mb-1'
-              style={{ color: 'var(--semi-color-text-2)' }}
-            >
-              {t('支付方式')}
-            </div>
-            <Select
-              value={filters.paymentMethod}
-              optionList={PAYMENT_OPTIONS.map((item) => ({
-                ...item,
-                label: t(item.label),
-              }))}
-              onChange={(value) => handleFilterChange('paymentMethod', value)}
-              size='small'
-              style={{ width: '100%' }}
-            />
-          </div>
-        </div>
-      </Collapsible>
-    </div>
-  );
-
-  const renderRiskFilterPanel = () => (
-    <div className='mb-3'>
-      <div
-        className='rounded-lg p-3 flex flex-wrap items-end gap-3'
-        style={{
-          background: 'var(--semi-color-fill-0)',
-          border: '1px solid var(--semi-color-border)',
-        }}
-      >
-        <div style={{ minWidth: 220, flex: 2 }}>
-          <div
-            className='text-xs mb-1'
-            style={{ color: 'var(--semi-color-text-2)' }}
-          >
-            {t('订单号')}
-          </div>
-          <Input
-            prefix={<IconSearch />}
-            placeholder={t('订单号')}
-            value={riskFilters.keyword}
-            onChange={(value) => handleRiskFilterChange('keyword', value)}
-            onEnterPress={() => applyRiskFilters()}
-            showClear
-            size='small'
-          />
-        </div>
-        <div style={{ minWidth: 160, flex: 1 }}>
-          <div
-            className='text-xs mb-1'
-            style={{ color: 'var(--semi-color-text-2)' }}
-          >
-            {t('ID/用户名')}
-          </div>
-          <Input
-            placeholder={t('ID/用户名')}
-            value={riskFilters.username}
-            onChange={(value) => handleRiskFilterChange('username', value)}
-            onEnterPress={() => applyRiskFilters()}
-            showClear
-            size='small'
-          />
-        </div>
-        <div style={{ minWidth: 120, flex: 1 }}>
-          <div
-            className='text-xs mb-1'
-            style={{ color: 'var(--semi-color-text-2)' }}
-          >
-            {t('状态')}
-          </div>
-          <Select
-            value={riskFilters.status}
-            optionList={RISK_STATUS_OPTIONS.map((item) => ({
-              ...item,
-              label: t(item.label),
-            }))}
-            onChange={(value) => handleRiskFilterChange('status', value)}
-            size='small'
-            style={{ width: '100%' }}
-          />
-        </div>
-        <div style={{ minWidth: 130, flex: 1 }}>
-          <div
-            className='text-xs mb-1'
-            style={{ color: 'var(--semi-color-text-2)' }}
-          >
-            {t('订单类型')}
-          </div>
-          <Select
-            value={riskFilters.recordType}
-            optionList={RISK_RECORD_TYPE_OPTIONS.map((item) => ({
-              ...item,
-              label: t(item.label),
-            }))}
-            onChange={(value) => handleRiskFilterChange('recordType', value)}
-            size='small'
-            style={{ width: '100%' }}
-          />
-        </div>
-        <div style={{ minWidth: 160, flex: 1 }}>
-          <div
-            className='text-xs mb-1'
-            style={{ color: 'var(--semi-color-text-2)' }}
-          >
-            {t('异常原因')}
-          </div>
-          <Select
-            value={riskFilters.reason}
-            optionList={RISK_REASON_OPTIONS.map((item) => ({
-              ...item,
-              label: t(item.label),
-            }))}
-            onChange={(value) => handleRiskFilterChange('reason', value)}
-            size='small'
-            style={{ width: '100%' }}
-          />
-        </div>
-        <Space>
-          <Button type='primary' onClick={() => applyRiskFilters()}>
-            {t('搜索')}
-          </Button>
-          <Button theme='borderless' type='tertiary' onClick={resetRiskFilters}>
-            {t('重置')}
-          </Button>
-        </Space>
-      </div>
-    </div>
-  );
-
-  const renderWithdrawalFilterPanel = () => (
-    <div className='mb-3'>
-      <div
-        className='rounded-lg p-3 flex flex-wrap items-end gap-3'
-        style={{
-          background: 'var(--semi-color-fill-0)',
-          border: '1px solid var(--semi-color-border)',
-        }}
-      >
-        {userIsAdmin && activeTab === 'withdrawals' ? (
-          <div style={{ minWidth: 180, flex: 1 }}>
-            <div
-              className='text-xs mb-1'
-              style={{ color: 'var(--semi-color-text-2)' }}
-            >
-              {t('ID/用户名')}
-            </div>
-            <Input
-              placeholder={t('ID/用户名')}
-              value={withdrawalFilters.username}
-              onChange={(value) =>
-                handleWithdrawalFilterChange('username', value)
-              }
-              onEnterPress={() => applyWithdrawalFilters()}
-              showClear
-              size='small'
-            />
-          </div>
-        ) : null}
-        <div style={{ minWidth: 140, flex: 1 }}>
-          <div
-            className='text-xs mb-1'
-            style={{ color: 'var(--semi-color-text-2)' }}
-          >
-            {t('状态')}
-          </div>
-          <Select
-            value={withdrawalFilters.status}
-            optionList={WITHDRAWAL_STATUS_OPTIONS.map((item) => ({
-              ...item,
-              label: t(item.label),
-            }))}
-            onChange={(value) => handleWithdrawalFilterChange('status', value)}
-            size='small'
-            style={{ width: '100%' }}
-          />
-        </div>
-        <Space>
-          <Button type='primary' onClick={() => applyWithdrawalFilters()}>
-            {t('搜索')}
-          </Button>
-          <Button
-            theme='borderless'
-            type='tertiary'
-            onClick={resetWithdrawalFilters}
-          >
-            {t('重置')}
-          </Button>
-        </Space>
-      </div>
-    </div>
-  );
-
-  const renderInvoiceFilterPanel = () => (
-    <div className='mb-3 flex flex-wrap items-end gap-3'>
-      {userIsAdmin ? (
-        <div style={{ minWidth: 180, flex: 1 }}>
-          <div
-            className='text-xs mb-1'
-            style={{ color: 'var(--semi-color-text-2)' }}
-          >
-            {t('ID/用户名')}
-          </div>
-          <Input
-            placeholder={t('ID/用户名')}
-            value={invoiceFilters.username}
-            onChange={(value) => handleInvoiceFilterChange('username', value)}
-            onEnterPress={() => applyInvoiceFilters()}
-            showClear
-            size='small'
-          />
-        </div>
-      ) : null}
-      <div style={{ minWidth: 140, flex: 1 }}>
-        <div
-          className='text-xs mb-1'
-          style={{ color: 'var(--semi-color-text-2)' }}
-        >
-          {t('状态')}
-        </div>
-        <Select
-          value={invoiceFilters.status}
-          optionList={INVOICE_STATUS_OPTIONS.map((item) => ({
-            ...item,
-            label: t(item.label),
-          }))}
-          onChange={(value) => handleInvoiceFilterChange('status', value)}
-          size='small'
-          style={{ width: '100%' }}
-        />
-      </div>
-      <Space>
-        <Button type='primary' onClick={() => applyInvoiceFilters()}>
-          {t('搜索')}
-        </Button>
-        <Button
-          theme='borderless'
-          type='tertiary'
-          onClick={resetInvoiceFilters}
-        >
-          {t('重置')}
-        </Button>
-        {!userIsAdmin ? (
-          <Button
-            type='primary'
-            theme='outline'
-            onClick={() => openInvoiceApplyModal()}
-          >
-            {t('申请发票')}
-          </Button>
-        ) : null}
-      </Space>
-    </div>
-  );
-
-  const renderRecordsTable = () => (
-    <>
-      {renderRecordFilterPanel()}
-      <Table
-        columns={recordColumns}
-        dataSource={topups}
-        loading={loading}
-        rowKey={(record) =>
-          `${record?.record_type || 'topup'}-${record?.id || '0'}`
-        }
-        size='small'
-        pagination={{
-          currentPage: page,
-          pageSize,
-          total,
-          showSizeChanger: true,
-          pageSizeOpts: [10, 20, 50, 100],
-          onPageChange: (currentPage) => setPage(currentPage),
-          onPageSizeChange: (currentPageSize) => {
-            setPageSize(currentPageSize);
-            setPage(1);
-          },
-        }}
-        scroll={{ x: '100%' }}
-        empty={buildTableEmpty(t, '暂无支付记录')}
-      />
-    </>
-  );
-
-  const renderDashboardBoard = () => (
-    <div className='space-y-4'>
-      <div
-        className='rounded-lg p-3 flex flex-wrap items-end gap-3'
-        style={{
-          background: 'var(--semi-color-fill-0)',
-          border: '1px solid var(--semi-color-border)',
-        }}
-      >
-        <div style={{ minWidth: 260, flex: 2 }}>
-          <div
-            className='text-xs mb-1'
-            style={{ color: 'var(--semi-color-text-2)' }}
-          >
-            {t('时间范围')}
-          </div>
-          <Space wrap>
-            {DASHBOARD_PRESET_OPTIONS.map((item) => (
-              <Button
-                key={item.key}
-                size='small'
-                type={dashboardPreset === item.key ? 'primary' : 'tertiary'}
-                theme={dashboardPreset === item.key ? 'solid' : 'outline'}
-                onClick={() => handleDashboardPresetChange(item.key)}
-              >
-                {t(item.label)}
-              </Button>
-            ))}
-          </Space>
-        </div>
-        <div style={{ minWidth: 280, flex: 2 }}>
-          <div
-            className='text-xs mb-1'
-            style={{ color: 'var(--semi-color-text-2)' }}
-          >
-            {t('自定义时间')}
-          </div>
-          <DatePicker
-            type='dateTimeRange'
-            value={dashboardDateRange}
-            onChange={handleDashboardDateRangeChange}
-            style={{ width: '100%' }}
-          />
-        </div>
-        <div style={{ minWidth: 120 }}>
-          <div
-            className='text-xs mb-1'
-            style={{ color: 'var(--semi-color-text-2)' }}
-          >
-            {t('榜单条数')}
-          </div>
-          <Select
-            value={dashboardRankLimit}
-            optionList={DASHBOARD_RANK_LIMIT_OPTIONS.map((item) => ({
-              ...item,
-              label: item.label,
-            }))}
-            onChange={(value) => setDashboardRankLimit(Number(value || 10))}
-            size='small'
-            style={{ width: '100%' }}
-          />
-        </div>
-        <Button
-          type='primary'
-          loading={dashboardLoading}
-          onClick={refreshDashboard}
-        >
-          {t('刷新')}
-        </Button>
-      </div>
-
-      <div
-        className='grid gap-3'
-        style={{
-          gridTemplateColumns: isMobile
-            ? '1fr'
-            : 'repeat(auto-fit, minmax(180px, 1fr))',
-        }}
-      >
-        {dashboardSummaryCards.map((item) => (
-          <Card
-            key={item.key}
-            bordered={false}
-            bodyStyle={{ padding: 16 }}
-            style={{
-              background: 'var(--semi-color-bg-1)',
-              border: '1px solid var(--semi-color-border)',
-            }}
-          >
-            <Text type='tertiary' size='small'>
-              {t(item.label)}
-            </Text>
-            <div className='mt-2 text-xl font-semibold'>{item.value}</div>
-            <Text type='tertiary' size='small'>
-              {item.helper}
-            </Text>
-          </Card>
-        ))}
-      </div>
-
-      <div
-        className='grid gap-4'
-        style={{
-          gridTemplateColumns: isMobile
-            ? '1fr'
-            : 'minmax(0, 1.6fr) minmax(280px, 1fr)',
-        }}
-      >
-        <Card
-          bordered={false}
-          bodyStyle={{ padding: 0 }}
-          style={{
-            background: 'var(--semi-color-bg-1)',
-            border: '1px solid var(--semi-color-border)',
-          }}
-          title={t('充值金额榜单')}
-        >
-          <Table
-            columns={dashboardRankingColumns}
-            dataSource={dashboardRankings}
-            loading={dashboardLoading}
-            rowKey={(record) =>
-              String(record?.user_id || record?.username || '')
-            }
-            size='small'
-            pagination={false}
-            scroll={{ x: '100%' }}
-            empty={buildTableEmpty(t, '暂无充值榜单数据')}
-          />
-        </Card>
-
-        <Card
-          bordered={false}
-          bodyStyle={{ padding: 16 }}
-          style={{
-            background: 'var(--semi-color-bg-1)',
-            border: '1px solid var(--semi-color-border)',
-          }}
-          title={t('支付方式分布')}
-        >
-          {dashboardPaymentMethods.length === 0 ? (
-            buildTableEmpty(t, '暂无统计数据')
-          ) : (
-            <div className='space-y-3'>
-              {dashboardPaymentMethods.map((item) => (
-                <div
-                  key={item.method}
-                  className='flex items-center justify-between gap-3'
-                >
-                  <div className='flex items-center gap-2'>
-                    {renderPaymentMethod(item.method)}
-                    <Text type='tertiary' size='small'>
-                      {formatCount(item.orderCount)} {t('单')}
-                    </Text>
-                  </div>
-                  <Text strong>
-                    {formatMoneyAmounts(item.amounts, item.money)}
-                  </Text>
-                </div>
-              ))}
-            </div>
-          )}
-        </Card>
-      </div>
-    </div>
-  );
-
-  const renderRiskCaseTable = () => (
-    <>
-      {renderRiskFilterPanel()}
-      <Table
-        columns={riskCaseColumns}
-        dataSource={riskCases}
-        loading={riskLoading}
-        rowKey={(record) => String(record?.id || 0)}
-        size='small'
-        pagination={{
-          currentPage: riskPage,
-          pageSize: riskPageSize,
-          total: riskTotal,
-          showSizeChanger: true,
-          pageSizeOpts: [10, 20, 50, 100],
-          onPageChange: (currentPage) => setRiskPage(currentPage),
-          onPageSizeChange: (currentPageSize) => {
-            setRiskPageSize(currentPageSize);
-            setRiskPage(1);
-          },
-        }}
-        scroll={{ x: '100%' }}
-        empty={buildTableEmpty(t, '暂无异常单')}
-      />
-    </>
-  );
-
-  const renderWithdrawalTable = () => (
-    <>
-      {renderWithdrawalFilterPanel()}
-      <Table
-        columns={withdrawalColumns}
-        dataSource={withdrawals}
-        loading={withdrawalLoading}
-        rowKey={(record) => String(record?.id || 0)}
-        size='small'
-        pagination={{
-          currentPage: withdrawalPage,
-          pageSize: withdrawalPageSize,
-          total: withdrawalTotal,
-          showSizeChanger: true,
-          pageSizeOpts: [10, 20, 50, 100],
-          onPageChange: (currentPage) => setWithdrawalPage(currentPage),
-          onPageSizeChange: (currentPageSize) => {
-            setWithdrawalPageSize(currentPageSize);
-            setWithdrawalPage(1);
-          },
-        }}
-        scroll={{ x: '100%' }}
-        empty={buildTableEmpty(
-          t,
-          activeTab === 'withdrawals' ? '暂无提现审核记录' : '暂无提现订单',
-        )}
-      />
-    </>
-  );
-
-  const renderInvoiceDetailValue = (label, content, copyable = false) => {
-    const empty = content === undefined || content === null || content === '';
-    return (
-      <div
-        className='rounded-lg p-3'
-        style={{
-          background: 'var(--semi-color-fill-0)',
-          border: '1px solid var(--semi-color-border)',
-        }}
-      >
-        <Text type='tertiary' size='small'>
-          {t(label)}
-        </Text>
-        <div className='mt-1 break-all'>
-          {React.isValidElement(content) ? (
-            content
-          ) : (
-            <Text copyable={copyable && !empty}>{displayValue(content)}</Text>
-          )}
-        </div>
-      </div>
-    );
-  };
-
-  const renderInvoiceDetailModalContent = () => {
-    const detail = invoiceDetail;
-    if (!detail && !invoiceDetailLoading) {
-      return buildTableEmpty(t, '暂无发票详情');
-    }
-
-    const items = detail?.items || [];
-    const productItems = detail?.product_items || [];
-    const infoGridStyle = {
-      gridTemplateColumns: isMobile ? '1fr' : 'repeat(3, minmax(0, 1fr))',
-    };
-
-    return (
-      <div className='space-y-4'>
-        <Card
-          title={t('申请信息')}
-          bordered={false}
-          bodyStyle={{ padding: 12 }}
-          style={{ border: '1px solid var(--semi-color-border)' }}
-        >
-          <div className='grid gap-3' style={infoGridStyle}>
-            {renderInvoiceDetailValue(
-              '申请编号',
-              `#${detail?.id || '-'}`,
-              true,
-            )}
-            {renderInvoiceDetailValue(
-              '状态',
-              renderInvoiceStatusTag(detail?.status),
-            )}
-            {renderInvoiceDetailValue(
-              '申请时间',
-              formatInvoiceTime(detail?.created_at),
-            )}
-            {renderInvoiceDetailValue(
-              '申请用户',
-              formatInvoiceUser(detail),
-              true,
-            )}
-            {renderInvoiceDetailValue(
-              '凭证来源',
-              detail?.source_type === 'manual_transfer'
-                ? t('转账')
-                : t('平台订单'),
-            )}
-            {renderInvoiceDetailValue(
-              '交易数量',
-              `${items.length} ${t('笔交易')}`,
-            )}
-            {renderInvoiceDetailValue(
-              '合计支付金额',
-              <Text type='danger'>{formatMoney(detail?.total_money)}</Text>,
-            )}
-            {renderInvoiceDetailValue(
-              '合计额度',
-              Number(detail?.total_quota || 0) > 0
-                ? renderQuota(detail.total_quota)
-                : '-',
-            )}
-            {renderInvoiceDetailValue(
-              '手续费',
-              Number(detail?.service_fee_quota || 0) > 0 ? (
-                <Text type='warning'>
-                  {renderQuota(detail.service_fee_quota)}
-                  {detail?.status === 'rejected' ? `（${t('已退还')}）` : ''}
-                </Text>
-              ) : (
-                '-'
-              ),
-            )}
-            {renderInvoiceDetailValue(
-              '明细账单',
-              detail?.need_detail_bill !== false
-                ? t('需要随发票发送')
-                : t('不需要'),
-            )}
-            {renderInvoiceDetailValue(
-              '产品明细清单',
-              detail?.need_service_confirmation
-                ? t('需要随发票发送')
-                : t('不需要'),
-            )}
-          </div>
-          {isManualInvoice(detail) ? (
-            <div
-              className='mt-3 rounded-lg p-3'
-              style={{
-                background: 'var(--semi-color-warning-light-default)',
-                border: '1px solid var(--semi-color-warning)',
-              }}
-            >
-              <Text type='warning'>
-                {t(
-                  '该申请包含人工录入的银行转账资料，审核时必须核对流水号、付款方、金额和转账时间；该记录不会影响钱包余额。',
-                )}
-              </Text>
-            </div>
-          ) : null}
-        </Card>
-
-        <Card
-          title={t('发票抬头与接收信息')}
-          bordered={false}
-          bodyStyle={{ padding: 12 }}
-          style={{ border: '1px solid var(--semi-color-border)' }}
-        >
-          <div className='grid gap-3' style={infoGridStyle}>
-            {renderInvoiceDetailValue(
-              '发票类型',
-              t(getInvoiceTypeLabel(detail?.invoice_type)),
-            )}
-            {renderInvoiceDetailValue(
-              '抬头类型',
-              t(detail?.title_type === 'company' ? '企业' : '个人'),
-            )}
-            {renderInvoiceDetailValue(
-              detail?.invoice_type === 'special' ? '单位名称' : '抬头名称',
-              <Text copyable={{ content: buildInvoiceTitleCopyText(detail) }}>
-                {displayValue(detail?.title)}
-              </Text>,
-            )}
-            {renderInvoiceDetailValue(
-              '税号',
-              <Text copyable={{ content: buildInvoiceTitleCopyText(detail) }}>
-                {displayValue(detail?.tax_number)}
-              </Text>,
-            )}
-            {renderInvoiceDetailValue(
-              '注册地址',
-              detail?.registered_address,
-              true,
-            )}
-            {renderInvoiceDetailValue(
-              '注册电话',
-              detail?.registered_phone,
-              true,
-            )}
-            {renderInvoiceDetailValue('开户银行', detail?.bank_name, true)}
-            {renderInvoiceDetailValue('银行账号', detail?.bank_account, true)}
-            {renderInvoiceDetailValue('接收邮箱', detail?.email, true)}
-            {renderInvoiceDetailValue('手机号', detail?.phone, true)}
-            {renderInvoiceDetailValue('用户备注', detail?.remark)}
-          </div>
-        </Card>
-
-        <Card
-          title={t('交易明细')}
-          bordered={false}
-          bodyStyle={{ padding: 0 }}
-          style={{ border: '1px solid var(--semi-color-border)' }}
-        >
-          <Table
-            columns={invoiceDetailItemColumns}
-            dataSource={items}
-            loading={invoiceDetailLoading}
-            rowKey={(item) => String(item?.id || getInvoiceItemKey(item))}
-            size='small'
-            pagination={false}
-            scroll={{ x: '100%' }}
-            empty={buildTableEmpty(t, '暂无交易明细')}
-          />
-        </Card>
-
-        <Card
-          title={t('产品明细清单')}
-          bordered={false}
-          bodyStyle={{ padding: 0 }}
-          style={{ border: '1px solid var(--semi-color-border)' }}
-        >
-          <Table
-            columns={invoiceProductItemColumns}
-            dataSource={productItems}
-            loading={invoiceDetailLoading}
-            rowKey={(item, index) => String(item?.id || `product-${index}`)}
-            size='small'
-            pagination={false}
-            scroll={{ x: '100%' }}
-            empty={buildTableEmpty(t, '暂无产品明细')}
-          />
-        </Card>
-
-        <Card
-          title={t('审核与开票信息')}
-          bordered={false}
-          bodyStyle={{ padding: 12 }}
-          style={{ border: '1px solid var(--semi-color-border)' }}
-        >
-          <div className='grid gap-3' style={infoGridStyle}>
-            {renderInvoiceDetailValue(
-              '审核人',
-              formatInvoiceReviewer(detail),
-              true,
-            )}
-            {renderInvoiceDetailValue(
-              '审核时间',
-              formatInvoiceTime(detail?.reviewed_at),
-            )}
-            {renderInvoiceDetailValue('发票链接', detail?.invoice_url, true)}
-            {renderInvoiceDetailValue(
-              '发票 PDF',
-              getInvoiceFileUrl(detail) ? (
-                <Button
-                  size='small'
-                  theme='borderless'
-                  style={{ padding: 0 }}
-                  onClick={() => viewInvoicePdf(detail)}
-                >
-                  {detail?.invoice_file_name || t('查看 PDF')}
-                </Button>
-              ) : (
-                '-'
-              ),
-            )}
-            {renderInvoiceDetailValue(
-              '邮件状态',
-              detail?.invoice_send_status
-                ? renderInvoiceSendStatusTag(detail.invoice_send_status)
-                : '-',
-            )}
-            {renderInvoiceDetailValue(
-              '发送邮箱',
-              detail?.invoice_sent_to,
-              true,
-            )}
-            {renderInvoiceDetailValue(
-              '发送时间',
-              formatInvoiceTime(detail?.invoice_sent_at),
-            )}
-            {renderInvoiceDetailValue('发送错误', detail?.invoice_send_error)}
-            {renderInvoiceDetailValue(
-              '管理员备注/驳回原因',
-              detail?.admin_remark,
-            )}
-          </div>
-        </Card>
-      </div>
-    );
-  };
-
-  const renderInvoiceTable = () => (
-    <>
-      {renderInvoiceFilterPanel()}
-      <Table
-        columns={invoiceColumns}
-        dataSource={invoices}
-        loading={invoiceLoading}
-        rowKey={(record) => String(record?.id || 0)}
-        size='small'
-        pagination={{
-          currentPage: invoicePage,
-          pageSize: invoicePageSize,
-          total: invoiceTotal,
-          showSizeChanger: true,
-          pageSizeOpts: [10, 20, 50, 100],
-          onPageChange: (currentPage) => setInvoicePage(currentPage),
-          onPageSizeChange: (currentPageSize) => {
-            setInvoicePageSize(currentPageSize);
-            setInvoicePage(1);
-          },
-        }}
-        scroll={{ x: '100%' }}
-        empty={buildTableEmpty(t, '暂无发票申请')}
-      />
-    </>
-  );
-
   return (
     <>
       <Modal
+        className='topup-history-modal'
         title={t('支付记录')}
         visible={visible}
         onCancel={onCancel}
@@ -4738,40 +2560,178 @@ const TopupHistoryModal = ({
         size={isMobile ? 'full-width' : 'large'}
         style={isMobile ? undefined : { width: '1400px', maxWidth: '95vw' }}
       >
-        {userIsAdmin ? (
-          <Tabs type='card' activeKey={activeTab} onChange={setActiveTab}>
-            <Tabs.TabPane tab={t('支付记录')} itemKey='records'>
-              {renderRecordsTable()}
-            </Tabs.TabPane>
-            <Tabs.TabPane tab={t('发票')} itemKey='invoices'>
-              {renderInvoiceTable()}
-            </Tabs.TabPane>
-            <Tabs.TabPane tab={t('我的提现记录')} itemKey='my-withdrawals'>
-              {renderWithdrawalTable()}
-            </Tabs.TabPane>
+        <Tabs type='line' activeKey={activeTab} onChange={setActiveTab}>
+          <Tabs.TabPane tab={t('支付记录')} itemKey='records'>
+            <PaymentRecordsTab
+              t={t}
+              renderRecordNo={renderRecordNo}
+              renderRecordType={renderRecordType}
+              userIsAdmin={userIsAdmin}
+              filterByUsername={filterByUsername}
+              renderPaymentMethod={renderPaymentMethod}
+              isSellableTokenPurchase={isSellableTokenPurchase}
+              isSubscriptionTopup={isSubscriptionTopup}
+              renderStatusBadge={renderStatusBadge}
+              renderInvoiceRecordStatus={renderInvoiceRecordStatus}
+              renderRiskSummary={renderRiskSummary}
+              confirmAdminComplete={confirmAdminComplete}
+              openRiskCaseDetail={openRiskCaseDetail}
+              resolveRiskRecordType={resolveRiskRecordType}
+              canCreateRiskCase={canCreateRiskCase}
+              confirmCreateRiskCase={confirmCreateRiskCase}
+              filters={filters}
+              riskFilters={riskFilters}
+              invoiceStatusMap={invoiceStatusMap}
+              handleFilterChange={handleFilterChange}
+              applyFilters={applyFilters}
+              showFilters={showFilters}
+              activeFilterTags={activeFilterTags}
+              setShowFilters={setShowFilters}
+              resetFilters={resetFilters}
+              removeFilterTag={removeFilterTag}
+              topups={topups}
+              loading={loading}
+              page={page}
+              pageSize={pageSize}
+              total={total}
+              setPage={setPage}
+              setPageSize={setPageSize}
+              buildTableEmpty={buildTableEmpty}
+            />
+          </Tabs.TabPane>
+          <Tabs.TabPane tab={t('发票')} itemKey='invoices'>
+            <InvoicesTab
+              userIsAdmin={userIsAdmin}
+              activeTab={activeTab}
+              t={t}
+              renderInvoiceStatusTag={renderInvoiceStatusTag}
+              filterByUsername={filterByUsername}
+              getInvoiceTypeLabel={getInvoiceTypeLabel}
+              buildInvoiceTitleCopyText={buildInvoiceTitleCopyText}
+              getInvoiceFileUrl={getInvoiceFileUrl}
+              viewInvoicePdf={viewInvoicePdf}
+              renderInvoiceSendStatusTag={renderInvoiceSendStatusTag}
+              viewInvoiceDetailBill={viewInvoiceDetailBill}
+              viewInvoiceServiceConfirmation={viewInvoiceServiceConfirmation}
+              openInvoiceReviewModal={openInvoiceReviewModal}
+              openResendInvoiceEmailModal={openResendInvoiceEmailModal}
+              invoiceFilters={invoiceFilters}
+              handleInvoiceFilterChange={handleInvoiceFilterChange}
+              applyInvoiceFilters={applyInvoiceFilters}
+              resetInvoiceFilters={resetInvoiceFilters}
+              openInvoiceApplyModal={openInvoiceApplyModal}
+              invoices={invoices}
+              invoiceLoading={invoiceLoading}
+              invoicePage={invoicePage}
+              invoicePageSize={invoicePageSize}
+              invoiceTotal={invoiceTotal}
+              setInvoicePage={setInvoicePage}
+              setInvoicePageSize={setInvoicePageSize}
+              buildTableEmpty={buildTableEmpty}
+            />
+          </Tabs.TabPane>
+          <Tabs.TabPane
+            tab={userIsAdmin ? t('我的提现记录') : t('提现订单')}
+            itemKey='my-withdrawals'
+          >
+            <WithdrawalsTab
+              userIsAdmin={userIsAdmin}
+              activeTab={activeTab}
+              t={t}
+              renderWithdrawalStatusTag={renderWithdrawalStatusTag}
+              filterByUsername={filterByUsername}
+              formatAmountCents={formatAmountCents}
+              confirmApproveWithdrawal={confirmApproveWithdrawal}
+              confirmRejectWithdrawal={confirmRejectWithdrawal}
+              withdrawalFilters={withdrawalFilters}
+              withdrawalPage={withdrawalPage}
+              withdrawalPageSize={withdrawalPageSize}
+              withdrawalAppliedFilters={withdrawalAppliedFilters}
+              handleWithdrawalFilterChange={handleWithdrawalFilterChange}
+              applyWithdrawalFilters={applyWithdrawalFilters}
+              resetWithdrawalFilters={resetWithdrawalFilters}
+              withdrawals={withdrawals}
+              withdrawalLoading={withdrawalLoading}
+              withdrawalTotal={withdrawalTotal}
+              setWithdrawalPage={setWithdrawalPage}
+              setWithdrawalPageSize={setWithdrawalPageSize}
+              buildTableEmpty={buildTableEmpty}
+            />
+          </Tabs.TabPane>
+          {userIsAdmin && (
             <Tabs.TabPane tab={t('提现审核')} itemKey='withdrawals'>
-              {renderWithdrawalTable()}
+              <WithdrawalsTab
+                userIsAdmin={userIsAdmin}
+                activeTab={activeTab}
+                t={t}
+                renderWithdrawalStatusTag={renderWithdrawalStatusTag}
+                filterByUsername={filterByUsername}
+                formatAmountCents={formatAmountCents}
+                confirmApproveWithdrawal={confirmApproveWithdrawal}
+                confirmRejectWithdrawal={confirmRejectWithdrawal}
+                withdrawalFilters={withdrawalFilters}
+                withdrawalPage={withdrawalPage}
+                withdrawalPageSize={withdrawalPageSize}
+                withdrawalAppliedFilters={withdrawalAppliedFilters}
+                handleWithdrawalFilterChange={handleWithdrawalFilterChange}
+                applyWithdrawalFilters={applyWithdrawalFilters}
+                resetWithdrawalFilters={resetWithdrawalFilters}
+                withdrawals={withdrawals}
+                withdrawalLoading={withdrawalLoading}
+                withdrawalTotal={withdrawalTotal}
+                setWithdrawalPage={setWithdrawalPage}
+                setWithdrawalPageSize={setWithdrawalPageSize}
+                buildTableEmpty={buildTableEmpty}
+              />
             </Tabs.TabPane>
+          )}
+          {userIsAdmin && (
             <Tabs.TabPane tab={t('对账看板')} itemKey='dashboard'>
-              {renderDashboardBoard()}
+              <ReconciliationDashboardTab
+                dashboardStats={dashboardStats}
+                formatMoneyAmounts={formatMoneyAmounts}
+                t={t}
+                openRecordTabForUsername={openRecordTabForUsername}
+                dashboardPreset={dashboardPreset}
+                handleDashboardPresetChange={handleDashboardPresetChange}
+                dashboardDateRange={dashboardDateRange}
+                handleDashboardDateRangeChange={handleDashboardDateRangeChange}
+                dashboardRankLimit={dashboardRankLimit}
+                setDashboardRankLimit={setDashboardRankLimit}
+                dashboardLoading={dashboardLoading}
+                refreshDashboard={refreshDashboard}
+                isMobile={isMobile}
+                dashboardRankings={dashboardRankings}
+                buildTableEmpty={buildTableEmpty}
+                renderPaymentMethod={renderPaymentMethod}
+              />
             </Tabs.TabPane>
+          )}
+          {userIsAdmin && (
             <Tabs.TabPane tab={t('异常单')} itemKey='risk'>
-              {renderRiskCaseTable()}
+              <RiskCasesTab
+                t={t}
+                RECORD_TYPE_MAP={RECORD_TYPE_MAP}
+                renderRiskStatusTag={renderRiskStatusTag}
+                filterByUsername={filterByUsername}
+                renderRiskReason={renderRiskReason}
+                openRiskCaseDetail={openRiskCaseDetail}
+                riskFilters={riskFilters}
+                handleRiskFilterChange={handleRiskFilterChange}
+                applyRiskFilters={applyRiskFilters}
+                resetRiskFilters={resetRiskFilters}
+                riskCases={riskCases}
+                riskLoading={riskLoading}
+                riskPage={riskPage}
+                riskPageSize={riskPageSize}
+                riskTotal={riskTotal}
+                setRiskPage={setRiskPage}
+                setRiskPageSize={setRiskPageSize}
+                buildTableEmpty={buildTableEmpty}
+              />
             </Tabs.TabPane>
-          </Tabs>
-        ) : (
-          <Tabs type='card' activeKey={activeTab} onChange={setActiveTab}>
-            <Tabs.TabPane tab={t('支付记录')} itemKey='records'>
-              {renderRecordsTable()}
-            </Tabs.TabPane>
-            <Tabs.TabPane tab={t('发票')} itemKey='invoices'>
-              {renderInvoiceTable()}
-            </Tabs.TabPane>
-            <Tabs.TabPane tab={t('提现订单')} itemKey='my-withdrawals'>
-              {renderWithdrawalTable()}
-            </Tabs.TabPane>
-          </Tabs>
-        )}
+          )}
+        </Tabs>
       </Modal>
 
       <PaymentRiskCaseDetailModal
@@ -4783,937 +2743,107 @@ const TopupHistoryModal = ({
         t={t}
       />
 
-      <Modal
-        title={t('发票申请详情')}
-        visible={invoiceDetailVisible}
-        onCancel={closeInvoiceDetail}
-        footer={
-          <Space>
-            <Button onClick={closeInvoiceDetail}>{t('关闭')}</Button>
-            <Button
-              loading={invoiceDetailLoading}
-              disabled={!invoiceDetail}
-              onClick={printInvoiceServiceConfirmation}
-            >
-              {t('产品明细清单')}
-            </Button>
-            <Button
-              type='primary'
-              loading={invoiceDetailLoading}
-              disabled={!invoiceDetail}
-              onClick={printInvoiceDetail}
-            >
-              {t('打印明细账单')}
-            </Button>
-          </Space>
+      <InvoiceDetailModal
+        t={t}
+        getInvoiceOrderTypeLabel={getInvoiceOrderTypeLabel}
+        formatInvoiceBusinessId={formatInvoiceBusinessId}
+        formatInvoiceCode={formatInvoiceCode}
+        getInvoicePaymentLabelForItem={getInvoicePaymentLabelForItem}
+        formatInvoiceTime={formatInvoiceTime}
+        formatInvoiceProductQuantity={formatInvoiceProductQuantity}
+        displayValue={displayValue}
+        invoiceDetail={invoiceDetail}
+        invoiceDetailLoading={invoiceDetailLoading}
+        buildTableEmpty={buildTableEmpty}
+        isMobile={isMobile}
+        renderInvoiceStatusTag={renderInvoiceStatusTag}
+        formatInvoiceUser={formatInvoiceUser}
+        isManualInvoice={isManualInvoice}
+        getInvoiceTypeLabel={getInvoiceTypeLabel}
+        buildInvoiceTitleCopyText={buildInvoiceTitleCopyText}
+        getInvoiceItemKey={getInvoiceItemKey}
+        formatInvoiceReviewer={formatInvoiceReviewer}
+        getInvoiceFileUrl={getInvoiceFileUrl}
+        viewInvoicePdf={viewInvoicePdf}
+        renderInvoiceSendStatusTag={renderInvoiceSendStatusTag}
+        invoiceDetailVisible={invoiceDetailVisible}
+        closeInvoiceDetail={closeInvoiceDetail}
+        printInvoiceServiceConfirmation={printInvoiceServiceConfirmation}
+        printInvoiceDetail={printInvoiceDetail}
+      />
+
+      <InvoiceApplyModal
+        t={t}
+        renderRecordNo={renderRecordNo}
+        renderRecordType={renderRecordType}
+        isSellableTokenPurchase={isSellableTokenPurchase}
+        invoiceApplyVisible={invoiceApplyVisible}
+        submitInvoiceRequest={submitInvoiceRequest}
+        closeInvoiceApplyModal={closeInvoiceApplyModal}
+        invoiceSubmitting={invoiceSubmitting}
+        invoiceAmountBelowMinimum={invoiceAmountBelowMinimum}
+        isMobile={isMobile}
+        invoiceForm={invoiceForm}
+        handleInvoiceSourceChange={handleInvoiceSourceChange}
+        handleInvoiceFormChange={handleInvoiceFormChange}
+        removeManualInvoiceTransaction={removeManualInvoiceTransaction}
+        updateManualInvoiceTransaction={updateManualInvoiceTransaction}
+        addManualInvoiceTransaction={addManualInvoiceTransaction}
+        selectedInvoiceOrders={selectedInvoiceOrders}
+        invoiceApplySummary={invoiceApplySummary}
+        estimatedInvoiceFeeQuota={estimatedInvoiceFeeQuota}
+        invoiceFeeInsufficient={invoiceFeeInsufficient}
+        userWalletQuota={userWalletQuota}
+        eligibleInvoiceOrders={eligibleInvoiceOrders}
+        eligibleInvoiceLoading={eligibleInvoiceLoading}
+        getInvoiceOrderKey={getInvoiceOrderKey}
+        selectedInvoiceOrderKeys={selectedInvoiceOrderKeys}
+        setSelectedInvoiceOrderKeys={setSelectedInvoiceOrderKeys}
+        buildTableEmpty={buildTableEmpty}
+      />
+
+      <InvoiceReviewModal
+        t={t}
+        invoiceReviewState={invoiceReviewState}
+        submitInvoiceReview={submitInvoiceReview}
+        closeInvoiceReviewModal={closeInvoiceReviewModal}
+        invoiceReviewSubmitting={invoiceReviewSubmitting}
+        invoiceReviewForm={invoiceReviewForm}
+        setInvoiceReviewForm={setInvoiceReviewForm}
+        setInvoiceReviewFile={setInvoiceReviewFile}
+        invoiceReviewFile={invoiceReviewFile}
+        viewInvoiceDetailBill={viewInvoiceDetailBill}
+        setInvoiceReviewDetailBillFile={setInvoiceReviewDetailBillFile}
+        invoiceReviewDetailBillFile={invoiceReviewDetailBillFile}
+        viewInvoiceServiceConfirmation={viewInvoiceServiceConfirmation}
+        setInvoiceReviewServiceConfirmationFile={
+          setInvoiceReviewServiceConfirmationFile
         }
-        size={isMobile ? 'full-width' : 'large'}
-        style={isMobile ? undefined : { width: '1100px', maxWidth: '95vw' }}
-      >
-        {renderInvoiceDetailModalContent()}
-      </Modal>
-
-      <Modal
-        title={t('申请发票')}
-        visible={invoiceApplyVisible}
-        onOk={submitInvoiceRequest}
-        onCancel={closeInvoiceApplyModal}
-        confirmLoading={invoiceSubmitting}
-        okButtonProps={{ disabled: invoiceAmountBelowMinimum }}
-        maskClosable={false}
-        size={isMobile ? 'full-width' : 'large'}
-        style={isMobile ? undefined : { width: '1000px', maxWidth: '95vw' }}
-      >
-        <div className='space-y-4'>
-          <Card
-            bordered={false}
-            bodyStyle={{ padding: 12 }}
-            style={{
-              background: 'var(--semi-color-fill-0)',
-              border: '1px solid var(--semi-color-border)',
-            }}
-          >
-            <div className='text-xs mb-1'>{t('付款凭证来源')}</div>
-            <Select
-              value={invoiceForm.sourceType}
-              optionList={[
-                { label: t('平台订单'), value: 'system_order' },
-                { label: t('转账'), value: 'manual_transfer' },
-              ]}
-              onChange={handleInvoiceSourceChange}
-              style={{ width: '100%' }}
-            />
-            <div className='mt-2'>
-              <Text type='tertiary' size='small'>
-                {t(
-                  invoiceForm.sourceType === 'manual_transfer'
-                    ? '人工转账仅作为开票凭证，不会自动增加或扣减钱包余额，提交后需管理员核验。'
-                    : '平台订单信息将自动复制为不可变的开票快照。',
-                )}
-              </Text>
-            </div>
-          </Card>
-
-          <div
-            className='grid gap-3'
-            style={{
-              gridTemplateColumns: isMobile
-                ? '1fr'
-                : 'repeat(2, minmax(0, 1fr))',
-            }}
-          >
-            <div>
-              <div className='text-xs mb-1'>{t('发票类型')}</div>
-              <Select
-                value={invoiceForm.invoiceType}
-                optionList={[
-                  { label: t('普票'), value: 'normal' },
-                  { label: t('专票'), value: 'special' },
-                ]}
-                onChange={(value) =>
-                  handleInvoiceFormChange('invoiceType', value)
-                }
-                style={{ width: '100%' }}
-              />
-            </div>
-            <div>
-              <div className='text-xs mb-1'>{t('抬头类型')}</div>
-              <Select
-                value={invoiceForm.titleType}
-                disabled={invoiceForm.invoiceType === 'special'}
-                optionList={[
-                  { label: t('企业'), value: 'company' },
-                  { label: t('个人'), value: 'personal' },
-                ]}
-                onChange={(value) =>
-                  handleInvoiceFormChange('titleType', value)
-                }
-                style={{ width: '100%' }}
-              />
-            </div>
-            <div>
-              <div className='text-xs mb-1'>
-                {t(
-                  invoiceForm.invoiceType === 'special'
-                    ? '单位名称'
-                    : '发票抬头',
-                )}
-              </div>
-              <Input
-                value={invoiceForm.title}
-                onChange={(value) => handleInvoiceFormChange('title', value)}
-                placeholder={t(
-                  invoiceForm.invoiceType === 'special'
-                    ? '请输入单位名称'
-                    : '请输入发票抬头',
-                )}
-                maxLength={128}
-                showClear
-              />
-            </div>
-            <div>
-              <div className='text-xs mb-1'>{t('税号')}</div>
-              <Input
-                value={invoiceForm.taxNumber}
-                onChange={(value) =>
-                  handleInvoiceFormChange('taxNumber', value)
-                }
-                placeholder={t(
-                  invoiceForm.invoiceType === 'special'
-                    ? '专票必填'
-                    : '企业抬头必填',
-                )}
-                maxLength={64}
-                showClear
-              />
-            </div>
-            {invoiceForm.invoiceType === 'special' ? (
-              <>
-                <div>
-                  <div className='text-xs mb-1'>{t('注册地址')}</div>
-                  <Input
-                    value={invoiceForm.registeredAddress}
-                    onChange={(value) =>
-                      handleInvoiceFormChange('registeredAddress', value)
-                    }
-                    placeholder={t('可选')}
-                    maxLength={255}
-                    showClear
-                  />
-                </div>
-                <div>
-                  <div className='text-xs mb-1'>{t('注册电话')}</div>
-                  <Input
-                    value={invoiceForm.registeredPhone}
-                    onChange={(value) =>
-                      handleInvoiceFormChange('registeredPhone', value)
-                    }
-                    placeholder={t('可选')}
-                    maxLength={64}
-                    showClear
-                  />
-                </div>
-                <div>
-                  <div className='text-xs mb-1'>{t('开户银行')}</div>
-                  <Input
-                    value={invoiceForm.bankName}
-                    onChange={(value) =>
-                      handleInvoiceFormChange('bankName', value)
-                    }
-                    placeholder={t('可选')}
-                    maxLength={128}
-                    showClear
-                  />
-                </div>
-                <div>
-                  <div className='text-xs mb-1'>{t('银行账号')}</div>
-                  <Input
-                    value={invoiceForm.bankAccount}
-                    onChange={(value) =>
-                      handleInvoiceFormChange('bankAccount', value)
-                    }
-                    placeholder={t('可选')}
-                    maxLength={128}
-                    showClear
-                  />
-                </div>
-              </>
-            ) : null}
-            <div>
-              <div className='text-xs mb-1'>{t('接收邮箱')}</div>
-              <Input
-                value={invoiceForm.email}
-                onChange={(value) => handleInvoiceFormChange('email', value)}
-                placeholder={t('用于接收电子发票')}
-                maxLength={128}
-                showClear
-              />
-            </div>
-            <div>
-              <div className='text-xs mb-1'>{t('手机号')}</div>
-              <Input
-                value={invoiceForm.phone}
-                onChange={(value) => handleInvoiceFormChange('phone', value)}
-                placeholder={t('可选')}
-                maxLength={32}
-                showClear
-              />
-            </div>
-            <div>
-              <div className='text-xs mb-1'>{t('备注')}</div>
-              <Input
-                value={invoiceForm.remark}
-                onChange={(value) => handleInvoiceFormChange('remark', value)}
-                placeholder={t('可选')}
-                maxLength={1000}
-                showClear
-              />
-            </div>
-          </div>
-
-          <Card
-            bordered={false}
-            bodyStyle={{ padding: 12 }}
-            style={{
-              background: 'var(--semi-color-fill-0)',
-              border: '1px solid var(--semi-color-border)',
-            }}
-          >
-            <div className='flex flex-col gap-2'>
-              <Checkbox
-                checked={invoiceForm.needDetailBill}
-                disabled={invoiceForm.sourceType === 'manual_transfer'}
-                onChange={(event) =>
-                  handleInvoiceFormChange(
-                    'needDetailBill',
-                    event.target.checked,
-                  )
-                }
-              >
-                {t('同时申请明细账单')}
-              </Checkbox>
-              <Checkbox
-                checked={invoiceForm.needServiceConfirmation}
-                disabled={invoiceForm.sourceType === 'manual_transfer'}
-                onChange={(event) =>
-                  handleInvoiceFormChange(
-                    'needServiceConfirmation',
-                    event.target.checked,
-                  )
-                }
-              >
-                {t('同时申请产品明细清单')}
-              </Checkbox>
-            </div>
-            <div className='mt-1'>
-              <Text type='tertiary' size='small'>
-                {t('审核通过后可按申请选项随发票邮件一并发送。')}
-              </Text>
-            </div>
-          </Card>
-
-          {invoiceForm.sourceType === 'manual_transfer' ? (
-            <>
-              <Card
-                title={t('银行转账明细')}
-                bordered={false}
-                bodyStyle={{ padding: 12 }}
-                style={{ border: '1px solid var(--semi-color-border)' }}
-              >
-                <div className='space-y-3'>
-                  {invoiceForm.manualTransactions.map((item, index) => (
-                    <div
-                      key={item.key}
-                      className='rounded-lg p-3'
-                      style={{
-                        background: 'var(--semi-color-fill-0)',
-                        border: '1px solid var(--semi-color-border)',
-                      }}
-                    >
-                      <div className='mb-3 flex items-center justify-between gap-2'>
-                        <Text strong>
-                          {t('转账记录')} #{index + 1}
-                        </Text>
-                        <Button
-                          size='small'
-                          type='danger'
-                          theme='borderless'
-                          disabled={invoiceForm.manualTransactions.length <= 1}
-                          onClick={() =>
-                            removeManualInvoiceTransaction(item.key)
-                          }
-                        >
-                          {t('删除')}
-                        </Button>
-                      </div>
-                      <div
-                        className='grid gap-3'
-                        style={{
-                          gridTemplateColumns: isMobile
-                            ? '1fr'
-                            : 'repeat(2, minmax(0, 1fr))',
-                        }}
-                      >
-                        <div>
-                          <div className='text-xs mb-1'>{t('银行流水号')}</div>
-                          <Input
-                            value={item.tradeNo}
-                            onChange={(value) =>
-                              updateManualInvoiceTransaction(
-                                item.key,
-                                'tradeNo',
-                                value,
-                              )
-                            }
-                            maxLength={255}
-                            showClear
-                          />
-                        </div>
-                        <div>
-                          <div className='text-xs mb-1'>{t('转账时间')}</div>
-                          <DatePicker
-                            type='dateTime'
-                            value={item.paidAt}
-                            onChange={(value) =>
-                              updateManualInvoiceTransaction(
-                                item.key,
-                                'paidAt',
-                                value,
-                              )
-                            }
-                            disabledDate={(date) =>
-                              date instanceof Date &&
-                              date.getTime() > Date.now()
-                            }
-                            style={{ width: '100%' }}
-                          />
-                        </div>
-                        <div>
-                          <div className='text-xs mb-1'>{t('付款方名称')}</div>
-                          <Input
-                            value={item.payerName}
-                            onChange={(value) =>
-                              updateManualInvoiceTransaction(
-                                item.key,
-                                'payerName',
-                                value,
-                              )
-                            }
-                            maxLength={128}
-                            showClear
-                          />
-                        </div>
-                        <div>
-                          <div className='text-xs mb-1'>{t('收款方名称')}</div>
-                          <Input
-                            value={item.payeeName}
-                            disabled
-                            maxLength={128}
-                          />
-                        </div>
-                        <div>
-                          <div className='text-xs mb-1'>{t('付款银行')}</div>
-                          <Input
-                            value={item.transferBankName}
-                            onChange={(value) =>
-                              updateManualInvoiceTransaction(
-                                item.key,
-                                'transferBankName',
-                                value,
-                              )
-                            }
-                            maxLength={128}
-                            showClear
-                          />
-                        </div>
-                        <div>
-                          <div className='text-xs mb-1'>{t('转账金额')}</div>
-                          <Input
-                            type='number'
-                            value={item.money}
-                            onChange={(value) =>
-                              updateManualInvoiceTransaction(
-                                item.key,
-                                'money',
-                                value,
-                              )
-                            }
-                            prefix='¥'
-                          />
-                        </div>
-                        <div
-                          style={{
-                            gridColumn: isMobile ? undefined : '1 / -1',
-                          }}
-                        >
-                          <div className='text-xs mb-1'>{t('转账备注')}</div>
-                          <Input
-                            value={item.remark}
-                            onChange={(value) =>
-                              updateManualInvoiceTransaction(
-                                item.key,
-                                'remark',
-                                value,
-                              )
-                            }
-                            maxLength={500}
-                            showClear
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                  <Button
-                    theme='outline'
-                    disabled={
-                      invoiceForm.manualTransactions.length >=
-                      MAX_MANUAL_INVOICE_ROWS
-                    }
-                    onClick={addManualInvoiceTransaction}
-                  >
-                    {t('新增转账记录')}
-                  </Button>
-                </div>
-              </Card>
-
-              <Card
-                title={t('产品明细清单')}
-                bordered={false}
-                bodyStyle={{ padding: 12 }}
-                style={{ border: '1px solid var(--semi-color-border)' }}
-              >
-                <Text type='tertiary'>
-                  {t(
-                    '系统将自动生成一条“AI API 调用服务”产品明细，数量为 1 项，单价和金额取转账总额；不会自动生成或增加钱包额度。',
-                  )}
-                </Text>
-              </Card>
-            </>
-          ) : null}
-
-          <Card
-            bordered={false}
-            bodyStyle={{ padding: 12 }}
-            style={{
-              background: 'var(--semi-color-fill-0)',
-              border: '1px solid var(--semi-color-border)',
-            }}
-          >
-            <Space wrap>
-              <Text strong>
-                {invoiceForm.sourceType === 'manual_transfer'
-                  ? `${t('已录入')} ${invoiceForm.manualTransactions.length} ${t('笔转账')}`
-                  : `${t('已选')} ${selectedInvoiceOrders.length} ${t('笔订单')}`}
-              </Text>
-              <Text type='danger'>
-                {t('金额')} {formatMoney(invoiceApplySummary.money)}
-              </Text>
-              <Text type={invoiceAmountBelowMinimum ? 'danger' : 'tertiary'}>
-                {t('每次发票申请金额合计最低为人民币 20 元')}
-              </Text>
-              {invoiceApplySummary.quota > 0 ? (
-                <Text type='tertiary'>
-                  {t('额度')} {renderQuota(invoiceApplySummary.quota)}
-                </Text>
-              ) : null}
-              {estimatedInvoiceFeeQuota > 0 ? (
-                <Text type={invoiceFeeInsufficient ? 'danger' : 'warning'}>
-                  {t('预计手续费')} {renderQuota(estimatedInvoiceFeeQuota)}
-                </Text>
-              ) : null}
-              {invoiceFeeInsufficient ? (
-                <Text type='danger'>
-                  {t('余额不足，无法支付发票手续费')}（{t('当前余额')}{' '}
-                  {renderQuota(userWalletQuota)}）
-                </Text>
-              ) : null}
-            </Space>
-          </Card>
-
-          {invoiceForm.sourceType === 'system_order' ? (
-            <Table
-              columns={invoiceOrderColumns}
-              dataSource={eligibleInvoiceOrders}
-              loading={eligibleInvoiceLoading}
-              rowKey={(record) => getInvoiceOrderKey(record)}
-              size='small'
-              pagination={false}
-              scroll={{ x: '100%' }}
-              rowSelection={{
-                selectedRowKeys: selectedInvoiceOrderKeys,
-                onChange: (keys) => setSelectedInvoiceOrderKeys(keys),
-              }}
-              empty={buildTableEmpty(t, '暂无可开票订单')}
-            />
-          ) : null}
-        </div>
-      </Modal>
-
-      <Modal
-        title={t(
-          invoiceReviewState.action === 'approve'
-            ? '通过发票申请'
-            : '驳回发票申请',
-        )}
-        visible={invoiceReviewState.visible}
-        onOk={submitInvoiceReview}
-        onCancel={closeInvoiceReviewModal}
-        confirmLoading={invoiceReviewSubmitting}
-        cancelButtonProps={{ disabled: invoiceReviewSubmitting }}
-        closable={!invoiceReviewSubmitting}
-        closeOnEsc={!invoiceReviewSubmitting}
-        maskClosable={false}
-        okButtonProps={
-          invoiceReviewState.action === 'reject'
-            ? { type: 'danger' }
-            : undefined
+        invoiceReviewServiceConfirmationFile={
+          invoiceReviewServiceConfirmationFile
         }
-      >
-        <fieldset
-          disabled={invoiceReviewSubmitting}
-          className='space-y-3 border-0 m-0 p-0 min-w-0'
-        >
-          {invoiceReviewState.action === 'approve' ? (
-            <>
-              <Input
-                placeholder={t('发票链接')}
-                value={invoiceReviewForm.invoiceUrl}
-                onChange={(value) =>
-                  setInvoiceReviewForm((prev) => ({
-                    ...prev,
-                    invoiceUrl: value,
-                  }))
-                }
-                showClear
-              />
-              <Input
-                placeholder={t('接收邮箱')}
-                value={invoiceReviewForm.invoiceSentTo}
-                onChange={(value) =>
-                  setInvoiceReviewForm((prev) => ({
-                    ...prev,
-                    invoiceSentTo: value,
-                  }))
-                }
-                maxLength={128}
-                showClear
-              />
-              <div
-                className='rounded-lg p-3'
-                style={{
-                  background: 'var(--semi-color-fill-0)',
-                  border: '1px solid var(--semi-color-border)',
-                }}
-              >
-                <div className='text-xs mb-2'>{t('发票 PDF')}</div>
-                <input
-                  type='file'
-                  accept='application/pdf,.pdf'
-                  onChange={(event) =>
-                    setInvoiceReviewFile(event.target.files?.[0] || null)
-                  }
-                />
-                <div className='mt-2'>
-                  {invoiceReviewFile ? (
-                    <Text size='small' copyable>
-                      {invoiceReviewFile.name}
-                    </Text>
-                  ) : (
-                    <Text type='tertiary' size='small'>
-                      {t('请选择需要发送给用户的发票 PDF，最大 10MB')}
-                    </Text>
-                  )}
-                </div>
-              </div>
-              <Checkbox
-                checked={invoiceReviewForm.sendEmail}
-                onChange={(event) =>
-                  setInvoiceReviewForm((prev) => ({
-                    ...prev,
-                    sendEmail: event.target.checked,
-                  }))
-                }
-              >
-                {t('通过后自动发送到用户邮箱')}
-              </Checkbox>
-              <Checkbox
-                checked={invoiceReviewForm.sendDetailBill}
-                disabled={!invoiceReviewForm.sendEmail}
-                onChange={(event) =>
-                  setInvoiceReviewForm((prev) => ({
-                    ...prev,
-                    sendDetailBill: event.target.checked,
-                  }))
-                }
-              >
-                {t('同时发送明细账单 PDF 附件')}
-              </Checkbox>
-              {invoiceReviewForm.sendEmail &&
-              invoiceReviewForm.sendDetailBill ? (
-                <div
-                  className='rounded-lg p-3'
-                  style={{
-                    background: 'var(--semi-color-fill-0)',
-                    border: '1px solid var(--semi-color-border)',
-                  }}
-                >
-                  <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
-                    <Text type='tertiary' size='small'>
-                      {t('发送时自动生成明细账单 PDF；也可手动上传替换。')}
-                    </Text>
-                    <Button
-                      size='small'
-                      theme='outline'
-                      onClick={() =>
-                        viewInvoiceDetailBill(invoiceReviewState.record)
-                      }
-                    >
-                      {t('预览明细账单')}
-                    </Button>
-                  </div>
-                  <input
-                    type='file'
-                    accept='application/pdf,.pdf'
-                    onChange={(event) =>
-                      setInvoiceReviewDetailBillFile(
-                        event.target.files?.[0] || null,
-                      )
-                    }
-                  />
-                  <div className='mt-2'>
-                    {invoiceReviewDetailBillFile ? (
-                      <Text size='small'>
-                        {invoiceReviewDetailBillFile.name}
-                      </Text>
-                    ) : (
-                      <Text type='tertiary' size='small'>
-                        {t('未上传替换文件，将自动生成 PDF')}
-                      </Text>
-                    )}
-                  </div>
-                </div>
-              ) : null}
-              <Checkbox
-                checked={invoiceReviewForm.sendServiceConfirmation}
-                disabled={!invoiceReviewForm.sendEmail}
-                onChange={(event) =>
-                  setInvoiceReviewForm((prev) => ({
-                    ...prev,
-                    sendServiceConfirmation: event.target.checked,
-                  }))
-                }
-              >
-                {t('同时发送产品明细清单 PDF 附件')}
-              </Checkbox>
-              {invoiceReviewForm.sendEmail &&
-              invoiceReviewForm.sendServiceConfirmation ? (
-                <div
-                  className='rounded-lg p-3'
-                  style={{
-                    background: 'var(--semi-color-fill-0)',
-                    border: '1px solid var(--semi-color-border)',
-                  }}
-                >
-                  <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
-                    <Text type='tertiary' size='small'>
-                      {t('发送时自动生成产品明细清单 PDF；也可手动上传替换。')}
-                    </Text>
-                    <Button
-                      size='small'
-                      theme='outline'
-                      onClick={() =>
-                        viewInvoiceServiceConfirmation(
-                          invoiceReviewState.record,
-                        )
-                      }
-                    >
-                      {t('预览产品明细清单')}
-                    </Button>
-                  </div>
-                  <input
-                    type='file'
-                    accept='application/pdf,.pdf'
-                    onChange={(event) =>
-                      setInvoiceReviewServiceConfirmationFile(
-                        event.target.files?.[0] || null,
-                      )
-                    }
-                  />
-                  <div className='mt-2'>
-                    {invoiceReviewServiceConfirmationFile ? (
-                      <Text size='small'>
-                        {invoiceReviewServiceConfirmationFile.name}
-                      </Text>
-                    ) : (
-                      <Text type='tertiary' size='small'>
-                        {t('未上传替换文件，将自动生成 PDF')}
-                      </Text>
-                    )}
-                  </div>
-                </div>
-              ) : null}
-            </>
-          ) : null}
-          <TextArea
-            placeholder={t(
-              invoiceReviewState.action === 'approve'
-                ? '审核备注，可选'
-                : '驳回原因，必填',
-            )}
-            value={invoiceReviewForm.adminRemark}
-            onChange={(value) =>
-              setInvoiceReviewForm((prev) => ({
-                ...prev,
-                adminRemark: value,
-              }))
-            }
-            maxCount={1000}
-            autosize
-          />
-        </fieldset>
-      </Modal>
+      />
 
-      <Modal
-        title={t(
-          reviewState.action === 'approve' ? '通过提现申请' : '驳回提现申请',
-        )}
-        visible={reviewState.visible}
-        onOk={submitReviewModal}
-        onCancel={closeReviewModal}
-        confirmLoading={reviewSubmitting}
-        maskClosable={false}
-        okButtonProps={
-          reviewState.action === 'reject' ? { type: 'danger' } : undefined
-        }
-      >
-        <div className='space-y-3'>
-          <div>
-            {t(
-              reviewState.action === 'approve'
-                ? '请确认已通过支付宝完成转账后再点击通过。'
-                : '驳回后会把冻结的待使用收益退回给用户。',
-            )}
-          </div>
-          <Input
-            placeholder={t('审核备注，可选')}
-            value={reviewRemark}
-            onChange={setReviewRemark}
-            maxLength={255}
-            showClear
-          />
-        </div>
-      </Modal>
+      <WithdrawalReviewModal
+        t={t}
+        reviewState={reviewState}
+        submitReviewModal={submitReviewModal}
+        closeReviewModal={closeReviewModal}
+        reviewSubmitting={reviewSubmitting}
+        reviewRemark={reviewRemark}
+        setReviewRemark={setReviewRemark}
+      />
 
-      <Modal
-        title={t('重发发票邮件')}
-        size={isMobile ? 'full-width' : 'small'}
-        visible={invoiceEmailState.visible}
-        onOk={submitResendInvoiceEmail}
-        onCancel={closeResendInvoiceEmailModal}
-        okText={t('重新发送')}
-        confirmLoading={invoiceEmailState.submitting}
-        cancelButtonProps={{ disabled: invoiceEmailState.submitting }}
-        closable={!invoiceEmailState.submitting}
-        closeOnEsc={!invoiceEmailState.submitting}
-        maskClosable={false}
-      >
-        <fieldset
-          disabled={invoiceEmailState.submitting}
-          className='space-y-3 border-0 m-0 p-0 min-w-0'
-        >
-          <Text type='secondary'>
-            {t(
-              '重发时复用已保存的附件，缺失的明细账单和产品明细清单会自动生成；支持修改收件邮箱或上传替换文件。',
-            )}
-          </Text>
-          <Input
-            value={invoiceEmailState.invoiceSentTo}
-            onChange={(value) =>
-              setInvoiceEmailState((prev) => ({
-                ...prev,
-                invoiceSentTo: value,
-              }))
-            }
-            placeholder={t('发票接收邮箱')}
-            type='email'
-            maxLength={128}
-            showClear
-          />
-          <Checkbox
-            checked={invoiceEmailState.sendDetailBill}
-            onChange={(event) =>
-              setInvoiceEmailState((prev) => ({
-                ...prev,
-                sendDetailBill: event.target.checked,
-              }))
-            }
-          >
-            {t('同时发送明细账单 PDF 附件')}
-          </Checkbox>
-          {invoiceEmailState.sendDetailBill ? (
-            <div
-              className='rounded-lg p-3'
-              style={{
-                background: 'var(--semi-color-fill-0)',
-                border: '1px solid var(--semi-color-border)',
-              }}
-            >
-              <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
-                <Text type='tertiary' size='small'>
-                  {t(
-                    invoiceEmailState.record?.detail_bill_file_name
-                      ? '将复用已保存的 PDF；如需更换，可上传新文件。'
-                      : '发送时将自动生成并保存此附件，无需另存或上传。',
-                  )}
-                </Text>
-                <Button
-                  size='small'
-                  theme='outline'
-                  onClick={() =>
-                    viewInvoiceDetailBill(invoiceEmailState.record)
-                  }
-                >
-                  {t('预览明细账单')}
-                </Button>
-              </div>
-              <input
-                type='file'
-                className='max-w-full'
-                accept='application/pdf,.pdf'
-                onChange={(event) =>
-                  setInvoiceEmailState((prev) => ({
-                    ...prev,
-                    detailBillFile: event.target.files?.[0] || null,
-                  }))
-                }
-              />
-              <div className='mt-2 break-all'>
-                {invoiceEmailState.detailBillFile ? (
-                  <Text size='small'>
-                    {invoiceEmailState.detailBillFile.name}
-                  </Text>
-                ) : (
-                  <Text type='tertiary' size='small'>
-                    {invoiceEmailState.record?.detail_bill_file_name
-                      ? t('已保存：{{filename}}', {
-                          filename:
-                            invoiceEmailState.record.detail_bill_file_name,
-                        })
-                      : t('未上传替换文件，将自动生成 PDF')}
-                  </Text>
-                )}
-              </div>
-            </div>
-          ) : null}
-          <Checkbox
-            checked={invoiceEmailState.sendServiceConfirmation}
-            onChange={(event) =>
-              setInvoiceEmailState((prev) => ({
-                ...prev,
-                sendServiceConfirmation: event.target.checked,
-              }))
-            }
-          >
-            {t('同时发送产品明细清单 PDF 附件')}
-          </Checkbox>
-          {invoiceEmailState.sendServiceConfirmation ? (
-            <div
-              className='rounded-lg p-3'
-              style={{
-                background: 'var(--semi-color-fill-0)',
-                border: '1px solid var(--semi-color-border)',
-              }}
-            >
-              <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
-                <Text type='tertiary' size='small'>
-                  {t(
-                    invoiceEmailState.record?.service_confirmation_file_name
-                      ? '将复用已保存的 PDF；如需更换，可上传新文件。'
-                      : '发送时将自动生成并保存此附件，无需另存或上传。',
-                  )}
-                </Text>
-                <Button
-                  size='small'
-                  theme='outline'
-                  onClick={() =>
-                    viewInvoiceServiceConfirmation(invoiceEmailState.record)
-                  }
-                >
-                  {t('预览产品明细清单')}
-                </Button>
-              </div>
-              <input
-                type='file'
-                className='max-w-full'
-                accept='application/pdf,.pdf'
-                onChange={(event) =>
-                  setInvoiceEmailState((prev) => ({
-                    ...prev,
-                    serviceConfirmationFile: event.target.files?.[0] || null,
-                  }))
-                }
-              />
-              <div className='mt-2 break-all'>
-                {invoiceEmailState.serviceConfirmationFile ? (
-                  <Text size='small'>
-                    {invoiceEmailState.serviceConfirmationFile.name}
-                  </Text>
-                ) : (
-                  <Text type='tertiary' size='small'>
-                    {invoiceEmailState.record?.service_confirmation_file_name
-                      ? t('已保存：{{filename}}', {
-                          filename:
-                            invoiceEmailState.record
-                              .service_confirmation_file_name,
-                        })
-                      : t('未上传替换文件，将自动生成 PDF')}
-                  </Text>
-                )}
-              </div>
-            </div>
-          ) : null}
-        </fieldset>
-      </Modal>
+      <InvoiceResendModal
+        t={t}
+        isMobile={isMobile}
+        invoiceEmailState={invoiceEmailState}
+        submitResendInvoiceEmail={submitResendInvoiceEmail}
+        closeResendInvoiceEmailModal={closeResendInvoiceEmailModal}
+        setInvoiceEmailState={setInvoiceEmailState}
+        viewInvoiceDetailBill={viewInvoiceDetailBill}
+        viewInvoiceServiceConfirmation={viewInvoiceServiceConfirmation}
+      />
     </>
   );
 };

@@ -21,7 +21,6 @@ import React, { useEffect, useState, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
-  Card,
   Table,
   Button,
   Tag,
@@ -35,7 +34,7 @@ import { showError } from '../../helpers/toast';
 import { IconRefresh } from '@douyinfe/semi-icons';
 import TicketAdminDetail from './TicketAdminDetail';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 
 const STATUS_COLORS = {
   open: 'blue',
@@ -64,7 +63,7 @@ const CATEGORY_LABELS = {
 };
 
 function TicketAdmin() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [params] = useSearchParams();
   const [statuses, setStatuses] = useState([
     'open',
@@ -189,24 +188,18 @@ function TicketAdmin() {
       title: t('创建时间'),
       dataIndex: 'created_at',
       width: 180,
-      render: (timestamp) => new Date(timestamp * 1000).toLocaleString('zh-CN'),
+      render: (timestamp) =>
+        new Date(timestamp * 1000).toLocaleString(
+          i18n.resolvedLanguage || i18n.language,
+        ),
     },
   ];
 
   return (
-    <div style={{ padding: 24 }}>
-      <Card>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginBottom: 20,
-            flexWrap: 'wrap',
-            gap: 8,
-          }}
-        >
-          <Title heading={3}>{t('工单管理')}</Title>
+    <div className='ticket-page'>
+      <section className='ticket-panel'>
+        <div className='ticket-toolbar'>
+          <h1>{t('工单管理')}</h1>
           <Space>
             <Select
               multiple
@@ -233,6 +226,7 @@ function TicketAdmin() {
         </div>
 
         <Table
+          scroll={{ x: 'max-content' }}
           columns={columns}
           dataSource={tickets}
           pagination={{
@@ -244,10 +238,11 @@ function TicketAdmin() {
           loading={loading}
           empty={<Empty description={t('暂无工单')} />}
         />
-      </Card>
+      </section>
 
       {selectedTicketId && (
         <TicketAdminDetail
+          key={selectedTicketId}
           ticketId={selectedTicketId}
           onClose={() => setSelectedTicketId(null)}
           onUpdate={() => loadTickets(pagination.currentPage)}

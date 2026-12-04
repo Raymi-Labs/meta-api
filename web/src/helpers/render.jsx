@@ -3464,41 +3464,54 @@ export function getPaymentCurrencySymbol() {
 export function formatConcurrencyLabel(maxConcurrency, t = (value) => value) {
   const value = Number(maxConcurrency || 0);
   if (!Number.isFinite(value) || value <= 0) {
-    return t('??');
+    return t('不限');
   }
-  return t('?? {{count}}', { count: value });
+  return `${t('并发')} ${value}`;
 }
 
-export function formatWindowLimitShort(windowSeconds, windowRequestLimit, t = (value) => value) {
+export function formatWindowLimitShort(
+  windowSeconds,
+  windowRequestLimit,
+  t = (value) => value,
+) {
   const seconds = Number(windowSeconds || 0);
   const limit = Number(windowRequestLimit || 0);
-  if (!Number.isFinite(seconds) || !Number.isFinite(limit) || seconds <= 0 || limit <= 0) {
-    return t('??');
+  if (
+    !Number.isFinite(seconds) ||
+    !Number.isFinite(limit) ||
+    seconds <= 0 ||
+    limit <= 0
+  ) {
+    return t('不限');
   }
   if (seconds % 86400 === 0) {
-    return `${limit}/${seconds / 86400}${t('?')}`;
+    return `${limit}/${seconds / 86400}${t('天')}`;
   }
   if (seconds % 3600 === 0) {
-    return `${limit}/${seconds / 3600}${t('??')}`;
+    return `${limit}/${seconds / 3600}${t('小时')}`;
   }
   if (seconds % 60 === 0) {
-    return `${limit}/${seconds / 60}${t('??')}`;
+    return `${limit}/${seconds / 60}${t('分钟')}`;
   }
-  return `${limit}/${seconds}${t('?')}`;
+  return `${limit}/${seconds}${t('秒')}`;
 }
 
 export function formatConcurrencyLong(maxConcurrency, t = (value) => value) {
   const value = Number(maxConcurrency || 0);
   if (!Number.isFinite(value) || value <= 0) {
-    return t('??????');
+    return `${t('并发上限')}：${t('无限制')}`;
   }
-  return t('???? {{count}} ???', { count: value });
+  return `${t('并发上限')}：${value}`;
 }
 
-export function formatWindowLimitLong(windowSeconds, windowRequestLimit, t = (value) => value) {
+export function formatWindowLimitLong(
+  windowSeconds,
+  windowRequestLimit,
+  t = (value) => value,
+) {
   const short = formatWindowLimitShort(windowSeconds, windowRequestLimit, t);
-  if (short === t('??')) {
-    return t('???????');
+  if (short === t('不限')) {
+    return `${t('窗口请求上限')}：${t('无限制')}`;
   }
-  return t('?????{{limit}}', { limit: short });
+  return `${t('窗口请求上限')}：${short}`;
 }

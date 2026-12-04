@@ -21,6 +21,7 @@ import React from 'react';
 import { Button, Form } from '@douyinfe/semi-ui';
 import { IconSearch } from '@douyinfe/semi-icons';
 
+import MjLogsActions from './MjLogsActions';
 import { DATE_RANGE_PRESETS } from '../../../constants/console.constants';
 
 const MjLogsFilters = ({
@@ -28,9 +29,11 @@ const MjLogsFilters = ({
   setFormApi,
   refresh,
   setShowColumnSelector,
-  formApi,
+  resetFilters,
   loading,
   isAdminUser,
+  compactMode,
+  setCompactMode,
   t,
 }) => {
   return (
@@ -55,7 +58,6 @@ const MjLogsFilters = ({
               placeholder={[t('开始时间'), t('结束时间')]}
               showClear
               pure
-              size='small'
               presets={DATE_RANGE_PRESETS.map((preset) => ({
                 text: t(preset.text),
                 start: preset.start(),
@@ -71,7 +73,6 @@ const MjLogsFilters = ({
             placeholder={t('任务 ID')}
             showClear
             pure
-            size='small'
           />
 
           {/* 渠道 ID - 仅管理员可见 */}
@@ -82,46 +83,31 @@ const MjLogsFilters = ({
               placeholder={t('渠道 ID')}
               showClear
               pure
-              size='small'
             />
           )}
         </div>
 
         {/* 操作按钮区域 */}
-        <div className='flex justify-between items-center'>
-          <div></div>
-          <div className='flex gap-2'>
-            <Button
-              type='tertiary'
-              htmlType='submit'
-              loading={loading}
-              size='small'
-            >
-              {t('查询')}
-            </Button>
-            <Button
-              type='tertiary'
-              onClick={() => {
-                if (formApi) {
-                  formApi.reset();
-                  setTimeout(() => {
-                    refresh();
-                  }, 100);
-                }
-              }}
-              size='small'
-            >
-              {t('重置')}
-            </Button>
-            <Button
-              type='tertiary'
-              onClick={() => setShowColumnSelector(true)}
-              size='small'
-            >
-              {t('列设置')}
-            </Button>
-          </div>
-        </div>
+        <MjLogsActions
+          compactMode={compactMode}
+          setCompactMode={setCompactMode}
+          t={t}
+        >
+          <Button
+            type='primary'
+            theme='solid'
+            htmlType='submit'
+            loading={loading}
+          >
+            {t('查询')}
+          </Button>
+          <Button type='tertiary' onClick={resetFilters}>
+            {t('重置')}
+          </Button>
+          <Button type='tertiary' onClick={() => setShowColumnSelector(true)}>
+            {t('列设置')}
+          </Button>
+        </MjLogsActions>
       </div>
     </Form>
   );

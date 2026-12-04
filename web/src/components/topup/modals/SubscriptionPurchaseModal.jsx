@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Banner,
   Modal,
@@ -68,6 +69,7 @@ const SubscriptionPurchaseModal = ({
   onPayCreem,
   onPayEpay,
 }) => {
+  const { i18n } = useTranslation();
   const plan = selectedPlan?.plan;
   const totalAmount = Number(plan?.total_amount || 0);
   const symbol = getPaymentCurrencySymbol();
@@ -83,7 +85,10 @@ const SubscriptionPurchaseModal = ({
   const normalizedPurchaseQuantity = hasPurchasableQuantity
     ? Math.min(
         maxPurchaseQuantity,
-        Math.max(minPurchaseQuantity, Number(purchaseQuantity || minPurchaseQuantity)),
+        Math.max(
+          minPurchaseQuantity,
+          Number(purchaseQuantity || minPurchaseQuantity),
+        ),
       )
     : 0;
   const price = plan ? Number(plan.price_amount || 0) : 0;
@@ -112,7 +117,9 @@ const SubscriptionPurchaseModal = ({
   const purchaseCountAfterStack = purchaseCount + normalizedPurchaseQuantity;
   const stackCountAfterStack = stackCount + normalizedPurchaseQuantity;
   const normalizedMode =
-    purchaseMode === 'renew' || purchaseMode === 'renew_extend' || purchaseMode === 'stack'
+    purchaseMode === 'renew' ||
+    purchaseMode === 'renew_extend' ||
+    purchaseMode === 'stack'
       ? purchaseMode
       : 'stack';
   const renewMode = normalizedMode === 'renew';
@@ -128,7 +135,11 @@ const SubscriptionPurchaseModal = ({
       if (id <= 0) return null;
       const endTimeUnix = Number(sub?.end_time || 0);
       const endTimeText =
-        endTimeUnix > 0 ? new Date(endTimeUnix * 1000).toLocaleString() : '-';
+        endTimeUnix > 0
+          ? new Date(endTimeUnix * 1000).toLocaleString(
+              i18n.resolvedLanguage || i18n.language,
+            )
+          : '-';
       const remainingDays =
         endTimeUnix > 0
           ? Math.max(0, Math.ceil((endTimeUnix - Date.now() / 1000) / 86400))
@@ -139,7 +150,8 @@ const SubscriptionPurchaseModal = ({
       };
     })
     .filter(Boolean);
-  const hasMultipleRenewableSubscriptions = renewableSubscriptionOptions.length > 1;
+  const hasMultipleRenewableSubscriptions =
+    renewableSubscriptionOptions.length > 1;
   const normalizedRenewTargetSubscriptionId = Number(
     renewTargetSubscriptionId || renewableSubscriptionOptions[0]?.value || 0,
   );
@@ -169,18 +181,19 @@ const SubscriptionPurchaseModal = ({
     canRenew
       ? { value: 'renew', label: t('续费当前套餐') }
       : allowRenewExtend
-      ? {
-          // 复用续费入口语义：当无可续费目标时，顺延单条订阅。
-          value: 'renew_extend',
-          label: t('续费式购买（无可续费订阅时自动顺延）'),
-        }
-      : {
-          value: 'renew',
-          label: `${t('续费当前套餐')} (${t('当前无可续费订阅')})`,
-          disabled: true,
-        },
+        ? {
+            // 复用续费入口语义：当无可续费目标时，顺延单条订阅。
+            value: 'renew_extend',
+            label: t('续费式购买（无可续费订阅时自动顺延）'),
+          }
+        : {
+            value: 'renew',
+            label: `${t('续费当前套餐')} (${t('当前无可续费订阅')})`,
+            disabled: true,
+          },
   ];
-  const stackMultiHint = !renewMode && !renewExtendMode && normalizedPurchaseQuantity > 1;
+  const stackMultiHint =
+    !renewMode && !renewExtendMode && normalizedPurchaseQuantity > 1;
 
   return (
     <Modal
@@ -193,61 +206,67 @@ const SubscriptionPurchaseModal = ({
       visible={visible}
       onCancel={onCancel}
       footer={null}
-      size='small'
+      width='min(448px, calc(100vw - 16px))'
       centered
     >
       {plan ? (
-        <div className='space-y-4 pb-10'>
+        <div className='subscription-plans space-y-4 pb-10'>
           {/* 套餐信息 */}
-          <Card className='!rounded-xl !border-0 bg-slate-50 dark:bg-slate-800'>
+          <Card className='subscription-card'>
             <div className='space-y-3'>
               <div className='flex justify-between items-center'>
-                <Text strong className='text-slate-700 dark:text-slate-200'>
+                <Text strong className='text-[var(--semi-color-text-1)]'>
                   {t('套餐名称')}：
                 </Text>
                 <Typography.Text
                   ellipsis={{ rows: 1, showTooltip: true }}
-                  className='text-slate-900 dark:text-slate-100'
+                  className='text-[var(--semi-color-text-0)]'
                   style={{ maxWidth: 200 }}
                 >
                   {plan.title}
                 </Typography.Text>
               </div>
               <div className='flex justify-between items-center'>
-                <Text strong className='text-slate-700 dark:text-slate-200'>
+                <Text strong className='text-[var(--semi-color-text-1)]'>
                   {t('有效期')}：
                 </Text>
                 <div className='flex items-center'>
-                  <CalendarClock size={14} className='mr-1 text-slate-500' />
-                  <Text className='text-slate-900 dark:text-slate-100'>
+                  <CalendarClock
+                    size={14}
+                    className='mr-1 text-[var(--semi-color-text-2)]'
+                  />
+                  <Text className='text-[var(--semi-color-text-0)]'>
                     {formatSubscriptionDuration(plan, t)}
                   </Text>
                 </div>
               </div>
               {formatSubscriptionResetPeriod(plan, t) !== t('不重置') && (
                 <div className='flex justify-between items-center'>
-                  <Text strong className='text-slate-700 dark:text-slate-200'>
+                  <Text strong className='text-[var(--semi-color-text-1)]'>
                     {t('重置周期')}：
                   </Text>
-                  <Text className='text-slate-900 dark:text-slate-100'>
+                  <Text className='text-[var(--semi-color-text-0)]'>
                     {formatSubscriptionResetPeriod(plan, t)}
                   </Text>
                 </div>
               )}
               <div className='flex justify-between items-center'>
-                <Text strong className='text-slate-700 dark:text-slate-200'>
+                <Text strong className='text-[var(--semi-color-text-1)]'>
                   {t('总额度')}：
                 </Text>
                 <div className='flex items-center'>
-                  <Package size={14} className='mr-1 text-slate-500' />
+                  <Package
+                    size={14}
+                    className='mr-1 text-[var(--semi-color-text-2)]'
+                  />
                   {totalAmount > 0 ? (
                     <Tooltip content={`${t('原生额度')}：${totalAmount}`}>
-                      <Text className='text-slate-900 dark:text-slate-100'>
+                      <Text className='text-[var(--semi-color-text-0)]'>
                         {renderQuota(totalAmount)}
                       </Text>
                     </Tooltip>
                   ) : (
-                    <Text className='text-slate-900 dark:text-slate-100'>
+                    <Text className='text-[var(--semi-color-text-0)]'>
                       {t('不限')}
                     </Text>
                   )}
@@ -255,20 +274,20 @@ const SubscriptionPurchaseModal = ({
               </div>
               {plan?.upgrade_group ? (
                 <div className='flex justify-between items-center'>
-                  <Text strong className='text-slate-700 dark:text-slate-200'>
+                  <Text strong className='text-[var(--semi-color-text-1)]'>
                     {t('升级分组')}：
                   </Text>
-                  <Text className='text-slate-900 dark:text-slate-100'>
+                  <Text className='text-[var(--semi-color-text-0)]'>
                     {plan.upgrade_group}
                   </Text>
                 </div>
               ) : null}
               <Divider margin={8} />
               <div className='flex justify-between items-center'>
-                <Text strong className='text-slate-700 dark:text-slate-200'>
+                <Text strong className='text-[var(--semi-color-text-1)]'>
                   {t('应付金额')}：
                 </Text>
-                <Text strong className='text-xl text-purple-600'>
+                <Text strong className='text-xl subscription-price'>
                   {symbol}
                   {displayPrice}
                 </Text>
@@ -277,10 +296,10 @@ const SubscriptionPurchaseModal = ({
           </Card>
 
           {/* 购买设置：将数量与模式放在同一区域，便于理解。 */}
-          <Card className='!rounded-xl !border-0 bg-slate-50 dark:bg-slate-800'>
+          <Card className='subscription-card'>
             <div className='space-y-2.5'>
               <div className='flex items-center gap-2'>
-                <div className='text-sm text-slate-500 dark:text-slate-300 whitespace-nowrap'>
+                <div className='text-sm text-[var(--semi-color-text-2)] whitespace-nowrap'>
                   {t('购买数量')}：
                 </div>
                 <Select
@@ -302,7 +321,7 @@ const SubscriptionPurchaseModal = ({
                 />
               </div>
               <div className='flex items-center gap-2'>
-                <div className='text-sm text-slate-500 dark:text-slate-300 whitespace-nowrap'>
+                <div className='text-sm text-[var(--semi-color-text-2)] whitespace-nowrap'>
                   {t('购买方式')}：
                 </div>
                 <Select
@@ -315,7 +334,7 @@ const SubscriptionPurchaseModal = ({
               {renewMode && canRenew && hasMultipleRenewableSubscriptions && (
                 // 同一套餐存在多条订阅时，允许手动选择续费目标。
                 <div className='flex items-center gap-2'>
-                  <div className='text-sm text-slate-500 dark:text-slate-300 whitespace-nowrap'>
+                  <div className='text-sm text-[var(--semi-color-text-2)] whitespace-nowrap'>
                     {t('续费目标')}：
                   </div>
                   <Select
@@ -333,25 +352,27 @@ const SubscriptionPurchaseModal = ({
                 !hasMultipleRenewableSubscriptions &&
                 selectedRenewTargetOption && (
                   // 仅有一条可续费订阅时，直接展示并跳过额外选择。
-                  <div className='text-xs text-slate-500 dark:text-slate-400'>
+                  <div className='text-xs text-[var(--semi-color-text-2)]'>
                     {t('续费目标')}：{selectedRenewTargetOption.label}
                   </div>
                 )}
               {/* 说明文案单独占行，减少视觉噪音。 */}
-              <div className='flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400'>
+              <div className='flex items-center gap-1.5 text-xs text-[var(--semi-color-text-2)]'>
                 <IconInfoCircle size={14} />
                 <span>
                   {renewMode
                     ? t('续费仅支持同规格套餐（同 plan）')
                     : renewExtendMode
-                    ? t('当前无可续费订阅，本次将按单条顺延（等价一次性购买多个周期）')
-                    : stackMultiHint
-                    ? t('新购多份会创建多条订阅记录')
-                    : t('新购将创建新的订阅记录')}
+                      ? t(
+                          '当前无可续费订阅，本次将按单条顺延（等价一次性购买多个周期）',
+                        )
+                      : stackMultiHint
+                        ? t('新购多份会创建多条订阅记录')
+                        : t('新购将创建新的订阅记录')}
                 </span>
               </div>
               {quantityMax > 0 && (
-                <div className='text-xs text-slate-500 dark:text-slate-400'>
+                <div className='text-xs text-[var(--semi-color-text-2)]'>
                   {t('最大购买数量')}：{quantityMax}
                   {t('份')} ({t('剩余')}
                   {quantityRemainCount}
@@ -359,7 +380,7 @@ const SubscriptionPurchaseModal = ({
                 </div>
               )}
               {purchaseLimit > 0 && (
-                <div className='text-xs text-slate-500 dark:text-slate-400'>
+                <div className='text-xs text-[var(--semi-color-text-2)]'>
                   {t('购买上限')}：{purchaseLimit}
                   {t('份')} ({t('剩余')}
                   {purchaseRemainCount}
@@ -367,7 +388,7 @@ const SubscriptionPurchaseModal = ({
                 </div>
               )}
               {stackLimit > 0 && (
-                <div className='text-xs text-slate-500 dark:text-slate-400'>
+                <div className='text-xs text-[var(--semi-color-text-2)]'>
                   {t('叠加上限')}：{stackLimit}
                   {t('份')} ({t('剩余')}
                   {stackRemainCount}
@@ -375,12 +396,12 @@ const SubscriptionPurchaseModal = ({
                 </div>
               )}
               {!hasPurchasableQuantity && (
-                <div className='text-xs text-slate-500 dark:text-slate-400'>
+                <div className='text-xs text-[var(--semi-color-text-2)]'>
                   {t('当前可购买数量为 0，请等待部分订阅到期后再试')}
                 </div>
               )}
               {!canRenew && renewMode && (
-                <div className='text-xs text-slate-500 dark:text-slate-400'>
+                <div className='text-xs text-[var(--semi-color-text-2)]'>
                   {t('当前无可续费订阅')}
                 </div>
               )}
@@ -395,8 +416,8 @@ const SubscriptionPurchaseModal = ({
                 quantityRangeBlocked
                   ? t('当前可购买数量为 0，请等待部分订阅到期后再试')
                   : purchaseLimitBlocked
-                  ? `${t('已达到购买上限')} (${purchaseCountAfterStack}/${purchaseLimit})`
-                  : `${t('已达到叠加上限')} (${stackCountAfterStack}/${stackLimit})`
+                    ? `${t('已达到购买上限')} (${purchaseCountAfterStack}/${purchaseLimit})`
+                    : `${t('已达到叠加上限')} (${stackCountAfterStack}/${stackLimit})`
               }
               className='!rounded-xl'
               closeIcon={null}
@@ -424,12 +445,19 @@ const SubscriptionPurchaseModal = ({
                       Stripe · {t('单次支付')}
                     </Button>
                   )}
-                  {hasStripe && plan?.stripe_auto_renew && normalizedMode === 'stack' && (
-                    <Button theme='light' className='flex-1' onClick={() => onPayStripe(true)}
-                      loading={paying} disabled={limitBlocked}>
-                      Stripe · {t('自动续费')}
-                    </Button>
-                  )}
+                  {hasStripe &&
+                    plan?.stripe_auto_renew &&
+                    normalizedMode === 'stack' && (
+                      <Button
+                        theme='light'
+                        className='flex-1'
+                        onClick={() => onPayStripe(true)}
+                        loading={paying}
+                        disabled={limitBlocked}
+                      >
+                        Stripe · {t('自动续费')}
+                      </Button>
+                    )}
                   {hasCreem && (
                     <Button
                       theme='light'

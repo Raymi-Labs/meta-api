@@ -1,0 +1,18 @@
+.subscription-card.semi-card {
+  min-width: 0;
+  border: 1px solid var(--semi-color-border);
+  border-radius: 12px;
+  box-shadow: none;
+  font-variant-numeric: tabular-nums;
+}
+.subscription-card--popular.semi-card {
+  border-color: var(--semi-color-primary);
+  background: var(--semi-color-primary-light-default);
+}
+.subscription-price {
+  color: var(--semi-color-text-0);
+  font-variant-numeric: tabular-nums;
+}
+:is(.subscription-card, .subscription-plans) :is(.semi-button, .semi-select) {
+  border-radius: 8px;
+}

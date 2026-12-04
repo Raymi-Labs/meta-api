@@ -21,7 +21,6 @@ import React, { useEffect, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
-  Card,
   Typography,
   Button,
   Space,
@@ -34,6 +33,12 @@ import {
   Divider,
   Form,
 } from '@douyinfe/semi-ui';
+import { useSiteLanguage } from '../../hooks/common/useSiteLanguage';
+import { useSetTheme, useTheme } from '../../context/Theme';
+import ThemeToggle from '../../components/layout/headerbar/ThemeToggle';
+import LanguageSelector from '../../components/layout/headerbar/LanguageSelector';
+import { getLogo, getSystemName } from '../../helpers/storage';
+import '../Usage/usage.css';
 import TicketReply from './TicketReply';
 import TicketMessageBody, { conversationMessages } from './TicketMessageBody';
 import TicketAttachments from './TicketAttachments';
@@ -59,7 +64,13 @@ const STATUS_LABELS = {
 };
 
 function Appeal() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const { language: currentLang, changeLanguage: handleLanguageChange } =
+    useSiteLanguage();
+  const theme = useTheme() || 'light';
+  const setTheme = useSetTheme();
+  const logo = getLogo();
+  const systemName = getSystemName();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [session, setSession] = useState(null);
@@ -147,21 +158,33 @@ function Appeal() {
   );
 
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        background: 'var(--semi-color-bg-1)',
-        padding: '40px 20px',
-      }}
-    >
-      <div style={{ maxWidth: 800, margin: '0 auto' }}>
-        <Card>
-          <Title heading={2} style={{ textAlign: 'center', marginBottom: 24 }}>
-            {t('账号申诉')}
-          </Title>
-
+    <div className='usage-page appeal-page'>
+      <div className='usage-shell'>
+        <header className='usage-console-head'>
+          <div className='usage-console-brand'>
+            <a className='usage-brand' href='/'>
+              {logo && <img className='usage-brand__logo' src={logo} alt='' />}
+              <span>{systemName}</span>
+            </a>
+            <h1>{t('账号申诉')}</h1>
+          </div>
+          <div className='usage-toolbar__inner'>
+            <LanguageSelector
+              currentLang={currentLang}
+              onLanguageChange={handleLanguageChange}
+              t={t}
+            />
+            <ThemeToggle
+              theme={theme}
+              onThemeToggle={(value) => setTheme?.(value)}
+              t={t}
+            />
+          </div>
+        </header>
+        <section className='usage-panel'>
           <Banner
             type='warning'
+            closeIcon={null}
             description={
               <div>
                 <Paragraph>
@@ -187,6 +210,8 @@ function Appeal() {
                 justifyContent: 'space-between',
                 alignItems: 'center',
                 marginBottom: 16,
+                flexWrap: 'wrap',
+                gap: 8,
               }}
             >
               <Title heading={4}>{t('我的申诉工单')}</Title>
@@ -208,6 +233,7 @@ function Appeal() {
             {hasOpenTicket && (
               <Banner
                 type='info'
+                closeIcon={null}
                 description={t('您已有未关闭的申诉工单，暂时无法创建新的申诉')}
                 style={{ marginBottom: 16 }}
               />
@@ -249,7 +275,7 @@ function Appeal() {
                           </Tag>
                           <Text type='tertiary' size='small'>
                             {new Date(ticket.created_at * 1000).toLocaleString(
-                              'zh-CN',
+                              i18n.resolvedLanguage || i18n.language,
                             )}
                           </Text>
                         </Space>
@@ -260,7 +286,7 @@ function Appeal() {
               />
             )}
           </div>
-        </Card>
+        </section>
 
         <CreateAppealModal
           visible={createModalVisible}
@@ -274,6 +300,7 @@ function Appeal() {
 
         {selectedTicketId && (
           <AppealTicketDetail
+            key={selectedTicketId}
             ticketId={selectedTicketId}
             onClose={() => setSelectedTicketId(null)}
             onUpdate={() => loadTickets()}
@@ -317,7 +344,7 @@ function CreateAppealModal({ visible, onClose, onSuccess }) {
       onCancel={onClose}
       onOk={handleSubmit}
       confirmLoading={submitting}
-      width={600}
+      width='min(600px, calc(100vw - 16px))'
     >
       <Form
         getFormApi={(api) => {
@@ -348,42 +375,56 @@ function CreateAppealModal({ visible, onClose, onSuccess }) {
 }
 
 function AppealTicketDetail({ ticketId, onClose, onUpdate }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [ticket, setTicket] = useState(null);
   const [messages, setMessages] = useState([]);
 
+  const detailRequestRef = useRef(0);
+  const activeTicketRef = useRef(null);
   const loadTicketDetail = async () => {
+    if (activeTicketRef.current !== ticketId) return;
+    const request = ++detailRequestRef.current;
     try {
       setLoading(true);
       const res = await API.get(`/api/appeal/tickets/${ticketId}`, {
         skipErrorHandler: true,
+        disableDuplicate: true,
       });
+      if (request !== detailRequestRef.current) return;
       if (res.data.success) {
         setTicket(res.data.data.ticket);
         setMessages(conversationMessages(res.data.data.messages));
       } else {
         if (res.status === 401) {
           showError(t('申诉会话已过期'));
-          setTimeout(() => navigate('/login'), 2000);
+          setTimeout(() => {
+            if (request === detailRequestRef.current) navigate('/login');
+          }, 2000);
         } else {
           showError(res.data.message);
           onClose();
         }
       }
     } catch (error) {
+      if (request !== detailRequestRef.current) return;
       showError(error.message);
       onClose();
     } finally {
-      setLoading(false);
+      if (request === detailRequestRef.current) setLoading(false);
     }
   };
 
   useEffect(() => {
+    activeTicketRef.current = ticketId;
     if (ticketId) {
       loadTicketDetail();
     }
+    return () => {
+      activeTicketRef.current = null;
+      detailRequestRef.current += 1;
+    };
   }, [ticketId]);
 
   // 复用 TicketDetail 组件的样式
@@ -394,7 +435,7 @@ function AppealTicketDetail({ ticketId, onClose, onUpdate }) {
         visible={true}
         onCancel={onClose}
         footer={null}
-        width={800}
+        width='min(800px, calc(100vw - 16px))'
       >
         <div style={{ textAlign: 'center', padding: 40 }}>
           <Spin size='large' />
@@ -415,7 +456,7 @@ function AppealTicketDetail({ ticketId, onClose, onUpdate }) {
       visible={true}
       onCancel={onClose}
       footer={null}
-      width={800}
+      width='min(800px, calc(100vw - 16px))'
       bodyStyle={{ maxHeight: '70vh', overflow: 'auto' }}
     >
       <div>
@@ -437,7 +478,9 @@ function AppealTicketDetail({ ticketId, onClose, onUpdate }) {
           </div>
           <Text type='tertiary'>
             {t('创建时间')}:{' '}
-            {new Date(ticket.created_at * 1000).toLocaleString('zh-CN')}
+            {new Date(ticket.created_at * 1000).toLocaleString(
+              i18n.resolvedLanguage || i18n.language,
+            )}
           </Text>
         </div>
 
@@ -452,7 +495,7 @@ function AppealTicketDetail({ ticketId, onClose, onUpdate }) {
         />
         {/* 消息列表 - 简化版 */}
         <div style={{ marginBottom: 24 }}>
-          {messages.map((msg, idx) => (
+          {messages.map((msg) => (
             <div
               key={msg.id}
               style={{
@@ -470,7 +513,9 @@ function AppealTicketDetail({ ticketId, onClose, onUpdate }) {
                   {msg.sender_role === 'staff' ? t('管理员') : t('我')}
                 </Tag>
                 <Text type='tertiary' size='small' style={{ marginLeft: 8 }}>
-                  {new Date(msg.created_at * 1000).toLocaleString('zh-CN')}
+                  {new Date(msg.created_at * 1000).toLocaleString(
+                    i18n.resolvedLanguage || i18n.language,
+                  )}
                 </Text>
               </div>
               <TicketMessageBody message={msg} base='/api/appeal' />

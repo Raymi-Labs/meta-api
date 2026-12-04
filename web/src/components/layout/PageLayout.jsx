@@ -66,7 +66,7 @@ const PageLayout = () => {
     !location.pathname.startsWith('/console/chat');
 
   const isStandalonePage =
-    location.pathname === '/usage' ||
+    /^\/(usage|appeal)\/?$/.test(location.pathname) ||
     /^\/enterprise\/console(?:\/|$)/i.test(location.pathname);
   const showSider = isConsoleRoute && (!isMobile || drawerOpen);
 

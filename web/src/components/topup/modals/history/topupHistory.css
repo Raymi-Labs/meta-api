@@ -1,0 +1,67 @@
+.topup-history-modal {
+  font-variant-numeric: tabular-nums;
+}
+.topup-history-modal .semi-tabs-bar {
+  overflow-x: auto;
+  white-space: nowrap;
+  margin-bottom: 16px;
+}
+.topup-history-modal .semi-button {
+  border-radius: 8px;
+}
+.topup-history-modal .semi-button-small {
+  border-radius: 6px;
+}
+.topup-history-modal .semi-button-light {
+  background: var(--semi-color-fill-0);
+  border: 1px solid var(--semi-color-border);
+}
+.topup-history-modal
+  :is(
+    .semi-input-wrapper,
+    .semi-select,
+    .semi-datepicker-range-input,
+    .semi-input-textarea-wrapper
+  ) {
+  border: 1px solid var(--semi-color-border);
+  border-radius: 8px;
+  background: var(--semi-color-bg-0);
+}
+.topup-history-modal .semi-table {
+  min-width: 100%;
+}
+.topup-history-modal
+  .semi-table-thead
+  > .semi-table-row
+  > .semi-table-row-head {
+  background: var(--semi-color-fill-0);
+}
+
+.topup-history-modal
+  :is(
+    .semi-select:focus-within,
+    .semi-input-wrapper:focus-within,
+    .semi-input-textarea-wrapper:focus-within
+  ) {
+  border-color: var(--semi-color-primary);
+}
+
+@media (max-width: 600px) {
+  .topup-history-modal.semi-modal {
+    width: calc(100% - 16px);
+    max-width: calc(100% - 16px);
+  }
+  .topup-history-modal .semi-table-pagination-outer {
+    flex-wrap: wrap;
+    gap: 8px;
+    height: auto;
+    padding-block: 8px;
+  }
+  .topup-history-modal .semi-table-pagination-info {
+    flex-basis: 100%;
+  }
+  .topup-history-modal .semi-table-pagination-wrapper {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}

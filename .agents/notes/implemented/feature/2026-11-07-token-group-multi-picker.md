@@ -26,7 +26,7 @@ Status: implemented
 
 收益：多分组从高级设置移到主区，一次完成选模型、勾分组、排顺序；顺序与「智能路由总开关」的整组跳过使用同一份分组顺序；自动切换的价格影响就近说明。
 
-代价与限制：每次打开窗口多两次请求（模型目录与价格页厂商数据）；可用分组超过 100 个时厂商栏只统计前 100 个分组；厂商栏只筛选不限制令牌可调用的模型（模型限制仍在高级设置）；厂商取自价格页的模型厂商设置，未设置厂商的模型归入「其他」。旧必答单选题的提示文案仍留在语言文件中未清理。`web/scripts/token-create-selector.browser.mjs` 与 `web/scripts/token-routing.browser.mjs` 仍按旧单选与必答题编写，本机无 Playwright 未更新，需要另行改写。
+代价与限制：每次打开窗口多两次请求（模型目录与价格页厂商数据）；可用分组超过 100 个时厂商栏只统计前 100 个分组；厂商栏只筛选不限制令牌可调用的模型（模型限制仍在高级设置）；厂商取自价格页的模型厂商设置，未设置厂商的模型归入「其他」。旧必答单选题的提示文案仍留在语言文件中未清理。`web/scripts/token-create-selector.browser.mjs` 与 `web/scripts/token-routing.browser.mjs` 已迁移至 Vite 临时夹具与 puppeteer-core，使用真实 Chrome 验证新建折叠、多选排序、模型分组规则、历史限制回填及会话隔离。见[回归记录](../architecture/2026-12-04-wave4-console-closure.md)。
 
 ## Verification
 

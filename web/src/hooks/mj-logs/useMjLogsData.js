@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Modal } from '@douyinfe/semi-ui';
 import {
@@ -30,6 +30,15 @@ import {
 } from '../../helpers';
 import { ITEMS_PER_PAGE } from '../../constants';
 import { useTableCompactMode } from '../common/useTableCompactMode';
+
+function initialFilters() {
+  const now = Date.now() / 1000;
+  return {
+    channel_id: '',
+    mj_id: '',
+    dateRange: [timestamp2string(now - 2592000), timestamp2string(now + 3600)],
+  };
+}
 
 export const useMjLogsData = () => {
   const { t } = useTranslation();
@@ -73,16 +82,8 @@ export const useMjLogsData = () => {
 
   // 表单状态
   const [formApi, setFormApi] = useState(null);
-  let now = new Date();
-  const formInitValues = {
-    channel_id: '',
-    mj_id: '',
-    dateRange: [
-      timestamp2string(now.getTime() / 1000 - 2592000),
-      timestamp2string(now.getTime() / 1000 + 3600),
-    ],
-  };
-
+  const [formInitValues] = useState(initialFilters);
+  const requestRef = useRef(0);
   // Column visibility state
   const [visibleColumns, setVisibleColumns] = useState({});
   const [showColumnSelector, setShowColumnSelector] = useState(false);
@@ -180,29 +181,6 @@ export const useMjLogsData = () => {
   }, [visibleColumns]);
 
   // 获取表单值的辅助函数
-  const getFormValues = () => {
-    const formValues = formApi ? formApi.getValues() : {};
-
-    let start_timestamp = timestamp2string(now.getTime() / 1000 - 2592000);
-    let end_timestamp = timestamp2string(now.getTime() / 1000 + 3600);
-
-    if (
-      formValues.dateRange &&
-      Array.isArray(formValues.dateRange) &&
-      formValues.dateRange.length === 2
-    ) {
-      start_timestamp = formValues.dateRange[0];
-      end_timestamp = formValues.dateRange[1];
-    }
-
-    return {
-      channel_id: formValues.channel_id || '',
-      mj_id: formValues.mj_id || '',
-      start_timestamp,
-      end_timestamp,
-    };
-  };
-
   // Enrich logs data
   const enrichLogs = (items) => {
     return items.map((log) => ({
@@ -222,23 +200,44 @@ export const useMjLogsData = () => {
   };
 
   // Load logs function
-  const loadLogs = async (page = 1, size = pageSize) => {
+  const loadLogs = async (
+    page = 1,
+    size = pageSize,
+    values = formApi?.getValues() || formInitValues,
+  ) => {
+    const request = ++requestRef.current;
     setLoading(true);
-    const { channel_id, mj_id, start_timestamp, end_timestamp } =
-      getFormValues();
-    let localStartTimestamp = Date.parse(start_timestamp);
-    let localEndTimestamp = Date.parse(end_timestamp);
-    const url = isAdminUser
-      ? `/api/mj/?p=${page}&page_size=${size}&channel_id=${channel_id}&mj_id=${mj_id}&start_timestamp=${localStartTimestamp}&end_timestamp=${localEndTimestamp}`
-      : `/api/mj/self/?p=${page}&page_size=${size}&mj_id=${mj_id}&start_timestamp=${localStartTimestamp}&end_timestamp=${localEndTimestamp}`;
-    const res = await API.get(url);
-    const { success, message, data } = res.data;
-    if (success) {
-      syncPageData(data);
-    } else {
-      showError(message);
+    try {
+      const range =
+        values.dateRange?.length === 2
+          ? values.dateRange
+          : initialFilters().dateRange;
+      const query = new URLSearchParams({
+        p: page,
+        page_size: size,
+        mj_id: values.mj_id || '',
+        start_timestamp: Date.parse(range[0]),
+        end_timestamp: Date.parse(range[1]),
+      });
+      if (isAdminUser) query.set('channel_id', values.channel_id || '');
+      const res = await API.get(
+        `${isAdminUser ? '/api/mj/' : '/api/mj/self/'}?${query}`,
+        { skipErrorHandler: true, disableDuplicate: true },
+      );
+      if (request !== requestRef.current) return;
+      if (res.data.success) syncPageData(res.data.data);
+      else showError(res.data.message);
+    } catch (error) {
+      if (request === requestRef.current) showError(error.message);
+    } finally {
+      if (request === requestRef.current) setLoading(false);
     }
-    setLoading(false);
+  };
+
+  const resetFilters = () => {
+    const values = initialFilters();
+    formApi?.setValues(values);
+    return loadLogs(1, pageSize, values);
   };
 
   // 分页处理函数
@@ -281,7 +280,10 @@ export const useMjLogsData = () => {
     const localPageSize =
       parseInt(localStorage.getItem('mj-page-size')) || ITEMS_PER_PAGE;
     setPageSize(localPageSize);
-    loadLogs(1, localPageSize).then();
+    loadLogs(1, localPageSize);
+    return () => {
+      requestRef.current += 1;
+    };
   }, []);
 
   return {
@@ -306,7 +308,7 @@ export const useMjLogsData = () => {
     formApi,
     setFormApi,
     formInitValues,
-    getFormValues,
+    resetFilters,
 
     // Column visibility
     visibleColumns,
