@@ -27,6 +27,14 @@ func SetupTicketRouter(router *gin.RouterGroup) {
 		ticketGroup.POST("/:id/close", jsonBodyLimit, controller.CloseTicket)
 	}
 
+	// 供货商申请用户路由
+	partnerApplyGroup := router.Group("/partner-apply")
+	partnerApplyGroup.Use(middleware.UserAuth(), middleware.TicketAccountAuth(common.RoleCommonUser))
+	{
+		partnerApplyGroup.POST("", jsonBodyLimit, controller.CreatePartnerApplication)
+		partnerApplyGroup.GET("", controller.GetMyPartnerApplications)
+	}
+
 	// 申诉用户工单路由
 	appealGroup := router.Group("/appeal")
 	appealGroup.Use(middleware.AppealAuth())
@@ -52,6 +60,15 @@ func SetupTicketRouter(router *gin.RouterGroup) {
 		adminGroup.POST("/:id/reply", replyLimit, controller.AdminReplyTicket)
 		adminGroup.PUT("/:id/status", jsonBodyLimit, controller.AdminUpdateTicketStatus)
 		adminGroup.PUT("/:id/assign", jsonBodyLimit, controller.AdminAssignTicket)
+	}
+
+	// 管理员处理供货商申请
+	adminPartnerApplyGroup := router.Group("/admin/partner-apply")
+	adminPartnerApplyGroup.Use(middleware.AdminAuth(), middleware.TicketAccountAuth(common.RoleAdminUser))
+	{
+		adminPartnerApplyGroup.GET("", controller.AdminGetPartnerApplications)
+		adminPartnerApplyGroup.GET("/:id", controller.AdminGetPartnerApplication)
+		adminPartnerApplyGroup.PATCH("/:id", jsonBodyLimit, controller.AdminUpdatePartnerApplication)
 	}
 
 	// 附件路由
