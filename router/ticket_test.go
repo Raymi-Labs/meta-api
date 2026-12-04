@@ -84,7 +84,7 @@ func setupTicketAPI(t *testing.T, globalLimit ...bool) *ticketAPI {
 
 	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1}`))
 	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Option{}))
-	require.NoError(t, db.AutoMigrate(&model.Ticket{}, &model.TicketMessage{}, &model.TicketAttachment{}))
+	require.NoError(t, db.AutoMigrate(&model.Ticket{}, &model.TicketMessage{}, &model.TicketAttachment{}, &model.PartnerApplication{}, &model.DesktopFeedback{}))
 
 	engine := gin.New()
 	engine.Use(sessions.Sessions("test", cookie.NewStore([]byte("local-test-session-key"))))
@@ -511,31 +511,36 @@ func TestTicketAdminPendingCounts(t *testing.T) {
 	user := api.user("alice", common.UserStatusEnabled)
 	admin := api.user("admin", common.UserStatusEnabled)
 	const endpoint = "/api/admin/ticket/unread"
-	check := func(unread, pending int) {
+	check := func(unread, pending, partnerPending, feedbackPending int) {
 		t.Helper()
 		data := api.ok(admin.Id, admin.Role, http.MethodGet, endpoint, nil).object()
 		require.EqualValues(t, unread, data["count"])
 		require.EqualValues(t, pending, data["pending_count"])
+		require.EqualValues(t, partnerPending, data["partner_pending_count"])
+		require.EqualValues(t, feedbackPending, data["desktop_feedback_pending_count"])
 	}
 	api.denied(user.Id, user.Role, http.MethodGet, endpoint, nil)
-	check(0, 0)
+	check(0, 0, 0, 0)
 	resp := api.ok(user.Id, user.Role, http.MethodPost, "/api/ticket", map[string]any{
 		"subject": "工单提醒", "category": model.TicketCategoryAPI, "body": "请协助处理",
 	})
 	id := int(resp.object()["id"].(float64))
 	path := fmt.Sprintf("/api/admin/ticket/%d", id)
-	check(1, 1)
+	check(1, 1, 0, 0)
 	api.ok(admin.Id, admin.Role, http.MethodGet, path, nil)
-	check(0, 1)
+	check(0, 1, 0, 0)
 	api.ok(admin.Id, admin.Role, http.MethodPut, path+"/status", map[string]any{"status": model.TicketStatusInProgress})
-	check(0, 1)
+	check(0, 1, 0, 0)
 	api.ok(admin.Id, admin.Role, http.MethodPost, path+"/reply", map[string]any{"body": "请补充信息"})
-	check(0, 0)
+	check(0, 0, 0, 0)
 	api.ok(user.Id, user.Role, http.MethodPost, fmt.Sprintf("/api/ticket/%d/reply", id), map[string]any{"body": "已补充"})
-	check(1, 1)
+	check(1, 1, 0, 0)
+	require.NoError(t, model.DB.Create(&model.PartnerApplication{UserID: user.Id, SiteName: "站点", ContactType: "wechat", Contact: "contact", GroupsJSON: "[]", Platforms: ",openai,", Status: model.PartnerApplicationPending}).Error)
+	require.NoError(t, model.DB.Create(&model.DesktopFeedback{UserID: user.Id, ReportID: "report", Errors: "[]", Status: model.DesktopFeedbackPending}).Error)
+	check(1, 1, 1, 1)
 	for _, status := range []string{model.TicketStatusResolved, model.TicketStatusClosed} {
 		api.ok(admin.Id, admin.Role, http.MethodPut, path+"/status", map[string]any{"status": status})
-		check(0, 0)
+		check(0, 0, 1, 1)
 	}
 }
 

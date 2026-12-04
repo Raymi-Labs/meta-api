@@ -749,16 +749,24 @@ func CountTicketUserUnread(ctx context.Context, userID int) (int64, error) {
 }
 
 type StaffTicketCounts struct {
-	UnreadCount  int64 `json:"count"`
-	PendingCount int64 `json:"pending_count"`
+	UnreadCount                 int64 `json:"count"`
+	PendingCount                int64 `json:"pending_count"`
+	PartnerPendingCount         int64 `json:"partner_pending_count"`
+	DesktopFeedbackPendingCount int64 `json:"desktop_feedback_pending_count"`
+}
+
+func staffTicketCountsQuery(ctx context.Context) *gorm.DB {
+	return ticketDB(ctx).Model(&Ticket{}).
+		Where("status IN ?", []string{TicketStatusOpen, TicketStatusInProgress}).
+		Select(`COUNT(CASE WHEN staff_unread = ? THEN 1 END) AS unread_count,
+			COUNT(*) AS pending_count,
+			(SELECT COUNT(*) FROM partner_applications WHERE status = ?) AS partner_pending_count,
+			(SELECT COUNT(*) FROM desktop_feedbacks WHERE status = ?) AS desktop_feedback_pending_count`, true, PartnerApplicationPending, DesktopFeedbackPending)
 }
 
 func GetStaffTicketCounts(ctx context.Context) (StaffTicketCounts, error) {
 	var counts StaffTicketCounts
-	err := ticketDB(ctx).Model(&Ticket{}).
-		Where("status IN ?", []string{TicketStatusOpen, TicketStatusInProgress}).
-		Select("COUNT(CASE WHEN staff_unread = ? THEN 1 END) AS unread_count, COUNT(*) AS pending_count", true).
-		Scan(&counts).Error
+	err := staffTicketCountsQuery(ctx).Scan(&counts).Error
 	return counts, err
 }
 

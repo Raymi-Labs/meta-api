@@ -25,6 +25,8 @@ func TestTicketRoutesInheritGlobalLimit(t *testing.T) {
 	}{
 		{"/api/ticket/unread", user.Id, 1, false},
 		{"/api/admin/ticket/unread", admin.Id, 10, false},
+		{"/api/partner-apply", user.Id, 1, false},
+		{"/api/admin/partner-apply", admin.Id, 10, false},
 		{"/api/appeal/session", appeal.Id, 1, true},
 		{"/api/ticket/999999/attachments", user.Id, 1, false},
 		{"/api/admin/ticket/999999/attachments", admin.Id, 10, false},
@@ -70,6 +72,8 @@ func TestTicketJSONEnvelopeLimit(t *testing.T) {
 		{"POST", "/api/appeal/tickets/1/reply", appeal.Id, 1, true},
 		{"POST", "/api/admin/ticket/1/reply", admin.Id, 10, false},
 		{"PUT", "/api/admin/ticket/1/status", admin.Id, 10, false},
+		{"POST", "/api/partner-apply", user.Id, 1, false},
+		{"PATCH", "/api/admin/partner-apply/1", admin.Id, 10, false},
 		{"PUT", "/api/admin/ticket/1/assign", admin.Id, 10, false},
 	} {
 		for _, chunked := range []bool{false, true} {
