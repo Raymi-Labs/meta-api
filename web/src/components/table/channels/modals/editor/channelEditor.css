@@ -1,0 +1,118 @@
+/*
+Copyright (C) 2025 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+
+.channel-editor-card {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--semi-color-border) !important;
+  border-radius: 8px !important;
+  background: var(--semi-color-bg-1) !important;
+  box-shadow: none !important;
+}
+.channel-editor-section-icon {
+  display: inline-flex;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  margin-right: 8px;
+  border: 1px solid var(--semi-color-border);
+  border-radius: 8px;
+  background: var(--semi-color-fill-0);
+  color: var(--semi-color-text-0);
+}
+.channel-editor-section-description,
+.channel-editor-disclosure-description {
+  color: var(--semi-color-text-2);
+  font-size: 12px;
+}
+.channel-editor-disclosure {
+  min-width: 0;
+  color: var(--semi-color-text-0);
+}
+.channel-editor-disclosure > summary {
+  display: flex;
+  min-height: 40px;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--semi-color-border);
+  border-radius: 8px;
+  background: var(--semi-color-bg-0);
+  color: var(--semi-color-text-0);
+  cursor: pointer;
+  list-style: none;
+}
+.channel-editor-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+.channel-editor-disclosure-summary {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.channel-editor-disclosure-label {
+  min-width: 0;
+  flex: 1;
+}
+.channel-editor-disclosure-label > .channel-editor-disclosure-description {
+  display: block;
+}
+.channel-editor-disclosure-count {
+  color: var(--semi-color-text-2);
+  font-size: 12px;
+}
+.channel-editor-disclosure-content {
+  min-width: 0;
+  padding: 12px 4px 4px;
+}
+.channel-editor-footer {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--semi-color-bg-1);
+}
+.channel-editor-footer-actions,
+.channel-editor-footer-navigation {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+@media (max-width: 600px) {
+  .channel-editor-footer {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .channel-editor-footer-actions,
+  .channel-editor-footer-navigation {
+    width: 100%;
+  }
+  .channel-editor-footer-actions {
+    justify-content: flex-end;
+  }
+  .channel-editor-footer-navigation > button:first-child {
+    margin-right: auto;
+  }
+}
