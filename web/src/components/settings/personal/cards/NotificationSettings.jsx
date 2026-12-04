@@ -62,37 +62,9 @@ const NotificationSettings = ({
   // 左侧边栏设置相关状态
   const [sidebarLoading, setSidebarLoading] = useState(false);
   const [activeTabKey, setActiveTabKey] = useState('notification');
-  const [sidebarModulesUser, setSidebarModulesUser] = useState({
-    chat: {
-      enabled: true,
-      imagePlayground: true,
-      chat: true,
-    },
-    console: {
-      enabled: true,
-      detail: true,
-      token: true,
-      log: true,
-      midjourney: true,
-      task: true,
-    },
-    personal: {
-      overview: true,
-      enabled: true,
-      topup: true,
-      personal: true,
-    },
-    admin: {
-      enabled: true,
-      channel: true,
-      models: true,
-      deployment: true,
-      subscription: true,
-      redemption: true,
-      user: true,
-      setting: true,
-    },
-  });
+  const [sidebarModulesUser, setSidebarModulesUser] = useState(() =>
+    mergeAdminConfig(null),
+  );
   const [adminConfig, setAdminConfig] = useState(null);
 
   // 使用后端权限验证替代前端角色判断
@@ -155,37 +127,7 @@ const NotificationSettings = ({
   };
 
   const resetSidebarModules = () => {
-    const defaultConfig = {
-      chat: {
-        enabled: true,
-        imagePlayground: true,
-        chat: true,
-      },
-      console: {
-        enabled: true,
-        detail: true,
-        token: true,
-        log: true,
-        midjourney: true,
-        task: true,
-      },
-      personal: {
-        enabled: true,
-        overview: true,
-        topup: true,
-        personal: true,
-      },
-      admin: {
-        enabled: true,
-        channel: true,
-        models: true,
-        deployment: true,
-        subscription: true,
-        redemption: true,
-        user: true,
-        setting: true,
-      },
-    };
+    const defaultConfig = mergeAdminConfig(null);
     setSidebarModulesUser(defaultConfig);
   };
 
@@ -274,6 +216,11 @@ const NotificationSettings = ({
         { key: 'token', title: t('令牌管理'), description: t('API令牌管理') },
         { key: 'log', title: t('使用日志'), description: t('API使用记录') },
         {
+          key: 'tickets',
+          title: t('我的工单'),
+          description: t('工单提交与跟踪'),
+        },
+        {
           key: 'midjourney',
           title: t('绘图日志'),
           description: t('绘图任务记录'),
@@ -292,6 +239,11 @@ const NotificationSettings = ({
           description: t('个人用量与令牌概况'),
         },
         { key: 'topup', title: t('钱包管理'), description: t('余额充值管理') },
+        {
+          key: 'partnerApply',
+          title: t('供货商申请'),
+          description: t('提交上游供货报价'),
+        },
         {
           key: 'personal',
           title: t('个人设置'),
@@ -324,9 +276,9 @@ const NotificationSettings = ({
         },
         { key: 'user', title: t('用户管理'), description: t('用户账户管理') },
         {
-          key: 'desktopFeedback',
-          title: t('客户端反馈'),
-          description: t('客户端反馈'),
+          key: 'ticketAdmin',
+          title: t('工单管理'),
+          description: t('工单、供货商申请与客户端反馈'),
         },
         {
           key: 'smartRouting',

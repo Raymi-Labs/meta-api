@@ -62,7 +62,7 @@ const Token = lazy(() => import('./pages/Token'));
 const Redemption = lazy(() => import('./pages/Redemption'));
 const TopUp = lazy(() => import('./pages/TopUp'));
 const Log = lazy(() => import('./pages/Log'));
-const DesktopFeedback = lazy(() => import('./pages/DesktopFeedback'));
+const PartnerApply = lazy(() => import('./pages/PartnerApply'));
 const SmartRouting = lazy(() => import('./pages/SmartRouting'));
 const Chat = lazy(() => import('./pages/Chat'));
 const Chat2Link = lazy(() => import('./pages/Chat2Link'));
@@ -137,6 +137,13 @@ function getCanonicalPathFromFullwidthQuestion(locationLike) {
   });
   const search = params.toString();
   return `${basePath || '/'}${search ? `?${search}` : ''}${locationLike.hash || ''}`;
+}
+
+// 旧入口重定向时保留原有查询参数，只覆盖指定键（如 tab）。
+function withSearchParam(search, key, value) {
+  const params = new URLSearchParams(search || '');
+  params.set(key, value);
+  return `?${params.toString()}`;
 }
 
 function App() {
@@ -529,6 +536,34 @@ function App() {
           }
         />
         <Route
+          path='/console/partner-apply'
+          element={
+            <PrivateRoute
+              loginPath={buildAuthPathWithNext(
+                '/login',
+                '/console/partner-apply',
+              )}
+            >
+              <Suspense fallback={<Loading />} key={location.pathname}>
+                <PartnerApply />
+              </Suspense>
+            </PrivateRoute>
+          }
+        />
+        <Route
+          path='/partner-apply'
+          element={
+            <Navigate
+              replace
+              to={{
+                pathname: '/console/partner-apply',
+                search: location.search,
+                hash: location.hash,
+              }}
+            />
+          }
+        />
+        <Route
           path='/console/topup'
           element={
             <PrivateRoute>
@@ -552,9 +587,18 @@ function App() {
           path='/console/desktop-feedback'
           element={
             <AdminRoute>
-              <Suspense fallback={<Loading />} key={location.pathname}>
-                <DesktopFeedback />
-              </Suspense>
+              <Navigate
+                replace
+                to={{
+                  pathname: '/console/ticket-admin',
+                  search: withSearchParam(
+                    location.search,
+                    'tab',
+                    'desktop-feedback',
+                  ),
+                  hash: location.hash,
+                }}
+              />
             </AdminRoute>
           }
         />

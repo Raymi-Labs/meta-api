@@ -59,6 +59,9 @@ const HeaderBar = ({ onMobileMenuToggle, drawerOpen, notifications }) => {
     announcementUnread,
     ticketUnread,
     staffTicketUnread,
+    staffTicketPendingCount,
+    partnerPendingCount,
+    desktopFeedbackPendingCount,
     pendingWithdrawalCount,
     pendingWithdrawals,
     pendingInvoiceCount,
@@ -82,6 +85,10 @@ const HeaderBar = ({ onMobileMenuToggle, drawerOpen, notifications }) => {
             visible={noticeVisible}
             ticketUnread={ticketUnread}
             staffTicketUnread={staffTicketUnread}
+            staffTicketPendingCount={staffTicketPendingCount}
+            partnerPendingCount={partnerPendingCount}
+            desktopFeedbackPendingCount={desktopFeedbackPendingCount}
+            showStaffQueues={isAdminUser}
             showTicketTab={!!userState?.user?.id}
             onClose={handleNoticeClose}
             isMobile={isMobile}

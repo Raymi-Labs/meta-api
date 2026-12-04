@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer-core';
+import { startBuiltPreview } from './built-preview.mjs';
 
-// Run after `bun run build` and `bunx vite preview --host 127.0.0.1 --port 5193`.
+// Run after `bun run build`. Without DESKTOP_FEEDBACK_TEST_URL the script serves
+// the built dist on a random loopback port and closes it afterwards.
 // All account/API responses are isolated fixtures; no production submission.
-const base = process.env.DESKTOP_FEEDBACK_TEST_URL || 'http://127.0.0.1:5193';
+const previewServer = process.env.DESKTOP_FEEDBACK_TEST_URL
+  ? null
+  : await startBuiltPreview();
+const base = (
+  process.env.DESKTOP_FEEDBACK_TEST_URL || previewServer.base
+).replace(/\/$/, '');
 const browser = await puppeteer.launch({
   executablePath:
     process.env.CHROME_PATH ||
@@ -14,6 +21,7 @@ const pageErrors = [];
 const queries = [];
 const patches = [];
 let failList = false;
+let unreadCalls = 0;
 let failSave = false;
 let row = {
   id: 11,
@@ -91,7 +99,15 @@ async function fixture(role = 10, width = 1280) {
         setting: '{}',
       };
     else if (url.pathname === '/api/notice') result.data = '';
-    else if (url.pathname === '/api/desktop-feedback/') {
+    else if (url.pathname === '/api/admin/ticket/unread') {
+      unreadCalls += 1;
+      result.data = {
+        count: 0,
+        pending_count: 0,
+        partner_pending_count: 0,
+        desktop_feedback_pending_count: row.status === 'pending' ? 1 : 0,
+      };
+    } else if (url.pathname === '/api/desktop-feedback/') {
       queries.push(url.search);
       result = failList
         ? { success: false, message: 'fixture list unavailable' }
@@ -125,6 +141,14 @@ async function fixture(role = 10, width = 1280) {
   await page.goto(`${base}/console/desktop-feedback`, {
     waitUntil: 'networkidle0',
   });
+  if (role >= 10) {
+    // 旧入口已并入「工单管理 → 客户端反馈」页签。
+    await page.waitForFunction(
+      () =>
+        location.pathname === '/console/ticket-admin' &&
+        new URLSearchParams(location.search).get('tab') === 'desktop-feedback',
+    );
+  }
   return page;
 }
 async function clickText(page, text) {
@@ -183,8 +207,24 @@ try {
   );
   assert.equal(row.status, 'pending');
   failSave = false;
+  await page.waitForFunction(() =>
+    document
+      .querySelector('.ticket-workbench-tabs .semi-tabs-tab-active')
+      ?.textContent.includes('1'),
+  );
+  const unreadBeforeSave = unreadCalls;
   await clickText(page, '保存');
   await page.waitForNetworkIdle();
+  assert.ok(
+    unreadCalls > unreadBeforeSave,
+    'saving feedback status refreshes the shared staff counts',
+  );
+  await page.waitForFunction(
+    () =>
+      !document.querySelector(
+        '.ticket-workbench-tabs .semi-tabs-tab-active .ticket-workbench-count',
+      ),
+  );
   assert.deepEqual(patches, [{ status: 'resolved' }, { status: 'resolved' }]);
   assert.equal(row.status, 'resolved');
   await page.click('.semi-modal-close');
@@ -215,6 +255,7 @@ try {
   const before = queries.length;
   const ordinary = await fixture(1);
   assert.ok(!ordinary.url().includes('/console/desktop-feedback'));
+  assert.ok(!ordinary.url().includes('/console/ticket-admin'));
   assert.equal(
     queries.length,
     before,
@@ -223,8 +264,9 @@ try {
   await ordinary.close();
   assert.deepEqual(pageErrors, []);
   console.log(
-    'Desktop feedback browser checks passed: filters, details, escaped text, failed/successful status save, failed/retried listing, mobile layout, admin route.',
+    'Desktop feedback browser checks passed: legacy route redirect, filters, details, escaped text, failed/successful status save, failed/retried listing, mobile layout, admin route.',
   );
 } finally {
   await browser.close();
+  await previewServer?.close();
 }

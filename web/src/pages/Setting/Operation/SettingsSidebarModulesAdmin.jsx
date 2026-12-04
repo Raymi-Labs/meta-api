@@ -40,42 +40,9 @@ export default function SettingsSidebarModulesAdmin(props) {
   const [statusState, statusDispatch] = useContext(StatusContext);
 
   // 左侧边栏模块管理状态（管理员全局控制）
-  const [sidebarModulesAdmin, setSidebarModulesAdmin] = useState({
-    chat: {
-      enabled: true,
-      imagePlayground: true,
-      chat: true,
-    },
-    console: {
-      enabled: true,
-      detail: true,
-      token: true,
-      log: true,
-      tickets: true,
-      midjourney: true,
-      task: true,
-    },
-    personal: {
-      overview: true,
-      enabled: true,
-      topup: true,
-      personal: true,
-    },
-    admin: {
-      enabled: true,
-      upstreamAccounts: true,
-      channel: true,
-      models: true,
-      deployment: true,
-      redemption: true,
-      user: true,
-      ticketAdmin: true,
-      subscription: true,
-      desktopFeedback: true,
-      smartRouting: true,
-      setting: true,
-    },
-  });
+  const [sidebarModulesAdmin, setSidebarModulesAdmin] = useState(() =>
+    mergeAdminConfig(null),
+  );
 
   // 处理区域级别开关变更
   function handleSectionChange(sectionKey) {
@@ -107,39 +74,7 @@ export default function SettingsSidebarModulesAdmin(props) {
 
   // 重置为默认配置
   function resetSidebarModules() {
-    const defaultModules = {
-      chat: {
-        enabled: true,
-        imagePlayground: true,
-        chat: true,
-      },
-      console: {
-        enabled: true,
-        detail: true,
-        token: true,
-        log: true,
-        midjourney: true,
-        task: true,
-      },
-      personal: {
-        enabled: true,
-        topup: true,
-        personal: true,
-      },
-      admin: {
-        enabled: true,
-        upstreamAccounts: true,
-        channel: true,
-        models: true,
-        deployment: true,
-        redemption: true,
-        user: true,
-        subscription: true,
-        desktopFeedback: true,
-        smartRouting: true,
-        setting: true,
-      },
-    };
+    const defaultModules = mergeAdminConfig(null);
     setSidebarModulesAdmin(defaultModules);
     showSuccess(t('已重置为默认配置'));
   }
@@ -187,42 +122,7 @@ export default function SettingsSidebarModulesAdmin(props) {
         setSidebarModulesAdmin(mergeAdminConfig(modules));
       } catch (error) {
         // 使用默认配置
-        const defaultModules = {
-          chat: {
-            enabled: true,
-            imagePlayground: true,
-            chat: true,
-          },
-          console: {
-            enabled: true,
-            detail: true,
-            token: true,
-            log: true,
-            tickets: true,
-            midjourney: true,
-            task: true,
-          },
-          personal: {
-            enabled: true,
-            overview: true,
-            topup: true,
-            personal: true,
-          },
-          admin: {
-            enabled: true,
-            upstreamAccounts: true,
-            channel: true,
-            models: true,
-            deployment: true,
-            redemption: true,
-            user: true,
-            ticketAdmin: true,
-            subscription: true,
-            desktopFeedback: true,
-            smartRouting: true,
-            setting: true,
-          },
-        };
+        const defaultModules = mergeAdminConfig(null);
         setSidebarModulesAdmin(defaultModules);
       }
     }
@@ -275,6 +175,11 @@ export default function SettingsSidebarModulesAdmin(props) {
         },
         { key: 'topup', title: t('钱包管理'), description: t('余额充值管理') },
         {
+          key: 'partnerApply',
+          title: t('供货商申请'),
+          description: t('提交上游供货报价'),
+        },
+        {
           key: 'personal',
           title: t('个人设置'),
           description: t('个人信息设置'),
@@ -312,12 +217,7 @@ export default function SettingsSidebarModulesAdmin(props) {
         {
           key: 'ticketAdmin',
           title: t('工单管理'),
-          description: t('客户工单处理'),
-        },
-        {
-          key: 'desktopFeedback',
-          title: t('客户端反馈'),
-          description: t('客户端反馈'),
+          description: t('工单、供货商申请与客户端反馈'),
         },
         {
           key: 'smartRouting',

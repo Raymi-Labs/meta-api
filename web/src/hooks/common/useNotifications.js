@@ -48,7 +48,12 @@ export const useNotifications = (statusState, userState) => {
   const [staffCounts, setStaffCounts] = useState(null);
   const currentStaffCounts =
     admin && staffCounts?.identity === identity ? staffCounts : null;
+  // staffTicketUnread 保持“工单未读”原义；供货商申请与客户端反馈待办单独计数。
   const staffTicketUnread = currentStaffCounts?.unread || 0;
+  const staffTicketPendingCount = currentStaffCounts?.pending || 0;
+  const partnerPendingCount = currentStaffCounts?.partnerPending || 0;
+  const desktopFeedbackPendingCount =
+    currentStaffCounts?.desktopFeedbackPending || 0;
 
   const announcements = useMemo(
     () =>
@@ -132,6 +137,9 @@ export const useNotifications = (statusState, userState) => {
           identity,
           unread: Number(data?.count) || 0,
           pending: Number(data?.pending_count) || 0,
+          partnerPending: Number(data?.partner_pending_count) || 0,
+          desktopFeedbackPending:
+            Number(data?.desktop_feedback_pending_count) || 0,
         }),
       );
     }
@@ -186,11 +194,24 @@ export const useNotifications = (statusState, userState) => {
       announcementUnread +
       ticketUnread +
       staffTicketUnread +
-      (admin ? pendingWithdrawalCount + pendingInvoiceCount : 0),
+      (admin
+        ? partnerPendingCount +
+          desktopFeedbackPendingCount +
+          pendingWithdrawalCount +
+          pendingInvoiceCount
+        : 0),
     announcementUnread,
     ticketUnread,
     staffTicketUnread,
-    hasPendingStaffTickets: currentStaffCounts?.pending > 0,
+    staffTicketPendingCount,
+    partnerPendingCount,
+    desktopFeedbackPendingCount,
+    hasPendingStaffTickets: Boolean(
+      currentStaffCounts &&
+        (currentStaffCounts.pending > 0 ||
+          currentStaffCounts.partnerPending > 0 ||
+          currentStaffCounts.desktopFeedbackPending > 0),
+    ),
     pendingWithdrawalCount,
     pendingWithdrawals,
     pendingInvoiceCount,

@@ -39,6 +39,7 @@ import {
   Building2,
   WalletCards,
   Landmark,
+  Handshake,
 } from 'lucide-react';
 
 export function getLucideIcon(key, selected = false) {
@@ -59,7 +60,6 @@ export function getLucideIcon(key, selected = false) {
     case 'imagePlayground':
     case 'midjourney':
       return <ImageIcon {...commonProps} color={iconColor} />;
-    case 'desktopFeedback':
     case 'chat':
       return <MessageSquare {...commonProps} color={iconColor} />;
     case 'token':
@@ -73,6 +73,8 @@ export function getLucideIcon(key, selected = false) {
       return <MessageSquare {...commonProps} color={iconColor} />;
     case 'topup':
       return <CreditCard {...commonProps} color={iconColor} />;
+    case 'partnerApply':
+      return <Handshake {...commonProps} color={iconColor} />;
     case 'channel':
       return <Layers {...commonProps} color={iconColor} />;
     case 'smartRouting':
