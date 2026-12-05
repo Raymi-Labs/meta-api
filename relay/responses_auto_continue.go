@@ -163,7 +163,7 @@ func selectResponsesAutoContinueChannelWithExclusion(c *gin.Context, info *relay
 			continue
 		}
 
-		for _, channel := range middleware.RankChannelsByCapacityPressure(channels) {
+		for _, channel := range middleware.RankChannelsByCapacityAndWeight(channels) {
 			var releaseSlot func()
 			if middleware.ChannelConcurrencyEnabled() {
 				setting := operation_setting.GetChannelConcurrencySetting()

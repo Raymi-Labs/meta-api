@@ -21,7 +21,7 @@ import (
 
 // channel_concurrency_relay.go 是渠道并发控制（含 Layer C 有界过载处理）的编排层。
 //
-// 它先获取当前优先级下的全部候选渠道，按 inflight/maxConcurrency 的实时压力排序，
+// 它先获取当前优先级下的全部候选渠道，在有容量的渠道中按配置权重排序，
 // 再依次原子申请名额；若该渠道已满则自动换到其它未满渠道（不消耗外层 RetryTimes）。
 // 当所有候选渠道都满时进入
 // Layer C——有界等待容量释放：
@@ -124,8 +124,8 @@ func selectChannelWithConcurrency(
 			// 有渠道，但都被容量准入临时排除了 → 进入等待。
 			needWait = true
 		default:
-			// 同优先级候选按 max(并发占比, RPM 占比) 从低到高排列；压力相同时随机打散，
-			// 避免所有实例同时命中固定渠道。快照只负责排序，最终由原子准入裁决。
+			// 同优先级且有容量的候选按配置权重随机排列，快照已满的渠道后置。
+			// 快照只负责排序，最终由原子准入裁决，防止读取后容量变化导致超发。
 			candidates = rankRelayChannels(c, candidates, info.OriginModelName)
 			for _, channel := range candidates {
 				if service.VMCapacityEnabled(channel) {

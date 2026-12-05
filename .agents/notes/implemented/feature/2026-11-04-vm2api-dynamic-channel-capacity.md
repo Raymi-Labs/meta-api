@@ -2,6 +2,8 @@
 
 Status: implemented
 
+容量候选排序现由[容量加权分配](../bug-fix/2026-12-06-capacity-routing-weights.md)替代，保留本篇动态容量、原子准入与等待契约。
+
 ## Problem
 
 VM2API 的 Claude 池容量随账号健康和额度变化。中转目前只读取渠道静态 max_concurrency，无法据此变化调整派发；瞬时超额可能变成用户最终失败。目标是复用现有渠道准入、亲和与有界等待，减少可避免的容量拒绝，不承诺任意并发都成功或任意会话零等待。

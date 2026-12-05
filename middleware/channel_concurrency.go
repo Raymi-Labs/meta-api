@@ -380,82 +380,72 @@ type ChannelCapacityUsage struct {
 }
 
 type channelCapacityCandidate struct {
-	channel        *model.Channel
-	inflight       int64
-	maxConcurrency int
-	rpmUsed        int64
-	rpmLimit       int
+	channel *model.Channel
+	full    bool
+	score   float64
 }
 
-// RankChannelsByCapacityPressure 按 max(并发使用率, RPM 使用率) 升序排列渠道。
-// 查询失败时退化为随机顺序，最终仍由原子准入保证不会超发。
-func RankChannelsByCapacityPressure(channels []*model.Channel) []*model.Channel {
-	return RankChannelsByCapacityPressureWithLimits(channels, nil)
+// RankChannelsByCapacityAndWeight orders eligible channels by configured weight,
+// placing channels whose capacity snapshot is full last. Atomic admission remains
+// authoritative; neither a stale snapshot nor a failed read can bypass limits.
+func RankChannelsByCapacityAndWeight(channels []*model.Channel) []*model.Channel {
+	return RankChannelsByCapacityAndWeightWithLimits(channels, nil)
 }
 
-// Limits are advisory for ordering; the caller must recheck before atomic admission.
-func RankChannelsByCapacityPressureWithLimits(channels []*model.Channel, limits map[int]int) []*model.Channel {
+// Limits are advisory dynamic ceilings; an explicit zero means unavailable.
+// The caller must recheck capacity before atomic admission.
+func RankChannelsByCapacityAndWeightWithLimits(channels []*model.Channel, limits map[int]int) []*model.Channel {
 	if len(channels) <= 1 {
 		return channels
 	}
-
-	ranked := append([]*model.Channel(nil), channels...)
-	rand.Shuffle(len(ranked), func(i, j int) {
-		ranked[i], ranked[j] = ranked[j], ranked[i]
-	})
-
-	channelIDs := make([]int, 0, len(ranked))
-	for _, channel := range ranked {
+	channelIDs := make([]int, 0, len(channels))
+	for _, channel := range channels {
 		channelIDs = append(channelIDs, channel.Id)
 	}
 	rpmWindow := time.Duration(operation_setting.GetChannelConcurrencySetting().NormalizedRpmWindowSeconds()) * time.Second
 	usageByChannel, err := QueryChannelCapacityUsages(channelIDs, rpmWindow)
 	if err != nil {
-		return ranked
+		usageByChannel = nil
 	}
+	return rankChannelsByCapacityAndWeight(channels, limits, usageByChannel, rand.ExpFloat64)
+}
 
-	candidates := make([]channelCapacityCandidate, 0, len(ranked))
-	for _, channel := range ranked {
+func rankChannelsByCapacityAndWeight(channels []*model.Channel, limits map[int]int, usageByChannel map[int]ChannelCapacityUsage, draw func() float64) []*model.Channel {
+	candidates := make([]channelCapacityCandidate, 0, len(channels))
+	for _, channel := range channels {
 		usage := usageByChannel[channel.Id]
 		limit := ResolveChannelMaxConcurrency(channel)
+		full := false
 		if dynamic, ok := limits[channel.Id]; ok {
-			limit = dynamic
+			full = dynamic <= 0
+			if limit <= 0 || dynamic < limit {
+				limit = dynamic
+			}
 		}
-		candidates = append(candidates, channelCapacityCandidate{
-			channel:        channel,
-			inflight:       usage.Inflight,
-			maxConcurrency: limit,
-			rpmUsed:        usage.RpmUsed,
-			rpmLimit:       ResolveChannelRpmLimit(channel),
-		})
+		rpmLimit := ResolveChannelRpmLimit(channel)
+		full = full || limit > 0 && usage.Inflight >= int64(limit) || rpmLimit > 0 && usage.RpmUsed >= int64(rpmLimit)
+		weight := float64(channel.GetWeight())
+		if weight < 0 {
+			weight = 0
+		}
+		weight += 10 // Match GetChannel's existing weight smoothing.
+		// Independent exponential clocks give a weighted permutation without
+		// replacement: P(first = i) = (weight_i + 10) / sum(weight + 10).
+		score := draw() / weight
+		candidates = append(candidates, channelCapacityCandidate{channel: channel, full: full, score: score})
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {
-		return capacityPressureLess(candidates[i], candidates[j])
+		left, right := candidates[i], candidates[j]
+		if left.full != right.full {
+			return !left.full
+		}
+		return left.score < right.score
 	})
+	ranked := make([]*model.Channel, len(candidates))
 	for i, candidate := range candidates {
 		ranked[i] = candidate.channel
 	}
 	return ranked
-}
-
-func capacityPressureLess(left, right channelCapacityCandidate) bool {
-	leftNumerator, leftDenominator := dominantCapacityPressure(left)
-	rightNumerator, rightDenominator := dominantCapacityPressure(right)
-	return leftNumerator*rightDenominator < rightNumerator*leftDenominator
-}
-
-func dominantCapacityPressure(candidate channelCapacityCandidate) (int64, int64) {
-	numerator := int64(0)
-	denominator := int64(1)
-	if candidate.maxConcurrency > 0 {
-		numerator = candidate.inflight
-		denominator = int64(candidate.maxConcurrency)
-	}
-	if candidate.rpmLimit > 0 && candidate.rpmUsed*denominator > numerator*int64(candidate.rpmLimit) {
-		numerator = candidate.rpmUsed
-		denominator = int64(candidate.rpmLimit)
-	}
-	return numerator, denominator
 }
 
 // TryAcquireChannelCapacity 原子申请渠道容量。RPM 名额在成功准入时消费，Release 只释放

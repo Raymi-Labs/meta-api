@@ -1,0 +1,125 @@
+package middleware
+
+import (
+	"math"
+	"math/rand"
+	"testing"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/stretchr/testify/require"
+)
+
+func TestCapacityRoutingPreservesWeightSmoothingWhenCapacityDiffers(t *testing.T) {
+	forceMemoryMode(t)
+	config := `{"max_concurrency":10,"rpm_limit":10}`
+	high := &model.Channel{Id: 992601, Setting: &config, Weight: common.GetPointer(uint(5))}
+	fallback := &model.Channel{Id: 992602, Setting: &config, Weight: common.GetPointer(uint(0))}
+	admission := TryAcquireChannelCapacity(high.Id, 10, 10, time.Minute, "weighted-regression")
+	require.True(t, admission.Acquired)
+	t.Cleanup(admission.Release)
+	channels := []*model.Channel{fallback, high}
+	ranked := RankChannelsByCapacityAndWeight(channels)
+	require.NotEqual(t, ranked[0].Id, ranked[1].Id)
+	require.Equal(t, fallback.Id, channels[0].Id, "排序不能修改调用方候选顺序")
+}
+
+func TestCapacityRoutingWeightedShareAcrossNonFullPressure(t *testing.T) {
+	config := `{"max_concurrency":100,"rpm_limit":100}`
+	for _, tc := range []struct {
+		name    string
+		weights [2]uint
+		usage   map[int]ChannelCapacityUsage
+		want    float64
+	}{
+		{"idle", [2]uint{5, 1}, nil, 15.0 / 26},
+		{"unequal pressure", [2]uint{5, 1}, map[int]ChannelCapacityUsage{1: {Inflight: 80, RpmUsed: 80}, 2: {Inflight: 10, RpmUsed: 10}}, 15.0 / 26},
+		{"all zero", [2]uint{0, 0}, nil, 0.5},
+		{"large weights", [2]uint{uint(math.MaxInt), uint(math.MaxInt / 2)}, nil, 2.0 / 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			channels := []*model.Channel{{Id: 1, Setting: &config, Weight: &tc.weights[0]}, {Id: 2, Setting: &config, Weight: &tc.weights[1]}}
+			rng := rand.New(rand.NewSource(10611))
+			const trials = 12000
+			first := 0
+			for i := 0; i < trials; i++ {
+				ranked := rankChannelsByCapacityAndWeight(channels, nil, tc.usage, rng.ExpFloat64)
+				require.Len(t, ranked, 2)
+				require.NotEqual(t, ranked[0].Id, ranked[1].Id)
+				if ranked[0].Id == 1 {
+					first++
+				}
+			}
+			require.InDelta(t, tc.want, float64(first)/trials, 0.02)
+			require.Equal(t, 1, channels[0].Id)
+		})
+	}
+}
+
+func TestCapacityRoutingCapacityPrecedesWeight(t *testing.T) {
+	config := `{"max_concurrency":10,"rpm_limit":10}`
+	channels := []*model.Channel{
+		{Id: 1, Setting: &config, Weight: common.GetPointer(uint(100))},
+		{Id: 2, Setting: &config, Weight: common.GetPointer(uint(0))},
+	}
+	for _, tc := range []struct {
+		name   string
+		usage  ChannelCapacityUsage
+		limits map[int]int
+	}{
+		{"concurrency full", ChannelCapacityUsage{Inflight: 10}, nil},
+		{"rpm full", ChannelCapacityUsage{RpmUsed: 10}, nil},
+		{"over limit", ChannelCapacityUsage{Inflight: 20}, nil},
+		{"dynamic zero", ChannelCapacityUsage{}, map[int]int{1: 0}},
+		{"dynamic shrink", ChannelCapacityUsage{Inflight: 2}, map[int]int{1: 2}},
+		{"dynamic cannot raise static", ChannelCapacityUsage{Inflight: 10}, map[int]int{1: 20}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ranked := rankChannelsByCapacityAndWeight(channels, tc.limits, map[int]ChannelCapacityUsage{1: tc.usage}, func() float64 { return 1 })
+			require.Equal(t, 2, ranked[0].Id)
+			require.Equal(t, 1, ranked[1].Id, "快照已满也保留候选，让原子准入复核新释放的容量")
+		})
+	}
+}
+
+func TestCapacityRoutingSnapshotFailureKeepsWeightAndRejectsAdmission(t *testing.T) {
+	oldEnabled, oldClient := common.RedisEnabled, common.RDB
+	common.RedisEnabled, common.RDB = true, nil
+	t.Cleanup(func() { common.RedisEnabled, common.RDB = oldEnabled, oldClient })
+	config := `{"max_concurrency":10,"rpm_limit":10}`
+	channels := []*model.Channel{{Id: 1, Setting: &config, Weight: common.GetPointer(uint(0))}, {Id: 2, Setting: &config, Weight: common.GetPointer(uint(5))}}
+	ranked := RankChannelsByCapacityAndWeight(channels)
+	require.Equal(t, 2, ranked[0].Id)
+	admission := TryAcquireChannelCapacity(ranked[0].Id, 10, 10, time.Minute, "backend-failed")
+	require.False(t, admission.Acquired)
+	require.Equal(t, ChannelAdmissionBackendUnavailable, admission.Reason)
+}
+
+func TestCapacityRoutingFallbackAfterAtomicRejection(t *testing.T) {
+	forceMemoryMode(t)
+	config := `{"max_concurrency":1,"rpm_limit":10}`
+	channels := []*model.Channel{{Id: 992611, Setting: &config, Weight: common.GetPointer(uint(5))}, {Id: 992612, Setting: &config, Weight: common.GetPointer(uint(0))}}
+	// Both channels were free at snapshot time; another request wins the first slot.
+	draws := []float64{0.1, 0.9}
+	drawIndex := 0
+	ranked := rankChannelsByCapacityAndWeight(channels, nil, nil, func() float64 {
+		value := draws[drawIndex]
+		drawIndex++
+		return value
+	})
+	busy := TryAcquireChannelCapacity(channels[0].Id, 1, 10, time.Minute, "racer")
+	require.True(t, busy.Acquired)
+	t.Cleanup(busy.Release)
+	chosen := 0
+	for _, ch := range ranked {
+		admission := TryAcquireChannelCapacity(ch.Id, 1, 10, time.Minute, "request")
+		if admission.Acquired {
+			chosen = ch.Id
+			t.Cleanup(admission.Release)
+			break
+		}
+		require.Equal(t, ChannelAdmissionConcurrencyLimited, admission.Reason)
+	}
+	require.Equal(t, channels[1].Id, chosen)
+}
