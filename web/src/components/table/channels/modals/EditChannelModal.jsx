@@ -57,7 +57,6 @@ import {
 import { useIsMobile } from '../../../../hooks/common/useIsMobile';
 import {
   CHANNEL_OPTIONS,
-  MODEL_FETCHABLE_CHANNEL_TYPES,
   MODEL_DISCOVERY_CHANNEL_TYPES,
 } from '../../../../constants';
 import {
@@ -76,7 +75,6 @@ import {
 import {
   getChannelModels,
   getModelCategories,
-  copy,
   renderGroupOption,
   selectFilter,
 } from '../../../../helpers';
@@ -89,9 +87,7 @@ import {
 import ModelSelectModal from './ModelSelectModal';
 import SingleModelSelectModal from './SingleModelSelectModal';
 import OllamaModelModal from './OllamaModelModal';
-import CodexOAuthModal from './CodexOAuthModal';
 import ParamOverrideEditorModal from './ParamOverrideEditorModal';
-import JSONEditor from '../../../common/ui/JSONEditor';
 import SecureVerificationModal from '../../../common/modals/SecureVerificationModal';
 import StatusCodeRiskGuardModal from './StatusCodeRiskGuardModal';
 import ChannelKeyDisplay from '../../../common/ui/ChannelKeyDisplay';
@@ -1124,7 +1120,6 @@ const EditChannelModal = (props) => {
       setAdvancedSettingsOpen,
       setQuotaSettingsOpen,
       setChannelExtraSettingsOpen,
-      setGroupVendor,
     });
 
   const handleVertexUploadChange = ({ fileList }) => {
@@ -1792,7 +1787,6 @@ const EditChannelModal = (props) => {
                 >
                   <ChannelExtraSection
                     {...{
-                      Text,
                       channelExtraSettingsOpen,
                       setChannelExtraSettingsOpen,
                       extraSummary: disclosureSummary.extraSummary,

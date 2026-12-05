@@ -115,6 +115,16 @@ For commercial licensing, please contact support@quantumnous.com
 .channel-editor-footer-arrows {
   flex-wrap: nowrap;
 }
+@media (max-width: 640px) {
+  .channel-editor-disclosure > summary {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    row-gap: 6px;
+  }
+  .channel-editor-disclosure-count {
+    flex-basis: 100%;
+  }
+}
 @media (max-width: 600px) {
   .channel-editor-footer {
     align-items: stretch;

@@ -183,7 +183,7 @@ describe('tag editor disclosure state', () => {
       advanced: false,
       quota: true,
       modelSummary: '模型配置 · 已配置 3 项',
-      quotaSummary: '周期配额（标签共享池） · 已配置 2 项',
+      quotaSummary: '已配置 2 项',
     });
   });
 
@@ -199,7 +199,7 @@ describe('tag editor disclosure state', () => {
       ),
     ).toMatchObject({
       quota: false,
-      quotaSummary: '周期配额（标签共享池） · 未配置',
+      quotaSummary: '未配置',
     });
   });
 
@@ -215,7 +215,7 @@ describe('tag editor disclosure state', () => {
     );
     expect(defaults).toMatchObject({
       quota: false,
-      quotaSummary: '周期配额（标签共享池） · 未配置',
+      quotaSummary: '未配置',
     });
 
     const enabled = getTagEditorDisclosureState(
@@ -228,7 +228,7 @@ describe('tag editor disclosure state', () => {
     );
     expect(enabled).toMatchObject({
       quota: true,
-      quotaSummary: '周期配额（标签共享池） · 已配置 1 项',
+      quotaSummary: '已配置 1 项',
     });
 
     const limitEntered = getTagEditorDisclosureState(
@@ -241,7 +241,7 @@ describe('tag editor disclosure state', () => {
     );
     expect(limitEntered).toMatchObject({
       quota: true,
-      quotaSummary: '周期配额（标签共享池） · 已配置 1 项',
+      quotaSummary: '已配置 1 项',
     });
 
     const enabledWithLimit = getTagEditorDisclosureState(
@@ -252,9 +252,7 @@ describe('tag editor disclosure state', () => {
       },
       original,
     );
-    expect(enabledWithLimit.quotaSummary).toBe(
-      '周期配额（标签共享池） · 已配置 3 项',
-    );
+    expect(enabledWithLimit.quotaSummary).toBe('已配置 3 项');
   });
 
   test('localizes tag quota summaries', () => {
@@ -266,8 +264,6 @@ describe('tag editor disclosure state', () => {
           ? `${options.configuredCount} configured`
           : `translated:${key}`,
     );
-    expect(state.quotaSummary).toBe(
-      'translated:周期配额（标签共享池） · 1 configured',
-    );
+    expect(state.quotaSummary).toBe('1 configured');
   });
 });

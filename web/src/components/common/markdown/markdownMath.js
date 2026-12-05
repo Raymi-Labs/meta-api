@@ -55,41 +55,101 @@ function mapProse(text, transform) {
   return result.join('');
 }
 
-// A single-dollar opener must touch its content. A closing dollar cannot
-// follow whitespace or precede a digit (the second price in "$19.99–$29.99").
-// Consume escapes and unmatched dollars too, so a later formula can coexist
-// with literal prices in the same remark-math document.
-const delimiters =
-  /\\\[([\s\S]+?)\\\]|\\\(([^\n]+?)\\\)|\$\$([\s\S]+?)\$\$|(€\/\$|[$¥￥€£](?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\/(?!\d)[^\s,，。；;!?！？、()（）\[\]{}]*)?)(?!\/\d)(?=$|[\s\p{P}])|\$(?![\s$])((?:\\[^\n]|[^\\$\n])+?)(?<!\s)\$(?![\d$])|\\[^\n]|\$+/gu;
+const closingBracket = { '(': ')', '[': ']', '{': '}' };
+// Han text, CJK punctuation and the fullwidth punctuation ranges.
+const cjkProse =
+  /[\p{Script=Han}\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/u;
+const englishProse =
+  /(?:^|\s)(?:and|or|to|per|from|costs?|prices?|the|this|that|is|are|with|for)(?=\s|$)|(?:^|\s)[a-z]{3,}\s+[a-z]{3,}(?=[\s.,;:!?]|$)/i;
+// Try the next unescaped dollar on the same line. A failed pair consumes
+// nothing, so its would-be closer can still open a later formula.
+function inlineMathEnd(text, start) {
+  if (/\s/.test(text.charAt(start))) return -1;
+  const expected = [];
+  for (let i = start; i < text.length; i++) {
+    const char = text[i];
+    if (char === '\n' || char === '\r') break;
+    if (char === '\\') {
+      // An explicit TeX opener starts its own token. Other escapes (including
+      // \$ and escaped brackets) are part of this candidate.
+      if (/[\r\n[(]/.test(text.charAt(i + 1))) break;
+      i++;
+      continue;
+    }
+    if (char === '$') {
+      if (i === start || expected.length || /[\d$]/.test(text.charAt(i + 1)))
+        break;
+      const expression = text.slice(start, i);
+      if (
+        /\s/.test(text[i - 1]) ||
+        cjkProse.test(expression) ||
+        englishProse.test(expression)
+      )
+        break;
+      return i + 1;
+    }
+    if (closingBracket[char]) expected.push(closingBracket[char]);
+    else if (')]}'.includes(char) && expected.pop() !== char) break;
+  }
+  return -1;
+}
 
 export function prepareMarkdownMath(text) {
   if (typeof text !== 'string') return { source: '', hasMath: false };
   if (!/\$|\\[[(]/.test(text)) return { source: text, hasMath: false };
   let hasMath = false;
-  const source = mapProse(text, (prose) =>
-    prose.replace(
-      delimiters,
-      (token, bracket, paren, display, currency, inline, offset) => {
-        const expression = bracket ?? paren ?? display ?? inline;
-        if (currency) return token.replace(/\$/g, '\\$');
-        if (!expression?.trim())
-          return token.startsWith('$') ? token.replace(/\$/g, '\\$') : token;
-        hasMath = true;
-        if (paren !== undefined) return `$${paren}$`;
-        // remark-math requires the opening and closing fences on separate lines
-        // for display mode. Preserve embedded double-dollar text in a paragraph.
-        if (
-          bracket !== undefined ||
-          (display !== undefined &&
-            (offset === 0 || prose[offset - 1] === '\n') &&
-            (offset + token.length === prose.length ||
-              prose[offset + token.length] === '\n'))
-        )
-          return `\n$$\n${expression.trim()}\n$$\n`;
-        return token;
-      },
-    ),
-  );
+  const source = mapProse(text, (prose) => {
+    // Only explicit math and escapes are complete tokens. Decide what a
+    // single dollar means from the whole candidate, before consuming a price.
+    const tokens =
+      /\\\[([\s\S]+?)\\\]|\\\(([^\r\n]+?)\\\)|\$\$([\s\S]+?)\$\$|€\/\$|\\[^\r\n]|\$+/g;
+    const priceAmount = /\d+(?:,\d{3})*(?:\.\d+)?(?:\/\p{L}+)?/uy;
+    const parts = [];
+    let end = 0;
+    let match;
+    while ((match = tokens.exec(prose)) !== null) {
+      const [token, bracket, paren, display] = match;
+      parts.push(prose.slice(end, match.index));
+      end = tokens.lastIndex;
+      if (token === '$') {
+        const close = inlineMathEnd(prose, end);
+        if (close !== -1) {
+          end = close;
+          parts.push(prose.slice(match.index, end));
+          hasMath = true;
+        } else {
+          priceAmount.lastIndex = end;
+          if (priceAmount.test(prose)) end = priceAmount.lastIndex;
+          parts.push('\\$', prose.slice(match.index + 1, end));
+        }
+        tokens.lastIndex = end;
+        continue;
+      }
+
+      const expression = bracket ?? paren ?? display;
+      if (!expression?.trim()) {
+        // Keep existing Markdown escapes (including \$), escaping only raw
+        // dollar runs and the literal currency notation €/$.
+        parts.push(
+          token.startsWith('\\') ? token : token.replace(/\$/g, '\\$'),
+        );
+        continue;
+      }
+      hasMath = true;
+      if (paren !== undefined) parts.push(`$${paren}$`);
+      // remark-math needs separate fence lines for display mode. Keep double
+      // dollars embedded in a paragraph in their original inline form.
+      else if (
+        bracket !== undefined ||
+        ((match.index === 0 || prose[match.index - 1] === '\n') &&
+          (end === prose.length || prose[end] === '\n'))
+      )
+        parts.push(`\n$$\n${expression.trim()}\n$$\n`);
+      else parts.push(token);
+    }
+    parts.push(prose.slice(end));
+    return parts.join('');
+  });
   return { source: hasMath ? source : text, hasMath };
 }
 

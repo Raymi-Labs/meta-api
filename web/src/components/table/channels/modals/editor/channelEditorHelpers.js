@@ -82,15 +82,14 @@ function configuredCount(value) {
   if (keys.length) return keys.length;
   return hasConfiguredValue(value) ? 1 : 0;
 }
-const summary = (label, count, t) => {
-  const translate = typeof t === 'function' ? t : (key) => key;
-  const configured = count
-    ? typeof t === 'function'
-      ? t('已配置 {{configuredCount}} 项', { configuredCount: count })
-      : `已配置 ${count} 项`
-    : translate('未配置');
-  return `${translate(label)} · ${configured}`;
-};
+function configurationStatus(count, t) {
+  if (typeof t !== 'function') return count ? `已配置 ${count} 项` : '未配置';
+  return count
+    ? t('已配置 {{configuredCount}} 项', { configuredCount: count })
+    : t('未配置');
+}
+const summary = (label, count, t) =>
+  `${typeof t === 'function' ? t(label) : label} · ${configurationStatus(count, t)}`;
 export function getChannelEditorDisclosureState(inputs = {}, t) {
   const mappingCount = configuredCount(inputs.model_mapping);
   const advancedKeys = [
@@ -214,6 +213,6 @@ export function getTagEditorDisclosureState(
     modelSummary: summary('模型配置', modelCount, t),
     advancedSummary: summary('高级设置', advancedCount, t),
     groupsSummary: summary('分组设置', groupsCount, t),
-    quotaSummary: summary('周期配额（标签共享池）', quotaCount, t),
+    quotaSummary: configurationStatus(quotaCount, t),
   };
 }

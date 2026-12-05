@@ -40,11 +40,13 @@ export default function TagQuotaSection({
         onToggle={(event) => setQuotaSettingsOpen(event.currentTarget.open)}
       >
         <summary className='channel-editor-disclosure-summary'>
-          <span className='channel-editor-section-icon'>
-            <IconCalendar size={16} />
-          </span>
           <span className='channel-editor-disclosure-label'>
-            {t('周期配额（标签共享池）')}
+            <span className='channel-editor-section-head'>
+              <span className='channel-editor-section-icon' aria-hidden='true'>
+                <IconCalendar size={16} />
+              </span>
+              {t('周期配额（标签共享池）')}
+            </span>
             <span className='channel-editor-disclosure-description'>
               {t(
                 '该标签下所有渠道用量之和达到上限后整组自动禁用，下个周期开始整组自动恢复。仅对未单独配置周期限额的渠道生效。',

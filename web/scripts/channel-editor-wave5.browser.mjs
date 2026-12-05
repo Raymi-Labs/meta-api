@@ -289,6 +289,40 @@ createRoot(document.getElementById('root')).render(params.get('view')==='tag'?<E
         measurements.groupedArrows,
       `${filename}: ${JSON.stringify(measurements)}`,
     );
+    if (filename.startsWith('tag-edit')) {
+      const quota = await page.$$eval('details > summary', (summaries) => {
+        const title = '周期配额（标签共享池）';
+        const summary = summaries.find((node) =>
+          node.textContent.includes(title),
+        );
+        const description = summary.querySelector(
+          '.channel-editor-disclosure-description',
+        );
+        const status = summary.querySelector(
+          '.channel-editor-disclosure-count',
+        );
+        const innerWidth =
+          summary.clientWidth -
+          parseFloat(getComputedStyle(summary).paddingLeft) -
+          parseFloat(getComputedStyle(summary).paddingRight);
+        const bounds = description.getBoundingClientRect();
+        return {
+          titleCount: summary.textContent.split(title).length - 1,
+          status: status.textContent.trim(),
+          descriptionWidth: bounds.width,
+          innerWidth,
+          statusBelow: status.getBoundingClientRect().top >= bounds.bottom,
+        };
+      });
+      assert.equal(quota.titleCount, 1, filename);
+      assert.equal(quota.status, '已配置 3 项', filename);
+      if (width === 390) {
+        assert.ok(
+          quota.descriptionWidth >= quota.innerWidth - 1 && quota.statusBelow,
+          `${filename}: ${JSON.stringify(quota)}`,
+        );
+      }
+    }
     assert.equal(measurements.footerBackground, 'rgba(0, 0, 0, 0)');
     if (dark) {
       for (const key of [

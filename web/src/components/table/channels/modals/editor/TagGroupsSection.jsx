@@ -25,7 +25,6 @@ export default function TagGroupsSection({
   setGroupsSettingsOpen,
   groupsSummary,
   groupsSettingsOpen,
-  Text,
   groupOptions,
   handleInputChange,
   t,

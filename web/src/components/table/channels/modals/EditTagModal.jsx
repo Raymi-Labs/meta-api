@@ -48,7 +48,7 @@ import {
   Tag,
   Form,
 } from '@douyinfe/semi-ui';
-import { IconSave, IconClose, IconCalendar } from '@douyinfe/semi-icons';
+import { IconSave, IconClose } from '@douyinfe/semi-icons';
 import { getChannelModels } from '../../../../helpers';
 import { useTranslation } from 'react-i18next';
 import { useIsMobile } from '../../../../hooks/common/useIsMobile';
@@ -714,7 +714,6 @@ const EditTagModal = (props) => {
 
               <TagGroupsSection
                 {...{
-                  Text,
                   groupOptions,
                   handleInputChange,
                   t,

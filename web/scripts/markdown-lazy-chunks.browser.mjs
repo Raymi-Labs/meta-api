@@ -34,6 +34,8 @@ const rich = [
   '',
   'Energy is $E = mc^2$.',
   '',
+  'Cost is $19.99 ($0.5$ units), and $0 < x < 1$.',
+  '',
   '$$\\int_0^1 x^2 dx$$',
   '',
   '```mermaid',
@@ -222,12 +224,23 @@ try {
       await releaseRich();
       await page.waitForFunction(
         () =>
-          document.querySelectorAll('.markdown-body .katex').length === 2 &&
+          document.querySelectorAll('.markdown-body .katex').length === 4 &&
           document.querySelector('.katex-display') &&
           document
             .querySelector('.mermaid-container svg .nodeLabel')
             ?.textContent.includes('Start'),
         { timeout: 30000 },
+      );
+      assert.deepEqual(
+        await page.$$eval('.markdown-body .katex annotation', (nodes) =>
+          nodes.map((node) => node.textContent),
+        ),
+        ['E = mc^2', '0.5', '0 < x < 1', '\\int_0^1 x^2 dx'],
+      );
+      assert.ok(
+        await page.$$eval('.markdown-body p', (nodes) =>
+          nodes.some((node) => node.textContent.startsWith('Cost is $19.99 (')),
+        ),
       );
       assert.match(
         await page.$eval('.mermaid-container svg', (e) => e.textContent),

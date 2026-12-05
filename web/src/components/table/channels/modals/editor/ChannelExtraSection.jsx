@@ -26,7 +26,6 @@ export default function ChannelExtraSection({
   setChannelExtraSettingsOpen,
   extraSummary,
   channelExtraSettingsOpen,
-  Text,
   channelSettings,
   crsSites,
   handleChannelOtherSettingsChange,
