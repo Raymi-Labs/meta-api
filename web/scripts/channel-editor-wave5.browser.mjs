@@ -82,7 +82,7 @@ API.get=async (url)=>{
   if(url==='/api/crs/sites')return {data:{success:true,data:[]}};
   if(url==='/api/channel/901/quota_usage')return {data:{success:true,data:{found:true,usage:{period:'month',used_quota:400000,used_count:3},policy:{period:'month',quota_limit:2000000,count_limit:20}}}};
   if(url.includes('/api/channel/tag/models'))return {data:{success:true,data:'gpt-4.1,gpt-4o-mini'}};
-  if(url.includes('/api/channel/tag/quota_policy'))return {data:{success:true,data:{found:true,quota_policy:{enabled:true,period:'month',quota_limit:50000000,count_limit:10}}}};
+  if(url.includes('/api/channel/tag/quota_policy'))return {data:{success:true,data:{found:true,quota_policy:JSON.parse(sessionStorage.getItem('tag-quota-policy')||'null')??{enabled:true,period:'month',quota_limit:50000000,count_limit:10}}}};
   if(url.includes('/api/channel/tag/quota_usage'))return {data:{success:true,data:{found:true,usage:{period:'month',used_quota:1000000,used_count:4},policy:{period:'month',quota_limit:50000000,count_limit:10}}}};
   return {data:{success:true,data:[]}};
 };
@@ -347,11 +347,6 @@ createRoot(document.getElementById('root')).render(params.get('view')==='tag'?<E
       () => document.querySelector('input[id="name"]') !== null,
     );
   }
-  async function assertZeroErrors() {
-    assert.deepEqual(pageErrors, [], 'browser page errors');
-    assert.deepEqual(consoleErrors, [], 'browser console errors');
-  }
-
   await navigate('create');
   const createDefaults = await Promise.all(
     ['模型重定向', '高级设置', '周期配额限制', '渠道额外设置'].map(disclosure),
@@ -448,6 +443,82 @@ createRoot(document.getElementById('root')).render(params.get('view')==='tag'?<E
     JSON.stringify({ 'gpt-4.1': 'gpt-4.1-mini' }, null, 2),
   );
 
+  await page.evaluate(() => {
+    sessionStorage.setItem(
+      'tag-quota-policy',
+      JSON.stringify({
+        enabled: false,
+        period: 'month',
+        quota_limit: 0,
+        count_limit: 0,
+      }),
+    );
+  });
+  await navigate('tag');
+  const quotaDisclosure = () =>
+    page.evaluate(() => {
+      const details = [...document.querySelectorAll('details')].find((item) =>
+        item
+          .querySelector('summary')
+          ?.innerText.includes('周期配额（标签共享池）'),
+      );
+      return details
+        ? {
+            open: details.open,
+            summary: details.querySelector('summary').innerText,
+          }
+        : null;
+    });
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('details')].some((details) =>
+      details
+        .querySelector('summary')
+        ?.innerText.includes('周期配额（标签共享池）'),
+    ),
+  );
+  const disabledQuotaDisclosure = await quotaDisclosure();
+  assert.equal(disabledQuotaDisclosure.open, false);
+  assert.ok(disabledQuotaDisclosure.summary.includes('未配置'));
+  await openDisclosure('周期配额（标签共享池）');
+  await page.evaluate(() => {
+    const details = [...document.querySelectorAll('details')].find((item) =>
+      item
+        .querySelector('summary')
+        ?.innerText.includes('周期配额（标签共享池）'),
+    );
+    details?.querySelector('input[role="switch"]')?.click();
+  });
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('details')].some(
+      (details) =>
+        details
+          .querySelector('summary')
+          ?.innerText.includes('周期配额（标签共享池）') &&
+        details.querySelector('summary')?.innerText.includes('已配置 1 项'),
+    ),
+  );
+  await setInput('quota_policy_quota_limit', 12.5);
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('details')].some(
+      (details) =>
+        details
+          .querySelector('summary')
+          ?.innerText.includes('周期配额（标签共享池）') &&
+        details.querySelector('summary')?.innerText.includes('已配置 2 项'),
+    ),
+  );
+
+  await page.evaluate(() => {
+    sessionStorage.setItem(
+      'tag-quota-policy',
+      JSON.stringify({
+        enabled: true,
+        period: 'month',
+        quota_limit: 50000000,
+        count_limit: 10,
+      }),
+    );
+  });
   await navigate('tag');
   await page.waitForFunction(() =>
     [...document.querySelectorAll('details')].some(
@@ -459,8 +530,9 @@ createRoot(document.getElementById('root')).render(params.get('view')==='tag'?<E
   await page.waitForFunction(() =>
     [...document.querySelectorAll('details')].some(
       (details) =>
-        details.querySelector('summary')?.innerText.includes('周期配额') &&
-        details.open,
+        details
+          .querySelector('summary')
+          ?.innerText.includes('周期配额（标签共享池）') && details.open,
     ),
   );
   await assertViewport(1440, 900, false, 'tag-edit-desktop-light.png');
@@ -498,16 +570,4 @@ createRoot(document.getElementById('root')).render(params.get('view')==='tag'?<E
   await server?.close();
   stopEsbuild();
   await fs.rm(fixture, { recursive: true, force: true });
-}
-
-async function setInputFromElement(element, value) {
-  await element.evaluate((el, next) => {
-    const setter =
-      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')
-        ?.set ||
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-    setter.call(el, next);
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-  }, value);
 }

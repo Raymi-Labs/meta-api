@@ -31,6 +31,8 @@ import EditModelModal from '../../src/components/table/models/modals/EditModelMo
 import '@douyinfe/semi-ui/dist/css/semi.min.css';
 import '../../src/index.css';
 
+localStorage.setItem('quota_per_unit', '500000');
+
 i18n.use(initReactI18next).init({
   lng: 'zh',
   resources: { zh: { translation: {} } },

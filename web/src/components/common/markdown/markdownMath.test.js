@@ -29,6 +29,7 @@ describe('hasMathExpression', () => {
       hasMathExpression('Plans start at $19.99 and $29.99 per month'),
     ).toBe(false);
     expect(hasMathExpression('The plan costs $19.99 per month')).toBe(false);
+    expect(hasMathExpression('Price $19.99 ($USD)')).toBe(false);
   });
 
   it('detects supported inline and display math', () => {
@@ -47,10 +48,31 @@ describe('hasMathExpression', () => {
     );
     expect(mixed.source).toContain('\\$19.99 and \\$29.99');
     expect(mixed.source).toContain('$x=1$');
+    for (const [source, currency] of [
+      ['价格$19.99，其中$x=1$', '\\$19.99'],
+      ['套餐 $19.99，按$x+y$计费', '\\$19.99'],
+      ['Cost is $19.99 ($x$ units)', '\\$19.99'],
+    ]) {
+      const prepared = prepareMarkdownMath(source);
+      expect(prepared.hasMath).toBe(true);
+      expect(prepared.source).toContain(currency);
+      expect(prepared.source).toMatch(/\$x(?:=1\$|\+y\$|\$)/);
+    }
+    const mixedUnit = prepareMarkdownMath('金额 $1,200/月，公式 $x$');
+    expect(mixedUnit.source).toContain('\\$1,200/月');
+    expect(mixedUnit.source).toContain('$x$');
   });
 
   it('accepts simple variables, numbers and commands without requiring an operator', () => {
-    for (const text of ['$x$', '$0$', '$x-y$', '$f(x)$', '$\\alpha$'])
+    for (const text of [
+      '$x$',
+      '$0$',
+      '$2x+1$',
+      '$1/2$',
+      '$x-y$',
+      '$f(x)$',
+      '$\\alpha$',
+    ])
       expect(hasMathExpression(text)).toBe(true);
     for (const text of [
       '$5–$10',

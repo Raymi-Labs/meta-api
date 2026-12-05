@@ -7869,6 +7869,7 @@
     "待处理供货商申请 {{count}} 条": "Oczekujące zgłoszenia dostawców: {{count}}",
     "待处理客户端反馈 {{count}} 条": "Oczekujące opinie z klienta: {{count}}",
     "提交上游供货报价": "Wysyłanie ofert dostaw upstream",
-    "工单、供货商申请与客户端反馈": "Zgłoszenia, zgłoszenia dostawców i opinie z klienta"
+    "工单、供货商申请与客户端反馈": "Zgłoszenia, zgłoszenia dostawców i opinie z klienta",
+    "已配置 {{configuredCount}} 项": "Skonfigurowano: {{configuredCount}}"
   }
 }

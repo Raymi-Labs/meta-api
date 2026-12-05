@@ -43,7 +43,6 @@ import ChannelGroupSection from './editor/ChannelGroupSection';
 import ChannelQuotaSection from './editor/ChannelQuotaSection';
 import ChannelExtraSection from './editor/ChannelExtraSection';
 import { useTranslation } from 'react-i18next';
-import { CHANNEL_DISPLAY_VENDORS } from '../../../../helpers/channelCategory';
 import {
   API,
   showError,
@@ -53,7 +52,6 @@ import {
 } from '../../../../helpers';
 import {
   currencyAmountToQuota,
-  renderCurrencyQuota,
   quotaToCurrencyAmount,
 } from '../../../../helpers/quota';
 import { useIsMobile } from '../../../../hooks/common/useIsMobile';
@@ -67,32 +65,21 @@ import {
   Space,
   Spin,
   Button,
-  Select,
   Typography,
   Checkbox,
   Banner,
   Modal,
   ImagePreview,
-  Card,
   Tag,
   Form,
-  Row,
-  Col,
-  Highlight,
-  Input,
-  Tooltip,
-  Progress,
 } from '@douyinfe/semi-ui';
 import {
   getChannelModels,
-  copy,
-  getChannelIcon,
   getModelCategories,
+  copy,
   renderGroupOption,
   selectFilter,
 } from '../../../../helpers';
-import ReasoningAdaptationEditor from './ReasoningAdaptationEditor';
-import VMCapacityFields from './VMCapacityFields';
 import { normalizeVMCapacitySettings } from '../../../../helpers/channelCapacity';
 import {
   readReasoningAdaptation,
@@ -124,23 +111,15 @@ import {
 import {
   areChannelGroupsEqual,
   mergeChannelFormValues,
-  mergeChannelJsonObject,
   normalizeChannelGroups,
   parseChannelJsonObject,
 } from './channelFormUtils';
 import {
   IconSave,
   IconClose,
-  IconServer,
-  IconSetting,
-  IconCode,
-  IconGlobe,
   IconBolt,
-  IconSearch,
   IconChevronUp,
   IconChevronDown,
-  IconCalendar,
-  IconInfoCircle,
 } from '@douyinfe/semi-icons';
 
 const { Text, Title } = Typography;
@@ -386,10 +365,13 @@ const EditChannelModal = (props) => {
   const [quotaSettingsOpen, setQuotaSettingsOpen] = useState(false);
   const [channelExtraSettingsOpen, setChannelExtraSettingsOpen] =
     useState(false);
-  const disclosureSummary = getChannelEditorDisclosureState({
-    ...inputs,
-    ...(formApiRef.current?.getValues?.() || {}),
-  });
+  const disclosureSummary = getChannelEditorDisclosureState(
+    {
+      ...inputs,
+      ...(formApiRef.current?.getValues?.() || {}),
+    },
+    t,
+  );
 
   // 周期配额相关状态
   const [quotaUsage, setQuotaUsage] = useState(null);

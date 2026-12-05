@@ -7869,6 +7869,7 @@
     "待处理供货商申请 {{count}} 条": "{{count}} candidature fornitore in attesa",
     "待处理客户端反馈 {{count}} 条": "{{count}} feedback client in attesa",
     "提交上游供货报价": "Invia offerte di fornitura upstream",
-    "工单、供货商申请与客户端反馈": "Ticket, candidature fornitore e feedback client"
+    "工单、供货商申请与客户端反馈": "Ticket, candidature fornitore e feedback client",
+    "已配置 {{configuredCount}} 项": "Configurati: {{configuredCount}}"
   }
 }

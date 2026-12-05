@@ -82,29 +82,38 @@ function configuredCount(value) {
   if (keys.length) return keys.length;
   return hasConfiguredValue(value) ? 1 : 0;
 }
-const summary = (label, count) =>
-  `${label} · ${count ? `已配置 ${count} 项` : '未配置'}`;
-export function getChannelEditorDisclosureState(inputs = {}) {
-  const mappingCount = [
-    'model_mapping',
-    'param_override',
-    'header_override',
-    'status_code_mapping',
-  ].reduce((count, key) => count + configuredCount(inputs[key]), 0);
+const summary = (label, count, t) => {
+  const translate = typeof t === 'function' ? t : (key) => key;
+  const configured = count
+    ? typeof t === 'function'
+      ? t('已配置 {{configuredCount}} 项', { configuredCount: count })
+      : `已配置 ${count} 项`
+    : translate('未配置');
+  return `${translate(label)} · ${configured}`;
+};
+export function getChannelEditorDisclosureState(inputs = {}, t) {
+  const mappingCount = configuredCount(inputs.model_mapping);
   const advancedKeys = [
     'tag',
     'remark',
     'priority',
     'weight',
+    'param_override',
+    'header_override',
     'status_code_mapping',
-    'capability_mode',
+    'chat_stream_options_mode',
     'responses_api_mode',
     'chat_completions_to_responses_mode',
     'responses_stream_options_mode',
     'allow_service_tier',
     'allow_inference_geo',
-    'client_restriction_mode',
-    'client_restriction_clients',
+    'paid_service_tiers_json',
+    'disable_store',
+    'allow_safety_identifier',
+    'allow_include_obfuscation',
+    'upstream_model_update_check_enabled',
+    'upstream_model_update_auto_sync_enabled',
+    'upstream_model_update_ignored_models',
   ];
   let advancedCount = advancedKeys.reduce(
     (count, key) => count + (hasConfiguredValue(inputs[key]) ? 1 : 0),
@@ -129,8 +138,6 @@ export function getChannelEditorDisclosureState(inputs = {}) {
     'thinking_to_content',
     'pass_through_body_enabled',
     'claude_beta_query',
-    'allow_service_tier',
-    'allow_inference_geo',
     'max_concurrency',
     'rpm_limit',
     'nonstream_response_header_timeout_sec',
@@ -139,12 +146,17 @@ export function getChannelEditorDisclosureState(inputs = {}) {
     'system_prompt_override',
     'crs_site_id',
     'crs_auto_manage',
+    'client_restriction_mode',
+    'client_restriction_clients',
   ];
   let extraCount = extraKeys.reduce(
     (count, key) => count + (hasConfiguredValue(inputs[key]) ? 1 : 0),
     0,
   );
   if (inputs.claude_incremental_cache_enabled === false) extraCount++;
+  if (inputs.upstream_capacity?.enabled === true) extraCount++;
+  if (Number(inputs.crs_site_id) > 0 && hasConfiguredValue(inputs.crs_platform))
+    extraCount++;
   return {
     mapping: mappingCount > 0,
     advanced: advancedCount > 0,
@@ -154,13 +166,17 @@ export function getChannelEditorDisclosureState(inputs = {}) {
     advancedCount,
     quotaCount,
     extraCount,
-    mappingSummary: summary('模型与覆写', mappingCount),
-    advancedSummary: summary('高级配置', advancedCount),
-    quotaSummary: summary('周期配额', quotaCount),
-    extraSummary: summary('渠道额外设置', extraCount),
+    mappingSummary: summary('模型重定向', mappingCount, t),
+    advancedSummary: summary('高级设置', advancedCount, t),
+    quotaSummary: summary('周期配额限制', quotaCount, t),
+    extraSummary: summary('渠道额外设置', extraCount, t),
   };
 }
-export function getTagEditorDisclosureState(inputs = {}, quotaPolicy = null) {
+export function getTagEditorDisclosureState(
+  inputs = {},
+  quotaPolicy = null,
+  t,
+) {
   const modelCount =
     (Array.isArray(inputs.models) ? inputs.models.length : 0) +
     configuredCount(inputs.model_mapping);
@@ -174,19 +190,30 @@ export function getTagEditorDisclosureState(inputs = {}, quotaPolicy = null) {
     0,
   );
   const groupsCount = Array.isArray(inputs.groups) ? inputs.groups.length : 0;
-  const quotaCount = quotaPolicy
-    ? 1 +
-      (Number(quotaPolicy.quota_limit) > 0 ? 1 : 0) +
-      (Number(quotaPolicy.count_limit) > 0 ? 1 : 0)
-    : 0;
+  const quotaPolicyEnabled =
+    inputs.quota_policy_enabled !== undefined
+      ? inputs.quota_policy_enabled === true
+      : quotaPolicy?.enabled === true;
+  const quotaPolicyQuotaLimit =
+    inputs.quota_policy_quota_limit !== undefined
+      ? inputs.quota_policy_quota_limit
+      : quotaPolicy?.quota_limit;
+  const quotaPolicyCountLimit =
+    inputs.quota_policy_count_limit !== undefined
+      ? inputs.quota_policy_count_limit
+      : quotaPolicy?.count_limit;
+  const quotaCount =
+    (quotaPolicyEnabled ? 1 : 0) +
+    (Number(quotaPolicyQuotaLimit) > 0 ? 1 : 0) +
+    (Number(quotaPolicyCountLimit) > 0 ? 1 : 0);
   return {
     model: modelCount > 0,
     advanced: advancedCount > 0,
     groups: groupsCount > 0,
     quota: quotaCount > 0,
-    modelSummary: summary('模型配置', modelCount),
-    advancedSummary: summary('覆盖与限制', advancedCount),
-    groupsSummary: summary('分组设置', groupsCount),
-    quotaSummary: summary('周期配额', quotaCount),
+    modelSummary: summary('模型配置', modelCount, t),
+    advancedSummary: summary('高级设置', advancedCount, t),
+    groupsSummary: summary('分组设置', groupsCount, t),
+    quotaSummary: summary('周期配额（标签共享池）', quotaCount, t),
   };
 }

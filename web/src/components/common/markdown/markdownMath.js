@@ -60,7 +60,7 @@ function mapProse(text, transform) {
 // Consume escapes and unmatched dollars too, so a later formula can coexist
 // with literal prices in the same remark-math document.
 const delimiters =
-  /\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$\$([\s\S]+?)\$\$|\$(?![\s$])((?:\\[^\n]|[^\\$\n])+?)(?<!\s)\$(?![\d$])|\\[^\n]|\$+/g;
+  /\\\[([\s\S]+?)\\\]|\\\(([^\n]+?)\\\)|\$\$([\s\S]+?)\$\$|(€\/\$|[$¥￥€£](?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\/(?!\d)[^\s,，。；;!?！？、()（）\[\]{}]*)?)(?!\/\d)(?=$|[\s\p{P}])|\$(?![\s$])((?:\\[^\n]|[^\\$\n])+?)(?<!\s)\$(?![\d$])|\\[^\n]|\$+/gu;
 
 export function prepareMarkdownMath(text) {
   if (typeof text !== 'string') return { source: '', hasMath: false };
@@ -69,8 +69,9 @@ export function prepareMarkdownMath(text) {
   const source = mapProse(text, (prose) =>
     prose.replace(
       delimiters,
-      (token, bracket, paren, display, inline, offset) => {
+      (token, bracket, paren, display, currency, inline, offset) => {
         const expression = bracket ?? paren ?? display ?? inline;
+        if (currency) return token.replace(/\$/g, '\\$');
         if (!expression?.trim())
           return token.startsWith('$') ? token.replace(/\$/g, '\\$') : token;
         hasMath = true;

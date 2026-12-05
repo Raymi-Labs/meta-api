@@ -19,9 +19,8 @@ For commercial licensing, please contact support@quantumnous.com
 
 import React from 'react';
 import { Modal, Highlight } from '@douyinfe/semi-ui';
-import { getChannelModels, getChannelIcon } from '../../../../../helpers';
+import { getChannelIcon } from '../../../../../helpers';
 import { mergeChannelJsonObject } from '.././channelFormUtils';
-import { normalizeVMCapacitySettings } from '../../../../../helpers/channelCapacity';
 
 export const handleChannelInputChange = (
   name,
@@ -267,7 +266,6 @@ export const resetChannelEditorState = ({
   setAdvancedSettingsOpen,
   setQuotaSettingsOpen,
   setChannelExtraSettingsOpen,
-  setGroupVendor,
 }) => {
   resolveStatusCodeRiskConfirm(false);
   formApiRef.current?.reset();

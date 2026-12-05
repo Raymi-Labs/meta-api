@@ -38,7 +38,6 @@ import {
 import {
   currencyAmountToQuota,
   quotaToCurrencyAmount,
-  renderCurrencyQuota,
 } from '../../../../helpers/quota';
 import {
   SideSheet,
@@ -46,23 +45,10 @@ import {
   Button,
   Typography,
   Spin,
-  Banner,
-  Card,
   Tag,
   Form,
-  Progress,
-  Row,
-  Col,
 } from '@douyinfe/semi-ui';
-import {
-  IconSave,
-  IconClose,
-  IconBookmark,
-  IconUser,
-  IconCode,
-  IconSetting,
-  IconCalendar,
-} from '@douyinfe/semi-icons';
+import { IconSave, IconClose, IconCalendar } from '@douyinfe/semi-icons';
 import { getChannelModels } from '../../../../helpers';
 import { useTranslation } from 'react-i18next';
 import { useIsMobile } from '../../../../hooks/common/useIsMobile';
@@ -136,6 +122,7 @@ const EditTagModal = (props) => {
   const tagDisclosureSummary = getTagEditorDisclosureState(
     { ...inputs, ...(formApiRef.current?.getValues?.() || {}) },
     quotaPolicyOriginal,
+    t,
   );
 
   const handleInputChange = (name, value) => {
@@ -490,7 +477,17 @@ const EditTagModal = (props) => {
               }
             : null;
           setQuotaPolicyOriginal(displayPolicy);
-          setTagSectionsOpen((state) => ({ ...state, quota: !!policy }));
+          setTagSectionsOpen((state) => ({
+            ...state,
+            quota: getTagEditorDisclosureState(
+              {
+                quota_policy_enabled: policy?.enabled === true,
+                quota_policy_quota_limit: displayPolicy?.quota_limit,
+                quota_policy_count_limit: policy?.count_limit,
+              },
+              policy,
+            ).quota,
+          }));
           if (policy) {
             handleInputChange('quota_policy_enabled', !!policy.enabled);
             handleInputChange('quota_policy_period', policy.period || 'day');

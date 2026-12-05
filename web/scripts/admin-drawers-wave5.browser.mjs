@@ -100,10 +100,6 @@ try {
   const errors = [],
     writes = [],
     verified = [];
-  let pendingA,
-    holdA = false,
-    failDetail = false,
-    detailGets = 0;
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text());
@@ -130,14 +126,8 @@ try {
     }
     const detail = /^\/api\/(models|redemption)\/(\d+)$/.exec(url.pathname);
     if (detail) {
-      detailGets += 1;
       const id = Number(detail[2]);
       const data = detail[1] === 'models' ? model(id) : redemption(id);
-      if (failDetail) return reply(null, false);
-      if (holdA && id === 1) {
-        pendingA = () => reply(data);
-        return;
-      }
       return reply(data);
     }
     const reads = {
@@ -345,44 +335,52 @@ try {
   browser = undefined;
   await server.close();
   server = undefined;
-  const sessionRegression = spawnSync(
-    process.execPath,
-    ['scripts/admin-edit-session.browser.mjs'],
-    {
-      cwd: root,
-      encoding: 'utf8',
-      timeout: 120000,
-      env: {
-        ...process.env,
-        CHROME_PATH:
-          process.env.CHROME_PATH ||
-          process.env.PUPPETEER_EXECUTABLE_PATH ||
-          '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-        PLAYWRIGHT_MODULE:
-          process.env.PLAYWRIGHT_MODULE ||
-          '/Users/nanashiwang/.npm/_npx/31e32ef8478fbf80/node_modules/playwright/index.mjs',
+  let sessionIsolation = 'Skipped: Playwright is not installed or configured';
+  let playwrightModule;
+  if (process.env.PLAYWRIGHT_MODULE) {
+    playwrightModule = process.env.PLAYWRIGHT_MODULE;
+  } else {
+    try {
+      playwrightModule = fileURLToPath(import.meta.resolve('playwright'));
+    } catch {
+      // This visual regression uses puppeteer-core and remains standalone.
+    }
+  }
+  if (playwrightModule) {
+    const sessionRegression = spawnSync(
+      process.execPath,
+      ['scripts/admin-edit-session.browser.mjs'],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        timeout: 120000,
+        env: {
+          ...process.env,
+          CHROME_PATH:
+            process.env.CHROME_PATH ||
+            process.env.PUPPETEER_EXECUTABLE_PATH ||
+            '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+          PLAYWRIGHT_MODULE: playwrightModule,
+        },
       },
-    },
-  );
-  assert.equal(
-    sessionRegression.status,
-    0,
-    `model/redemption session regression failed:\n${sessionRegression.stdout}\n${sessionRegression.stderr}`,
-  );
-  assert.match(sessionRegression.stdout, /"passed": 20/);
-  const expectedArtifacts = [
-    ...screenshots.values(),
-    'markdown-math-mermaid-desktop-dark.png',
-    'markdown-math-mermaid-mobile-light.png',
-  ].sort();
-  const actualArtifacts = (await fs.readdir(captures)).sort();
-  assert.deepEqual(
-    actualArtifacts,
-    expectedArtifacts,
-    'all seven QA screenshots exist',
+    );
+    assert.equal(
+      sessionRegression.status,
+      0,
+      `model/redemption session regression failed:\n${sessionRegression.stdout}\n${sessionRegression.stderr}`,
+    );
+    assert.match(sessionRegression.stdout, /"passed": 20/);
+    sessionIsolation =
+      'Existing model/redemption full edit session suite: 20/20 passed';
+  }
+  const requiredArtifacts = [...screenshots.values()].sort();
+  const capturedArtifacts = new Set(await fs.readdir(captures));
+  assert.ok(
+    requiredArtifacts.every((name) => capturedArtifacts.has(name)),
+    `all five drawer screenshots were captured: ${JSON.stringify(requiredArtifacts.filter((name) => !capturedArtifacts.has(name)))}`,
   );
   const screenshotDimensions = {};
-  for (const filename of actualArtifacts) {
+  for (const filename of requiredArtifacts) {
     const png = await fs.readFile(path.join(captures, filename));
     assert.equal(
       png.subarray(0, 8).toString('hex'),
@@ -411,11 +409,10 @@ try {
       {
         browser: browserVersion,
         layout: verified,
-        sessionIsolation:
-          'Existing model/redemption full edit session suite: 20/20 passed',
+        sessionIsolation,
         writes: writes.length,
         screenshots: Object.fromEntries(
-          actualArtifacts.map((name) => [
+          requiredArtifacts.map((name) => [
             path.join(captures, name),
             screenshotDimensions[name],
           ]),

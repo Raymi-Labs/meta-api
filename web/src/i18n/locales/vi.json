@@ -8471,6 +8471,7 @@
     "待处理供货商申请 {{count}} 条": "{{count}} đăng ký nhà cung cấp chờ xử lý",
     "待处理客户端反馈 {{count}} 条": "{{count}} phản hồi ứng dụng chờ xử lý",
     "提交上游供货报价": "Gửi báo giá cung cấp upstream",
-    "工单、供货商申请与客户端反馈": "Phiếu hỗ trợ, đăng ký nhà cung cấp và phản hồi ứng dụng"
+    "工单、供货商申请与客户端反馈": "Phiếu hỗ trợ, đăng ký nhà cung cấp và phản hồi ứng dụng",
+    "已配置 {{configuredCount}} 项": "Đã cấu hình {{configuredCount}} mục"
   }
 }

@@ -8081,6 +8081,7 @@
     "待处理供货商申请 {{count}} 条": "{{count}} pending supplier applications",
     "待处理客户端反馈 {{count}} 条": "{{count}} pending client feedback reports",
     "提交上游供货报价": "Submit upstream supply quotes",
-    "工单、供货商申请与客户端反馈": "Tickets, supplier applications and client feedback"
+    "工单、供货商申请与客户端反馈": "Tickets, supplier applications and client feedback",
+    "已配置 {{configuredCount}} 项": "Configured: {{configuredCount}}"
   }
 }

@@ -8201,6 +8201,7 @@
     "待处理供货商申请 {{count}} 条": "{{count}} candidatures fournisseur en attente",
     "待处理客户端反馈 {{count}} 条": "{{count}} retours client en attente",
     "提交上游供货报价": "Soumettre des offres d'approvisionnement amont",
-    "工单、供货商申请与客户端反馈": "Tickets, candidatures fournisseur et retours client"
+    "工单、供货商申请与客户端反馈": "Tickets, candidatures fournisseur et retours client",
+    "已配置 {{configuredCount}} 项": "{{configuredCount}} configuré(s)"
   }
 }

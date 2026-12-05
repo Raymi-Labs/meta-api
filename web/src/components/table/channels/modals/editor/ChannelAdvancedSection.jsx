@@ -22,7 +22,7 @@ import {
   CAPABILITY_MODE_OPTIONS,
   STATUS_CODE_MAPPING_EXAMPLE,
 } from './channelEditorHelpers.js';
-import { Button, Card, Col, Form, Row, Select, Space } from '@douyinfe/semi-ui';
+import { Button, Card, Col, Form, Row } from '@douyinfe/semi-ui';
 import {
   IconChevronDown,
   IconChevronUp,
@@ -31,8 +31,6 @@ import {
 } from '@douyinfe/semi-icons';
 import JSONEditor from '../../../../common/ui/JSONEditor';
 import { MODEL_FETCHABLE_CHANNEL_TYPES } from '../../../../../constants';
-import { renderGroupOption, selectFilter } from '../../../../../helpers';
-import { resolveTokenGroupVendor } from '../../../tokens/tokenGroupUtils';
 
 export default function ChannelAdvancedSection({
   Text,
@@ -43,22 +41,16 @@ export default function ChannelAdvancedSection({
   formApiRef,
   formatJsonField,
   formatUnixTime,
-  groupVendor,
-  groupVendorOptions,
   handleChannelOtherSettingsChange,
   handleChannelSettingsChange,
   handleInputChange,
   inputs,
   isEdit,
-  selectedGroupValues,
   setAutoBan,
-  setGroupVendor,
   setInputs,
   setParamOverrideEditorVisible,
   t,
   toggleAdvancedSettings,
-  visibleGroupOptions,
-  visibleSelectedGroupValues,
 }) {
   return (
     <details
