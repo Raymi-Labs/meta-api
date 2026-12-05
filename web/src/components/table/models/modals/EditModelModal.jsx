@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import '../../adminDrawer.css';
 import { omitUnchangedModelMetadata } from '../../../../helpers/modelMetadataPatch';
 import ModelDescriptionEditor from './ModelDescriptionEditor';
 import ModelFAQEditor from './ModelFAQEditor';
@@ -37,7 +38,6 @@ import {
   Typography,
   Card,
   Tag,
-  Avatar,
   Col,
   Row,
 } from '@douyinfe/semi-ui';
@@ -368,7 +368,7 @@ const EditModelModal = (props) => {
       visible={props.visiable}
       width={isMobile ? '100%' : 600}
       footer={
-        <div className='flex justify-end bg-white'>
+        <div className='admin-drawer__footer'>
           <Space>
             <Button
               theme='solid'
@@ -419,14 +419,14 @@ const EditModelModal = (props) => {
                 />
               )}
               {/* 基本信息 */}
-              <Card className='!rounded-2xl shadow-sm border-0'>
-                <div className='flex items-center mb-2'>
-                  <Avatar size='small' color='green' className='mr-2 shadow-md'>
+              <Card className='admin-drawer__card'>
+                <div className='admin-drawer__section-head mb-2'>
+                  <span className='admin-drawer__icon'>
                     <FileText size={16} />
-                  </Avatar>
+                  </span>
                   <div>
                     <Text className='text-lg font-medium'>{t('基本信息')}</Text>
-                    <div className='text-xs text-gray-600'>
+                    <div className='admin-drawer__description'>
                       {t('设置模型的基本信息')}
                     </div>
                   </div>

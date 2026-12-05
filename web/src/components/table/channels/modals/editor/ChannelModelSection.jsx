@@ -60,7 +60,7 @@ export default function ChannelModelSection({
   return (
     <Card className='channel-editor-card mb-6'>
       {/* Header: Model Config */}
-      <div className='flex items-center mb-2'>
+      <div className='channel-editor-section-head mb-2'>
         <span className='channel-editor-section-icon'>
           <IconCode size={16} />
         </span>

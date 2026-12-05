@@ -1530,6 +1530,7 @@
     "分组名": "nom du groupe",
     "分组名称": "Nom du groupe",
     "分组名称到倍率的映射": "Mappage du nom du groupe avec le grossissement",
+    "分组与路由": "Groupes et routage",
     "分组设置": "Groupe",
     "分组设置使用说明": "Instructions de configuration du groupe",
     "分组是用于控制计费倍率和模型访问权限的核心概念。每个用户属于一个分组，每个令牌也可以指定使用某个分组。": "Le regroupement est le concept de base utilisé pour contrôler les multiplicateurs de facturation et les autorisations d'accès aux modèles. Chaque utilisateur appartient à un groupe et chaque jeton peut également être désigné pour utiliser un certain groupe.",

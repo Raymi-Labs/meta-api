@@ -18,16 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import ReactMarkdown from 'react-markdown';
-import 'katex/dist/katex.min.css';
 import 'highlight.js/styles/github.css';
 import './markdown.css';
-import RemarkMath from 'remark-math';
 import RemarkBreaks from 'remark-breaks';
-import RehypeKatex from 'rehype-katex';
 import RemarkGfm from 'remark-gfm';
 import RehypeHighlight from 'rehype-highlight';
 import { useRef, useState, useEffect, useMemo } from 'react';
-import mermaid from 'mermaid';
 import React from 'react';
 import { useDebouncedCallback } from 'use-debounce';
 import clsx from 'clsx';
@@ -35,30 +31,77 @@ import { Button, Tooltip, Toast } from '@douyinfe/semi-ui';
 import { copy, rehypeSplitWordsIntoSpans } from '../../../helpers';
 import { IconCopy } from '@douyinfe/semi-icons';
 import { useTranslation } from 'react-i18next';
+import { prepareMarkdownMath } from './markdownMath.js';
 
-mermaid.initialize({
-  startOnLoad: false,
-  theme: 'default',
-  securityLevel: 'loose',
-});
+let mermaidModulePromise;
+let katexPluginPromise;
+let resolvedKatexPlugins;
 
-export function Mermaid(props) {
-  const ref = useRef(null);
-  const [hasError, setHasError] = useState(false);
-
-  useEffect(() => {
-    if (props.code && ref.current) {
-      mermaid
-        .run({
-          nodes: [ref.current],
-          suppressErrors: true,
-        })
-        .catch((e) => {
-          setHasError(true);
-          console.error('[Mermaid] ', e.message);
+const loadMermaid = () => {
+  if (!mermaidModulePromise) {
+    mermaidModulePromise = import('mermaid')
+      .then((module) => {
+        const mermaid = module.default;
+        mermaid.initialize({
+          startOnLoad: false,
+          theme: 'default',
+          securityLevel: 'loose',
         });
-    }
-  }, [props.code]);
+        return mermaid;
+      })
+      .catch((error) => {
+        mermaidModulePromise = undefined;
+        throw error;
+      });
+  }
+  return mermaidModulePromise;
+};
+
+const loadKatexPlugin = () => {
+  if (resolvedKatexPlugins) return Promise.resolve(resolvedKatexPlugins);
+  if (!katexPluginPromise) {
+    katexPluginPromise = Promise.all([
+      import('remark-math'),
+      import('rehype-katex'),
+      import('katex/dist/katex.min.css'),
+    ])
+      .then(([remarkModule, rehypeModule]) => {
+        resolvedKatexPlugins = {
+          remarkMath: remarkModule.default,
+          rehypeKatex: rehypeModule.default,
+        };
+        return resolvedKatexPlugins;
+      })
+      .catch((error) => {
+        katexPluginPromise = undefined;
+        throw error;
+      });
+  }
+  return katexPluginPromise;
+};
+
+export function Mermaid({ code }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!code) return;
+    let cancelled = false;
+    // Mermaid mutates its node. Give each render its own node so a late run
+    // cannot overwrite a newer diagram, including after a StrictMode remount.
+    const node = document.createElement('div');
+    node.textContent = code;
+    ref.current.replaceChildren(node);
+    loadMermaid()
+      .then((mermaid) => {
+        if (!cancelled) return mermaid.run({ nodes: [node] });
+      })
+      .catch(() => {
+        if (!cancelled) node.textContent = code;
+      });
+    return () => {
+      cancelled = true;
+      node.remove();
+    };
+  }, [code]);
 
   function viewSvgInNewWindow() {
     const svg = ref.current?.querySelector('svg');
@@ -67,10 +110,6 @@ export function Mermaid(props) {
     const blob = new Blob([text], { type: 'image/svg+xml' });
     const url = URL.createObjectURL(blob);
     window.open(url, '_blank');
-  }
-
-  if (hasError) {
-    return null;
   }
 
   return (
@@ -86,10 +125,8 @@ export function Mermaid(props) {
         margin: '12px 0',
       }}
       ref={ref}
-      onClick={() => viewSvgInNewWindow()}
-    >
-      {props.code}
-    </div>
+      onClick={viewSvgInNewWindow}
+    />
   );
 }
 
@@ -145,9 +182,7 @@ export function PreCode(props) {
   const renderArtifacts = useDebouncedCallback(() => {
     if (!ref.current) return;
     const mermaidDom = ref.current.querySelector('code.language-mermaid');
-    if (mermaidDom) {
-      setMermaidCode(mermaidDom.innerText);
-    }
+    setMermaidCode(mermaidDom?.textContent || '');
     const htmlDom = ref.current.querySelector('code.language-html');
     const refText = ref.current.querySelector('code')?.innerText;
     if (htmlDom) {
@@ -158,6 +193,8 @@ export function PreCode(props) {
       refText?.startsWith('<?xml')
     ) {
       setHtmlCode(refText);
+    } else {
+      setHtmlCode('');
     }
   }, 600);
 
@@ -182,9 +219,10 @@ export function PreCode(props) {
           codeElement.style.whiteSpace = 'pre-wrap';
         }
       });
-      setTimeout(renderArtifacts, 1);
+      renderArtifacts();
     }
-  }, []);
+    return () => renderArtifacts.cancel();
+  }, [props.children, renderArtifacts]);
 
   return (
     <>
@@ -357,24 +395,6 @@ function CustomCode(props) {
   );
 }
 
-function escapeBrackets(text) {
-  const pattern =
-    /(```[\s\S]*?```|`.*?`)|\\\[([\s\S]*?[^\\])\\\]|\\\((.*?)\\\)/g;
-  return text.replace(
-    pattern,
-    (match, codeBlock, squareBracket, roundBracket) => {
-      if (codeBlock) {
-        return codeBlock;
-      } else if (squareBracket) {
-        return `$$${squareBracket}$$`;
-      } else if (roundBracket) {
-        return `$${roundBracket}$`;
-      }
-      return match;
-    },
-  );
-}
-
 function tryWrapHtmlCode(text) {
   // 尝试包装HTML代码
   if (text.includes('```')) {
@@ -436,33 +456,56 @@ function _MarkdownContent(props) {
     previousContentLength = 0,
   } = props;
 
-  const escapedContent = useMemo(() => {
-    return tryWrapHtmlCode(escapeBrackets(content));
+  const markdown = useMemo(() => {
+    const text = typeof content === 'string' ? tryWrapHtmlCode(content) : '';
+    return { text, ...prepareMarkdownMath(text) };
   }, [content]);
+  const [loadedPlugins, setLoadedPlugins] = useState(
+    () => resolvedKatexPlugins,
+  );
+  const mathPlugins =
+    markdown.hasMath && (loadedPlugins || resolvedKatexPlugins);
+  useEffect(() => {
+    if (!markdown.hasMath || mathPlugins) return;
+    let cancelled = false;
+    loadKatexPlugin()
+      .then((plugins) => {
+        if (!cancelled) setLoadedPlugins(() => plugins);
+      })
+      .catch(() => {
+        // Render the original delimiters if the JS or its stylesheet is unavailable.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [markdown.hasMath, mathPlugins]);
 
   // 判断是否为用户消息
   const isUserMessage = className && className.includes('user-message');
 
   const rehypePluginsBase = useMemo(() => {
-    const base = [
-      RehypeKatex,
-      [
-        RehypeHighlight,
-        {
-          detect: false,
-          ignoreMissing: true,
-        },
-      ],
-    ];
+    const base = [];
+    if (mathPlugins) base.push(mathPlugins.rehypeKatex);
+    base.push([
+      RehypeHighlight,
+      {
+        detect: false,
+        ignoreMissing: true,
+      },
+    ]);
     if (animated) {
       base.push([rehypeSplitWordsIntoSpans, { previousContentLength }]);
     }
     return base;
-  }, [animated, previousContentLength]);
+  }, [animated, previousContentLength, mathPlugins]);
 
   return (
     <ReactMarkdown
-      remarkPlugins={[RemarkMath, RemarkGfm, RemarkBreaks]}
+      remarkPlugins={
+        mathPlugins
+          ? [mathPlugins.remarkMath, RemarkGfm, RemarkBreaks]
+          : [RemarkGfm, RemarkBreaks]
+      }
       rehypePlugins={rehypePluginsBase}
       components={{
         pre: PreCode,
@@ -683,7 +726,7 @@ function _MarkdownContent(props) {
         ),
       }}
     >
-      {escapedContent}
+      {mathPlugins ? markdown.source : markdown.text}
     </ReactMarkdown>
   );
 }

@@ -35,7 +35,7 @@ export default function ChannelApiSection({
     <Card className='channel-editor-card mb-6'>
       {/* Header: API Config */}
       <div
-        className='flex items-center mb-2'
+        className='channel-editor-section-head mb-2'
         onClick={handleApiConfigSecretClick}
       >
         <span className='channel-editor-section-icon'>

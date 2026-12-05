@@ -18,8 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React, { useEffect, useState, useRef } from 'react';
+import '../../adminDrawer.css';
 import {
-  Avatar,
   Button,
   Card,
   Col,
@@ -249,7 +249,7 @@ const AddEditSubscriptionModal = ({
         visible={visible}
         width={isMobile ? '100%' : 600}
         footer={
-          <div className='flex justify-end bg-white'>
+          <div className='admin-drawer__footer'>
             <Space>
               <Button
                 theme='solid'
@@ -283,20 +283,16 @@ const AddEditSubscriptionModal = ({
             {({ values }) => (
               <div className='p-2'>
                 {/* 基础信息 */}
-                <Card className='!rounded-2xl shadow-sm border-0 mb-4'>
-                  <div className='flex items-center mb-2'>
-                    <Avatar
-                      size='small'
-                      color='blue'
-                      className='mr-2 shadow-md'
-                    >
+                <Card className='admin-drawer__card mb-4'>
+                  <div className='admin-drawer__section-head mb-2'>
+                    <span className='admin-drawer__icon'>
                       <IconCalendarClock size={16} />
-                    </Avatar>
+                    </span>
                     <div>
                       <Text className='text-lg font-medium'>
                         {t('基本信息')}
                       </Text>
-                      <div className='text-xs text-gray-600'>
+                      <div className='admin-drawer__description'>
                         {t('套餐的基本信息和定价')}
                       </div>
                     </div>
@@ -401,20 +397,16 @@ const AddEditSubscriptionModal = ({
                 </Card>
 
                 {/* 购买规则 */}
-                <Card className='!rounded-2xl shadow-sm border-0 mb-4'>
-                  <div className='flex items-center mb-2'>
-                    <Avatar
-                      size='small'
-                      color='purple'
-                      className='mr-2 shadow-md'
-                    >
+                <Card className='admin-drawer__card mb-4'>
+                  <div className='admin-drawer__section-head mb-2'>
+                    <span className='admin-drawer__icon'>
                       <IconSave size={16} />
-                    </Avatar>
+                    </span>
                     <div>
                       <Text className='text-lg font-medium'>
                         {t('购买规则')}
                       </Text>
-                      <div className='text-xs text-gray-600'>
+                      <div className='admin-drawer__description'>
                         {t('控制购买上限、叠加上限和购买数量范围')}
                       </div>
                     </div>
@@ -465,20 +457,16 @@ const AddEditSubscriptionModal = ({
                 </Card>
 
                 {/* 有效期设置 */}
-                <Card className='!rounded-2xl shadow-sm border-0 mb-4'>
-                  <div className='flex items-center mb-2'>
-                    <Avatar
-                      size='small'
-                      color='green'
-                      className='mr-2 shadow-md'
-                    >
+                <Card className='admin-drawer__card mb-4'>
+                  <div className='admin-drawer__section-head mb-2'>
+                    <span className='admin-drawer__icon'>
                       <Clock size={16} />
-                    </Avatar>
+                    </span>
                     <div>
                       <Text className='text-lg font-medium'>
                         {t('有效期设置')}
                       </Text>
-                      <div className='text-xs text-gray-600'>
+                      <div className='admin-drawer__description'>
                         {t('配置套餐的有效时长')}
                       </div>
                     </div>
@@ -527,20 +515,16 @@ const AddEditSubscriptionModal = ({
                 </Card>
 
                 {/* 配额重置 */}
-                <Card className='!rounded-2xl shadow-sm border-0 mb-4'>
-                  <div className='flex items-center mb-2'>
-                    <Avatar
-                      size='small'
-                      color='orange'
-                      className='mr-2 shadow-md'
-                    >
+                <Card className='admin-drawer__card mb-4'>
+                  <div className='admin-drawer__section-head mb-2'>
+                    <span className='admin-drawer__icon'>
                       <RefreshCw size={16} />
-                    </Avatar>
+                    </span>
                     <div>
                       <Text className='text-lg font-medium'>
                         {t('额度重置')}
                       </Text>
-                      <div className='text-xs text-gray-600'>
+                      <div className='admin-drawer__description'>
                         {t('支持周期性重置套餐权益额度')}
                       </div>
                     </div>
@@ -585,20 +569,16 @@ const AddEditSubscriptionModal = ({
                 </Card>
 
                 {/* 第三方支付设置 */}
-                <Card className='!rounded-2xl shadow-sm border-0 mb-4'>
-                  <div className='flex items-center mb-2'>
-                    <Avatar
-                      size='small'
-                      color='purple'
-                      className='mr-2 shadow-md'
-                    >
+                <Card className='admin-drawer__card mb-4'>
+                  <div className='admin-drawer__section-head mb-2'>
+                    <span className='admin-drawer__icon'>
                       <IconCreditCard size={16} />
-                    </Avatar>
+                    </span>
                     <div>
                       <Text className='text-lg font-medium'>
                         {t('第三方支付配置')}
                       </Text>
-                      <div className='text-xs text-gray-600'>
+                      <div className='admin-drawer__description'>
                         {t('Stripe/Creem 商品ID（可选）')}
                       </div>
                     </div>

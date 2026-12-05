@@ -99,10 +99,6 @@ const manualChunks = (id) => {
     return 'i18n';
   }
 
-  if (nodeModuleId(id, 'mermaid')) {
-    return 'mermaid';
-  }
-
   if (
     scopedNodeModuleId(id, '@visactor', 'vchart') ||
     scopedNodeModuleId(id, '@visactor', 'react-vchart') ||
@@ -114,14 +110,14 @@ const manualChunks = (id) => {
   if (
     nodeModuleId(id, 'react-markdown') ||
     nodeModuleId(id, 'remark-gfm') ||
-    nodeModuleId(id, 'remark-math') ||
     nodeModuleId(id, 'remark-breaks') ||
-    nodeModuleId(id, 'rehype-highlight') ||
-    nodeModuleId(id, 'rehype-katex')
+    nodeModuleId(id, 'rehype-highlight')
   ) {
     return 'markdown';
   }
 
+  // Leave Mermaid and the math adapters to Rollup. Forcing their dependency
+  // trees into manual chunks also pulls in helpers used by ordinary pages.
   if (nodeModuleId(id, 'katex')) {
     return 'katex';
   }

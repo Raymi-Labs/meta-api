@@ -38,7 +38,7 @@ export default function ChannelGroupSection({
 }) {
   return (
     <Card className='channel-editor-card channel-editor-group-section mb-6'>
-      <div className='channel-editor-section-heading'>
+      <div className='channel-editor-section-head'>
         <span className='channel-editor-section-icon'>
           <IconUser size={16} />
         </span>

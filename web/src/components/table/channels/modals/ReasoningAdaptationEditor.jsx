@@ -30,7 +30,7 @@ export default function ReasoningAdaptationEditor({
   const { t } = useTranslation();
   return (
     <div
-      className='my-4 flex flex-col gap-2'
+      className='channel-editor-reasoning'
       data-testid='reasoning-adaptation-editor'
     >
       <label

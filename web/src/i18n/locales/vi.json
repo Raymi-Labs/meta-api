@@ -1552,6 +1552,7 @@
     "分组名": "tên nhóm",
     "分组名称": "Tên nhóm",
     "分组名称到倍率的映射": "Ánh xạ tên nhóm theo độ phóng đại",
+    "分组与路由": "Nhóm và định tuyến",
     "分组设置": "Cài đặt nhóm",
     "分组设置使用说明": "Hướng dẫn thiết lập nhóm",
     "分组是用于控制计费倍率和模型访问权限的核心概念。每个用户属于一个分组，每个令牌也可以指定使用某个分组。": "Nhóm là khái niệm cốt lõi được sử dụng để kiểm soát hệ số nhân thanh toán và quyền truy cập mô hình. Mỗi người dùng thuộc một nhóm và mỗi mã thông báo cũng có thể được chỉ định để sử dụng một nhóm nhất định.",

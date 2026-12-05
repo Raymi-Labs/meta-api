@@ -1547,38 +1547,40 @@ const EditChannelModal = (props) => {
                   {t('从剪贴板粘贴配置')}
                 </Button>
               )}
-              <Button
-                size='small'
-                type='tertiary'
-                icon={<IconChevronUp />}
-                onClick={() => navigateToSection('up')}
-                style={{
-                  borderRadius: '50%',
-                  width: '32px',
-                  height: '32px',
-                  padding: 0,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-                title={t('上一个表单块')}
-              />
-              <Button
-                size='small'
-                type='tertiary'
-                icon={<IconChevronDown />}
-                onClick={() => navigateToSection('down')}
-                style={{
-                  borderRadius: '50%',
-                  width: '32px',
-                  height: '32px',
-                  padding: 0,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-                title={t('下一个表单块')}
-              />
+              <div className='channel-editor-footer-arrows'>
+                <Button
+                  size='small'
+                  type='tertiary'
+                  icon={<IconChevronUp />}
+                  onClick={() => navigateToSection('up')}
+                  style={{
+                    borderRadius: '50%',
+                    width: '32px',
+                    height: '32px',
+                    padding: 0,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                  title={t('上一个表单块')}
+                />
+                <Button
+                  size='small'
+                  type='tertiary'
+                  icon={<IconChevronDown />}
+                  onClick={() => navigateToSection('down')}
+                  style={{
+                    borderRadius: '50%',
+                    width: '32px',
+                    height: '32px',
+                    padding: 0,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                  title={t('下一个表单块')}
+                />
+              </div>
             </div>
             <Space className='channel-editor-footer-actions'>
               <Button

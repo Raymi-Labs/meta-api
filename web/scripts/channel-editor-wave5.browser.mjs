@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import { createServer, loadConfigFromFile } from 'vite';
 import { stop as stopEsbuild } from 'esbuild';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
+// The production Tailwind config resolves its source globs from web/.
+process.chdir(root);
 const fixture = await fs.mkdtemp(path.join(root, '.channel-editor-wave5-qa-'));
 const captures =
-  '/Users/nanashiwang/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/brain/688ffff6-18d7-4288-b455-92e7f6cbbb4f/scratch/wave5-5a-qa';
+  process.env.WAVE5A_QA_DIR ||
+  (await fs.mkdtemp(path.join(os.tmpdir(), 'wave5-5a-qa-')));
 let server;
 let browser;
 const pageErrors = [];
@@ -51,7 +55,6 @@ const channel = {
 };
 
 try {
-  await fs.rm(captures, { recursive: true, force: true });
   await fs.mkdir(captures, { recursive: true });
   await fs.writeFile(
     path.join(fixture, 'index.html'),
@@ -98,7 +101,14 @@ createRoot(document.getElementById('root')).render(params.get('view')==='tag'?<E
     ...config,
     configFile: false,
     root,
-    server: { host: '127.0.0.1', port: 0, open: false, proxy: {} },
+    server: {
+      host: '127.0.0.1',
+      port: 0,
+      open: false,
+      proxy: {},
+      hmr: false,
+      watch: null,
+    },
     plugins: config.plugins
       .flat(Infinity)
       .filter((plugin) => plugin?.name !== '@code-inspector/vite'),
@@ -238,7 +248,24 @@ createRoot(document.getElementById('root')).render(params.get('view')==='tag'?<E
       const card = document.querySelector('.channel-editor-card');
       const background = (element) =>
         element ? getComputedStyle(element).backgroundColor : null;
+      const header = card.querySelector('.channel-editor-section-head');
+      const icon = header.querySelector('.channel-editor-section-icon');
+      const arrows = footer.querySelector('.channel-editor-footer-arrows');
+      const rules = card.querySelector(
+        'label[for="reasoning-adaptation-rules"]',
+      );
+      const rect = (element) => element.getBoundingClientRect();
       return {
+        horizontalHeader:
+          rect(header.lastElementChild).left >= rect(icon).right + 9,
+        rulesOnNewLine:
+          !rules ||
+          rect(rules).top >= rect(rules.previousElementSibling).bottom - 1,
+        groupedArrows:
+          !arrows ||
+          (rect(arrows.firstElementChild).top ===
+            rect(arrows.lastElementChild).top &&
+            rect(arrows).width <= 76),
         docScrollWidth: document.documentElement.scrollWidth,
         docClientWidth: document.documentElement.clientWidth,
         panelScrollWidth: panel?.scrollWidth,
@@ -256,6 +283,13 @@ createRoot(document.getElementById('root')).render(params.get('view')==='tag'?<E
       measurements.panelScrollWidth <= measurements.panelClientWidth,
       `${filename}: panel overflow ${JSON.stringify(measurements)}`,
     );
+    assert.ok(
+      measurements.horizontalHeader &&
+        measurements.rulesOnNewLine &&
+        measurements.groupedArrows,
+      `${filename}: ${JSON.stringify(measurements)}`,
+    );
+    assert.equal(measurements.footerBackground, 'rgba(0, 0, 0, 0)');
     if (dark) {
       for (const key of [
         'panelBackground',

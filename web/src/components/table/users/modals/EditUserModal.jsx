@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React, { useEffect, useMemo, useState, useRef } from 'react';
+import '../../adminDrawer.css';
 import { useTranslation } from 'react-i18next';
 import {
   API,
@@ -43,7 +44,6 @@ import {
   Card,
   Tag,
   Form,
-  Avatar,
   Row,
   Col,
   InputNumber,
@@ -192,7 +192,7 @@ const EditUserModal = (props) => {
         visible={props.visible}
         width={isMobile ? '100%' : 600}
         footer={
-          <div className='flex justify-end bg-white'>
+          <div className='admin-drawer__footer'>
             <Space>
               <Button
                 theme='solid'
@@ -225,20 +225,16 @@ const EditUserModal = (props) => {
             {({ values }) => (
               <div className='p-2 space-y-3'>
                 {/* 基本信息 */}
-                <Card className='!rounded-2xl shadow-sm border-0'>
-                  <div className='flex items-center mb-2'>
-                    <Avatar
-                      size='small'
-                      color='blue'
-                      className='mr-2 shadow-md'
-                    >
+                <Card className='admin-drawer__card'>
+                  <div className='admin-drawer__section-head mb-2'>
+                    <span className='admin-drawer__icon'>
                       <IconUser size={16} />
-                    </Avatar>
+                    </span>
                     <div>
                       <Text className='text-lg font-medium'>
                         {t('基本信息')}
                       </Text>
-                      <div className='text-xs text-gray-600'>
+                      <div className='admin-drawer__description'>
                         {t('用户的基本账户信息')}
                       </div>
                     </div>
@@ -288,20 +284,16 @@ const EditUserModal = (props) => {
 
                 {/* 权限设置 */}
                 {userId && (
-                  <Card className='!rounded-2xl shadow-sm border-0'>
-                    <div className='flex items-center mb-2'>
-                      <Avatar
-                        size='small'
-                        color='green'
-                        className='mr-2 shadow-md'
-                      >
+                  <Card className='admin-drawer__card'>
+                    <div className='admin-drawer__section-head mb-2'>
+                      <span className='admin-drawer__icon'>
                         <IconUserGroup size={16} />
-                      </Avatar>
+                      </span>
                       <div>
                         <Text className='text-lg font-medium'>
                           {t('权限设置')}
                         </Text>
-                        <div className='text-xs text-gray-600'>
+                        <div className='admin-drawer__description'>
                           {t('用户分组和额度管理')}
                         </div>
                       </div>
@@ -350,21 +342,17 @@ const EditUserModal = (props) => {
 
                 {/* 绑定信息入口 */}
                 {userId && (
-                  <Card className='!rounded-2xl shadow-sm border-0'>
+                  <Card className='admin-drawer__card'>
                     <div className='flex items-center justify-between gap-3'>
-                      <div className='flex items-center min-w-0'>
-                        <Avatar
-                          size='small'
-                          color='purple'
-                          className='mr-2 shadow-md'
-                        >
+                      <div className='admin-drawer__section-head'>
+                        <span className='admin-drawer__icon'>
                           <IconLink size={16} />
-                        </Avatar>
+                        </span>
                         <div className='min-w-0'>
                           <Text className='text-lg font-medium'>
                             {t('绑定信息')}
                           </Text>
-                          <div className='text-xs text-gray-600'>
+                          <div className='admin-drawer__description'>
                             {t('管理用户已绑定的第三方账户，支持筛选与解绑')}
                           </div>
                         </div>

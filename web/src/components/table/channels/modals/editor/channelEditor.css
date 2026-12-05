@@ -25,6 +25,18 @@ For commercial licensing, please contact support@quantumnous.com
   background: var(--semi-color-bg-1) !important;
   box-shadow: none !important;
 }
+.channel-editor-reasoning {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-block: 16px;
+}
+.channel-editor-section-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
 .channel-editor-section-icon {
   display: inline-flex;
   flex: 0 0 28px;
@@ -32,7 +44,6 @@ For commercial licensing, please contact support@quantumnous.com
   height: 28px;
   align-items: center;
   justify-content: center;
-  margin-right: 8px;
   border: 1px solid var(--semi-color-border);
   border-radius: 8px;
   background: var(--semi-color-fill-0);
@@ -90,29 +101,31 @@ For commercial licensing, please contact support@quantumnous.com
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  background: var(--semi-color-bg-1);
+  background: transparent;
 }
 .channel-editor-footer-actions,
-.channel-editor-footer-navigation {
+.channel-editor-footer-navigation,
+.channel-editor-footer-arrows {
   display: flex;
   min-width: 0;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
+.channel-editor-footer-arrows {
+  flex-wrap: nowrap;
+}
 @media (max-width: 600px) {
   .channel-editor-footer {
     align-items: stretch;
     flex-direction: column;
+    justify-content: flex-start;
   }
-  .channel-editor-footer-actions,
   .channel-editor-footer-navigation {
-    width: 100%;
+    justify-content: flex-start;
   }
   .channel-editor-footer-actions {
+    width: 100%;
     justify-content: flex-end;
-  }
-  .channel-editor-footer-navigation > button:first-child {
-    margin-right: auto;
   }
 }

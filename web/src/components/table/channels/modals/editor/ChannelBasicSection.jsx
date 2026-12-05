@@ -70,7 +70,7 @@ export default function ChannelBasicSection({
   return (
     <Card className='channel-editor-card mb-6'>
       {/* Header: Basic Info */}
-      <div className='flex items-center mb-2'>
+      <div className='channel-editor-section-head mb-2'>
         <span className='channel-editor-section-icon'>
           <IconServer size={16} />
         </span>

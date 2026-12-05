@@ -401,12 +401,44 @@ createRoot(document.getElementById('root')).render(<BrowserRouter><LocaleProvide
     assert.equal(writes.length, before + 1);
     const payload = writes.at(-1).body;
     if (kind === 'models') {
-      assert.equal(payload.display_name, 'Display A');
-      assert.equal(payload.context_length, 256000);
-      assert.deepEqual(payload.input_modalities, ['text', 'image']);
-      assert.deepEqual(payload.output_modalities, ['text']);
-      assert.equal(payload.vendor_id, 11);
-      assert.equal(payload.tags, 'alpha,beta');
+      // The full form snapshot survives load and retry. Metadata PUTs send only
+      // intentional edits (resending untouched values would pin automatic data).
+      assert.equal(
+        await page.locator('#display_name').inputValue(),
+        'Display A',
+      );
+      assert.equal(
+        await page.locator('#context_length').inputValue(),
+        '256000',
+      );
+      assert.match(await page.locator('#input_modalities').innerText(), /文本/);
+      assert.match(await page.locator('#input_modalities').innerText(), /图像/);
+      assert.match(
+        await page.locator('#output_modalities').innerText(),
+        /文本/,
+      );
+      assert.match(await page.locator('#vendor_id').innerText(), /Vendor A/);
+      assert.match(
+        await page.locator('[x-field-id="tags"]').innerText(),
+        /alpha/,
+      );
+      assert.match(
+        await page.locator('[x-field-id="tags"]').innerText(),
+        /beta/,
+      );
+      for (const key of [
+        'display_name',
+        'context_length',
+        'input_modalities',
+        'output_modalities',
+        'vendor_id',
+        'tags',
+      ]) {
+        assert.ok(
+          !Object.hasOwn(payload, key),
+          `unchanged ${key} must not override synced metadata`,
+        );
+      }
       assert.equal(payload.sync_official, 0);
       assert.equal(payload.endpoints, records[1].endpoints);
     } else {

@@ -1521,6 +1521,7 @@
     "分组名": "group name",
     "分组名称": "Group name",
     "分组名称到倍率的映射": "Mapping of group name to magnification",
+    "分组与路由": "Groups and routing",
     "分组设置": "Group settings",
     "分组设置使用说明": "Group Setting Instructions",
     "分组是用于控制计费倍率和模型访问权限的核心概念。每个用户属于一个分组，每个令牌也可以指定使用某个分组。": "Grouping is the core concept used to control billing multipliers and model access permissions. Each user belongs to a group, and each token can also be designated to use a certain group.",

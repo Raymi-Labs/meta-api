@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React, { useState, useRef } from 'react';
+import '../../adminDrawer.css';
 import { API, showError, showSuccess } from '../../../../helpers';
 import { useIsMobile } from '../../../../hooks/common/useIsMobile';
 import {
@@ -28,7 +29,6 @@ import {
   Typography,
   Card,
   Tag,
-  Avatar,
   Form,
   Row,
   Col,
@@ -93,7 +93,7 @@ const AddUserModal = (props) => {
         visible={props.visible}
         width={isMobile ? '100%' : 600}
         footer={
-          <div className='flex justify-end bg-white'>
+          <div className='admin-drawer__footer'>
             <Space>
               <Button
                 theme='solid'
@@ -129,14 +129,14 @@ const AddUserModal = (props) => {
             }}
           >
             <div className='p-2'>
-              <Card className='!rounded-2xl shadow-sm border-0'>
-                <div className='flex items-center mb-2'>
-                  <Avatar size='small' color='blue' className='mr-2 shadow-md'>
+              <Card className='admin-drawer__card'>
+                <div className='admin-drawer__section-head mb-2'>
+                  <span className='admin-drawer__icon'>
                     <IconUserAdd size={16} />
-                  </Avatar>
+                  </span>
                   <div>
                     <Text className='text-lg font-medium'>{t('用户信息')}</Text>
-                    <div className='text-xs text-gray-600'>
+                    <div className='admin-drawer__description'>
                       {t('创建新用户账户')}
                     </div>
                   </div>
