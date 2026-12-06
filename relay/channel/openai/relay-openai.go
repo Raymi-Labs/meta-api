@@ -210,6 +210,10 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 				} else if info.SendResponseCount > 0 && info.RelayFormat == types.RelayFormatOpenAI {
 					// Once partial output reached the client, retrying on another channel
 					// would splice two unrelated streams together.
+					if eventError.IsAccountPoolUnavailable() {
+						// FinishChatStreamError writes the public copy and retains the original for diagnostics.
+						return false
+					}
 					_ = sendStreamData(c, info, data, false, false)
 					common.SetContextKey(c, constant.ContextKeyResponsesStreamErrorWritten, true)
 					terminalError = types.WithOpenAIError(eventError.ToOpenAIError(), eventError.StatusCode, types.ErrOptionWithSkipRetry())

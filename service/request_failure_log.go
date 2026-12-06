@@ -149,6 +149,8 @@ func describeRequestFailure(err *types.NewAPIError, upstream bool) (category, re
 	rejectedSampling := RejectedSamplingParameter(err.Error())
 	upstreamError := err.ToOpenAIError()
 	switch {
+	case err.IsAccountPoolUnavailable():
+		return "unavailable", types.ModelBusyMessage, "若持续失败，请提供请求 ID 联系管理员。"
 	case code == "context_length_exceeded":
 		return "context_length", "请求上下文超过模型上限", "请缩短历史消息或减少附件后重试；重复发送相同请求通常无法解决。"
 	case code == "upstream_stream_break":
@@ -257,7 +259,7 @@ func RecordFinalRequestFailure(c *gin.Context, elapsed time.Duration) {
 		}
 	}
 	code := string(apiErr.GetErrorCode())
-	if !logErrorCodePattern.MatchString(code) {
+	if apiErr.IsAccountPoolUnavailable() || !logErrorCodePattern.MatchString(code) {
 		code = category
 	}
 	other := map[string]interface{}{

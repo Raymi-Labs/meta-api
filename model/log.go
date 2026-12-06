@@ -117,6 +117,11 @@ func formatUserLogs(logs []*Log, startIdx int) {
 					public[key] = value
 				}
 			}
+			if code, ok := public["error_code"].(string); ok && types.IsAccountPoolErrorCode(code) {
+				// Older rows can carry the supplier code in an otherwise public field.
+				public["error_code"] = "unavailable"
+				public["failure_reason"] = types.ModelBusyMessage
+			}
 			if public["request_failure"] != true {
 				logs[i].Content = "请求失败，请提供请求 ID 联系管理员排查。"
 			} else if reason, ok := public["failure_reason"].(string); ok {

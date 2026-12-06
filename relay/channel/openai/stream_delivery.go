@@ -70,12 +70,13 @@ func FinishChatStreamError(c *gin.Context, info *relaycommon.RelayInfo, apiErr *
 		return apiErr
 	}
 	if !common.GetContextKeyBool(c, constant.ContextKeyResponsesStreamErrorWritten) && c.Request.Context().Err() == nil {
+		clientError := apiErr.ForClient(c.GetString(common.RequestIdKey))
 		switch info.RelayFormat {
 		case types.RelayFormatClaude:
-			_ = helper.ClaudeData(c, dto.ClaudeResponse{Type: "error", Error: apiErr.ToClaudeError()})
+			_ = helper.ClaudeData(c, dto.ClaudeResponse{Type: "error", Error: clientError.ToClaudeError()})
 			common.SetContextKey(c, constant.ContextKeyResponsesStreamErrorWritten, true)
 		case types.RelayFormatOpenAI:
-			_ = helper.ObjectData(c, map[string]any{"error": apiErr.ToOpenAIError()})
+			_ = helper.ObjectData(c, map[string]any{"error": clientError.ToOpenAIError()})
 			common.SetContextKey(c, constant.ContextKeyResponsesStreamErrorWritten, true)
 		}
 	}

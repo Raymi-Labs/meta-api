@@ -407,7 +407,7 @@ func OaiResponsesStreamHandlerWithOptions(c *gin.Context, info *relaycommon.Rela
 				hasNonTextOutput = true
 			}
 			if explicitFailure {
-				terminalError = newResponsesStreamEventError(streamResponse)
+				terminalError = responsesFailureWithAccountDetails(streamResponse, data)
 				canReroute := service.IsRetryableUpstreamOverloadError(terminalError) &&
 					!hasEffectiveOutput && !hasNonTextOutput && !preludeCommitted
 				if canReroute {
@@ -420,6 +420,22 @@ func OaiResponsesStreamHandlerWithOptions(c *gin.Context, info *relaycommon.Rela
 					return false
 				}
 				if shouldSendResponsesStreamData(streamResponse, opts) {
+					if clientErr := terminalError.ForClient(c.GetString(common.RequestIdKey)); clientErr != terminalError {
+						// Keep response.failed correlated with response.created, without echoing provider extensions.
+						publicError := clientErr.ToOpenAIError()
+						frame := gin.H{"type": "error", "code": publicError.Code, "message": publicError.Message, "param": nil}
+						streamResponse.Type = "error"
+						if streamResponse.Response != nil {
+							streamResponse.Type = "response.failed"
+							frame = gin.H{"type": streamResponse.Type, "response": gin.H{"id": streamResponse.Response.ID, "object": "response", "status": "failed", "error": publicError}}
+						}
+						wire, marshalErr := common.Marshal(frame)
+						if marshalErr != nil {
+							deliveryError = marshalErr
+							return false
+						}
+						data = string(wire)
+					}
 					if !sendEvent(streamResponse, data) {
 						return false
 					}
@@ -777,6 +793,22 @@ func isResponsesStreamFailureEvent(streamResponse dto.ResponsesStreamResponse) b
 	default:
 		return false
 	}
+}
+
+// The native Responses error event can carry code/message at its top level.
+func responsesFailureWithAccountDetails(event dto.ResponsesStreamResponse, data string) *types.NewAPIError {
+	primary := newResponsesStreamEventError(event)
+	if primary.IsAccountPoolUnavailable() {
+		return primary
+	}
+	var flat types.OpenAIError
+	if err := common.UnmarshalJsonStr(data, &flat); err == nil {
+		candidate := types.WithOpenAIError(flat, primary.StatusCode)
+		if candidate.IsAccountPoolUnavailable() {
+			return candidate
+		}
+	}
+	return primary
 }
 
 func normalizeResponsesStreamFailureEvent(streamResponse *dto.ResponsesStreamResponse, data string) string {

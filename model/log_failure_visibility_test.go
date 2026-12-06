@@ -1,9 +1,11 @@
 package model
 
 import (
-	"github.com/QuantumNous/new-api/common"
-	"github.com/stretchr/testify/require"
 	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/types"
+	"github.com/stretchr/testify/require"
 )
 
 func TestFailureLogsKeepPublicDiagnosticsAndIsolateUsers(t *testing.T) {
@@ -35,4 +37,12 @@ func TestFailureLogsKeepPublicDiagnosticsAndIsolateUsers(t *testing.T) {
 		require.NotContains(t, log.Content, "credential")
 		require.NotContains(t, log.Other, "private")
 	}
+}
+
+func TestAccountPoolErrorHistoricalPublicCode(t *testing.T) {
+	row := &Log{Type: LogTypeError, Other: `{"request_failure":true,"error_code":"account_pool_exhausted","failure_reason":"请求受到限流或并发限制","status_code":429}`}
+	formatUserLogs([]*Log{row}, 0)
+	require.Equal(t, types.ModelBusyMessage, row.Content)
+	require.NotContains(t, row.Other, "account_pool_exhausted")
+	require.Contains(t, row.Other, `"status_code":429`)
 }

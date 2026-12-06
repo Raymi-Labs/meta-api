@@ -163,3 +163,31 @@ func TestVideoFileFailureLogKeepsStreamStatusAndSpecificAdvice(t *testing.T) {
 	require.Equal(t, "invalid_value", details["error_code"], "preserve upstream error code")
 	require.NotContains(t, details["failure_hint"], "稍后重试")
 }
+
+func TestAccountPoolErrorPublicAndAdminLogs(t *testing.T) {
+	ctx := failureLogContext(t)
+	raw := "No available accounts: no available accounts"
+	failure := types.WithOpenAIError(types.OpenAIError{Message: raw, Code: "account_pool_exhausted"}, 400)
+	channel := types.NewChannelError(19, 1, "private-channel", false, "", false)
+	AppendRequestFailureAttempt(ctx, *channel, failure)
+	ctx.Writer.WriteHeaderNow()
+	MarkRequestFailure(ctx, failure)
+	RecordFinalRequestFailure(ctx, time.Second)
+	var row model.Log
+	require.NoError(t, model.LOG_DB.Where("request_id = ?", ctx.GetString(common.RequestIdKey)).First(&row).Error)
+	require.Equal(t, types.ModelBusyMessage, row.Content)
+	details, e := common.StrToMap(row.Other)
+	require.NoError(t, e)
+	admin := details["admin_info"].(map[string]any)
+	require.Equal(t, raw, admin["error_message"])
+	require.Contains(t, admin, "attempts")
+	require.Equal(t, "unavailable", details["error_code"])
+	require.EqualValues(t, 200, details["http_status"])
+	require.EqualValues(t, 400, details["status_code"])
+	rows, e := model.GetLogByTokenId(7)
+	require.NoError(t, e)
+	require.Len(t, rows, 1)
+	require.NotContains(t, rows[0].Other, raw)
+	require.NotContains(t, rows[0].Other, "account_pool_exhausted")
+	require.NotContains(t, rows[0].Other, "admin_info")
+}
