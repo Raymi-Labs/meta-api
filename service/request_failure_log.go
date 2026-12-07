@@ -137,6 +137,9 @@ func AppendRequestAdjustmentAttempt(c *gin.Context, channel types.ChannelError, 
 }
 
 func describeRequestFailure(err *types.NewAPIError, upstream bool) (category, reason, hint string) {
+	if msg := err.PrivateAvailabilityMessage(); msg != "" {
+		return "unavailable", msg, "若持续失败，请提供请求 ID 联系管理员。"
+	}
 	if category, reason, hint := describeInputFailure(err); category != "" {
 		return category, reason, hint
 	}
@@ -149,8 +152,6 @@ func describeRequestFailure(err *types.NewAPIError, upstream bool) (category, re
 	rejectedSampling := RejectedSamplingParameter(err.Error())
 	upstreamError := err.ToOpenAIError()
 	switch {
-	case err.IsAccountPoolUnavailable():
-		return "unavailable", types.ModelBusyMessage, "若持续失败，请提供请求 ID 联系管理员。"
 	case code == "context_length_exceeded":
 		return "context_length", "请求上下文超过模型上限", "请缩短历史消息或减少附件后重试；重复发送相同请求通常无法解决。"
 	case code == "upstream_stream_break":
@@ -259,7 +260,7 @@ func RecordFinalRequestFailure(c *gin.Context, elapsed time.Duration) {
 		}
 	}
 	code := string(apiErr.GetErrorCode())
-	if apiErr.IsAccountPoolUnavailable() || !logErrorCodePattern.MatchString(code) {
+	if apiErr.PrivateAvailabilityMessage() != "" || !logErrorCodePattern.MatchString(code) {
 		code = category
 	}
 	other := map[string]interface{}{
@@ -278,6 +279,9 @@ func RecordFinalRequestFailure(c *gin.Context, elapsed time.Duration) {
 		other["retry_after_seconds"] = int((retryAfter + time.Second - 1) / time.Second)
 	}
 	adminInfo := map[string]interface{}{"error_message": requestLogMessage(apiErr), "error_type": apiErr.GetErrorType(), "use_channel": c.GetStringSlice("use_channel")}
+	if code != string(apiErr.GetErrorCode()) && logErrorCodePattern.MatchString(string(apiErr.GetErrorCode())) {
+		adminInfo["error_code"] = apiErr.GetErrorCode()
+	}
 	appendCancellationDiagnostics(c, apiErr, adminInfo, elapsed)
 	adminInfo["channel_name"] = c.GetString("channel_name")
 	adminInfo["channel_type"] = c.GetInt("channel_type")

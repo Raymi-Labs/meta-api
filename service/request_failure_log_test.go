@@ -191,3 +191,31 @@ func TestAccountPoolErrorPublicAndAdminLogs(t *testing.T) {
 	require.NotContains(t, rows[0].Other, "account_pool_exhausted")
 	require.NotContains(t, rows[0].Other, "admin_info")
 }
+
+func TestRouteErrorPreservesAdminEvidence(t *testing.T) {
+	ctx := failureLogContext(t)
+	const raw = "分组 private-group 下模型 demo 无可用渠道（distributor） (request id: vendor-id)"
+	apiErr := types.WithOpenAIError(types.OpenAIError{Code: "model_not_found", Message: raw}, 503)
+	ch := types.NewChannelError(19, 1, "fixture", false, "", false)
+	AppendRequestFailureAttempt(ctx, *ch, apiErr)
+	MarkRequestFailure(ctx, apiErr)
+	ctx.Writer.WriteHeader(503)
+	RecordFinalRequestFailure(ctx, time.Second)
+	var row model.Log
+	require.NoError(t, model.LOG_DB.Where("request_id = ?", ctx.GetString(common.RequestIdKey)).First(&row).Error)
+	require.Equal(t, types.ModelUnavailableMessage, row.Content)
+	data, err := common.StrToMap(row.Other)
+	require.NoError(t, err)
+	admin := data["admin_info"].(map[string]any)
+	require.Equal(t, "model_not_found", admin["error_code"])
+	require.Equal(t, raw, admin["error_message"])
+	require.Contains(t, admin, "attempts")
+	rows, err := model.GetLogByTokenId(7)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, types.ModelUnavailableMessage, rows[0].Content)
+	require.Contains(t, rows[0].Other, `"status_code":503`)
+	require.NotContains(t, rows[0].Other, "vendor-id")
+	require.NotContains(t, rows[0].Other, "private-group")
+	require.NotContains(t, rows[0].Other, "model_not_found")
+}

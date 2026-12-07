@@ -101,7 +101,11 @@ func formatUserLogs(logs []*Log, startIdx int) {
 		logs[i].Content = redactUserVisibleManageContent(logs[i].Content)
 		var otherMap map[string]interface{}
 		otherMap, _ = common.StrToMap(logs[i].Other)
+		var finalDiagnostic string
 		if otherMap != nil {
+			if admin, ok := otherMap["admin_info"].(map[string]any); ok && logs[i].Type == LogTypeError {
+				finalDiagnostic, _ = admin["error_message"].(string)
+			}
 			// Remove admin-only debug fields.
 			delete(otherMap, "admin_info")
 			delete(otherMap, "reject_reason")
@@ -117,14 +121,20 @@ func formatUserLogs(logs []*Log, startIdx int) {
 					public[key] = value
 				}
 			}
-			if code, ok := public["error_code"].(string); ok && types.IsAccountPoolErrorCode(code) {
+			code, _ := public["error_code"].(string)
+			reason, _ := public["failure_reason"].(string)
+			msg := types.PrivateAvailabilityMessage(code, reason)
+			if msg == "" && finalDiagnostic != "" {
+				msg = types.PrivateAvailabilityMessage(code, finalDiagnostic)
+			}
+			if msg != "" {
 				// Older rows can carry the supplier code in an otherwise public field.
 				public["error_code"] = "unavailable"
-				public["failure_reason"] = types.ModelBusyMessage
+				public["failure_reason"] = msg
+				public["failure_hint"] = "若持续失败，请提供请求 ID 联系管理员。"
 			}
-			if public["request_failure"] != true {
-				logs[i].Content = "请求失败，请提供请求 ID 联系管理员排查。"
-			} else if reason, ok := public["failure_reason"].(string); ok {
+			logs[i].Content = "请求失败，请提供请求 ID 联系管理员排查。"
+			if reason, ok := public["failure_reason"].(string); public["request_failure"] == true && ok && reason != "" {
 				logs[i].Content = reason
 			}
 			logs[i].ChannelId = 0

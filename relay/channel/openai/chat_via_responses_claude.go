@@ -234,6 +234,10 @@ func OaiResponsesToClaudeStreamHandler(c *gin.Context, info *relaycommon.RelayIn
 		if streamResp.Response != nil {
 			info.ObserveResponseModel(streamResp.Response.Model)
 		}
+		if failure := privateErrorInCompletedEvent(streamResp, data); failure != nil {
+			streamErr = failure
+			return false
+		}
 		switch streamResp.Type {
 		case "response.created":
 			if streamResp.Response != nil {
@@ -464,8 +468,7 @@ func OaiResponsesToClaudeStreamHandler(c *gin.Context, info *relaycommon.RelayIn
 			}
 
 		case "error", "response.error", "response.failed", "response.incomplete":
-			streamErr = newResponsesStreamEventError(streamResp)
-			_ = sendStop("error", finalClaudeUsage)
+			streamErr = responsesFailureWithPrivateDetails(streamResp, data)
 			return false
 
 		default:
@@ -477,7 +480,8 @@ func OaiResponsesToClaudeStreamHandler(c *gin.Context, info *relaycommon.RelayIn
 	})
 
 	if streamErr != nil {
-		if !terminated {
+		// For a private failure the relay writes a sanitized error (JSON or SSE), never message_stop.
+		if !terminated && streamErr.PrivateAvailabilityMessage() == "" {
 			_ = sendStop("error", finalClaudeUsage)
 		}
 		return finalUsage, streamErr

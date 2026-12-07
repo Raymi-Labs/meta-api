@@ -11,23 +11,7 @@ const ModelBusyMessage = "模型服务暂时繁忙，请稍后重试。"
 // IsAccountPoolUnavailable recognizes provider error fields, never model output.
 // Do not infer account availability from HTTP status or generic quota messages.
 func (e *NewAPIError) IsAccountPoolUnavailable() bool {
-	if e == nil {
-		return false
-	}
-	if IsAccountPoolErrorCode(string(e.GetErrorCode())) {
-		return true
-	}
-	switch upstream := e.RelayError.(type) {
-	case OpenAIError:
-		if IsAccountPoolErrorCode(upstream.Type) || isAccountPoolMessage(upstream.Message) {
-			return true
-		}
-	case ClaudeError:
-		if IsAccountPoolErrorCode(upstream.Type) || isAccountPoolMessage(upstream.Message) {
-			return true
-		}
-	}
-	return isAccountPoolMessage(e.Error())
+	return e.PrivateAvailabilityMessage() == ModelBusyMessage
 }
 
 // IsAccountPoolErrorCode also recognizes historical codes in user-visible logs.
@@ -60,10 +44,10 @@ func isAccountPoolMessage(message string) bool {
 
 // ForClient is a last-mile projection. Logging, retry and billing keep the original.
 func (e *NewAPIError) ForClient(requestID string) *NewAPIError {
-	if !e.IsAccountPoolUnavailable() {
+	msg := e.PrivateAvailabilityMessage()
+	if msg == "" {
 		return e
 	}
-	msg := ModelBusyMessage
 	if requestID != "" {
 		msg = common.MessageWithRequestId(msg, requestID)
 	}

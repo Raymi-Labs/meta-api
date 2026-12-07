@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestAccountPoolErrorMessagesEndpoint(t *testing.T) {
+func TestPrivateAvailabilityMessagesEndpoint(t *testing.T) {
 	db := useControllerCapacityTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Log{}, &model.ContentSafetyViolation{}, &model.PulseWalletReservation{}, &model.PulseFundingLedger{}))
 	user := model.User{Id: 992481, Username: "privacy-fixture", Quota: 1000000, Status: common.UserStatusEnabled}
@@ -39,24 +39,41 @@ func TestAccountPoolErrorMessagesEndpoint(t *testing.T) {
 		service.InitHttpClient()
 	}
 	service.InitTokenEncoders()
-	for _, status := range []int{400, 429, 503, 200} {
-		t.Run(fmt.Sprint(status), func(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		status            int
+		raw, code, public string
+		stream            bool
+	}{
+		{"account400", 400, "No available accounts for this request.", "api_error", types.ModelBusyMessage, false},
+		{"account429", 429, "No available accounts for this request.", "api_error", types.ModelBusyMessage, false},
+		{"account503", 503, "No available accounts for this request.", "api_error", types.ModelBusyMessage, false},
+		{"account_sse", 200, "No available accounts for this request.", "api_error", types.ModelBusyMessage, true},
+		{"route_json", 503, "分组 private-group 下模型 claude-opus-4-5 无可用渠道（distributor）", "model_not_found", types.ModelUnavailableMessage, false},
+		{"route_stream_before_output", 503, "分组 private-group 下模型 claude-opus-4-5 无可用渠道（distributor）", "model_not_found", types.ModelUnavailableMessage, true},
+		{"route_stream_after_output", 200, "分组 private-group 下模型 claude-opus-4-5 无可用渠道（distributor）", "model_not_found", types.ModelUnavailableMessage, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status := tc.status
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				errBody := fmt.Sprintf(`{"type":"error","error":{"type":%q,"code":%q,"message":%q}}`, tc.code, tc.code, tc.raw+" (request id: supplier-id)")
+				w.Header().Set(common.RequestIdKey, "supplier-id")
 				if status == 200 {
 					w.Header().Set("Content-Type", "text/event-stream")
-					fmt.Fprint(w, "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_demo\",\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":1}}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"visible\"}}\n\ndata: {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"No available accounts: no available accounts\"}}\n\n")
+					fmt.Fprint(w, "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_demo\",\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":1}}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"visible\"}}\n\ndata: "+errBody+"\n\n")
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
 				w.Header().Set("Retry-After", "3")
 				w.WriteHeader(status)
-				fmt.Fprint(w, `{"type":"error","error":{"type":"api_error","message":"No available accounts for this request. Please retry later. (request id: supplier-id)"}}`)
+				fmt.Fprint(w, errBody)
 			}))
 			t.Cleanup(server.Close)
 			ch := model.Channel{Id: 992480, Name: "privacy", Type: constant.ChannelTypeAnthropic, Status: common.ChannelStatusEnabled, Key: "fixture", BaseURL: common.GetPointer(server.URL)}
+			ch.SetSetting(dto.ChannelSettings{PassThroughBodyEnabled: true})
 			rec := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(rec)
-			c.Request = httptest.NewRequest("POST", "/v1/messages", strings.NewReader(fmt.Sprintf(`{"model":"claude-opus-5-5","messages":[{"role":"user","content":"OK"}],"max_tokens":16,"stream":%t}`, status == 200)))
+			c.Request = httptest.NewRequest("POST", "/v1/messages", strings.NewReader(fmt.Sprintf(`{"model":"claude-opus-5-5","messages":[{"role":"user","content":"OK"}],"max_tokens":16,"stream":%t}`, tc.stream)))
 			c.Request.Header.Set("Content-Type", "application/json")
 			c.Set(common.RequestIdKey, "local-id")
 			common.SetContextKey(c, constant.ContextKeyUserId, user.Id)
@@ -69,7 +86,10 @@ func TestAccountPoolErrorMessagesEndpoint(t *testing.T) {
 			Relay(c, types.RelayFormatClaude)
 			wire := rec.Body.String()
 			require.Equal(t, status, rec.Code, wire)
-			require.Contains(t, wire, types.ModelBusyMessage)
+			require.Contains(t, wire, tc.public)
+			require.NotContains(t, wire, tc.raw)
+			require.NotContains(t, wire, "distributor")
+			require.NotContains(t, fmt.Sprint(rec.Header()), "supplier-id")
 			require.Contains(t, wire, "local-id")
 			require.NotContains(t, wire, "No available accounts")
 			require.NotContains(t, wire, "supplier-id")

@@ -16,15 +16,15 @@ func abortWithOpenAiMessage(c *gin.Context, statusCode int, message string, code
 	if len(code) > 0 {
 		codeStr = string(code[0])
 	}
-	service.MarkRequestFailure(c, types.NewErrorWithStatusCode(fmt.Errorf("%s", message), types.ErrorCode(codeStr), statusCode))
+	original := types.NewErrorWithStatusCode(fmt.Errorf("%s", message), types.ErrorCode(codeStr), statusCode)
+	service.MarkRequestFailure(c, original)
 	userId := c.GetInt("id")
-	c.JSON(statusCode, gin.H{
-		"error": gin.H{
-			"message": common.MessageWithRequestId(message, c.GetString(common.RequestIdKey)),
-			"type":    "new_api_error",
-			"code":    codeStr,
-		},
-	})
+	id := c.GetString(common.RequestIdKey)
+	if public := original.ForClient(id); public != original {
+		c.JSON(statusCode, gin.H{"error": public.ToOpenAIError()})
+	} else {
+		c.JSON(statusCode, gin.H{"error": gin.H{"message": common.MessageWithRequestId(message, id), "type": "new_api_error", "code": codeStr}})
+	}
 	c.Abort()
 	logger.LogError(c.Request.Context(), fmt.Sprintf("user %d | %s", userId, message))
 }

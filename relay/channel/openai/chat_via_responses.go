@@ -140,7 +140,7 @@ func OaiResponsesToChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
 
-	if oaiError := responsesResp.GetOpenAIError(); oaiError != nil && oaiError.Type != "" {
+	if oaiError := responsesResp.GetOpenAIError(); oaiError.TypedOrPrivate() {
 		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
 	}
 	if strings.EqualFold(strings.TrimSpace(responsesResp.Status), "incomplete") {
@@ -489,6 +489,10 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		if streamResp.Response != nil {
 			info.ObserveResponseModel(streamResp.Response.Model)
 		}
+		if failure := privateErrorInCompletedEvent(streamResp, data); failure != nil {
+			streamErr = failure
+			return false
+		}
 		switch streamResp.Type {
 		case "response.created":
 			if streamResp.Response != nil {
@@ -736,7 +740,7 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			}
 
 		case "error", "response.error", "response.failed", "response.incomplete":
-			streamErr = newResponsesStreamEventError(streamResp)
+			streamErr = responsesFailureWithPrivateDetails(streamResp, data)
 			return false
 
 		default:
