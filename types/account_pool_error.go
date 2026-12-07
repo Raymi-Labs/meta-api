@@ -44,12 +44,17 @@ func isAccountPoolMessage(message string) bool {
 
 // ForClient is a last-mile projection. Logging, retry and billing keep the original.
 func (e *NewAPIError) ForClient(requestID string) *NewAPIError {
+	typ, code := "server_error", "api_error"
 	msg := e.PrivateAvailabilityMessage()
+	if e.IsThinkingSignatureRejection() {
+		msg = ThinkingSignatureMessage
+		typ, code = "invalid_request_error", "invalid_request_error"
+	}
 	if msg == "" {
 		return e
 	}
 	if requestID != "" {
 		msg = common.MessageWithRequestId(msg, requestID)
 	}
-	return WithOpenAIError(OpenAIError{Message: msg, Type: "server_error", Code: "api_error"}, e.StatusCode)
+	return WithOpenAIError(OpenAIError{Message: msg, Type: typ, Code: code}, e.StatusCode)
 }

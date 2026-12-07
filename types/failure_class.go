@@ -26,9 +26,27 @@ func NewClientCanceledError(ops ...NewAPIErrorOptions) *NewAPIError {
 		append([]NewAPIErrorOptions{ErrOptionWithSkipRetry()}, ops...)...)
 }
 
+const ThinkingSignatureMessage = "历史思考块的签名无效，请新建会话后重试。"
+
+// MarkThinkingSignatureRejection is a trusted parser result, never inferred
+// from a provider-supplied error code in the metrics or presentation layers.
+func (e *NewAPIError) MarkThinkingSignatureRejection(wireStatus int) {
+	e.thinkingSignatureRejection = true
+	e.StatusCode = 400
+	e.UpstreamStatusCode = wireStatus
+	e.skipRetry = true
+}
+
+func (e *NewAPIError) IsThinkingSignatureRejection() bool {
+	return e != nil && e.thinkingSignatureRejection
+}
+
 func ClassifyFailure(err *NewAPIError) FailureClass {
 	if err == nil {
 		return FailureUnknown
+	}
+	if err.IsThinkingSignatureRejection() {
+		return FailureUserRequest
 	}
 	code := err.GetErrorCode()
 	local := err.GetErrorType() == ErrorTypeNewAPIError && err.UpstreamStatusCode == 0

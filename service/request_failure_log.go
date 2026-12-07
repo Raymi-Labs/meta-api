@@ -95,6 +95,9 @@ func AppendRequestFailureAttempt(c *gin.Context, channel types.ChannelError, err
 		list = list[len(list)-4:]
 	}
 	attempt := map[string]interface{}{"channel_id": channel.ChannelId, "status_code": err.StatusCode, "error_code": err.GetErrorCode(), "message": requestLogMessage(err)}
+	if err.IsThinkingSignatureRejection() {
+		attempt["upstream_status_code"] = err.UpstreamStatusCode
+	}
 	AppendReasoningAdaptationAdminInfo(c, attempt)
 	if err.Upstream != nil {
 		attempt["upstream"] = *err.Upstream
@@ -137,6 +140,9 @@ func AppendRequestAdjustmentAttempt(c *gin.Context, channel types.ChannelError, 
 }
 
 func describeRequestFailure(err *types.NewAPIError, upstream bool) (category, reason, hint string) {
+	if err.IsThinkingSignatureRejection() {
+		return "thinking_signature", types.ThinkingSignatureMessage, "请勿原样重发同一段历史；如需排查，请提供本站请求 ID。"
+	}
 	if msg := err.PrivateAvailabilityMessage(); msg != "" {
 		return "unavailable", msg, "若持续失败，请提供请求 ID 联系管理员。"
 	}
@@ -260,7 +266,9 @@ func RecordFinalRequestFailure(c *gin.Context, elapsed time.Duration) {
 		}
 	}
 	code := string(apiErr.GetErrorCode())
-	if apiErr.PrivateAvailabilityMessage() != "" || !logErrorCodePattern.MatchString(code) {
+	if apiErr.IsThinkingSignatureRejection() {
+		code = "invalid_request_error"
+	} else if apiErr.PrivateAvailabilityMessage() != "" || !logErrorCodePattern.MatchString(code) {
 		code = category
 	}
 	other := map[string]interface{}{
@@ -281,6 +289,9 @@ func RecordFinalRequestFailure(c *gin.Context, elapsed time.Duration) {
 	adminInfo := map[string]interface{}{"error_message": requestLogMessage(apiErr), "error_type": apiErr.GetErrorType(), "use_channel": c.GetStringSlice("use_channel")}
 	if code != string(apiErr.GetErrorCode()) && logErrorCodePattern.MatchString(string(apiErr.GetErrorCode())) {
 		adminInfo["error_code"] = apiErr.GetErrorCode()
+	}
+	if apiErr.IsThinkingSignatureRejection() {
+		adminInfo["upstream_status_code"] = apiErr.UpstreamStatusCode
 	}
 	appendCancellationDiagnostics(c, apiErr, adminInfo, elapsed)
 	adminInfo["channel_name"] = c.GetString("channel_name")

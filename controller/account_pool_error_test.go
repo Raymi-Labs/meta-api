@@ -20,25 +20,7 @@ import (
 )
 
 func TestPrivateAvailabilityMessagesEndpoint(t *testing.T) {
-	db := useControllerCapacityTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Log{}, &model.ContentSafetyViolation{}, &model.PulseWalletReservation{}, &model.PulseFundingLedger{}))
-	user := model.User{Id: 992481, Username: "privacy-fixture", Quota: 1000000, Status: common.UserStatusEnabled}
-	token := model.Token{Id: 992482, UserId: user.Id, Key: "privacy-fixture", RemainQuota: 1000000, Status: common.TokenStatusEnabled}
-	require.NoError(t, db.Create(&user).Error)
-	require.NoError(t, db.Create(&token).Error)
-	oldRatio := ratio_setting.ModelRatio2JSONString()
-	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"claude-opus-5-5":0}`))
-	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(oldRatio)) })
-	oldRedis := common.RedisEnabled
-	common.RedisEnabled = false
-	t.Cleanup(func() { common.RedisEnabled = oldRedis })
-	oldRetry := common.RetryTimes
-	common.RetryTimes = 0
-	t.Cleanup(func() { common.RetryTimes = oldRetry })
-	if service.GetHttpClient() == nil {
-		service.InitHttpClient()
-	}
-	service.InitTokenEncoders()
+	user, token := setupPrivacyMessages(t)
 	for _, tc := range []struct {
 		name              string
 		status            int
@@ -102,4 +84,28 @@ func TestPrivateAvailabilityMessagesEndpoint(t *testing.T) {
 			}
 		})
 	}
+}
+
+func setupPrivacyMessages(t *testing.T) (model.User, model.Token) {
+	t.Helper()
+	db := useControllerCapacityTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Log{}, &model.ContentSafetyViolation{}, &model.PulseWalletReservation{}, &model.PulseFundingLedger{}))
+	user := model.User{Id: 992481, Username: "privacy-fixture", Quota: 1000000, Status: common.UserStatusEnabled}
+	token := model.Token{Id: 992482, UserId: user.Id, Key: "privacy-fixture", RemainQuota: 1000000, Status: common.TokenStatusEnabled}
+	require.NoError(t, db.Create(&user).Error)
+	require.NoError(t, db.Create(&token).Error)
+	oldRatio := ratio_setting.ModelRatio2JSONString()
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"claude-opus-5-5":0}`))
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(oldRatio)) })
+	oldRedis := common.RedisEnabled
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled = oldRedis })
+	oldRetry := common.RetryTimes
+	common.RetryTimes = 0
+	t.Cleanup(func() { common.RetryTimes = oldRetry })
+	if service.GetHttpClient() == nil {
+		service.InitHttpClient()
+	}
+	service.InitTokenEncoders()
+	return user, token
 }
