@@ -161,6 +161,10 @@ func aggregateResponsesStream(c *gin.Context, info *relaycommon.RelayInfo, resp 
 		if streamResponse.Response != nil {
 			info.ObserveResponseModel(streamResponse.Response.Model)
 		}
+		if failure := privateErrorInCompletedEvent(streamResponse, data); failure != nil {
+			streamErr = failure
+			return false
+		}
 		switch streamResponse.Type {
 		case "response.completed":
 			if streamResponse.Response == nil {
@@ -174,7 +178,7 @@ func aggregateResponsesStream(c *gin.Context, info *relaycommon.RelayInfo, resp 
 			completed = true
 			return false // 已拿到完整响应,停止扫描
 		case "error", "response.error", "response.failed", "response.incomplete":
-			streamErr = newResponsesStreamEventError(streamResponse)
+			streamErr = responsesFailureWithPrivateDetails(streamResponse, data)
 			return false
 		}
 		return true
@@ -407,7 +411,7 @@ func OaiResponsesStreamHandlerWithOptions(c *gin.Context, info *relaycommon.Rela
 				hasNonTextOutput = true
 			}
 			if explicitFailure {
-				terminalError = newResponsesStreamEventError(streamResponse)
+				terminalError = responsesFailureWithPrivateDetails(streamResponse, data)
 				canReroute := service.IsRetryableUpstreamOverloadError(terminalError) &&
 					!hasEffectiveOutput && !hasNonTextOutput && !preludeCommitted
 				if canReroute {
@@ -420,6 +424,22 @@ func OaiResponsesStreamHandlerWithOptions(c *gin.Context, info *relaycommon.Rela
 					return false
 				}
 				if shouldSendResponsesStreamData(streamResponse, opts) {
+					if clientErr := terminalError.ForClient(c.GetString(common.RequestIdKey)); clientErr != terminalError {
+						// Keep response.failed correlated with response.created, without echoing provider extensions.
+						publicError := clientErr.ToOpenAIError()
+						frame := gin.H{"type": "error", "code": publicError.Code, "message": publicError.Message, "param": nil}
+						streamResponse.Type = "error"
+						if streamResponse.Response != nil {
+							streamResponse.Type = "response.failed"
+							frame = gin.H{"type": streamResponse.Type, "response": gin.H{"id": streamResponse.Response.ID, "object": "response", "status": "failed", "error": publicError}}
+						}
+						wire, marshalErr := common.Marshal(frame)
+						if marshalErr != nil {
+							deliveryError = marshalErr
+							return false
+						}
+						data = string(wire)
+					}
 					if !sendEvent(streamResponse, data) {
 						return false
 					}
@@ -777,6 +797,33 @@ func isResponsesStreamFailureEvent(streamResponse dto.ResponsesStreamResponse) b
 	default:
 		return false
 	}
+}
+
+// Some relays label a failed response as completed. Never serialize that object
+// as a successful aggregate or send a success terminal on the converted stream.
+func privateErrorInCompletedEvent(event dto.ResponsesStreamResponse, data string) *types.NewAPIError {
+	if event.Type == "response.completed" && isResponsesStreamFailureEvent(event) {
+		if failure := responsesFailureWithPrivateDetails(event, data); failure.PrivateAvailabilityMessage() != "" {
+			return failure
+		}
+	}
+	return nil
+}
+
+// The native Responses error event can carry code/message at its top level.
+func responsesFailureWithPrivateDetails(event dto.ResponsesStreamResponse, data string) *types.NewAPIError {
+	primary := newResponsesStreamEventError(event)
+	if primary.PrivateAvailabilityMessage() != "" {
+		return primary
+	}
+	var flat types.OpenAIError
+	if err := common.UnmarshalJsonStr(data, &flat); err == nil {
+		candidate := types.WithOpenAIError(flat, primary.StatusCode)
+		if candidate.PrivateAvailabilityMessage() != "" {
+			return candidate
+		}
+	}
+	return primary
 }
 
 func normalizeResponsesStreamFailureEvent(streamResponse *dto.ResponsesStreamResponse, data string) string {

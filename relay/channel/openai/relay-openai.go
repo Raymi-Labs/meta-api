@@ -201,13 +201,14 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 			data = string(kimiUsageEvidence.normalize(info, []byte(data)))
 			if eventError := chatCompletionsStreamEventError(data); eventError != nil {
 				terminalError = eventError
+				private := eventError.PrivateAvailabilityMessage() != ""
 				if service.IsContentSafetyPolicyError(eventError) {
 					terminalError = service.NormalizeContentSafetyPolicyError(eventError)
-					if info.RelayFormat == types.RelayFormatOpenAI {
+					if !private && info.RelayFormat == types.RelayFormatOpenAI {
 						_ = sendStreamData(c, info, decorateChatCompletionsPolicyFailureData(data, eventError), false, false)
 						common.SetContextKey(c, constant.ContextKeyResponsesStreamErrorWritten, true)
 					}
-				} else if info.SendResponseCount > 0 && info.RelayFormat == types.RelayFormatOpenAI {
+				} else if !private && info.SendResponseCount > 0 && info.RelayFormat == types.RelayFormatOpenAI {
 					// Once partial output reached the client, retrying on another channel
 					// would splice two unrelated streams together.
 					_ = sendStreamData(c, info, data, false, false)
@@ -388,7 +389,7 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
 
-	if oaiError := simpleResponse.GetOpenAIError(); oaiError != nil && oaiError.Type != "" {
+	if oaiError := simpleResponse.GetOpenAIError(); oaiError.TypedOrPrivate() {
 		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
 	}
 	if err := validateKimiUsageTotals(info, &simpleResponse.Usage); err != nil {
@@ -664,7 +665,7 @@ func OpenaiHandlerWithUsage(c *gin.Context, info *relaycommon.RelayInfo, resp *h
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
 
-	if oaiError := usageResp.GetOpenAIError(); oaiError != nil && oaiError.Type != "" {
+	if oaiError := usageResp.GetOpenAIError(); oaiError.TypedOrPrivate() {
 		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
 	}
 
@@ -839,7 +840,7 @@ func OpenaiImageJSONAsStreamHandler(c *gin.Context, info *relaycommon.RelayInfo,
 
 	var usageResp dto.SimpleResponse
 	_ = common.Unmarshal(responseBody, &usageResp)
-	if oaiError := usageResp.GetOpenAIError(); oaiError != nil && oaiError.Type != "" {
+	if oaiError := usageResp.GetOpenAIError(); oaiError.TypedOrPrivate() {
 		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
 	}
 	normalizeOpenAIUsage(&usageResp.Usage)

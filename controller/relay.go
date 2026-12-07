@@ -108,9 +108,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			if !shouldWriteRelayErrorResponse(c) {
 				return
 			}
+			clientError := newAPIError.ForClient(requestId)
 			if !relayFormat.IsWebSocket() && c.Writer.Written() &&
 				strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
-				writeRelayStreamError(c, relayFormat, newAPIError)
+				writeRelayStreamError(c, relayFormat, clientError)
 				return
 			}
 			if !relayFormat.IsWebSocket() {
@@ -118,15 +119,15 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			}
 			switch relayFormat {
 			case types.RelayFormatOpenAIRealtime, types.RelayFormatAliTTS:
-				helper.WssError(c, ws, newAPIError.ToOpenAIError())
+				helper.WssError(c, ws, clientError.ToOpenAIError())
 			case types.RelayFormatClaude:
-				c.JSON(newAPIError.StatusCode, gin.H{
+				c.JSON(clientError.StatusCode, gin.H{
 					"type":  "error",
-					"error": newAPIError.ToClaudeError(),
+					"error": clientError.ToClaudeError(),
 				})
 			default:
-				c.JSON(newAPIError.StatusCode, gin.H{
-					"error": newAPIError.ToOpenAIError(),
+				c.JSON(clientError.StatusCode, gin.H{
+					"error": clientError.ToOpenAIError(),
 				})
 			}
 		}
@@ -424,6 +425,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			return
 		}
 
+		if newAPIError.IsThinkingSignatureRejection() {
+			// A rejected history is not a channel incident: do not switch keys, cool down or replay.
+			service.AppendRequestFailureAttempt(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, "", channel.GetAutoBan()), newAPIError)
+			break
+		}
 		if types.ClassifyFailure(newAPIError) == types.FailureClientCanceled {
 			service.AppendRequestFailureAttempt(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, "", channel.GetAutoBan()), newAPIError)
 			logger.LogInfo(c, "client request canceled; stopping relay without channel failover")

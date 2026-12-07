@@ -1,9 +1,11 @@
 package model
 
 import (
-	"github.com/QuantumNous/new-api/common"
-	"github.com/stretchr/testify/require"
 	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/types"
+	"github.com/stretchr/testify/require"
 )
 
 func TestFailureLogsKeepPublicDiagnosticsAndIsolateUsers(t *testing.T) {
@@ -34,5 +36,29 @@ func TestFailureLogsKeepPublicDiagnosticsAndIsolateUsers(t *testing.T) {
 	for _, log := range logs {
 		require.NotContains(t, log.Content, "credential")
 		require.NotContains(t, log.Other, "private")
+	}
+}
+
+func TestAccountPoolErrorHistoricalPublicCode(t *testing.T) {
+	row := &Log{Type: LogTypeError, Other: `{"request_failure":true,"error_code":"account_pool_exhausted","failure_reason":"请求受到限流或并发限制","status_code":429}`}
+	formatUserLogs([]*Log{row}, 0)
+	require.Equal(t, types.ModelBusyMessage, row.Content)
+	require.NotContains(t, row.Other, "account_pool_exhausted")
+	require.Contains(t, row.Other, `"status_code":429`)
+}
+
+func TestLegacyRouteFailureOnlyUsesFinalError(t *testing.T) {
+	const raw = `分组 private-group 下模型 demo 无可用渠道（distributor） (request id: vendor-id)`
+	for _, tc := range []struct{ other, want, code string }{
+		{`{"request_failure":true,"error_code":"model_not_found","failure_reason":"当前模型服务暂不可用","status_code":503,"admin_info":{"error_message":"` + raw + `"}}`, types.ModelUnavailableMessage, "unavailable"},
+		{`{"request_failure":true,"error_code":"model_not_found","failure_reason":"` + raw + `","failure_hint":"vendor-id"}`, types.ModelUnavailableMessage, "unavailable"},
+		{`{"request_failure":true,"error_code":"model_not_found","failure_reason":"未找到模型","admin_info":{"attempts":[{"message":"` + raw + `"}]}}`, "未找到模型", "model_not_found"},
+	} {
+		row := &Log{Type: LogTypeError, Content: raw, Other: tc.other}
+		formatUserLogs([]*Log{row}, 0)
+		require.Equal(t, tc.want, row.Content)
+		require.Contains(t, row.Other, `"error_code":"`+tc.code+`"`)
+		require.NotContains(t, row.Other, "private-group")
+		require.NotContains(t, row.Other, "vendor-id")
 	}
 }
