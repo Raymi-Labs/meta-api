@@ -442,17 +442,17 @@ function formatInvoiceTradeReferences(item) {
   if (hasChannelTradeNo) {
     if (actualPaymentMethod === 'wechat_pay' || actualPaymentMethod === 'wxpay' || paymentMethod === 'wxpay') {
       refs.push({
-        label: invoiceText`微信支付交易单号`,
+        label: '微信支付交易单号',
         value: item.channel_trade_no,
       });
     } else if (actualPaymentMethod === 'alipay' || paymentMethod === 'alipay') {
       refs.push({
-        label: invoiceText`支付宝交易号`,
+        label: '支付宝交易号',
         value: item.channel_trade_no,
       });
     } else {
       refs.push({
-        label: invoiceText`第三方交易单号`,
+        label: '第三方交易单号',
         value: item.channel_trade_no,
       });
     }
@@ -466,12 +466,12 @@ function formatInvoiceTradeReferences(item) {
   ) {
     if (paymentMethod === 'stripe') {
       refs.push({
-        label: invoiceText`Stripe 单号`,
+        label: 'Stripe 单号',
         value: item.provider_trade_no,
       });
     } else {
       refs.push({
-        label: invoiceText`商户单号`,
+        label: '商户单号',
         value: item.provider_trade_no,
       });
     }
@@ -480,7 +480,7 @@ function formatInvoiceTradeReferences(item) {
   // 3. Platform order number
   if (hasTradeNo && item.trade_no !== item.channel_trade_no && item.trade_no !== item.provider_trade_no) {
     refs.push({
-      label: invoiceText`平台订单号`,
+      label: '平台订单号',
       value: item.trade_no,
     });
   }
@@ -578,7 +578,7 @@ function buildInvoicePrintHtml(invoice, stampUrl = '', options = {}) {
                   : payee;
             const tradeRefs = formatInvoiceTradeReferences(item);
             const tradeRefDisplay = tradeRefs.length > 0
-              ? tradeRefs.map((ref) => `${ref.label}：${ref.value}`).join('<br/>')
+              ? tradeRefs.map((ref) => `${cell(ref.label)}：${cell(ref.value)}`).join('<br/>')
               : cell(formatInvoiceCode(item));
             return `
               <tr>
