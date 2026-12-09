@@ -78,6 +78,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 	var (
 		newAPIError *types.NewAPIError
+		relayInfo   *relaycommon.RelayInfo
 		ws          *websocket.Conn
 	)
 
@@ -111,7 +112,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			clientError := newAPIError.ForClient(requestId)
 			if !relayFormat.IsWebSocket() && c.Writer.Written() &&
 				strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
-				writeRelayStreamError(c, relayFormat, clientError)
+				stalled := relayInfo != nil && relayInfo.StreamStatus != nil && relayInfo.StreamStatus.EndReason == relaycommon.StreamEndReasonTimeout
+				writeRelayStreamError(c, relayFormat, clientError, stalled)
 				return
 			}
 			if !relayFormat.IsWebSocket() {
@@ -144,7 +146,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		return
 	}
 
-	relayInfo, err := relaycommon.GenRelayInfo(c, relayFormat, request, ws)
+	relayInfo, err = relaycommon.GenRelayInfo(c, relayFormat, request, ws)
 	if err != nil {
 		newAPIError = types.NewError(err, types.ErrorCodeGenRelayInfoFailed)
 		return
@@ -170,7 +172,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 	c.Set(service.RequestLogStreamKey, relayInfo.IsStream)
 	defer func() {
-		success := newAPIError == nil && (c.Request.Context().Err() == nil || relayInfo.StreamStatus.HasDeliveredCompletion()) && c.Writer.Status() < 400 && relayInfo.StreamStatus.IsSuccessful()
+		success := newAPIError == nil && (healthWriter == nil || !healthWriter.failed.Load()) &&
+			(c.Request.Context().Err() == nil || relayInfo.StreamStatus.HasDeliveredCompletion()) && c.Writer.Status() < 400 && relayInfo.StreamStatus.IsSuccessful()
 		c.Set(service.RequestOutcomeKey, success)
 		if success && relayInfo.StreamStatus.HasDeliveredCompletion() {
 			c.Set(service.RequestDeliveredCompletionKey, true)
@@ -392,13 +395,18 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			break
 		}
 		newAPIError = service.NormalizeClientCancellation(c, newAPIError)
+		downstreamWrite := helper.IsDownstreamWriteError(newAPIError) || (healthWriter != nil && healthWriter.failed.Load())
+		capacityRejected := newAPIError != nil && service.IsVMChannelCapacityError(channel, newAPIError)
+		if !downstreamWrite && !capacityRejected && c.Request.Context().Err() == nil && service.ShouldReleaseChannelAffinityOnFailure(relayInfo, newAPIError) {
+			service.ReleaseChannelAffinityOnFailure(c, channel.Id)
+		}
 		healthErr := newAPIError
 		if healthErr == nil && !healthWriter.delivered() && errors.Is(c.Request.Context().Err(), context.Canceled) {
 			// A disconnected response with no successful write is still unknown,
 			// not proof of an intentional user stop. Only health attribution changes.
 			healthErr = types.NewClientCanceledError()
 		}
-		if helper.IsDownstreamWriteError(healthErr) {
+		if downstreamWrite {
 			// A proven local delivery failure is neither upstream unavailability
 			// nor proof of an intentional user stop. Keep it in the denominator
 			// as unknown without penalizing the upstream channel.
@@ -406,8 +414,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		} else {
 			healthRequest.ObserveResult(relayInfo, healthErr, healthWriter.delivered(), time.Now())
 		}
-		routeTracker.finishAttempt(relayInfo, healthErr, healthWriter.delivered(), helper.IsDownstreamWriteError(healthErr),
-			newAPIError != nil && service.IsVMChannelCapacityError(channel, newAPIError))
+		routeTracker.finishAttempt(relayInfo, healthErr, healthWriter.delivered(), downstreamWrite, capacityRejected)
 
 		if newAPIError == nil {
 			service.ClearUserScopedCircuit(c, channel)
@@ -435,13 +442,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			logger.LogInfo(c, "client request canceled; stopping relay without channel failover")
 			break
 		}
-		if helper.IsDownstreamWriteError(newAPIError) {
+		if downstreamWrite {
 			service.AppendRequestFailureAttempt(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, "", channel.GetAutoBan()), newAPIError)
 			logger.LogInfo(c, "downstream stream write failed; stopping relay without channel failover")
 			break
 		}
 
-		if service.IsVMChannelCapacityError(channel, newAPIError) {
+		if capacityRejected {
 			service.AppendRequestFailureAttempt(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, false, "", channel.GetAutoBan()), newAPIError)
 			service.HoldVMChannelCapacity(channel, newAPIError.RetryAfter)
 			lastRelayError = newAPIError
@@ -516,7 +523,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			break
 		}
 
-		if service.IsChannelModelMismatchError(newAPIError) {
+		// A provider may remap a 504 or attach a quota/overload/model error. Only
+		// the bounded pre-output gate below may replay a gateway timeout.
+		gatewayTimeout := newAPIError.StatusCode == http.StatusGatewayTimeout || newAPIError.UpstreamStatusCode == http.StatusGatewayTimeout
+		if !gatewayTimeout && service.IsChannelModelMismatchError(newAPIError) {
 			if _, ok := c.Get("specific_channel_id"); ok {
 				break
 			}
@@ -539,7 +549,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		// 同渠道多 Key 快速切换：配额耗尽时先在当前渠道内换一个 Key 重试。
 		// 此处故意不调用 ApplyChannelFailureRetryExclusion，因为目的是换 Key 而非换渠道，
 		// 不应将当前渠道排除出重试列表。
-		allowSameChannelFailover := common.QuotaStabilityEnabled &&
+		allowSameChannelFailover := !gatewayTimeout && common.QuotaStabilityEnabled &&
 			common.MultiKeySameChannelFailoverOnce &&
 			channel.ChannelInfo.IsMultiKey &&
 			service.IsRetryableUpstreamQuotaError(newAPIError) &&
@@ -559,7 +569,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			continue
 		}
 
-		if !shouldRetry(c, newAPIError, common.RetryTimes-retryParam.GetRetry()) {
+		if gatewayTimeout || !shouldRetry(c, newAPIError, common.RetryTimes-retryParam.GetRetry()) {
 			break
 		}
 	}
@@ -580,7 +590,7 @@ func shouldWriteRelayErrorResponse(c *gin.Context) bool {
 	return !common.GetContextKeyBool(c, constant.ContextKeyResponsesStreamErrorWritten)
 }
 
-func writeRelayStreamError(c *gin.Context, format types.RelayFormat, apiError *types.NewAPIError) {
+func writeRelayStreamError(c *gin.Context, format types.RelayFormat, apiError *types.NewAPIError, stalled bool) {
 	// HTTP headers may have been committed by a preparation heartbeat. The
 	// failure remains a failure; return it within the protocol already opened.
 	if format == types.RelayFormatClaude {
@@ -596,7 +606,9 @@ func writeRelayStreamError(c *gin.Context, format types.RelayFormat, apiError *t
 		return
 	}
 	_ = helper.ObjectData(c, gin.H{"error": apiError.ToOpenAIError()})
-	helper.Done(c)
+	if !stalled {
+		helper.Done(c)
+	}
 }
 
 var upgrader = websocket.Upgrader{

@@ -21,6 +21,8 @@ Status: implemented
 - [响应头切换](../../implemented/bug-fix/2026-11-15-header-timeout-failover.md)、[上游能力拒绝](../../implemented/bug-fix/2026-10-12-upstream-capability-failover.md)：相邻约束；不扩大已提交响应的通用重试，不复用有副作用请求。
 - 其他检索命中为Claude终态、DeepSeek精确补救、视频等待与渠道容量，保持各自决定；无完全吸收或过时提案。
 
+有效输出计时器与行级保活分别计时。取消快照也写入 `client_gone` 消费日志，见[代理源软避让与流停滞](../feature/2026-12-09-resilient-retry-stream-stall-routing.md)。
+
 ## Alternatives considered
 
 - 全局延长等待：服务器已允许长连接，不能延长客户端硬期限，放弃。

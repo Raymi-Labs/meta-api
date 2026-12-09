@@ -20,6 +20,8 @@ Status: implemented
 - [Claude缓存计费](../../implemented/bug-fix/2026-10-08-claude-cache-billing-consistency.md)：保留缓存守恒；本篇显式替代其未处理的一般HTTP断流仍结算路径，不扩大到AWS事件流或非流式。
 - [渠道等待](../../implemented/feature/2026-10-05-channel-nonstream-header-timeout.md)：相邻配置，单纯延长等待不能修复TCP reset，不修改。
 
+共用扫描器根据模型输出增量识别持续心跳下的超时，Claude 沿用本篇的失败退款与终态约束，见[代理源软避让与流停滞](../feature/2026-12-09-resilient-retry-stream-stall-routing.md)。
+
 ## Alternatives considered
 
 - 调大总超时或强制HTTP/1.1能缓解特定链路，但当前reset不集中在固定时长，且未核实HTTP协商，不能据此全局改连接行为。

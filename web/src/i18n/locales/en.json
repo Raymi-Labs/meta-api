@@ -7495,6 +7495,8 @@
     "首字过慢倍数": "Slow first-token ratio",
     "首字过慢下限": "Slow first-token floor",
     "最近 15 分钟首字 P75 达到同模型其他渠道的这个倍数、且不低于下限时，视为不健康；倍数填 0 关闭。双方各需至少 10 次首字样本。": "A channel is unhealthy when its 15-minute first-token P75 reaches this multiple of the same model’s other channels and is at least the floor; set the ratio to 0 to turn this off. Each side needs at least 10 first-token samples.",
+    "流式无进展超时": "Stream stall timeout",
+    "开流后超过该秒数未收到上游有效输出增量（忽略心跳与空行）时主动判定超时：退款、释放当前会话亲和并计入智能路由失败证据。0 表示关闭，其他值为 30–600 秒。": "If no effective upstream output arrives for this many seconds after the stream opens (heartbeats and blank lines don't count), the request is timed out: it is refunded, the current session affinity is released, and the failure counts as smart routing evidence. 0 turns it off; other values are 30–600 seconds.",
     "按厂商筛选": "Filter by vendor",
     "搜索厂商或模型": "Search vendors or models",
     "支持该厂商模型的分组数": "Groups supporting this vendor's models",

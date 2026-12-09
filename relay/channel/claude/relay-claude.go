@@ -1038,6 +1038,22 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 	return nil
 }
 
+func isEffectiveClaudeStreamData(data string) bool {
+	var response dto.ClaudeResponse
+	if common.UnmarshalJsonStr(data, &response) != nil {
+		return false
+	}
+	switch response.Type {
+	case "content_block_start":
+		block := response.ContentBlock
+		return block != nil && (block.GetText() != "" || block.Thinking != nil && *block.Thinking != "")
+	case "content_block_delta":
+		return isEffectiveClaudeStreamOutput(&response)
+	default:
+		return false
+	}
+}
+
 func isEffectiveClaudeStreamOutput(response *dto.ClaudeResponse) bool {
 	if response == nil || response.Delta == nil {
 		return false
@@ -1085,7 +1101,9 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 		claudeInfo.StartRefusalHold()
 	}
 	var err *types.NewAPIError
-	helper.StreamScannerHandler(c, resp, info, func(data string) bool {
+	helper.StreamScannerWithOptions(c, resp, info, helper.StreamScannerOptions{
+		EffectiveOutput: isEffectiveClaudeStreamData,
+	}, func(data string) bool {
 		info.StreamStatus.RequireTerminal()
 		err = HandleStreamResponseData(c, info, claudeInfo, data, resp.StatusCode)
 		if err != nil {

@@ -100,8 +100,20 @@ func TestClassifyAttempt(t *testing.T) {
 	require.Equal(t, OutcomeCapacityRejected, ClassifyAttempt(AttemptInput{Err: upstream, CapacityRejection: true}))
 	require.Equal(t, OutcomeUnknownFailure, ClassifyAttempt(AttemptInput{Info: &relaycommon.RelayInfo{}}), "no delivery is not success")
 	require.Equal(t, OutcomeSuccess, ClassifyAttempt(AttemptInput{Info: &relaycommon.RelayInfo{}, Delivered: true}))
+	completedTimeout := &relaycommon.RelayInfo{StreamStatus: relaycommon.NewStreamStatus()}
+	completedTimeout.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, nil)
+	completedTimeout.StreamStatus.MarkOutcome(relaycommon.ResponseOutcomeCompleted)
+	require.Equal(t, OutcomeSuccess, ClassifyAttempt(AttemptInput{Info: completedTimeout, Delivered: true}))
+	require.Equal(t, OutcomeUnknownFailure, ClassifyAttempt(AttemptInput{Info: completedTimeout}), "completion alone does not prove delivery")
+	require.Equal(t, OutcomeServiceFailure, ClassifyAttempt(AttemptInput{Info: completedTimeout, Err: rateLimited, Delivered: true}), "a non-cancellation error still makes a timeout a service failure")
+
 	timeout := &relaycommon.RelayInfo{StreamStatus: &relaycommon.StreamStatus{EndReason: relaycommon.StreamEndReasonTimeout, ErrorCount: 1}}
 	require.Equal(t, OutcomeServiceFailure, ClassifyAttempt(AttemptInput{Info: timeout, Delivered: true}))
+	require.Equal(t, OutcomeServiceFailure, ClassifyAttempt(AttemptInput{Info: timeout}))
+	stalled := types.NewOpenAIError(errors.New("stalled"), types.ErrorCodeBadResponseBody, 504, types.ErrOptionWithSkipRetry())
+	require.Equal(t, OutcomeServiceFailure, ClassifyAttempt(AttemptInput{Info: timeout, Err: stalled, Delivered: true}))
+	require.Equal(t, OutcomeLocalDelivery, ClassifyAttempt(AttemptInput{Info: timeout, Err: stalled, DownstreamWrite: true}))
+	require.Equal(t, OutcomeClientCanceled, ClassifyAttempt(AttemptInput{Info: timeout, Err: types.NewClientCanceledError()}))
 	require.True(t, OutcomeUnknownFailure.IsUpstreamFailure(), "an answer that never completes counts against the route")
 	require.False(t, OutcomeClientCanceled.IsUpstreamFailure())
 	require.False(t, OutcomeLocalDelivery.IsUpstreamFailure())

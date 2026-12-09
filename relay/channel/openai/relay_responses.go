@@ -147,9 +147,12 @@ func aggregateResponsesStream(c *gin.Context, info *relaycommon.RelayInfo, resp 
 		finalResponse *dto.OpenAIResponsesResponse
 		streamErr     *types.NewAPIError
 		completed     bool
+		observedUsage *dto.Usage
 	)
 
-	helper.StreamScannerHandler(c, resp, info, func(data string) bool {
+	helper.StreamScannerWithOptions(c, resp, info, helper.StreamScannerOptions{
+		EffectiveOutput: hasEffectiveResponsesStreamData,
+	}, func(data string) bool {
 		if streamErr != nil {
 			return false
 		}
@@ -160,6 +163,9 @@ func aggregateResponsesStream(c *gin.Context, info *relaycommon.RelayInfo, resp 
 		}
 		if streamResponse.Response != nil {
 			info.ObserveResponseModel(streamResponse.Response.Model)
+			if streamResponse.Response.Usage != nil {
+				observedUsage = streamResponse.Response.Usage
+			}
 		}
 		if failure := privateErrorInCompletedEvent(streamResponse, data); failure != nil {
 			streamErr = failure
@@ -186,6 +192,9 @@ func aggregateResponsesStream(c *gin.Context, info *relaycommon.RelayInfo, resp 
 
 	if streamErr != nil {
 		return nil, streamErr
+	}
+	if info.StreamStatus.EndReason == relaycommon.StreamEndReasonTimeout {
+		return nil, streamTimeoutError(c, info, observedUsage, "")
 	}
 	if !completed || finalResponse == nil {
 		// 客户端已断开:归类为取消,跳过重试且不污染错误率(与并发控制的 client-canceled 一致)。
@@ -359,7 +368,9 @@ func OaiResponsesStreamHandlerWithOptions(c *gin.Context, info *relaycommon.Rela
 		return true
 	}
 
-	helper.StreamScannerHandler(c, resp, info, func(data string) bool {
+	helper.StreamScannerWithOptions(c, resp, info, helper.StreamScannerOptions{
+		EffectiveOutput: hasEffectiveResponsesStreamData,
+	}, func(data string) bool {
 
 		// 检查当前数据是否包含 completed 状态和 usage 信息
 		var streamResponse dto.ResponsesStreamResponse
@@ -583,6 +594,19 @@ func OaiResponsesStreamHandlerWithOptions(c *gin.Context, info *relaycommon.Rela
 			types.ErrOptionWithSkipRetry(),
 			types.ErrOptionWithHideErrMsg("client canceled while receiving responses stream"))
 	}
+	if info.StreamStatus.EndReason == relaycommon.StreamEndReasonTimeout {
+		// The continuation caller merges both attempts' partial evidence. The
+		// request-facing caller receives only the terminal error for refund.
+		partial := interruptedUsage()
+		if partial == nil {
+			partial = usage // retain upstream counters even for a metadata-only stream
+		}
+		err := streamTimeoutError(c, info, partial, "")
+		if opts != nil && opts.ContinuationOutputOnly {
+			return partial, err
+		}
+		return nil, err
+	}
 
 	if usage.CompletionTokens == 0 && !hasUpstreamUsage {
 		// 计算输出文本的 token 数量
@@ -629,6 +653,11 @@ func OaiResponsesStreamHandlerWithOptions(c *gin.Context, info *relaycommon.Rela
 				EndError:           info.StreamStatus.EndError,
 			})
 			mergeResponsesStreamUsage(usage, continuedUsage)
+			// The continuation scans a new response using the same RelayInfo. Its
+			// timeout is final even when the first response stopped at EOF.
+			if info.StreamStatus.EndReason == relaycommon.StreamEndReasonTimeout {
+				return nil, streamTimeoutError(c, info, usage, "")
+			}
 			if continued {
 				return usage, nil
 			}
@@ -737,6 +766,30 @@ func isNonTextResponsesStreamOutput(streamResponse dto.ResponsesStreamResponse) 
 		}
 	}
 	return false
+}
+
+// Progress is narrower than output that is billable or sufficient to commit a
+// prelude. A repeated in_progress snapshot can contain the entire old output.
+func hasEffectiveResponsesStreamData(data string) bool {
+	var event struct {
+		Type         string `json:"type"`
+		Delta        string `json:"delta"`
+		PartialImage string `json:"partial_image_b64"`
+	}
+	if common.UnmarshalJsonStr(data, &event) != nil {
+		return false
+	}
+	switch event.Type {
+	case "response.output_text.delta", "response.reasoning_text.delta", "response.reasoning_summary_text.delta",
+		"response.refusal.delta", "response.function_call_arguments.delta", "response.mcp_call_arguments.delta",
+		"response.custom_tool_call_input.delta", "response.code_interpreter_call_code.delta",
+		"response.audio.delta", "response.audio.transcript.delta", "response.output_audio.delta", "response.output_audio_transcript.delta":
+		return event.Delta != ""
+	case "response.image_generation_call.partial_image":
+		return event.PartialImage != ""
+	default:
+		return false
+	}
 }
 
 func isEffectiveResponsesStreamOutput(streamResponse dto.ResponsesStreamResponse) bool {

@@ -14,6 +14,8 @@ Status: implemented
 
 使用日志 → /api/log 与 /api/log/self → RecordFinalRequestFailure → logs.other；用户接口删除 admin_info。首字时间无法覆盖非流式，也可能跨重试保留，因此不直接复用。检索已有[并发诊断](../../implemented/bug-fix/2026-10-25-upstream-concurrency-diagnostics.md)与[健康归因](../../implemented/bug-fix/2026-11-07-route-health-counts-unknown.md)，属相邻职责，均保持原决定；本篇新增诊断契约，无重复提案。
 
+产生 `client_gone` 消费日志时也冻结及记录本次观测，字段与权限见[代理源软避让与流停滞](2026-12-09-resilient-retry-stream-stall-routing.md)。
+
 ## Alternatives considered
 
 - 用 45 秒阈值认定超时：易懂但没有客户端配置证据，短超时和长时间手动停止都会被误判。

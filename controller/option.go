@@ -155,6 +155,14 @@ func UpdateOption(c *gin.Context) {
 	default:
 		option.Value = fmt.Sprintf("%v", option.Value)
 	}
+	if option.Key == "route_routing_setting.stream_stall_timeout_seconds" {
+		seconds, err := strconv.Atoi(strings.TrimSpace(option.Value.(string)))
+		if err != nil {
+			common.ApiError(c, fmt.Errorf("stream_stall_timeout_seconds must be an integer"))
+			return
+		}
+		option.Value = strconv.Itoa(operation_setting.NormalizeStreamStallTimeoutSeconds(seconds))
+	}
 	if option.Key == "general_setting.ping_interval_seconds" {
 		seconds, parseErr := strconv.Atoi(option.Value.(string))
 		if parseErr != nil || seconds < 1 || seconds > 5 {

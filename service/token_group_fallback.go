@@ -46,6 +46,7 @@ func preferredGroupCandidates(param *RetryParam) ([]*model.Channel, string, erro
 	if start < 0 {
 		start = 0
 	}
+	filters := buildChannelSelectionFilters(param)
 	for index := start; index < len(groups); index++ {
 		priorityRetry := 0
 		if index == start {
@@ -54,8 +55,7 @@ func preferredGroupCandidates(param *RetryParam) ([]*model.Channel, string, erro
 				priorityRetry = 0
 			}
 		}
-		channels, err := model.GetSatisfiedChannelCandidates(groups[index], param.ModelName, param.priorityRetry(index, priorityRetry),
-			param.AllowedChannels, param.ExcludeChannels, buildChannelSelectionFilters(param)...)
+		channels, err := param.candidatesInGroup(groups[index], param.priorityRetry(index, priorityRetry), filters)
 		if err != nil || len(channels) > 0 {
 			return channels, groups[index], err
 		}

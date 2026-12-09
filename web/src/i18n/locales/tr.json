@@ -7283,6 +7283,8 @@
     "首字过慢倍数": "Yavaş ilk token katsayısı",
     "首字过慢下限": "Yavaş ilk token alt sınırı",
     "最近 15 分钟首字 P75 达到同模型其他渠道的这个倍数、且不低于下限时，视为不健康；倍数填 0 关闭。双方各需至少 10 次首字样本。": "Bir kanalın son 15 dakikadaki ilk token P75 değeri aynı modelin diğer kanallarının bu katına ulaşır ve alt sınırdan düşük değilse sağlıksız sayılır; katsayı 0 kapatır. Her iki tarafın da en az 10 örneği olmalıdır.",
+    "流式无进展超时": "Akış durma zaman aşımı",
+    "开流后超过该秒数未收到上游有效输出增量（忽略心跳与空行）时主动判定超时：退款、释放当前会话亲和并计入智能路由失败证据。0 表示关闭，其他值为 30–600 秒。": "Akış açıldıktan sonra bu kadar saniye boyunca üst kaynaktan geçerli çıktı gelmezse (heartbeat ve boş satırlar sayılmaz) istek zaman aşımına uğramış sayılır: ücret iade edilir, mevcut oturum yakınlığı serbest bırakılır ve hata akıllı yönlendirme kanıtı olarak kaydedilir. 0 kapatır; diğer değerler 30–600 saniyedir.",
     "按厂商筛选": "Sağlayıcıya göre filtrele",
     "搜索厂商或模型": "Sağlayıcı veya model ara",
     "支持该厂商模型的分组数": "Bu sağlayıcının modellerini destekleyen gruplar",

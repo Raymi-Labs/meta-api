@@ -1,3 +1,22 @@
+/*
+Copyright (C) 2025 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -17,7 +36,13 @@ import {
 import { API } from '../../helpers/apiCore';
 import { isRoot } from '../../helpers/storage';
 import { showError, showSuccess } from '../../helpers/toast';
-import { formatLatency, formatPercent, statusColor } from './format';
+import {
+  STREAM_STALL_TIMEOUT_DEFAULT,
+  formatLatency,
+  formatPercent,
+  normalizeStreamStallTimeout,
+  statusColor,
+} from './format';
 import GroupOverviewCard from './GroupOverviewCard';
 
 const { Text } = Typography;
@@ -28,6 +53,7 @@ const ROUTING_KEYS = {
   threshold: 'route_routing_setting.unhealthy_below_percent',
   slowRatio: 'route_routing_setting.slow_ttft_ratio',
   slowMin: 'route_routing_setting.slow_ttft_min_seconds',
+  streamStallTimeout: 'route_routing_setting.stream_stall_timeout_seconds',
 };
 
 export default function RouteInsightTab() {
@@ -44,8 +70,16 @@ export default function RouteInsightTab() {
   const [error, setError] = useState('');
   const [routing, setRouting] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [stallDraft, setStallDraft] = useState(STREAM_STALL_TIMEOUT_DEFAULT);
+  const stallInputRef = useRef(null);
   const generation = useRef(0);
+  // Bumped when a save starts and ends: a load() that overlaps any save must not
+  // replace `routing` with the snapshot it fetched before that save landed.
+  const routingGen = useRef(0);
+  const savingRef = useRef(false);
   const root = isRoot();
+  const savedStall =
+    routing?.stream_stall_timeout_seconds ?? STREAM_STALL_TIMEOUT_DEFAULT;
   const reasonLabel = (reason) =>
     ({
       ordered: t('按原顺序'),
@@ -67,6 +101,7 @@ export default function RouteInsightTab() {
 
   const load = useCallback(async () => {
     const current = ++generation.current;
+    const routingAt = routingGen.current;
     setLoading(true);
     setError('');
     try {
@@ -82,7 +117,19 @@ export default function RouteInsightTab() {
       if (!shadow.data?.success) throw new Error(shadow.data?.message);
       setChannelData(channels.data.data);
       setShadowData(shadow.data.data);
-      setRouting(channels.data.data.routing);
+      if (routingAt === routingGen.current && !savingRef.current) {
+        const next = channels.data.data.routing;
+        setRouting(next);
+        // Reset any uncommitted draft to the server value, even when the value is unchanged,
+        // but only if the input is not currently focused (user may be actively editing).
+        // Uses a ref (Semi InputNumber forwards it to the native <input>) so the check
+        // does not depend on the translated aria-label.
+        const stallInput = stallInputRef.current;
+        if (!stallInput || stallInput !== document.activeElement)
+          setStallDraft(
+            next?.stream_stall_timeout_seconds ?? STREAM_STALL_TIMEOUT_DEFAULT,
+          );
+      }
     } catch (failure) {
       if (current !== generation.current) return;
       setError(
@@ -97,20 +144,83 @@ export default function RouteInsightTab() {
     load();
   }, [load]);
 
-  const saveRouting = async (key, value, next) => {
+  const patchRouting = (patch) =>
+    setRouting((current) => (current ? { ...current, ...patch } : current));
+
+  const beginSave = () => {
+    if (!root || savingRef.current) return false;
+    savingRef.current = true;
+    routingGen.current += 1;
     setSaving(true);
+    return true;
+  };
+
+  const endSave = () => {
+    routingGen.current += 1;
+    savingRef.current = false;
+    setSaving(false);
+  };
+
+  const putOption = async (key, value) => {
+    const response = await API.put('/api/option/', {
+      key,
+      value: String(value),
+    });
+    if (!response.data?.success) throw new Error(response.data?.message);
+  };
+
+  const saveRouting = async (key, value, patch) => {
+    if (!beginSave()) return false;
     try {
-      const response = await API.put('/api/option/', {
-        key,
-        value: String(value),
-      });
-      if (!response.data?.success) throw new Error(response.data?.message);
-      setRouting(next);
+      await putOption(key, value);
+      patchRouting(patch);
       showSuccess(t('保存成功'));
+      return true;
     } catch (failure) {
       showError(failure?.response?.data?.message || failure?.message);
+      return false;
     } finally {
-      setSaving(false);
+      endSave();
+    }
+  };
+
+  const commitStreamStall = async (raw) => {
+    if (!root || savingRef.current) {
+      setStallDraft(savedStall);
+      return;
+    }
+    const value = normalizeStreamStallTimeout(raw, savedStall);
+    setStallDraft(value);
+    if (value === savedStall || !beginSave()) return;
+    // The lock stays held through the read-back so no newer save or load can interleave.
+    try {
+      try {
+        await putOption(ROUTING_KEYS.streamStallTimeout, value);
+      } catch (failure) {
+        showError(failure?.response?.data?.message || failure?.message);
+        setStallDraft(savedStall);
+        return;
+      }
+      patchRouting({ stream_stall_timeout_seconds: value });
+      showSuccess(t('保存成功'));
+      // The option API does not echo the stored value; read back what the server applies.
+      const readAt = routingGen.current;
+      try {
+        const response = await API.get(
+          `/api/route_insight/channels?minutes=${minutes}`,
+        );
+        const applied = response.data?.success
+          ? response.data.data?.routing?.stream_stall_timeout_seconds
+          : undefined;
+        if (readAt === routingGen.current && Number.isInteger(applied)) {
+          patchRouting({ stream_stall_timeout_seconds: applied });
+          setStallDraft(applied);
+        }
+      } catch {
+        // Keep the saved value; the next refresh will reconcile it.
+      }
+    } finally {
+      endSave();
     }
   };
 
@@ -261,14 +371,13 @@ export default function RouteInsightTab() {
         }
       >
         {routing ? (
-          <Space vertical align='start'>
-            <Space>
+          <Space vertical align='start' style={{ width: '100%' }}>
+            <Space wrap>
               <Switch
                 checked={routing.health_routing_enabled}
                 disabled={!root || saving}
                 onChange={(checked) =>
                   saveRouting(ROUTING_KEYS.health, checked, {
-                    ...routing,
                     health_routing_enabled: checked,
                   })
                 }
@@ -280,7 +389,7 @@ export default function RouteInsightTab() {
                 )}
               </Text>
             </Space>
-            <Space>
+            <Space wrap>
               <Text strong>{t('探测比例')}</Text>
               <InputNumber
                 min={0}
@@ -296,7 +405,6 @@ export default function RouteInsightTab() {
                   );
                   if (value !== routing.probe_percent) {
                     saveRouting(ROUTING_KEYS.probe, value, {
-                      ...routing,
                       probe_percent: value,
                     });
                   }
@@ -306,7 +414,7 @@ export default function RouteInsightTab() {
                 {t('允许少量请求尝试不健康或未知线路以便恢复，0 表示关闭。')}
               </Text>
             </Space>
-            <Space>
+            <Space wrap>
               <Text strong>{t('不健康阈值')}</Text>
               <InputNumber
                 min={50}
@@ -322,7 +430,6 @@ export default function RouteInsightTab() {
                   );
                   if (value !== routing.unhealthy_below_percent) {
                     saveRouting(ROUTING_KEYS.threshold, value, {
-                      ...routing,
                       unhealthy_below_percent: value,
                     });
                   }
@@ -334,51 +441,87 @@ export default function RouteInsightTab() {
                 )}
               </Text>
             </Space>
-            <Space>
-              <Text strong>{t('首字过慢倍数')}</Text>
-              <InputNumber
-                min={0}
-                max={10}
-                step={0.5}
-                value={routing.slow_ttft_ratio}
-                disabled={!root || saving}
-                style={{ width: 120 }}
-                onBlur={(event) => {
-                  const raw = Number(event.target.value);
-                  const value =
-                    raw <= 0 ? 0 : Math.min(10, Math.max(1.2, raw || 2));
-                  if (value !== routing.slow_ttft_ratio) {
-                    saveRouting(ROUTING_KEYS.slowRatio, value, {
-                      ...routing,
-                      slow_ttft_ratio: value,
-                    });
-                  }
-                }}
-              />
-              <Text strong>{t('首字过慢下限')}</Text>
-              <InputNumber
-                min={1}
-                max={120}
-                value={routing.slow_ttft_min_seconds}
-                disabled={!root || saving}
-                suffix='s'
-                style={{ width: 120 }}
-                onBlur={(event) => {
-                  const value = Math.min(
-                    120,
-                    Math.max(1, Number(event.target.value) || 10),
-                  );
-                  if (value !== routing.slow_ttft_min_seconds) {
-                    saveRouting(ROUTING_KEYS.slowMin, value, {
-                      ...routing,
-                      slow_ttft_min_seconds: value,
-                    });
-                  }
-                }}
-              />
+            <Space wrap>
+              <Space wrap>
+                <Text strong>{t('首字过慢倍数')}</Text>
+                <InputNumber
+                  min={0}
+                  max={10}
+                  step={0.5}
+                  value={routing.slow_ttft_ratio}
+                  disabled={!root || saving}
+                  style={{ width: 120 }}
+                  onBlur={(event) => {
+                    const raw = Number(event.target.value);
+                    const value =
+                      raw <= 0 ? 0 : Math.min(10, Math.max(1.2, raw || 2));
+                    if (value !== routing.slow_ttft_ratio) {
+                      saveRouting(ROUTING_KEYS.slowRatio, value, {
+                        slow_ttft_ratio: value,
+                      });
+                    }
+                  }}
+                />
+              </Space>
+              <Space wrap>
+                <Text strong>{t('首字过慢下限')}</Text>
+                <InputNumber
+                  min={1}
+                  max={120}
+                  value={routing.slow_ttft_min_seconds}
+                  disabled={!root || saving}
+                  suffix='s'
+                  style={{ width: 120 }}
+                  onBlur={(event) => {
+                    const value = Math.min(
+                      120,
+                      Math.max(1, Number(event.target.value) || 10),
+                    );
+                    if (value !== routing.slow_ttft_min_seconds) {
+                      saveRouting(ROUTING_KEYS.slowMin, value, {
+                        slow_ttft_min_seconds: value,
+                      });
+                    }
+                  }}
+                />
+              </Space>
               <Text type='tertiary'>
                 {t(
                   '最近 15 分钟首字 P75 达到同模型其他渠道的这个倍数、且不低于下限时，视为不健康；倍数填 0 关闭。双方各需至少 10 次首字样本。',
+                )}
+              </Text>
+            </Space>
+            <Space wrap>
+              <Space wrap>
+                <Text strong>{t('流式无进展超时')}</Text>
+                <InputNumber
+                  ref={stallInputRef}
+                  min={0}
+                  max={600}
+                  step={10}
+                  precision={0}
+                  keepFocus={true}
+                  value={stallDraft}
+                  disabled={!root || saving}
+                  suffix='s'
+                  style={{ width: 120 }}
+                  aria-label={t('流式无进展超时')}
+                  onChange={setStallDraft}
+                  onBlur={(event) => {
+                    commitStreamStall(event.target.value);
+                  }}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === 'Enter' &&
+                      !event.nativeEvent?.isComposing
+                    )
+                      event.target.blur();
+                  }}
+                />
+              </Space>
+              <Text type='tertiary'>
+                {t(
+                  '开流后超过该秒数未收到上游有效输出增量（忽略心跳与空行）时主动判定超时：退款、释放当前会话亲和并计入智能路由失败证据。0 表示关闭，其他值为 30–600 秒。',
                 )}
               </Text>
             </Space>

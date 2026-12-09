@@ -18,6 +18,8 @@ Status: implemented
 - **影子决策同算法**：`routeinsight.Decide` 用未经健康过滤的已授权候选模拟上述规则，产出等价档位（目标分组中剩余最高优先级的渠道集合）；实际渠道在档位内即算一致。原因码：ordered、skip_unhealthy、skip_group、all_unhealthy、no_data。不再按采购成本推荐，`cheaper_count`、`cost_unknown_count` 不再写入（旧列保留）。
 - **采购成本倍率与故障域**：不参与选路和计费，随后已从渠道设置和观测页移除，见[移除记录](../simplification/2026-11-07-remove-route-cost-fault-domain.md)。
 
+单次请求遇到网关故障时，选渠在当前授权组内优先其他代理源，同源回退及流式失败证据见[代理源软避让与流停滞](2026-12-09-resilient-retry-stream-stall-routing.md)。
+
 ## Alternatives considered
 
 - 组内按成功率从高到低排序：最直接响应「先用成功率高的」，但 99.4% 与 99.1% 的差异多为样本噪声；会把流量集中到第一名，打满其额度后整体在渠道间震荡，并推翻管理员按成本与容量设置的优先级和权重。

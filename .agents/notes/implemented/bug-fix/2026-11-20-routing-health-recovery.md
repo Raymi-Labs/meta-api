@@ -24,6 +24,8 @@ Status: implemented
 - [保活与诊断](../../implemented/bug-fix/2026-11-18-stream-wait-continuity.md)：保留写入保护，心跳不是有效输出。
 - 现有 header timeout、upstream capability、route insight/controller测试与健康API均复用；不修改客户令牌、不新增付费定时探测。
 
+独立对话的上游 HTTP 504 共用上述尝试预算。流式停滞的尝试归因见[代理源软避让与流停滞](../feature/2026-12-09-resilient-retry-stream-stall-routing.md)。
+
 ## Alternatives considered
 
 仅增加RetryTimes不能突破独立超时上限与不可重试分类。直接使用24小时整组成功率会掩盖突发故障及型号差异；直接混入展示测试会用其他型号成功误恢复故障型号。放开所有400会重试真实参数错误；采用窄匹配与未输出保护。

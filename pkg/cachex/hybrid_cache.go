@@ -37,9 +37,10 @@ type HybridCache[V any] struct {
 	redisCodec   ValueCodec[V]
 	redisEnabled func() bool
 
-	memOnce sync.Once
-	memInit func() *hot.HotCache[string, V]
-	mem     *hot.HotCache[string, V]
+	memWrite sync.Mutex // serialize conditional deletion with in-process replacement
+	memOnce  sync.Once
+	memInit  func() *hot.HotCache[string, V]
+	mem      *hot.HotCache[string, V]
 }
 
 func NewHybridCache[V any](cfg HybridCacheConfig[V]) *HybridCache[V] {
@@ -124,8 +125,39 @@ func (c *HybridCache[V]) SetWithTTL(key string, v V, ttl time.Duration) error {
 		return c.redis.Set(ctx, full, raw, ttl).Err()
 	}
 
+	c.memWrite.Lock()
+	defer c.memWrite.Unlock()
 	c.memCache().SetWithTTL(full, v, ttl)
 	return nil
+}
+
+var deleteMatchingValue = redis.NewScript(`if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end`)
+
+// DeleteIfEqual removes one binding only while its value still matches the
+// caller's observation. Redis executes the comparison and delete on the server.
+func DeleteIfEqual[V comparable](c *HybridCache[V], key string, expected V) (bool, error) {
+	full := c.ns.FullKey(key)
+	if full == "" {
+		return false, nil
+	}
+	if c.redisOn() {
+		raw, err := c.redisCodec.Encode(expected)
+		if err != nil {
+			return false, err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
+		defer cancel()
+		n, err := deleteMatchingValue.Run(ctx, c.redis, []string{full}, raw).Int64()
+		return n == 1, err
+	}
+	c.memWrite.Lock()
+	defer c.memWrite.Unlock()
+	cache := c.memCache()
+	value, found, err := cache.Get(full)
+	if err != nil || !found || value != expected {
+		return false, err
+	}
+	return cache.Delete(full), nil
 }
 
 // Keys returns keys with valid values. In Redis, it returns all matching keys.

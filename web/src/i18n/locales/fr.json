@@ -7615,6 +7615,8 @@
     "首字过慢倍数": "Facteur de premier jeton lent",
     "首字过慢下限": "Seuil de premier jeton lent",
     "最近 15 分钟首字 P75 达到同模型其他渠道的这个倍数、且不低于下限时，视为不健康；倍数填 0 关闭。双方各需至少 10 次首字样本。": "Un canal est défaillant si son P75 du premier jeton sur 15 minutes atteint ce multiple des autres canaux du même modèle et au moins le seuil ; un facteur 0 désactive la règle. Chaque côté doit avoir au moins 10 échantillons.",
+    "流式无进展超时": "Délai de blocage du flux",
+    "开流后超过该秒数未收到上游有效输出增量（忽略心跳与空行）时主动判定超时：退款、释放当前会话亲和并计入智能路由失败证据。0 表示关闭，其他值为 30–600 秒。": "Si aucune sortie utile n'arrive de l'amont pendant ce nombre de secondes après l'ouverture du flux (les heartbeats et lignes vides ne comptent pas), la requête expire : elle est remboursée, l'affinité de la session en cours est libérée et l'échec compte comme preuve pour le routage intelligent. 0 le désactive ; sinon de 30 à 600 secondes.",
     "按厂商筛选": "Filtrer par fournisseur",
     "搜索厂商或模型": "Rechercher un fournisseur ou un modèle",
     "支持该厂商模型的分组数": "Groupes compatibles avec les modèles de ce fournisseur",

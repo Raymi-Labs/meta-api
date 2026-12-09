@@ -21,8 +21,7 @@ import (
 //
 // 关键不变式：
 //  1. 任何成功路径必须发出 message_start ... message_stop 的合法序列。
-//  2. 任何错误/异常路径在返回 error 之前，必须先把已开启的 content_block 关闭，
-//     再补发 message_delta + message_stop，否则 Claude Code 会把流当成被截断的 socket。
+//  2. 缺少 completed 的 EOF 沿用兼容收尾。超时与私有上游故障只交给外层写错误事件。
 //  3. content_block index 单调递增；同一时刻只允许一个 block 处于 open 状态。
 func OaiResponsesToClaudeStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
 	if resp == nil || resp.Body == nil {
@@ -220,7 +219,10 @@ func OaiResponsesToClaudeStreamHandler(c *gin.Context, info *relaycommon.RelayIn
 		return true
 	}
 
-	helper.StreamScannerHandler(c, resp, info, func(data string) bool {
+	var observedUsage *dto.Usage
+	helper.StreamScannerWithOptions(c, resp, info, helper.StreamScannerOptions{
+		EffectiveOutput: hasEffectiveResponsesStreamData,
+	}, func(data string) bool {
 		if streamErr != nil {
 			return false
 		}
@@ -233,6 +235,9 @@ func OaiResponsesToClaudeStreamHandler(c *gin.Context, info *relaycommon.RelayIn
 
 		if streamResp.Response != nil {
 			info.ObserveResponseModel(streamResp.Response.Model)
+			if streamResp.Response.Usage != nil {
+				observedUsage = streamResp.Response.Usage
+			}
 		}
 		if failure := privateErrorInCompletedEvent(streamResp, data); failure != nil {
 			streamErr = failure
@@ -466,6 +471,7 @@ func OaiResponsesToClaudeStreamHandler(c *gin.Context, info *relaycommon.RelayIn
 			if !sendStop(stopReason, finalClaudeUsage) {
 				return false
 			}
+			return false // response.completed is terminal even if the upstream keeps the socket open.
 
 		case "error", "response.error", "response.failed", "response.incomplete":
 			streamErr = responsesFailureWithPrivateDetails(streamResp, data)
@@ -479,6 +485,9 @@ func OaiResponsesToClaudeStreamHandler(c *gin.Context, info *relaycommon.RelayIn
 		return true
 	})
 
+	if info.StreamStatus.EndReason == relaycommon.StreamEndReasonTimeout {
+		return nil, streamTimeoutError(c, info, observedUsage, usageText.String())
+	}
 	if streamErr != nil {
 		// For a private failure the relay writes a sanitized error (JSON or SSE), never message_stop.
 		if !terminated && streamErr.PrivateAvailabilityMessage() == "" {

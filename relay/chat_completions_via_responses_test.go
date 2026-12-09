@@ -531,6 +531,14 @@ func TestChatCompletionsViaResponses_RetriesWithoutPreviousResponseID(t *testing
 		},
 	}
 
+	timedOut := &responsesRetryTestAdaptor{responses: []*http.Response{
+		newResponsesRetryHTTPResponse(http.StatusGatewayTimeout, `{"error":{"message":"upstream timed out"}}`),
+	}}
+	_, timeoutErr := chatCompletionsViaResponses(ctx, info, timedOut, request)
+	require.NotNil(t, timeoutErr)
+	require.Equal(t, http.StatusGatewayTimeout, timeoutErr.UpstreamStatusCode)
+	require.True(t, info.UsesUpstreamConversationState)
+
 	successBody, err := common.Marshal(map[string]any{
 		"id":         "resp_2",
 		"model":      "gpt-5",
@@ -575,6 +583,7 @@ func TestChatCompletionsViaResponses_RetriesWithoutPreviousResponseID(t *testing
 	require.Contains(t, adaptor.requests[1], `"hello"`)
 	require.Contains(t, adaptor.requests[1], `"hi"`)
 	require.Contains(t, adaptor.requests[1], `what's next?`)
+	require.False(t, info.UsesUpstreamConversationState, "the compatibility retry sent full history")
 }
 
 func TestChatCompletionsViaResponses_RetriesWithoutStreamOptionsThenPreviousResponseID(t *testing.T) {

@@ -1,16 +1,22 @@
 package operation_setting
 
-import "github.com/QuantumNous/new-api/setting/config"
+import (
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/config"
+)
 
 const (
-	defaultUnhealthyBelowPercent = 90
-	minUnhealthyBelowPercent     = 50
-	maxUnhealthyBelowPercent     = 99
-	defaultSlowTTFTRatio         = 2.0
-	minSlowTTFTRatio             = 1.2
-	maxSlowTTFTRatio             = 10.0
-	defaultSlowTTFTMinSeconds    = 10
-	maxSlowTTFTMinSeconds        = 120
+	defaultUnhealthyBelowPercent     = 90
+	minUnhealthyBelowPercent         = 50
+	maxUnhealthyBelowPercent         = 99
+	defaultSlowTTFTRatio             = 2.0
+	minSlowTTFTRatio                 = 1.2
+	maxSlowTTFTRatio                 = 10.0
+	defaultSlowTTFTMinSeconds        = 10
+	maxSlowTTFTMinSeconds            = 120
+	defaultStreamStallTimeoutSeconds = 180
+	minStreamStallTimeoutSeconds     = 30
+	maxStreamStallTimeoutSeconds     = 600
 )
 
 // RouteRoutingSetting controls live use of route health. The switch is off by
@@ -35,17 +41,24 @@ type RouteRoutingSetting struct {
 	// least SlowTTFTMinSeconds). 0 disables the rule.
 	SlowTTFTRatio      float64 `json:"slow_ttft_ratio"`
 	SlowTTFTMinSeconds int     `json:"slow_ttft_min_seconds"`
+	// Zero disables only effective-output tracking. Line-idle detection is independent.
+	StreamStallTimeoutSeconds int `json:"stream_stall_timeout_seconds"`
 }
 
 var routeRoutingSetting = RouteRoutingSetting{ProbePercent: 2, UnhealthyBelowPercent: defaultUnhealthyBelowPercent,
-	SlowTTFTRatio: defaultSlowTTFTRatio, SlowTTFTMinSeconds: defaultSlowTTFTMinSeconds}
+	SlowTTFTRatio: defaultSlowTTFTRatio, SlowTTFTMinSeconds: defaultSlowTTFTMinSeconds,
+	StreamStallTimeoutSeconds: defaultStreamStallTimeoutSeconds}
 
 func init() {
 	config.GlobalConfig.Register("route_routing_setting", &routeRoutingSetting)
 }
 
 func GetRouteRoutingSetting() RouteRoutingSetting {
+	// Option updates publish the registered struct under this lock. Take one
+	// snapshot per stream so an in-flight timer keeps its original deadline.
+	common.OptionMapRWMutex.RLock()
 	setting := routeRoutingSetting
+	common.OptionMapRWMutex.RUnlock()
 	if setting.ProbePercent < 0 {
 		setting.ProbePercent = 0
 	}
@@ -75,5 +88,13 @@ func GetRouteRoutingSetting() RouteRoutingSetting {
 	if setting.SlowTTFTMinSeconds > maxSlowTTFTMinSeconds {
 		setting.SlowTTFTMinSeconds = maxSlowTTFTMinSeconds
 	}
+	setting.StreamStallTimeoutSeconds = NormalizeStreamStallTimeoutSeconds(setting.StreamStallTimeoutSeconds)
 	return setting
+}
+
+func NormalizeStreamStallTimeoutSeconds(seconds int) int {
+	if seconds <= 0 {
+		return 0
+	}
+	return min(max(seconds, minStreamStallTimeoutSeconds), maxStreamStallTimeoutSeconds)
 }

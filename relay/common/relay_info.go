@@ -185,6 +185,8 @@ type ChannelMeta struct {
 	SupportsResponsesAPI           bool // 是否支持 /v1/responses
 	SupportsResponsesStreamOptions bool // 是否支持 responses 的 stream_options
 	NativeTextFormats              TextProtocolSet
+	// The current upstream attempt carries a provider-owned conversation reference.
+	UsesUpstreamConversationState bool
 }
 
 type TokenCountMeta struct {

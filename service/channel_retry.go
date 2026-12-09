@@ -133,11 +133,39 @@ func IsRetryableUpstreamOverloadError(err *types.NewAPIError) bool {
 		strings.Contains(signal, "system cpu overloaded")
 }
 
+// An unset URL selects a provider default, not an explicitly shared proxy.
+func channelRetryOrigin(channel *model.Channel) string {
+	if channel.BaseURL == nil || strings.TrimSpace(*channel.BaseURL) == "" {
+		return ""
+	}
+	return model.NormalizeChannelBaseURL(channel.GetBaseURL())
+}
+
+// IsGatewayFailure includes explicitly mapped upstream statuses and marked
+// header timeouts. It describes the failure, not permission to replay it.
+func IsGatewayFailure(err *types.NewAPIError) bool {
+	if err == nil {
+		return false
+	}
+	isGateway := func(code int) bool {
+		return code == http.StatusBadGateway || code == http.StatusServiceUnavailable || code == http.StatusGatewayTimeout
+	}
+	return err.ResponseHeaderTimeout || isGateway(err.StatusCode) || isGateway(err.UpstreamStatusCode)
+}
+
 func ApplyChannelFailureRetryExclusion(param *RetryParam, channel *model.Channel, err *types.NewAPIError) {
 	if param == nil || channel == nil {
 		return
 	}
 
+	if IsGatewayFailure(err) {
+		if origin := channelRetryOrigin(channel); origin != "" {
+			if param.AvoidBaseURLs == nil {
+				param.AvoidBaseURLs = make(map[string]bool)
+			}
+			param.AvoidBaseURLs[origin] = true
+		}
+	}
 	ids := []int{channel.Id}
 	if shouldExcludeRetryByBaseURL(err) {
 		ids = append(ids, retryExclusionIDsByBaseURL(param, channel)...)

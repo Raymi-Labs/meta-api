@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -33,12 +34,15 @@ func TestRelayResponseHeaderTimeoutFailover(t *testing.T) {
 		name                                     string
 		retries                                  int
 		ping, allFail, fixed, restricted, native bool
-		fallback500                              bool
+		fallback500, http504, streamStall        bool
 		badCount                                 int
 		rejection                                string
 		calls                                    int
 		success                                  bool
 	}{
+		{name: "http504_rebind", retries: 1, http504: true, native: true, calls: 2, success: true},
+		{name: "http504_all_fail", retries: 1, http504: true, native: true, allFail: true, calls: 2},
+		{name: "stream_stall_refund", retries: 3, streamStall: true, native: true, calls: 1},
 		{name: "chat_to_claude", retries: 1, calls: 2, success: true},
 		{name: "chat_heartbeat", retries: 1, ping: true, calls: 2, success: true},
 		{name: "messages_heartbeat", retries: 1, ping: true, native: true, calls: 2, success: true},
@@ -91,6 +95,29 @@ func TestRelayResponseHeaderTimeoutFailover(t *testing.T) {
 			bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
 				io.Copy(io.Discard, r.Body)
+				if tc.http504 {
+					w.WriteHeader(http.StatusGatewayTimeout)
+					fmt.Fprint(w, `{"error":{"type":"api_error","message":"fixture upstream gateway timeout"}}`)
+					return
+				}
+				if tc.streamStall {
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprintln(w, `data: {"type":"message_start","message":{"id":"fixture","model":"claude-timeout-fixture","usage":{"input_tokens":4,"output_tokens":2}}}`)
+					w.(http.Flusher).Flush()
+					ticker := time.NewTicker(10 * time.Millisecond)
+					defer ticker.Stop()
+					for {
+						select {
+						case <-r.Context().Done():
+							return
+						case <-ticker.C:
+							if _, err := fmt.Fprintln(w, ": keepalive"); err != nil {
+								return
+							}
+							w.(http.Flusher).Flush()
+						}
+					}
+				}
 				if tc.rejection != "" {
 					if tc.ping {
 						time.Sleep(1050 * time.Millisecond)
@@ -147,6 +174,9 @@ func TestRelayResponseHeaderTimeoutFailover(t *testing.T) {
 					}
 				}
 				ch := &model.Channel{Id: 998703 + i, Name: "timeout-fixture", Type: constant.ChannelTypeAnthropic, Status: common.ChannelStatusEnabled, Key: "fixture", BaseURL: &base, Group: group, Models: "claude-timeout-fixture", AutoBan: common.GetPointer(0)}
+				if tc.streamStall {
+					ch.StatusCodeMapping = common.GetPointer(`{"504":429}`)
+				}
 				channels = append(channels, ch)
 				require.NoError(t, db.Create(ch).Error)
 				require.NoError(t, db.Create(&model.Ability{Group: group, Model: ch.Models, ChannelId: ch.Id, Enabled: true, Priority: common.GetPointer(int64(1)), Weight: 1}).Error)
@@ -157,9 +187,24 @@ func TestRelayResponseHeaderTimeoutFailover(t *testing.T) {
 				path = "/v1/messages"
 				format = types.RelayFormatClaude
 			}
+			body := fmt.Sprintf(`{"model":"claude-timeout-fixture","max_tokens":100,"messages":[{"role":"user","content":"look at screenshots"}],"metadata":{"user_id":%q},"stream":true}`, tc.name)
+			affinity := tc.http504 || tc.streamStall
+			binding := func() (*gin.Context, int) {
+				ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+				ctx.Request = httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+				id, _ := service.GetPreferredChannelByAffinity(ctx, "claude-timeout-fixture", "default")
+				return ctx, id
+			}
+			if affinity {
+				ctx, _ := binding()
+				service.RecordChannelAffinity(ctx, channels[0].Id)
+				_, id := binding()
+				require.Equal(t, channels[0].Id, id)
+				t.Cleanup(func() { ctx, id := binding(); service.ReleaseChannelAffinityOnFailure(ctx, id) })
+			}
 			r := gin.New()
 			r.Use(middleware.RequestFailureLog(), middleware.RouteTag("relay"))
-			r.POST(path, func(c *gin.Context) {
+			r.Use(func(c *gin.Context) {
 				common.SetContextKey(c, constant.ContextKeyUserId, user.Id)
 				common.SetContextKey(c, constant.ContextKeyTokenId, token.Id)
 				common.SetContextKey(c, constant.ContextKeyTokenKey, token.Key)
@@ -180,11 +225,21 @@ func TestRelayResponseHeaderTimeoutFailover(t *testing.T) {
 					common.SetContextKey(c, constant.ContextKeyTokenChannelLimitEnabled, true)
 					common.SetContextKey(c, constant.ContextKeyTokenChannelLimit, map[int]bool{channels[0].Id: true})
 				}
-				require.Nil(t, middleware.SetupContextForSelectedChannel(c, channels[0], "claude-timeout-fixture"))
+				if !affinity {
+					require.Nil(t, middleware.SetupContextForSelectedChannel(c, channels[0], "claude-timeout-fixture"))
+				}
+			})
+			if affinity {
+				r.Use(middleware.Distribute())
+			}
+			r.POST(path, func(c *gin.Context) {
 				Relay(c, format)
 				require.Equal(t, tc.success, service.RequestSucceeded(c))
 			})
-			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"model":"claude-timeout-fixture","max_tokens":100,"messages":[{"role":"user","content":"look at screenshots"}],"stream":true}`))
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+			if tc.streamStall {
+				req = req.WithContext(helper.WithStreamStallTimeoutForTesting(req.Context(), 120*time.Millisecond))
+			}
 			req.Header.Set("Content-Type", "application/json")
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, req)
@@ -194,6 +249,15 @@ func TestRelayResponseHeaderTimeoutFailover(t *testing.T) {
 				return db.Where("request_id = ?", "header-timeout-"+tc.name).Find(&logs).Error == nil && len(logs) == 1
 			}, time.Second, time.Millisecond)
 			log := logs[0]
+			if affinity {
+				_, id := binding()
+				if tc.success {
+					require.NotEqual(t, channels[0].Id, id)
+					require.Equal(t, log.ChannelId, id)
+				} else {
+					require.Zero(t, id, "failed HTTP 200 stream must not re-bind in Distribute after c.Next")
+				}
+			}
 			var details map[string]interface{}
 			require.NoError(t, common.UnmarshalJsonStr(log.Other, &details))
 			attempts := details["admin_info"].(map[string]interface{})["attempts"].([]interface{})
@@ -227,6 +291,15 @@ func TestRelayResponseHeaderTimeoutFailover(t *testing.T) {
 				if tc.fallback500 {
 					require.Contains(t, w.Body.String(), "fixture unavailable")
 					require.EqualValues(t, 500, details["status_code"])
+				} else if tc.streamStall {
+					require.Equal(t, 200, w.Code)
+					require.Contains(t, w.Body.String(), `"type":"error"`)
+					require.NotContains(t, w.Body.String(), "event: message_stop\n")
+					require.EqualValues(t, 504, details["status_code"])
+					require.Equal(t, false, details["admin_info"].(map[string]interface{})["unbilled_usage"].(map[string]interface{})["charged"])
+				} else if tc.http504 {
+					require.Equal(t, 504, w.Code)
+					require.EqualValues(t, 504, details["status_code"])
 				} else {
 					require.Contains(t, w.Body.String(), "upstream response header timeout")
 					require.EqualValues(t, 504, details["status_code"])
