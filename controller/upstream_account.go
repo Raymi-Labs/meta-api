@@ -2,6 +2,7 @@ package controller
 
 import (
 	"errors"
+	"io"
 	"strconv"
 	"strings"
 
@@ -27,6 +28,8 @@ var upstreamAccountErrorMap = map[error]string{
 	model.ErrUpstreamAccountTokenEmpty:            "上游 access token 不能为空",
 	model.ErrUpstreamAccountEmailEmpty:            "sub2api 邮箱不能为空",
 	model.ErrUpstreamAccountPasswordEmpty:         "sub2api 密码不能为空",
+	model.ErrUpstreamAccountGroupTooLong:          "账户分组名称不能超过 64 个字符",
+	model.ErrUpstreamAccountAlertThresholdInvalid: "余额警戒线必须为不小于 0 的有效数字",
 }
 
 func upstreamAccountApiError(c *gin.Context, err error) {
@@ -49,11 +52,23 @@ func GetUpstreamAccounts(c *gin.Context) {
 }
 
 func SaveUpstreamAccount(c *gin.Context) {
-	account := model.UpstreamAccount{}
-	if err := c.ShouldBindJSON(&account); err != nil {
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
 		common.ApiErrorMsg(c, "参数错误")
 		return
 	}
+	account := model.UpstreamAccount{}
+	if err := common.Unmarshal(body, &account); err != nil {
+		common.ApiErrorMsg(c, "参数错误")
+		return
+	}
+	var providedFields map[string]any
+	if err := common.Unmarshal(body, &providedFields); err != nil {
+		common.ApiErrorMsg(c, "参数错误")
+		return
+	}
+	_, account.GroupNameProvided = providedFields["group_name"]
+	_, account.BalanceAlertThresholdUSDProvided = providedFields["balance_alert_threshold_usd"]
 	if rawID := strings.TrimSpace(c.Param("id")); rawID != "" {
 		id, err := strconv.Atoi(rawID)
 		if err != nil || id <= 0 {
@@ -68,6 +83,47 @@ func SaveUpstreamAccount(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, saved)
+}
+
+func GetUpstreamAccountSettings(c *gin.Context) {
+	settings, err := model.GetUpstreamAccountSettings()
+	if err != nil {
+		upstreamAccountApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, settings)
+}
+
+func UpdateUpstreamAccountSettings(c *gin.Context) {
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		common.ApiErrorMsg(c, "参数错误")
+		return
+	}
+	var providedFields map[string]any
+	if err := common.Unmarshal(body, &providedFields); err != nil {
+		common.ApiErrorMsg(c, "参数错误")
+		return
+	}
+	if _, ok := providedFields["default_balance_alert_threshold_usd"]; !ok {
+		common.ApiErrorMsg(c, "参数错误")
+		return
+	}
+	var request struct {
+		DefaultBalanceAlertThresholdUSD *float64 `json:"default_balance_alert_threshold_usd"`
+	}
+	if err := common.Unmarshal(body, &request); err != nil || request.DefaultBalanceAlertThresholdUSD == nil {
+		common.ApiErrorMsg(c, "参数错误")
+		return
+	}
+	settings, err := model.SaveUpstreamAccountSettings(model.UpstreamAccountSettings{
+		DefaultBalanceAlertThresholdUSD: *request.DefaultBalanceAlertThresholdUSD,
+	})
+	if err != nil {
+		upstreamAccountApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, settings)
 }
 
 func DeleteUpstreamAccount(c *gin.Context) {

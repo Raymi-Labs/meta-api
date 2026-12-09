@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Button,
   Input,
@@ -29,7 +29,17 @@ import {
 } from '@douyinfe/semi-ui';
 import { Save, Trash2 } from 'lucide-react';
 import { useIsMobile } from '@/hooks/common/useIsMobile';
-import { getUpstreamAccountSuggestedName } from '../utils';
+import {
+  displayThresholdToUSD,
+  formatMoney,
+  getDisplayCurrency,
+  getUpstreamAccountSuggestedName,
+  normalizeUpstreamAccountGroupName,
+  normalizeUpstreamAccountResourceDisplayMode,
+  resolveAccountBalanceAlertThreshold,
+  UPSTREAM_ACCOUNT_GROUP_NAME_MAX_LENGTH,
+  usdToDisplayThreshold,
+} from '../utils';
 
 const { Text, Title } = Typography;
 
@@ -78,9 +88,75 @@ const AccountEditSideSheet = ({
   deleteAccount,
   savingAccount,
   deletingAccountId,
+  availableGroups = [],
+  defaultAlertThresholdUSD,
+  status,
   t,
 }) => {
   const isEditing = !!accountDraft.id;
+  const { symbol: currencySymbol, rate: currencyRate } =
+    getDisplayCurrency(status);
+  const isUSDDisplay = currencySymbol === '$' && currencyRate === 1;
+  const currentGroupName = normalizeUpstreamAccountGroupName(
+    accountDraft.group_name,
+  );
+  const groupOptions = useMemo(() => {
+    const names = new Set(
+      (Array.isArray(availableGroups) ? availableGroups : [])
+        .map((name) => normalizeUpstreamAccountGroupName(name))
+        .filter(Boolean),
+    );
+    if (currentGroupName) names.add(currentGroupName);
+    return Array.from(names).map((name) => ({ label: name, value: name }));
+  }, [availableGroups, currentGroupName]);
+
+  // 独立警戒线输入框维护本地显示币种的原始输入，只在打开抽屉、切换账户或显示币种变化时
+  // 从草稿（USD）初始化；输入期间不回写，避免 CNY 等汇率换算造成的抖动和小数点被吞。
+  const [thresholdInput, setThresholdInput] = useState('');
+  useEffect(() => {
+    if (!visible) return;
+    setThresholdInput(
+      usdToDisplayThreshold(accountDraft.balance_alert_threshold_usd, status),
+    );
+    // 仅在抽屉打开 / 切换账户 / 显示币种变化时初始化
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, accountDraft.id, currencySymbol, currencyRate]);
+
+  const handleThresholdChange = (value) => {
+    setThresholdInput(value);
+    if (value === '' || value === null || value === undefined) {
+      // 清空 = 继承全局，必须写 null，绝不能当作 0（关闭预警）
+      updateAccountDraftField('balance_alert_threshold_usd', null);
+      return;
+    }
+    const num = Number(value);
+    if (!Number.isFinite(num) || num < 0) return;
+    updateAccountDraftField(
+      'balance_alert_threshold_usd',
+      num === 0 ? 0 : displayThresholdToUSD(num, status),
+    );
+  };
+
+  const effectiveAlert = resolveAccountBalanceAlertThreshold(
+    accountDraft,
+    defaultAlertThresholdUSD,
+  );
+  const globalThresholdText = formatMoney(
+    resolveAccountBalanceAlertThreshold(null, defaultAlertThresholdUSD)
+      .thresholdUSD,
+    status,
+    2,
+  );
+  let effectiveAlertText;
+  if (effectiveAlert.source === 'custom') {
+    effectiveAlertText = effectiveAlert.disabled
+      ? t('已关闭预警')
+      : `${t('自定义警戒线')} ${formatMoney(effectiveAlert.thresholdUSD, status, 2)}`;
+  } else {
+    effectiveAlertText = effectiveAlert.disabled
+      ? `${t('继承全局')} · ${t('已关闭预警')}`
+      : `${t('继承全局')} ${globalThresholdText}`;
+  }
   const isMobile = useIsMobile();
   const preparedDraft = accountDraftValidation?.prepared || accountDraft;
   const accountType = preparedDraft.account_type || 'newapi';
@@ -406,6 +482,78 @@ const AccountEditSideSheet = ({
             />
             <FieldMessage message={t('可选，用来补充用途、来源或账户特征')} />
           </div>
+        </SectionBlock>
+
+        <SectionBlock
+          title={t('分组与预警')}
+          subtitle={t('管理账户分组和设置个性化余额警戒线')}
+        >
+          <div data-testid='upstream-account-group-field'>
+            <Text type='tertiary' size='small' className='mb-1 block'>
+              {t('账户分组')}
+            </Text>
+            <Select
+              value={currentGroupName ? currentGroupName : undefined}
+              onChange={(value) =>
+                updateAccountDraftField(
+                  'group_name',
+                  value === undefined || value === null
+                    ? ''
+                    : normalizeUpstreamAccountGroupName(value),
+                )
+              }
+              optionList={groupOptions}
+              allowCreate
+              filter
+              showClear
+              inputProps={{ maxLength: UPSTREAM_ACCOUNT_GROUP_NAME_MAX_LENGTH }}
+              defaultActiveFirstOption={false}
+              placeholder={t('选择或输入分组名')}
+              emptyContent={t('输入名称即可创建新分组')}
+              style={{ width: '100%' }}
+            />
+            <FieldMessage message={t('留空表示未分组，可创建新分组')} />
+          </div>
+
+          {normalizeUpstreamAccountResourceDisplayMode(
+            accountDraft.resource_display_mode,
+            accountDraft.account_type,
+          ) !== 'subscription' ? (
+            <div data-testid='upstream-account-threshold-field'>
+              <Text type='tertiary' size='small' className='mb-1 block'>
+                {t('独立余额警戒线（可选）')}
+              </Text>
+              <InputNumber
+                value={thresholdInput}
+                onChange={handleThresholdChange}
+                prefix={currencySymbol}
+                min={0}
+                showClear
+                style={{ width: '100%' }}
+                aria-label={t('独立余额警戒线（可选）')}
+                placeholder={t('留空继承全局（当前 {{value}}）', {
+                  value: globalThresholdText,
+                })}
+              />
+              <FieldMessage
+                message={t('当前生效：{{value}}', {
+                  value: effectiveAlertText,
+                })}
+              />
+              <FieldMessage
+                message={t(
+                  '留空表示继承全局默认值，填 0 表示该账户关闭低余额预警',
+                )}
+              />
+              {!isUSDDisplay ? (
+                <FieldMessage
+                  message={t('当前显示为 {{currency}}，实际存储为 USD', {
+                    currency: currencySymbol,
+                  })}
+                />
+              ) : null}
+            </div>
+          ) : null}
         </SectionBlock>
       </div>
     </SideSheet>

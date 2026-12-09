@@ -399,6 +399,8 @@ func SetApiRouter(router *gin.Engine) {
 		{
 			upstreamAccountRoute.GET("", controller.GetUpstreamAccounts)
 			upstreamAccountRoute.POST("", controller.SaveUpstreamAccount)
+			upstreamAccountRoute.GET("/settings", controller.GetUpstreamAccountSettings)
+			upstreamAccountRoute.PUT("/settings", controller.UpdateUpstreamAccountSettings)
 			upstreamAccountRoute.PUT("/:id", controller.SaveUpstreamAccount)
 			upstreamAccountRoute.DELETE("/:id", controller.DeleteUpstreamAccount)
 			upstreamAccountRoute.POST("/sync_all", controller.SyncAllUpstreamAccounts)

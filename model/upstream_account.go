@@ -3,8 +3,11 @@ package model
 import (
 	"errors"
 	"fmt"
+	"math"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 
@@ -13,34 +16,49 @@ import (
 
 // Sentinel errors for i18n translation (upstream account)
 var (
-	ErrUpstreamAccountTypeUnsupported = errors.New("upstream_account:account_type_unsupported")
-	ErrUpstreamAccountNameEmpty       = errors.New("upstream_account:account_name_empty")
-	ErrUpstreamAccountInvalid         = errors.New("upstream_account:account_invalid")
-	ErrUpstreamAccountTokenEmpty      = errors.New("upstream_account:account_token_empty")
-	ErrUpstreamAccountEmailEmpty      = errors.New("upstream_account:account_email_empty")
-	ErrUpstreamAccountPasswordEmpty   = errors.New("upstream_account:account_password_empty")
+	ErrUpstreamAccountTypeUnsupported       = errors.New("upstream_account:account_type_unsupported")
+	ErrUpstreamAccountNameEmpty             = errors.New("upstream_account:account_name_empty")
+	ErrUpstreamAccountInvalid               = errors.New("upstream_account:account_invalid")
+	ErrUpstreamAccountTokenEmpty            = errors.New("upstream_account:account_token_empty")
+	ErrUpstreamAccountEmailEmpty            = errors.New("upstream_account:account_email_empty")
+	ErrUpstreamAccountPasswordEmpty         = errors.New("upstream_account:account_password_empty")
+	ErrUpstreamAccountGroupTooLong          = errors.New("upstream_account:group_too_long")
+	ErrUpstreamAccountAlertThresholdInvalid = errors.New("upstream_account:alert_threshold_invalid")
 )
+
+const (
+	UpstreamAccountDefaultBalanceAlertThresholdOptionKey = "UpstreamAccountDefaultBalanceAlertThresholdUSD"
+	DefaultUpstreamAccountBalanceAlertThresholdUSD       = 50.0
+)
+
+type UpstreamAccountSettings struct {
+	DefaultBalanceAlertThresholdUSD float64 `json:"default_balance_alert_threshold_usd"`
+}
 
 const upstreamAccountSnapshotComboID = "wallet"
 
 type UpstreamAccount struct {
-	Id                   int    `json:"id"`
-	Name                 string `json:"name" gorm:"type:varchar(128);not null"`
-	Remark               string `json:"remark,omitempty" gorm:"type:text"`
-	AccountType          string `json:"account_type" gorm:"type:varchar(24);index;not null"`
-	BaseURL              string `json:"base_url" gorm:"type:varchar(255);not null"`
-	UserID               int    `json:"user_id" gorm:"index;not null"`
-	Email                string `json:"email,omitempty" gorm:"type:varchar(255);index"`
-	AccessToken          string `json:"access_token,omitempty" gorm:"-"`
-	AccessTokenMasked    string `json:"access_token_masked,omitempty" gorm:"-"`
-	AccessTokenEncrypted string `json:"-" gorm:"type:text;not null"`
-	Password             string `json:"password,omitempty" gorm:"-"`
-	PasswordMasked       string `json:"password_masked,omitempty" gorm:"-"`
-	PasswordEncrypted    string `json:"-" gorm:"type:text"`
-	Enabled              bool   `json:"enabled" gorm:"default:true"`
-	ResourceDisplayMode  string `json:"resource_display_mode" gorm:"type:varchar(24);default:both"`
-	CreatedAt            int64  `json:"created_at" gorm:"bigint;index"`
-	UpdatedAt            int64  `json:"updated_at" gorm:"bigint;index"`
+	Id                               int      `json:"id"`
+	Name                             string   `json:"name" gorm:"type:varchar(128);not null"`
+	Remark                           string   `json:"remark,omitempty" gorm:"type:text"`
+	AccountType                      string   `json:"account_type" gorm:"type:varchar(24);index;not null"`
+	BaseURL                          string   `json:"base_url" gorm:"type:varchar(255);not null"`
+	UserID                           int      `json:"user_id" gorm:"index;not null"`
+	Email                            string   `json:"email,omitempty" gorm:"type:varchar(255);index"`
+	AccessToken                      string   `json:"access_token,omitempty" gorm:"-"`
+	AccessTokenMasked                string   `json:"access_token_masked,omitempty" gorm:"-"`
+	AccessTokenEncrypted             string   `json:"-" gorm:"type:text;not null"`
+	Password                         string   `json:"password,omitempty" gorm:"-"`
+	PasswordMasked                   string   `json:"password_masked,omitempty" gorm:"-"`
+	PasswordEncrypted                string   `json:"-" gorm:"type:text"`
+	Enabled                          bool     `json:"enabled" gorm:"default:true"`
+	ResourceDisplayMode              string   `json:"resource_display_mode" gorm:"type:varchar(24);default:both"`
+	GroupName                        string   `json:"group_name" gorm:"type:varchar(64);index"`
+	BalanceAlertThresholdUSD         *float64 `json:"balance_alert_threshold_usd" gorm:"type:decimal(18,6)"`
+	GroupNameProvided                bool     `json:"-" gorm:"-"`
+	BalanceAlertThresholdUSDProvided bool     `json:"-" gorm:"-"`
+	CreatedAt                        int64    `json:"created_at" gorm:"bigint;index"`
+	UpdatedAt                        int64    `json:"updated_at" gorm:"bigint;index"`
 }
 
 func (UpstreamAccount) TableName() string {
@@ -48,38 +66,40 @@ func (UpstreamAccount) TableName() string {
 }
 
 type UpstreamAccountOption struct {
-	Id                           int     `json:"id"`
-	Name                         string  `json:"name"`
-	Remark                       string  `json:"remark,omitempty"`
-	AccountType                  string  `json:"account_type"`
-	BaseURL                      string  `json:"base_url"`
-	UserID                       int     `json:"user_id"`
-	Email                        string  `json:"email,omitempty"`
-	Enabled                      bool    `json:"enabled"`
-	ResourceDisplayMode          string  `json:"resource_display_mode"`
-	AccessTokenMasked            string  `json:"access_token_masked,omitempty"`
-	PasswordMasked               string  `json:"password_masked,omitempty"`
-	Status                       string  `json:"status,omitempty"`
-	ErrorMessage                 string  `json:"error_message,omitempty"`
-	LastSyncedAt                 int64   `json:"last_synced_at"`
-	LastSuccessAt                int64   `json:"last_success_at"`
-	WalletBalanceUSD             float64 `json:"wallet_balance_usd"`
-	WalletQuotaUSD               float64 `json:"wallet_quota_usd"`
-	WalletUsedTotalUSD           float64 `json:"wallet_used_total_usd"`
-	WalletUsedQuotaUSD           float64 `json:"wallet_used_quota_usd"`
-	PeriodUsedUSD                float64 `json:"period_used_usd"`
-	SubscriptionRemainingUSD     float64 `json:"subscription_remaining_quota_usd"`
-	SubscriptionTotalQuotaUSD    float64 `json:"subscription_total_quota_usd"`
-	SubscriptionUsedQuotaUSD     float64 `json:"subscription_used_quota_usd"`
-	SubscriptionCount            int     `json:"subscription_count"`
-	SubscriptionEarliestExpireAt int64   `json:"subscription_earliest_expire_at"`
-	HasSubscriptionData          bool    `json:"has_subscription_data"`
-	SubscriptionHasUnlimited     bool    `json:"subscription_has_unlimited"`
-	ObservedCostUSD              float64 `json:"observed_cost_usd"`
-	RemoteQuotaPerUnit           float64 `json:"remote_quota_per_unit"`
-	QuotaPerUnitMismatch         bool    `json:"quota_per_unit_mismatch"`
-	BaselineReady                bool    `json:"baseline_ready"`
-	SnapshotCount                int     `json:"snapshot_count"`
+	Id                           int      `json:"id"`
+	Name                         string   `json:"name"`
+	Remark                       string   `json:"remark,omitempty"`
+	AccountType                  string   `json:"account_type"`
+	BaseURL                      string   `json:"base_url"`
+	UserID                       int      `json:"user_id"`
+	Email                        string   `json:"email,omitempty"`
+	Enabled                      bool     `json:"enabled"`
+	ResourceDisplayMode          string   `json:"resource_display_mode"`
+	GroupName                    string   `json:"group_name"`
+	BalanceAlertThresholdUSD     *float64 `json:"balance_alert_threshold_usd"`
+	AccessTokenMasked            string   `json:"access_token_masked,omitempty"`
+	PasswordMasked               string   `json:"password_masked,omitempty"`
+	Status                       string   `json:"status,omitempty"`
+	ErrorMessage                 string   `json:"error_message,omitempty"`
+	LastSyncedAt                 int64    `json:"last_synced_at"`
+	LastSuccessAt                int64    `json:"last_success_at"`
+	WalletBalanceUSD             float64  `json:"wallet_balance_usd"`
+	WalletQuotaUSD               float64  `json:"wallet_quota_usd"`
+	WalletUsedTotalUSD           float64  `json:"wallet_used_total_usd"`
+	WalletUsedQuotaUSD           float64  `json:"wallet_used_quota_usd"`
+	PeriodUsedUSD                float64  `json:"period_used_usd"`
+	SubscriptionRemainingUSD     float64  `json:"subscription_remaining_quota_usd"`
+	SubscriptionTotalQuotaUSD    float64  `json:"subscription_total_quota_usd"`
+	SubscriptionUsedQuotaUSD     float64  `json:"subscription_used_quota_usd"`
+	SubscriptionCount            int      `json:"subscription_count"`
+	SubscriptionEarliestExpireAt int64    `json:"subscription_earliest_expire_at"`
+	HasSubscriptionData          bool     `json:"has_subscription_data"`
+	SubscriptionHasUnlimited     bool     `json:"subscription_has_unlimited"`
+	ObservedCostUSD              float64  `json:"observed_cost_usd"`
+	RemoteQuotaPerUnit           float64  `json:"remote_quota_per_unit"`
+	QuotaPerUnitMismatch         bool     `json:"quota_per_unit_mismatch"`
+	BaselineReady                bool     `json:"baseline_ready"`
+	SnapshotCount                int      `json:"snapshot_count"`
 }
 
 type upstreamAccountSubscriptionSummary struct {
@@ -199,6 +219,11 @@ func normalizeUpstreamAccount(account UpstreamAccount) UpstreamAccount {
 		account.UserID = 0
 	}
 	account.ResourceDisplayMode = normalizeUpstreamAccountResourceDisplayMode(account.ResourceDisplayMode)
+	account.GroupName = strings.TrimSpace(account.GroupName)
+	if account.BalanceAlertThresholdUSD != nil && validUpstreamAccountAlertThreshold(*account.BalanceAlertThresholdUSD) {
+		threshold := normalizeUpstreamAccountAlertThreshold(*account.BalanceAlertThresholdUSD)
+		account.BalanceAlertThresholdUSD = &threshold
+	}
 	if account.AccountType == UpstreamAccountTypeOpenRouter {
 		account.BaseURL = openRouterAccountBaseURL
 	}
@@ -210,9 +235,15 @@ func normalizeUpstreamAccount(account UpstreamAccount) UpstreamAccount {
 }
 
 func validateUpstreamAccount(account UpstreamAccount, requireSecret bool) error {
+	if account.BalanceAlertThresholdUSD != nil && !validUpstreamAccountAlertThreshold(*account.BalanceAlertThresholdUSD) {
+		return ErrUpstreamAccountAlertThresholdInvalid
+	}
 	account = normalizeUpstreamAccount(account)
 	if account.Name == "" {
 		return ErrUpstreamAccountNameEmpty
+	}
+	if utf8.RuneCountInString(account.GroupName) > 64 {
+		return ErrUpstreamAccountGroupTooLong
 	}
 	switch account.AccountType {
 	case UpstreamAccountTypeNewAPI, UpstreamAccountTypeOpenRouter:
@@ -301,6 +332,8 @@ func buildUpstreamAccountOption(
 		Email:                        account.Email,
 		Enabled:                      account.Enabled,
 		ResourceDisplayMode:          account.ResourceDisplayMode,
+		GroupName:                    account.GroupName,
+		BalanceAlertThresholdUSD:     cloneUpstreamAccountFloat64(account.BalanceAlertThresholdUSD),
 		AccessTokenMasked:            maskUpstreamAccountRemoteSecret(statefulUpstreamAccountToken(account)),
 		PasswordMasked:               maskUpstreamAccountRemoteSecret(statefulUpstreamAccountPassword(account)),
 		Status:                       state.Status,
@@ -407,6 +440,9 @@ func GetUpstreamAccountOptions() ([]UpstreamAccountOption, error) {
 }
 
 func SaveUpstreamAccount(account UpstreamAccount) (*UpstreamAccountOption, error) {
+	if account.BalanceAlertThresholdUSD != nil && !validUpstreamAccountAlertThreshold(*account.BalanceAlertThresholdUSD) {
+		return nil, ErrUpstreamAccountAlertThresholdInvalid
+	}
 	account = normalizeUpstreamAccount(account)
 	var existing UpstreamAccount
 	if account.Id > 0 {
@@ -414,6 +450,12 @@ func SaveUpstreamAccount(account UpstreamAccount) (*UpstreamAccountOption, error
 			return nil, err
 		}
 		existing = normalizeUpstreamAccount(existing)
+		if !account.GroupNameProvided && account.GroupName == "" {
+			account.GroupName = existing.GroupName
+		}
+		if !account.BalanceAlertThresholdUSDProvided && account.BalanceAlertThresholdUSD == nil {
+			account.BalanceAlertThresholdUSD = cloneUpstreamAccountFloat64(existing.BalanceAlertThresholdUSD)
+		}
 		if account.AccessTokenEncrypted == "" {
 			account.AccessTokenEncrypted = existing.AccessTokenEncrypted
 		}
@@ -444,6 +486,12 @@ func SaveUpstreamAccount(account UpstreamAccount) (*UpstreamAccountOption, error
 					return err
 				}
 				existing = *locked
+				if !account.GroupNameProvided && account.GroupName == "" {
+					account.GroupName = existing.GroupName
+				}
+				if !account.BalanceAlertThresholdUSDProvided && account.BalanceAlertThresholdUSD == nil {
+					account.BalanceAlertThresholdUSD = cloneUpstreamAccountFloat64(existing.BalanceAlertThresholdUSD)
+				}
 				hasHistory, err := cashHasAccountHistory(tx, existing.Id)
 				if err != nil {
 					return err
@@ -467,6 +515,8 @@ func SaveUpstreamAccount(account UpstreamAccount) (*UpstreamAccountOption, error
 			existing.PasswordEncrypted = account.PasswordEncrypted
 			existing.Enabled = account.Enabled
 			existing.ResourceDisplayMode = account.ResourceDisplayMode
+			existing.GroupName = account.GroupName
+			existing.BalanceAlertThresholdUSD = cloneUpstreamAccountFloat64(account.BalanceAlertThresholdUSD)
 			return tx.Save(&existing).Error
 		})
 		if err != nil {
@@ -739,6 +789,72 @@ func GetUpstreamAccountTrend(id int, startTimestamp int64, endTimestamp int64, g
 		CustomIntervalMinutes: customIntervalMinutes,
 		Warnings:              uniqueUpstreamAccountWarnings(warnings),
 	}, nil
+}
+
+func cloneUpstreamAccountFloat64(value *float64) *float64 {
+	if value == nil {
+		return nil
+	}
+	cloned := *value
+	return &cloned
+}
+
+func validUpstreamAccountAlertThreshold(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0) && value >= 0 && value <= 1_000_000_000
+}
+
+func normalizeUpstreamAccountAlertThreshold(value float64) float64 {
+	value = math.Round(value*1_000_000) / 1_000_000
+	if value == 0 {
+		return 0
+	}
+	return value
+}
+
+func GetUpstreamAccountSettings() (UpstreamAccountSettings, error) {
+	settings := UpstreamAccountSettings{DefaultBalanceAlertThresholdUSD: DefaultUpstreamAccountBalanceAlertThresholdUSD}
+	var option Option
+	err := DB.Where(Option{Key: UpstreamAccountDefaultBalanceAlertThresholdOptionKey}).First(&option).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return settings, nil
+	}
+	if err != nil {
+		return settings, fmt.Errorf("load upstream account settings: %w", err)
+	}
+	value, err := strconv.ParseFloat(strings.TrimSpace(option.Value), 64)
+	if err != nil || !validUpstreamAccountAlertThreshold(value) {
+		if err == nil {
+			err = ErrUpstreamAccountAlertThresholdInvalid
+		}
+		return settings, fmt.Errorf("invalid stored upstream account alert threshold: %w", err)
+	}
+	settings.DefaultBalanceAlertThresholdUSD = normalizeUpstreamAccountAlertThreshold(value)
+	return settings, nil
+}
+
+func SaveUpstreamAccountSettings(settings UpstreamAccountSettings) (UpstreamAccountSettings, error) {
+	if !validUpstreamAccountAlertThreshold(settings.DefaultBalanceAlertThresholdUSD) {
+		return settings, ErrUpstreamAccountAlertThresholdInvalid
+	}
+	settings.DefaultBalanceAlertThresholdUSD = normalizeUpstreamAccountAlertThreshold(settings.DefaultBalanceAlertThresholdUSD)
+	value := strconv.FormatFloat(settings.DefaultBalanceAlertThresholdUSD, 'f', 6, 64)
+	option := Option{Key: UpstreamAccountDefaultBalanceAlertThresholdOptionKey}
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.FirstOrCreate(&option, Option{Key: UpstreamAccountDefaultBalanceAlertThresholdOptionKey}).Error; err != nil {
+			return err
+		}
+		option.Value = value
+		return tx.Save(&option).Error
+	}); err != nil {
+		return settings, err
+	}
+	common.OptionMapRWMutex.Lock()
+	if common.OptionMap == nil {
+		common.OptionMap = make(map[string]string)
+	}
+	common.OptionMap[UpstreamAccountDefaultBalanceAlertThresholdOptionKey] = value
+	common.OptionMapRWMutex.Unlock()
+	return settings, nil
 }
 
 func sortUpstreamAccountOptions(options []UpstreamAccountOption) {
