@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -26,6 +27,8 @@ const batchUpdateChunkSize = 100
 
 var batchUpdateStores []map[int]int
 var batchUpdateLocks []sync.Mutex
+var batchUpdateExecMu sync.Mutex
+var batchUpdaterStopped atomic.Bool
 
 func init() {
 	for i := 0; i < BatchUpdateTypeCount; i++ {
@@ -35,10 +38,14 @@ func init() {
 }
 
 func InitBatchUpdater() {
+	batchUpdaterStopped.Store(false)
+	interval := time.Duration(common.BatchUpdateInterval) * time.Second
 	gopool.Go(func() {
 		for {
-			time.Sleep(time.Duration(common.BatchUpdateInterval) * time.Second)
-			batchUpdate()
+			time.Sleep(interval)
+			if !stepBatchUpdater() {
+				return
+			}
 		}
 	})
 }
@@ -53,7 +60,30 @@ func addNewRecord(type_ int, id int, value int) {
 	}
 }
 
+func stepBatchUpdater() bool {
+	batchUpdateExecMu.Lock()
+	defer batchUpdateExecMu.Unlock()
+	if batchUpdaterStopped.Load() {
+		return false
+	}
+	batchUpdateLocked()
+	return true
+}
+
+func FlushBatchUpdater() {
+	batchUpdaterStopped.Store(true)
+	if DB != nil {
+		batchUpdate()
+	}
+}
+
 func batchUpdate() {
+	batchUpdateExecMu.Lock()
+	defer batchUpdateExecMu.Unlock()
+	batchUpdateLocked()
+}
+
+func batchUpdateLocked() {
 	stores := make([]map[int]int, BatchUpdateTypeCount)
 	hasData := false
 	for i := 0; i < BatchUpdateTypeCount; i++ {

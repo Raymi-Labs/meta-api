@@ -22,6 +22,16 @@ APP_DIR="${NEWAPI_APP_DIR:-$(select_app_dir /opt/meta-api /opt/newapi)}"
 COMPOSE_FILE="${NEWAPI_COMPOSE_FILE:-$APP_DIR/docker-compose.yml}"
 SERVICE_NAME="${NEWAPI_SERVICE_NAME:-new-api}"
 CONTAINER_NAME="${NEWAPI_CONTAINER_NAME:-new-api-master}"
+DEPLOY_MODE="${NEWAPI_DEPLOY_MODE:-single}"
+BLUE_PORT="${NEWAPI_BLUE_PORT:-3001}"
+GREEN_PORT="${NEWAPI_GREEN_PORT:-3002}"
+NGINX_UPSTREAM_SNIPPET="${NEWAPI_NGINX_UPSTREAM_SNIPPET:-/etc/nginx/snippets/newapi-upstream-server.conf}"
+DRAIN_TIMEOUT="${NEWAPI_DRAIN_TIMEOUT:-315}"
+BLUE_SERVICE="${NEWAPI_BLUE_SERVICE:-new-api-blue}"
+GREEN_SERVICE="${NEWAPI_GREEN_SERVICE:-new-api-green}"
+BLUE_CONTAINER="${NEWAPI_BLUE_CONTAINER:-new-api-blue}"
+GREEN_CONTAINER="${NEWAPI_GREEN_CONTAINER:-new-api-green}"
+NGINX_BIN="${NEWAPI_NGINX_BIN:-nginx}"
 MYSQL_CONTAINER="${NEWAPI_MYSQL_CONTAINER:-newapi-mysql}"
 DOCKER_NETWORK="${NEWAPI_DOCKER_NETWORK:-newapi_default}"
 IMAGE_REPOSITORY="${NEWAPI_IMAGE_REPOSITORY:-ghcr.io/nanashiwang/new-api}"
@@ -45,6 +55,14 @@ PREFLIGHT_USER=""
 PREFLIGHT_CONTAINER=""
 PREFLIGHT_WORK_DIR=""
 RECOVERY_REQUIRED=0
+BG_CUTOVER_COMMITTED=0
+BG_SNIPPET_TOUCHED=0
+BG_STANDBY_TOUCHED=0
+BG_STATE_WRITTEN=0
+BG_RECORD_UPDATE=0
+OLD_CONTAINER_ID=""
+ACTIVE_SLOT=""
+STANDBY_SLOT=""
 RECOVERY_COMPOSE=""
 RECOVERY_IMAGE=""
 RECOVERY_ID=""
@@ -104,46 +122,200 @@ EOF
 }
 
 load_source_config() {
-  local config="${NEWAPI_RELEASE_CONFIG:-/etc/meta-api/release.conf}" values configured_image configured_github
-  if [ ! -e "$config" ] && [ ! -L "$config" ]; then
-    [ -z "${NEWAPI_RELEASE_CONFIG:-}" ] || die "release source configuration does not exist"
-    return 0
-  fi
-  # Parse data, never source shell. A writable or redirected source config could
-  # otherwise make root deploy an untrusted image.
-  values="$(python3 - "$config" <<'PY'
+  local config="${NEWAPI_RELEASE_CONFIG:-/etc/meta-api/release.conf}" values
+  # Read only a fixed vocabulary. Neither configuration data nor overrides are shell code.
+  values="$(python3 - "$config" "$IMAGE_REPOSITORY" "$GITHUB_REPOSITORY" "$HEALTH_URL" <<'PY_SOURCE_CFG'
 import os,re,stat,sys
 from pathlib import Path
+from urllib.parse import urlsplit
+
+def validate(k, v):
+    if not re.fullmatch(patterns[k], v): raise ValueError(k)
+    if k in bounds and not bounds[k][0] <= int(v) <= bounds[k][1]: raise ValueError(k)
+    if k == 'NEWAPI_NGINX_UPSTREAM_SNIPPET' and '..' in v: raise ValueError(k)
+
+patterns = {'NEWAPI_IMAGE_REPOSITORY': r'[a-z0-9.-]+(?::[0-9]+)?(?:/[a-z0-9._-]+)+',
+            'NEWAPI_GITHUB_REPOSITORY': r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',
+            'NEWAPI_DEPLOY_MODE': r'single|blue-green', 'NEWAPI_BLUE_PORT': r'[0-9]{1,5}',
+            'NEWAPI_GREEN_PORT': r'[0-9]{1,5}', 'NEWAPI_NGINX_UPSTREAM_SNIPPET': r'/[A-Za-z0-9._/-]+\.conf',
+            'NEWAPI_DRAIN_TIMEOUT': r'[0-9]{1,4}'}
+bounds = {'NEWAPI_BLUE_PORT': (1024,65535), 'NEWAPI_GREEN_PORT': (1024,65535), 'NEWAPI_DRAIN_TIMEOUT': (1,3660)}
 try:
-    p=Path(sys.argv[1])
-    if not p.is_absolute() or '..' in p.parts or p.is_symlink() or p.parent.is_symlink(): raise ValueError()
-    p=p.parent.resolve()/p.name
-    info=p.stat()
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022: raise ValueError()
-    for parent in [p.parent, *p.parent.parents]:
-        info=parent.stat()
-        if parent.is_symlink() or info.st_uid not in (0,os.geteuid()): raise ValueError()
-        if info.st_mode & 0o022 and not (parent != p.parent and info.st_uid == 0 and info.st_mode & stat.S_ISVTX): raise ValueError()
-    data={}
-    patterns={'NEWAPI_IMAGE_REPOSITORY':r'[a-z0-9.-]+(?::[0-9]+)?(?:/[a-z0-9._-]+)+',
-              'NEWAPI_GITHUB_REPOSITORY':r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+'}
-    for line in p.read_text().splitlines():
-        if not line.strip() or line.lstrip().startswith('#'): continue
-        key,sep,value=line.partition('=')
-        if sep != '=' or key not in patterns or key in data or not re.fullmatch(patterns[key],value): raise ValueError()
-        data[key]=value
-    if set(data) != set(patterns): raise ValueError()
-    print(data['NEWAPI_IMAGE_REPOSITORY'])
-    print(data['NEWAPI_GITHUB_REPOSITORY'])
-except (OSError,ValueError):
-    print('unsafe or invalid release source configuration',file=sys.stderr)
-    raise SystemExit(1)
-PY
+    p=Path(sys.argv[1]); data={}
+    if os.path.lexists(p):
+        if not p.is_absolute() or '..' in p.parts or p.is_symlink() or p.parent.is_symlink(): raise ValueError('path')
+        p=p.parent.resolve()/p.name
+        info=p.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022: raise ValueError('file permissions')
+        for parent in [p.parent, *p.parent.parents]:
+            info=parent.stat()
+            if parent.is_symlink() or info.st_uid not in (0,os.geteuid()): raise ValueError('directory owner')
+            if info.st_mode & 0o022 and not (parent != p.parent and info.st_uid == 0 and info.st_mode & stat.S_ISVTX): raise ValueError('directory permissions')
+        for line in p.read_text().splitlines():
+            if not line.strip() or line.lstrip().startswith('#'): continue
+            key,sep,value=line.partition('=')
+            if not sep or key not in patterns or key in data: raise ValueError('unknown or duplicate key')
+            validate(key,value); data[key]=value
+        if not {'NEWAPI_IMAGE_REPOSITORY','NEWAPI_GITHUB_REPOSITORY'} <= data.keys(): raise ValueError('missing repository')
+    elif os.environ.get('NEWAPI_RELEASE_CONFIG'): raise ValueError('configuration does not exist')
+    defaults = [*sys.argv[2:4], 'single', '3001', '3002', '/etc/nginx/snippets/newapi-upstream-server.conf', '315']
+    for k, default in zip(patterns, defaults):
+        v = os.environ.get(k, data.get(k, default)); validate(k,v)
+        data[k] = str(int(v)) if k in bounds else v
+    if data['NEWAPI_DEPLOY_MODE'] == 'blue-green':
+        gateway_port = urlsplit(sys.argv[4]).port or 3000
+        if len({gateway_port, int(data['NEWAPI_BLUE_PORT']), int(data['NEWAPI_GREEN_PORT'])}) != 3: raise ValueError('conflicting gateway/slot ports')
+    print('\t'.join(data[k] for k in patterns))
+except (OSError,ValueError) as e:
+    sys.exit(f'unsafe or invalid release source configuration: {e}')
+PY_SOURCE_CFG
 )" || die "cannot load release source configuration: $config"
-  configured_image="${values%%$'\n'*}"
-  configured_github="${values#*$'\n'}"
-  IMAGE_REPOSITORY="${NEWAPI_IMAGE_REPOSITORY:-$configured_image}"
-  GITHUB_REPOSITORY="${NEWAPI_GITHUB_REPOSITORY:-$configured_github}"
+  IFS=$'\t' read -r IMAGE_REPOSITORY GITHUB_REPOSITORY DEPLOY_MODE BLUE_PORT GREEN_PORT NGINX_UPSTREAM_SNIPPET DRAIN_TIMEOUT <<<"$values"
+  if [ "$DEPLOY_MODE" = blue-green ]; then
+    local name
+    for name in "$BLUE_SERVICE" "$GREEN_SERVICE" "$BLUE_CONTAINER" "$GREEN_CONTAINER"; do
+      [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || die "invalid slot service/container name"
+    done
+    [[ "$BLUE_SERVICE" != "$GREEN_SERVICE" && "$BLUE_CONTAINER" != "$GREEN_CONTAINER" && "$BLUE_CONTAINER" != "$MYSQL_CONTAINER" && "$GREEN_CONTAINER" != "$MYSQL_CONTAINER" ]] || die "slot names must be distinct from one another and the database"
+  fi
+}
+
+# The installed release engine is self-contained. All snippet I/O (including
+# snapshots and rollback) traverses the same checked directory descriptors.
+nginx_snippet() {
+  python3 - "$NGINX_UPSTREAM_SNIPPET" "$BLUE_PORT" "$GREEN_PORT" "$@" <<'PY_NGINX'
+import os, re, secrets, stat, sys
+from pathlib import Path
+
+path, blue, green, action, *args = sys.argv[1:]
+def require(ok, message):
+    if not ok: raise ValueError(message)
+def validate_file(s):
+    require(stat.S_ISREG(s.st_mode) and s.st_nlink == 1 and s.st_uid in (0,os.geteuid()) and not s.st_mode & 0o022, 'unsafe snippet file')
+def read_at(directory, name):
+    with os.fdopen(os.open(name, os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK, dir_fd=directory), 'rb') as f:
+        validate_file(os.fstat(f.fileno()))
+        data = f.read(65537)
+        require(len(data) <= 65536, 'oversized snippet')
+        return data
+def port(data):
+    # Reject other directives, hidden includes, down/backup and extra peers;
+    # accepting just the first plausible server would pick the wrong container.
+    text = re.sub(r'#[^\n]*', '', data.decode('ascii')).strip()
+    match = re.fullmatch(r'server\s+127\.0\.0\.1:(\d+)(?:\s+max_fails=0)?\s*;', text)
+    require(match and match[1] in (blue,green), 'expected exactly one active blue or green upstream server')
+    return match[1]
+
+d = None; tmp = None
+try:
+    require(re.fullmatch(r'/[A-Za-z0-9._/-]+\.conf',path) and '..' not in path, 'invalid snippet path')
+    parts = Path(path).parts[1:]
+    if sys.platform == 'darwin' and parts[0] in ('etc','tmp','var') and os.path.realpath('/'+parts[0]) == '/private/'+parts[0]:
+        parts = ('private', *parts)
+    flags = os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW
+    d = os.open('/',flags)
+    for idx, segment in enumerate(parts[:-1]):
+        child = os.open(segment,flags,dir_fd=d); os.close(d); d=child
+        info = os.fstat(d)
+        sticky_ancestor = idx < len(parts)-2 and info.st_uid == 0 and info.st_mode & stat.S_ISVTX
+        require(info.st_uid in (0,os.geteuid()) and (not info.st_mode & 0o022 or sticky_ancestor), 'unsafe snippet directory')
+    name = parts[-1]
+    if action in ('port','snapshot'):
+        data = read_at(d,name); current = port(data)
+        if action == 'port': print(current)
+        else:
+            require(current == args[0], 'upstream changed before snapshot')
+            sys.stdout.buffer.write(data)
+    elif action in ('write','restore'):
+        wanted, *snapshot = args
+        require(wanted in (blue,green), 'unknown upstream port')
+        try: validate_file(os.stat(name,dir_fd=d,follow_symlinks=False))
+        except FileNotFoundError: pass
+        if action == 'restore':
+            data = read_at(None,snapshot[0]); require(port(data) == wanted,'wrong backup peer')
+        else: data = f'# Managed by newapi-release (blue-green); do not edit manually.\nserver 127.0.0.1:{wanted} max_fails=0;\n'.encode('ascii')
+        new = '.newapi-upstream-' + secrets.token_hex(16)
+        fd = os.open(new,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=d); tmp=new
+        with os.fdopen(fd,'wb') as f:
+            f.write(data); f.flush(); os.fchmod(fd,0o644); os.fsync(fd)
+            require(stat.S_IMODE(os.fstat(fd).st_mode) == 0o644, 'wrong snippet mode')
+        os.rename(tmp,name,src_dir_fd=d,dst_dir_fd=d); tmp=None
+        os.fsync(d)
+    else: raise ValueError('unknown snippet action')
+except (ValueError,OSError) as e: sys.exit('invalid Nginx upstream snippet: '+str(e))
+finally:
+    if tmp is not None: os.unlink(tmp,dir_fd=d)
+    if d is not None: os.close(d)
+PY_NGINX
+}
+
+read_nginx_upstream_port() { nginx_snippet port; }
+write_nginx_upstream_snippet() { nginx_snippet write "$1"; }
+
+select_active_slot() {
+  NGINX_UPSTREAM_PORT="$(read_nginx_upstream_port)" || die "cannot select active slot"
+  if [ "$NGINX_UPSTREAM_PORT" = "$BLUE_PORT" ]; then
+    ACTIVE_SLOT=blue SERVICE_NAME="$BLUE_SERVICE" CONTAINER_NAME="$BLUE_CONTAINER" ACTIVE_PORT="$BLUE_PORT"
+    STANDBY_SLOT=green STANDBY_SERVICE="$GREEN_SERVICE" STANDBY_CONTAINER="$GREEN_CONTAINER" STANDBY_PORT="$GREEN_PORT"
+  else
+    ACTIVE_SLOT=green SERVICE_NAME="$GREEN_SERVICE" CONTAINER_NAME="$GREEN_CONTAINER" ACTIVE_PORT="$GREEN_PORT"
+    STANDBY_SLOT=blue STANDBY_SERVICE="$BLUE_SERVICE" STANDBY_CONTAINER="$BLUE_CONTAINER" STANDBY_PORT="$BLUE_PORT"
+  fi
+}
+
+bg_state_aligned() {
+  [[ "${STATE_DEPLOY_MODE:-}" = blue-green && "${STATE_ACTIVE_SLOT:-}" = "$ACTIVE_SLOT" && "${STATE_STANDBY_SLOT:-}" = "$STANDBY_SLOT" ]]
+}
+
+# Never treat an unavailable daemon or permission error as a missing standby.
+bg_container_snapshot() {
+  local name="$1" names snapshot
+  # Docker can emit a blank line even for a missing container. Discard all
+  # stdout from failed inspect before printing the explicit missing sentinel.
+  if snapshot="$(timeout --kill-after=2 8 docker inspect -f '{{.Id}} {{.Image}} {{.State.Status}}' "$name" 2>/dev/null)"; then
+    [[ "$snapshot" =~ ^[^[:space:]]+\ [^[:space:]]+\ [a-z]+$ ]] || return 1
+    printf '%s\n' "$snapshot"; return 0
+  fi
+  names="$(timeout --kill-after=2 8 docker ps -a --format '{{.Names}}')" || return 1
+  if grep -Fxq -- "$name" <<<"$names"; then return 1; fi
+  printf '%s\n' '- - missing'
+}
+
+bg_health_response() {
+  # nginx -s reload only signals the master. A success response from the old
+  # workers is NOT evidence that new connections have reached the new slot.
+  curl --noproxy '*' -sSi --connect-timeout 2 --max-time 5 "$1" 2>/dev/null |
+    python3 -c 'import http.client, io, json, sys
+raw=sys.stdin.buffer.read(); head,sep,body=raw.partition(b"\r\n\r\n")
+status,_,headers=head.partition(b"\r\n")
+if not sep or status.split()[1:2] != [b"200"]: sys.exit(1)
+h=http.client.parse_headers(io.BytesIO(headers+b"\r\n\r\n")); peer=sys.argv[1]
+sys.exit(0 if (not peer or h.get_all("X-Newapi-Upstream") == ["127.0.0.1:"+peer]) and json.loads(body).get("success") is True else 1)' "${2:-}" 2>/dev/null
+}
+
+wait_for_bg_gateway() {
+  local port="$1" deadline=$((SECONDS + HEALTH_TIMEOUT))
+  while :; do
+    if bg_health_response "$HEALTH_URL" "$port"; then return 0; fi
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep 1
+  done
+}
+
+wait_for_slot_health() {
+  local container="$1" expected="$2" url="$3" deadline=$((SECONDS + HEALTH_TIMEOUT)) stable=0 snapshot
+  while :; do
+    snapshot="$(timeout --kill-after=2 8 docker inspect -f '{{.State.Status}} {{.Image}} {{.RestartCount}}' "$container")" || return 1
+    [[ "$snapshot" = "running $expected 0" ]] || return 1
+    # Consume the entire stream (no early grep/SIGPIPE false negatives); a
+    # log read error also fails closed. This container was just recreated.
+    timeout --kill-after=2 10 docker logs "$container" 2>&1 | awk 'tolower($0) ~ /error 1091|drop foreign key|\[fatal\]|panic detected/ { bad=1 } END { exit bad }' || return 1
+    if bg_health_response "$url"; then
+      stable=$((stable + 1)); [ "$stable" -lt 2 ] || return 0
+    else stable=0; fi
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep 1
+  done
 }
 
 require_command() {
@@ -159,7 +331,7 @@ check_prerequisites() {
     require_command "$required_command"
   done
   docker compose version >/dev/null
-  docker inspect "$CONTAINER_NAME" >/dev/null
+  if [ "$DEPLOY_MODE" = single ]; then docker inspect "$CONTAINER_NAME" >/dev/null; fi
   docker inspect "$MYSQL_CONTAINER" >/dev/null
   [[ "$HEALTH_TIMEOUT" =~ ^[0-9]+$ ]] && [ "$HEALTH_TIMEOUT" -gt 0 ] \
     || die "NEWAPI_HEALTH_TIMEOUT must be a positive integer"
@@ -231,6 +403,7 @@ PY
   # the existing inode and contents so all maintenance tools share one flock.
   exec 9>>"$lock_path"
   flock -n 9 || die "another new-api deployment or maintenance operation holds $LOCK_FILE; inspect it before retrying (do not delete the lock file)"
+  if [ "$DEPLOY_MODE" = blue-green ]; then select_active_slot; fi
 }
 
 require_no_snapshot_ddl_guard() {
@@ -246,6 +419,10 @@ require_no_snapshot_ddl_guard() {
 }
 
 require_online_update_source() {
+  if [ "$DEPLOY_MODE" = blue-green ]; then
+    [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER_NAME")" = true ] && bg_health_response "http://127.0.0.1:$ACTIVE_PORT/api/status" && wait_for_bg_gateway "$ACTIVE_PORT" || die 'source service is offline or gateway routes to a different slot'
+    return
+  fi
   [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER_NAME")" = "true" ] \
     && curl -fsS --connect-timeout 2 --max-time 5 "$HEALTH_URL" >/dev/null 2>&1 \
     || die "source service is offline; run newapi-restart or use newapi-rollback before updating (do not stop it before backup/preflight)"
@@ -291,7 +468,7 @@ command_restart() { command_container_recovery restart "$@"; }
 command_start() { command_container_recovery start "$@"; }
 
 command_container_recovery() {
-  local mode="$1" snapshot container_id running_id state operation operation_timeout
+  local mode="$1" snapshot container_id running_id state operation operation_timeout restart_flag=--timeout
   shift
   parse_dry_run "$@"
   [ "${#POSITIONAL_ARGS[@]}" -eq 0 ] || die "$mode accepts only --dry-run"
@@ -318,9 +495,10 @@ command_container_recovery() {
   # Startup can execute automatic schema migrations even for the current image.
   # Check before stopping a running container, not after its replacement starts.
   require_no_snapshot_ddl_guard
+  if [[ "$DEPLOY_MODE" = blue-green && "$operation" = restart ]]; then restart_flag="$(bg_timeout_flag restart)" || die 'cannot bound restart'; fi
   operation_timeout=$((RESTART_STOP_TIMEOUT + 15))
   if { [ "$operation" = start ] && timeout --kill-after=5 "$operation_timeout" docker start "$container_id" >/dev/null; } \
-    || { [ "$operation" = restart ] && timeout --kill-after=5 "$operation_timeout" docker restart --timeout "$RESTART_STOP_TIMEOUT" "$container_id" >/dev/null; }; then
+    || { [ "$operation" = restart ] && timeout --kill-after=5 "$operation_timeout" docker restart "$restart_flag" "$RESTART_STOP_TIMEOUT" "$container_id" >/dev/null; }; then
     log "Docker 已接受 ${operation}，正在检查应用健康（最多 ${HEALTH_TIMEOUT}s）"
     if wait_for_restart_health "$container_id" "$running_id"; then
       append_history "$operation" "$running_id" "$running_id" success "" || log "WARNING: cannot write restart history" >&2
@@ -343,6 +521,7 @@ command_stop() {
   [ "${#POSITIONAL_ARGS[@]}" -eq 0 ] || die "stop accepts only --yes and --dry-run"
   [ "$confirmed" -eq 1 ] || [ "$DRY_RUN" -eq 1 ] || die "停止应用会中断请求；请使用 meta-api stop 确认，或明确传入 --yes"
   acquire_lock
+  if [ "$DEPLOY_MODE" = blue-green ]; then bg_stop_both; return; fi
   snapshot="$(timeout --kill-after=5 10 docker inspect -f '{{.Id}} {{.Image}} {{.State.Status}}' "$CONTAINER_NAME")" \
     || die "cannot inspect application; no container stopped"
   read -r container_id running_id state <<<"$snapshot"
@@ -732,7 +911,7 @@ safe_label() {
 }
 
 copy_recovery_configuration() {
-  python3 - "$APP_DIR" "$COMPOSE_FILE" "$STATE_FILE" "$ACTIVE_BACKUP_DIR" <<'PY_CONFIG'
+  python3 - "$APP_DIR" "$COMPOSE_FILE" "$STATE_FILE" "$ACTIVE_BACKUP_DIR" <<'PY_CONFIG' || return 1
 import os
 from pathlib import Path
 import stat
@@ -798,6 +977,9 @@ except (OSError, ValueError):
     print("ERROR: recovery configuration is missing, unsafe or changed; database dump was not started", file=sys.stderr)
     sys.exit(1)
 PY_CONFIG
+  if [ "$DEPLOY_MODE" = blue-green ]; then
+    nginx_snippet snapshot "$ACTIVE_PORT" >"$ACTIVE_BACKUP_DIR/nginx-upstream-before.conf"
+  fi
 }
 
 create_database_backup() {
@@ -1004,24 +1186,30 @@ finalize_recovery_backup() {
     printf 'TARGET_IMAGE=%q\n' "$TARGET_IMAGE"
     printf 'TARGET_ID=%q\n' "$TARGET_ID"
     printf 'TARGET_VERSION=%q\n' "$TARGET_VERSION"
+    if [ "$DEPLOY_MODE" = blue-green ]; then
+      printf 'DEPLOY_MODE=blue-green\nSOURCE_SLOT=%s\nTARGET_SLOT=%s\n' "$OLD_SLOT" "$NEW_SLOT"
+    fi
     printf 'SEALED_AT=%q\n' "$(timestamp_iso)"
   } >"$ACTIVE_BACKUP_DIR/recovery-metadata.env" || return
+  if [ "$DEPLOY_MODE" = blue-green ]; then
+    nginx_snippet snapshot "$NEW_PORT" >"$ACTIVE_BACKUP_DIR/nginx-upstream-after.conf" || return
+  fi
   docker logs "$CONTAINER_NAME" >"$ACTIVE_BACKUP_DIR/deploy-success.log" 2>&1 || return
   backup_manifest seal "$ACTIVE_BACKUP_DIR"
 }
 
 replace_compose_image() {
-  local target="$1"
+  local target="$1" service="${2:-$SERVICE_NAME}"
   local temporary_file file_mode
   temporary_file="$(mktemp "$APP_DIR/.docker-compose.yml.XXXXXX")"
   file_mode="$(stat -c '%a' "$COMPOSE_FILE" 2>/dev/null || stat -f '%Lp' "$COMPOSE_FILE")"
   chmod "$file_mode" "$temporary_file"
 
-  awk -v service="$SERVICE_NAME" -v target="$target" '
-    BEGIN { in_service = 0; replaced = 0 }
-    $0 == "  " service ":" { in_service = 1; print; next }
-    in_service && $0 ~ /^  [^[:space:]][^:]*:[[:space:]]*$/ { in_service = 0 }
-    in_service && $0 ~ /^[[:space:]]+image:[[:space:]]*/ {
+  awk -v service="$service" -v target="$target" '
+    /^services:[[:space:]]*$/ { services = 1; print; next }
+    /^[^[:space:]#]/ { services = in_service = 0 }
+    services && /^  [^[:space:]#]/ { in_service = ($0 == "  " service ":") }
+    in_service && /^    image:[[:space:]]*/ {
       match($0, /^[[:space:]]*/)
       print substr($0, 1, RLENGTH) "image: " target
       replaced++
@@ -1031,25 +1219,25 @@ replace_compose_image() {
     END { if (replaced != 1) exit 42 }
   ' "$COMPOSE_FILE" >"$temporary_file" || {
     rm -f "$temporary_file"
-    die "could not replace image for service $SERVICE_NAME"
+    die "could not replace image for service $service"
   }
 
-  docker compose -f "$temporary_file" config >/dev/null
+  docker compose -f "$temporary_file" config >/dev/null || { rm -f -- "$temporary_file"; die "invalid composed deployment"; }
   mv "$temporary_file" "$COMPOSE_FILE"
-  [ "$(compose_service_image)" = "$target" ] || die "compose did not resolve target image"
+  [ "$(compose_service_image "$service")" = "$target" ] || die "compose did not resolve target image"
 }
 
 compose_service_image() {
-  docker compose -f "$COMPOSE_FILE" config | awk -v service="$SERVICE_NAME" '
-    $0 == "  " service ":" { in_service = 1; next }
-    in_service && $0 ~ /^  [^[:space:]][^:]*:[[:space:]]*$/ { exit 42 }
+  docker compose -f "$COMPOSE_FILE" config | awk -v service="${1:-$SERVICE_NAME}" '
+    /^services:[[:space:]]*$/ { services = 1; next }
+    /^[^[:space:]#]/ { services = in_service = 0 }
+    services && /^  [^[:space:]#]/ { in_service = ($0 == "  " service ":") }
     in_service && $0 ~ /^    image:[[:space:]]*/ {
       sub(/^    image:[[:space:]]*/, "")
       print
-      found = 1
-      exit
+      found++
     }
-    END { if (!found) exit 42 }
+    END { if (found != 1) exit 42 }
   '
 }
 
@@ -1057,8 +1245,8 @@ write_state() {
   local current_image="$1" current_id="$2" current_version="$3"
   local previous_image="$4" previous_id="$5" previous_version="$6" backup_dir="$7"
   local temporary_file
-  install -d -m 700 "$STATE_DIR"
-  temporary_file="$(mktemp "$STATE_DIR/.state.XXXXXX")"
+  install -d -m 700 "$STATE_DIR" || return 1
+  temporary_file="$(mktemp "$STATE_DIR/.state.XXXXXX")" || return 1
   {
     printf 'CURRENT_IMAGE=%q\n' "$current_image"
     printf 'CURRENT_ID=%q\n' "$current_id"
@@ -1068,7 +1256,10 @@ write_state() {
     printf 'PREVIOUS_VERSION=%q\n' "$previous_version"
     printf 'LAST_BACKUP_DIR=%q\n' "$backup_dir"
     printf 'UPDATED_AT=%q\n' "$(timestamp_iso)"
-  } >"$temporary_file"
+    if [ "$DEPLOY_MODE" = blue-green ]; then
+      printf 'DEPLOY_MODE=blue-green\nACTIVE_SLOT=%s\nSTANDBY_SLOT=%s\n' "$ACTIVE_SLOT" "$STANDBY_SLOT"
+    fi
+  } >"$temporary_file" || { rm -f "$temporary_file"; return 1; }
   mv "$temporary_file" "$STATE_FILE"
 }
 
@@ -1081,8 +1272,11 @@ append_history() {
 
 load_state() {
   [ -f "$STATE_FILE" ] || die "release state is not initialized; run: newapi-release init [previous-sha]"
+  # Do not let saved metadata override the operator's mode or the live upstream.
+  local DEPLOY_MODE="" ACTIVE_SLOT="" STANDBY_SLOT=""
   # shellcheck disable=SC1090
   source "$STATE_FILE"
+  STATE_DEPLOY_MODE="$DEPLOY_MODE" STATE_ACTIVE_SLOT="$ACTIVE_SLOT" STATE_STANDBY_SLOT="$STANDBY_SLOT"
 }
 
 # The receipt table is an irreversible capability marker, even while empty.
@@ -1112,8 +1306,169 @@ $capabilities
   esac
 }
 
+# Docker 27 calls this option --time; newer CLIs document --timeout. Probe
+# locally before cutover, never retry an ambiguous stop with another flag.
+bg_timeout_flag() {
+  local help
+  help="$(docker "$1" --help)" || return 1
+  case "$help" in
+    *--timeout\ *) printf '%s\n' --timeout ;;
+    *--time\ *) printf '%s\n' -t ;;
+    *) log "cannot determine Docker $1 timeout option" >&2; return 1 ;;
+  esac
+}
+
+bg_stop_container() {
+  local id="$1" disable="$2" state result flag
+  flag="$(bg_timeout_flag stop)" || return 1
+  if [ "$disable" = yes ]; then
+    timeout --kill-after=2 10 docker update --restart=no "$id" >/dev/null || return 1
+    [ "$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$id")" = no ] || return 1
+  fi
+  state="$(docker inspect -f '{{.State.Status}}' "$id")" || return 1
+  case "$state" in
+    created|exited) return 0 ;;
+    running|restarting) ;;
+    *) return 1 ;;
+  esac
+  timeout --kill-after=10 "$((DRAIN_TIMEOUT + 20))" docker stop "$flag" "$DRAIN_TIMEOUT" "$id" >/dev/null || return 1
+  result="$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}' "$id")" || return 1
+  [ "$result" = 'exited 0 false' ] || { log "drain not graceful: $id ($result)" >&2; return 1; }
+}
+
+bg_stop_both() {
+  local active standby id image state standby_id standby_image standby_state result=0
+  active="$(bg_container_snapshot "$CONTAINER_NAME")" && standby="$(bg_container_snapshot "$STANDBY_CONTAINER")" || die "cannot inspect both slots; nothing stopped"
+  read -r id image state <<<"$active"; read -r standby_id standby_image standby_state <<<"$standby"
+  case "$state" in exited|created|running|restarting) ;; *) die "invalid active state: $state" ;; esac
+  case "$standby_state" in missing|exited|created|running|restarting) ;; *) die "invalid standby state: $standby_state" ;; esac
+  log "stop active=$CONTAINER_NAME ($state), standby=$STANDBY_CONTAINER ($standby_state)"
+  [ "$DRY_RUN" -eq 0 ] || { log 'dry-run: no slots stopped'; return 0; }
+  append_history stop "$image" "$image" started ""
+  if [ "$standby_state" != missing ]; then bg_stop_container "$standby_id" yes || result=1; fi
+  bg_stop_container "$id" no || result=1
+  # Confirm the names still identify the containers that were stopped.
+  active="$(bg_container_snapshot "$CONTAINER_NAME")" && standby="$(bg_container_snapshot "$STANDBY_CONTAINER")" || result=1
+  case "$active" in "$id $image exited"|"$id $image created") ;; *) result=1 ;; esac
+  case "$standby" in "$standby_id $standby_image exited"|"$standby_id $standby_image created"|'- - missing') ;; *) result=1 ;; esac
+  if [ "$result" -ne 0 ]; then append_history stop "$image" "$image" failed "" || :; die 'both slots could not be confirmed stopped'; fi
+  append_history stop "$image" "$image" success ""
+  log 'both application slots stopped; dependencies unchanged'
+}
+
+bg_verify_compose_identity() {
+  local service="$1" id="$2" listed
+  listed="$(docker compose -f "$COMPOSE_FILE" ps --all --quiet "$service")" || return 1
+  if [ "$id" = - ]; then [ -z "$listed" ]; else [ "$listed" = "$id" ]; fi
+}
+
+bg_write_committed_state() {
+  ACTIVE_SLOT="$NEW_SLOT" STANDBY_SLOT="$OLD_SLOT"
+  SERVICE_NAME="$NEW_SERVICE" CONTAINER_NAME="$NEW_CONTAINER"
+  write_state "$TARGET_IMAGE" "$TARGET_ID" "$TARGET_VERSION" "$BG_PREVIOUS_IMAGE" "$BG_PREVIOUS_ID" "$BG_PREVIOUS_VERSION" "$BG_LAST_BACKUP" || return 1
+  BG_STATE_WRITTEN=1
+}
+
+deploy_target_blue_green() {
+  local active standby standby_id standby_image standby_state expected_source_id="$6"
+  RECOVERY_COMPOSE="$1"; BG_PREVIOUS_IMAGE="$2" BG_PREVIOUS_ID="$3" BG_PREVIOUS_VERSION="$4" BG_LAST_BACKUP="$5"
+  OLD_SLOT="$ACTIVE_SLOT" OLD_CONTAINER="$CONTAINER_NAME" OLD_PORT="$ACTIVE_PORT"
+  NEW_SLOT="$STANDBY_SLOT" NEW_SERVICE="$STANDBY_SERVICE" NEW_CONTAINER="$STANDBY_CONTAINER" NEW_PORT="$STANDBY_PORT"
+  "$NGINX_BIN" -t || die 'pre-switch nginx configuration is invalid'
+  bg_timeout_flag stop >/dev/null || die 'cannot guarantee a bounded Docker drain'
+  [ "$(read_nginx_upstream_port)" = "$OLD_PORT" ] || die 'upstream changed during preparation'
+  active="$(bg_container_snapshot "$OLD_CONTAINER")" && standby="$(bg_container_snapshot "$NEW_CONTAINER")" || die 'cannot identify slot containers'
+  read -r OLD_CONTAINER_ID RECOVERY_ID BG_OLD_STATE <<<"$active"
+  read -r standby_id standby_image standby_state <<<"$standby"
+  case "$BG_OLD_STATE" in running|exited|created) ;; *) die "unexpected source slot state: $BG_OLD_STATE" ;; esac
+  case "$standby_state" in exited|created|missing) ;; *) die "standby is not idle: $standby_state; inspect both slots before retrying" ;; esac
+  # Ensure Compose cannot recreate the serving container via a renamed/misbound service.
+  bg_verify_compose_identity "$SERVICE_NAME" "$OLD_CONTAINER_ID" && bg_verify_compose_identity "$NEW_SERVICE" "$standby_id" || die 'Compose services do not identify the configured slots'
+  [ "$RECOVERY_ID" = "$expected_source_id" ] || die 'source image changed during preparation'
+  RECOVERY_IMAGE="$(actual_image)"
+  verify_enterprise_receipt_capability "$TARGET_ID" || die 'enterprise financial data is incompatible with target image'
+  cmp -s "$COMPOSE_FILE" "$RECOVERY_COMPOSE" || die 'compose changed during preparation'
+  RECOVERY_STATE_SNAPSHOT="$ACTIVE_BACKUP_DIR/release-state-before.env"
+  if [ -f "$STATE_FILE" ]; then cp -a "$STATE_FILE" "$RECOVERY_STATE_SNAPSHOT"; RECOVERY_STATE_EXISTED=1; fi
+  BG_SNIPPET_BEFORE="$ACTIVE_BACKUP_DIR/nginx-upstream-before.conf"
+  if [ ! -e "$BG_SNIPPET_BEFORE" ]; then nginx_snippet snapshot "$OLD_PORT" >"$BG_SNIPPET_BEFORE"; fi
+  nginx_snippet snapshot "$OLD_PORT" | cmp -s - "$BG_SNIPPET_BEFORE" || die 'upstream changed since backup'
+  RECOVERY_REQUIRED=1
+  replace_compose_image "$TARGET_IMAGE" "$NEW_SERVICE"
+  BG_STANDBY_TOUCHED=1
+  docker compose -f "$COMPOSE_FILE" up -d --no-deps --force-recreate "$NEW_SERVICE"
+  wait_for_slot_health "$NEW_CONTAINER" "$TARGET_ID" "http://127.0.0.1:$NEW_PORT/api/status" || die 'standby failed direct health checks'
+  BG_SNIPPET_TOUCHED=1 # arm before rename: a signal may arrive before the next shell command
+  write_nginx_upstream_snippet "$NEW_PORT"
+  "$NGINX_BIN" -t && "$NGINX_BIN" -s reload || die 'new upstream failed nginx test or reload'
+  wait_for_bg_gateway "$NEW_PORT" || die 'gateway did not confirm the new healthy peer'
+  BG_CUTOVER_COMMITTED=1
+  trap '' HUP
+  bg_write_committed_state || die 'cutover committed but state write failed'
+  RECOVERY_REQUIRED=0
+  bg_stop_container "$OLD_CONTAINER_ID" yes || die 'cutover committed but old slot drain failed'
+}
+
+bg_diagnostics() {
+  # A sealed package is immutable. Never invalidate it with a late diagnostic.
+  [ ! -e "$ACTIVE_BACKUP_DIR/SHA256SUMS" ] || return 0
+  timeout --kill-after=2 10 docker logs "$NEW_CONTAINER" >"$ACTIVE_BACKUP_DIR/failed-deployment.log" 2>&1 || :
+  if [ "$BG_CUTOVER_COMMITTED" = 1 ]; then
+    timeout --kill-after=2 10 docker logs "$OLD_CONTAINER_ID" >"$ACTIVE_BACKUP_DIR/old-slot-drain.log" 2>&1 || :
+  fi
+}
+
+bg_recover() {
+  local snapshot id image state restored=1 result=0
+  bg_diagnostics
+  if [ "$BG_CUTOVER_COMMITTED" = 1 ]; then
+    log 'cutover already committed; retaining the new slot and retrying old-slot stop' >&2
+    if [ "$BG_STATE_WRITTEN" != 1 ]; then bg_write_committed_state || log 'CRITICAL: repair state with init after inspection' >&2; fi
+    bg_stop_container "$OLD_CONTAINER_ID" yes || log "CRITICAL: verify restart policy and state of $OLD_CONTAINER_ID" >&2
+    append_history drain "$RECOVERY_IMAGE" "$TARGET_IMAGE" failed "$ACTIVE_BACKUP_DIR" || :
+    return
+  fi
+  if [ "$BG_SNIPPET_TOUCHED" = 1 ]; then
+    nginx_snippet restore "$OLD_PORT" "$BG_SNIPPET_BEFORE" && "$NGINX_BIN" -t && "$NGINX_BIN" -s reload || restored=0
+    if [ "$BG_OLD_STATE" = running ] && [ "$restored" = 1 ]; then wait_for_bg_gateway "$OLD_PORT" || restored=0; fi
+  fi
+  if [ "$restored" != 1 ]; then
+    log 'CRITICAL: previous nginx route could not be confirmed' >&2
+    result=1
+  fi
+  if [ "$BG_STANDBY_TOUCHED" = 1 ]; then
+    if snapshot="$(bg_container_snapshot "$NEW_CONTAINER")"; then
+      read -r id image state <<<"$snapshot"
+      if [ "$state" != missing ]; then
+        bg_verify_compose_identity "$NEW_SERVICE" "$id" && [ "$id" != "$OLD_CONTAINER_ID" ] && bg_stop_container "$id" yes || result=1
+      fi
+    else result=1; fi
+  fi
+  cp -a "$RECOVERY_COMPOSE" "$COMPOSE_FILE" || result=1
+  if [ "$RECOVERY_STATE_EXISTED" = 1 ]; then cp -a "$RECOVERY_STATE_SNAPSHOT" "$STATE_FILE" || result=1; else rm -f "$STATE_FILE" || result=1; fi
+  snapshot="$(bg_container_snapshot "$OLD_CONTAINER")" || result=1
+  [ "$snapshot" = "$OLD_CONTAINER_ID $RECOVERY_ID $BG_OLD_STATE" ] || result=1
+  if [ "$BG_OLD_STATE" = running ]; then
+    bg_health_response "http://127.0.0.1:$OLD_PORT/api/status" && wait_for_bg_gateway "$OLD_PORT" || result=1
+  fi
+  local outcome=success
+  if [ "$result" = 0 ]; then
+    log 'restored previous configuration; source slot was not restarted'
+  else
+    outcome=failed
+    log 'CRITICAL: recovery incomplete; inspect unsealed diagnostics' >&2
+  fi
+  append_history recovery "$TARGET_IMAGE" "$RECOVERY_IMAGE" "$outcome" "$ACTIVE_BACKUP_DIR" || :
+  RECOVERY_REQUIRED=0
+  return "$result"
+}
+
 recover_previous_deployment() {
   set +e
+  if [ "$DEPLOY_MODE" = blue-green ]; then
+    if [[ "$RECOVERY_REQUIRED" = 1 || "$BG_CUTOVER_COMMITTED" = 1 ]]; then bg_recover; fi
+    return
+  fi
   [ "$RECOVERY_REQUIRED" -eq 1 ] || return 0
   if ! verify_enterprise_receipt_capability "$RECOVERY_ID"; then
     log "CRITICAL: automatic recovery refused because the previous image cannot preserve financial receipts; current deployment retained" >&2
@@ -1148,13 +1503,17 @@ on_exit() {
   trap '' HUP INT TERM
   set +e
   cleanup_preflight
+  set +e
   if [ "$exit_code" -ne 0 ]; then
     recover_previous_deployment
+    if [ "$BG_RECORD_UPDATE" = 1 ]; then
+      append_history update "${RECOVERY_IMAGE:-}" "$TARGET_IMAGE" "failed:$exit_code" "${ACTIVE_BACKUP_DIR:-}" || :
+    fi
   fi
   exit "$exit_code"
 }
 trap on_exit EXIT
-trap 'exit 129' HUP
+trap 'if [ "$BG_CUTOVER_COMMITTED" = 0 ]; then exit 129; fi' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -1192,6 +1551,25 @@ parse_dry_run() {
   done
 }
 
+# Same image ID, but Compose and/or release metadata has drifted. Take only
+# file snapshots; a reconciliation must never start/stop or reload anything.
+bg_reconcile_metadata() {
+  local dir="$1" previous_image="$2" previous_id="$3" previous_version="$4" backup="$5" snapshot
+  RECOVERY_COMPOSE="$dir/docker-compose-before.yml"
+  RECOVERY_STATE_SNAPSHOT="$dir/state-before.env"
+  if [ -f "$RECOVERY_STATE_SNAPSHOT" ]; then RECOVERY_STATE_EXISTED=1; fi
+  OLD_SLOT="$ACTIVE_SLOT" OLD_CONTAINER="$CONTAINER_NAME" OLD_PORT="$ACTIVE_PORT"
+  NEW_CONTAINER="$STANDBY_CONTAINER"
+  snapshot="$(bg_container_snapshot "$OLD_CONTAINER")" || die 'cannot identify reconciliation source'
+  read -r OLD_CONTAINER_ID RECOVERY_ID BG_OLD_STATE <<<"$snapshot"
+  RECOVERY_IMAGE="$(actual_image)"
+  [ "$RECOVERY_ID" = "$TARGET_ID" ] && [ "$BG_OLD_STATE" = running ] || die 'reconciliation source changed'
+  ACTIVE_BACKUP_DIR="$dir" RECOVERY_REQUIRED=1
+  replace_compose_image "$TARGET_IMAGE" "$SERVICE_NAME"
+  write_state "$TARGET_IMAGE" "$TARGET_ID" "$TARGET_VERSION" "$previous_image" "$previous_id" "$previous_version" "$backup"
+  RECOVERY_REQUIRED=0
+}
+
 reconcile_current_target() {
   local actual_image="$1" actual_version="$2"
   local declared_image state_matches=0 unmanaged_update=0
@@ -1206,7 +1584,7 @@ reconcile_current_target() {
       previous_id="${PREVIOUS_ID:-}"
       previous_version="${PREVIOUS_VERSION:-}"
       last_backup="${LAST_BACKUP_DIR:-}"
-      if [ "${CURRENT_IMAGE:-}" = "$TARGET_IMAGE" ]; then
+      if [ "${CURRENT_IMAGE:-}" = "$TARGET_IMAGE" ] && { [ "$DEPLOY_MODE" = single ] || bg_state_aligned; }; then
         state_matches=1
       fi
     elif [ -n "${CURRENT_IMAGE:-}" ] && [ -n "${CURRENT_ID:-}" ]; then
@@ -1231,14 +1609,20 @@ reconcile_current_target() {
   fi
 
   reconcile_dir="$BACKUP_ROOT/$(date +%Y%m%d-%H%M%S)-reconcile-$(safe_label "$actual_version")"
-  install -d -m 700 "$reconcile_dir"
+  if [ "$DEPLOY_MODE" = blue-green ]; then
+    reconcile_dir="${reconcile_dir}-$$"; install -d -m 700 "$BACKUP_ROOT"; mkdir -m 700 "$reconcile_dir"
+  else
+    install -d -m 700 "$reconcile_dir"
+  fi
   cp -a "$COMPOSE_FILE" "$reconcile_dir/docker-compose-before.yml"
   if [ -f "$STATE_FILE" ]; then
     state_snapshot="$reconcile_dir/state-before.env"
     cp -a "$STATE_FILE" "$state_snapshot"
   fi
 
-  if ! (
+  if [ "$DEPLOY_MODE" = blue-green ]; then
+    bg_reconcile_metadata "$reconcile_dir" "$previous_image" "$previous_id" "$previous_version" "$last_backup"
+  elif ! (
     replace_compose_image "$TARGET_IMAGE"
     write_state "$TARGET_IMAGE" "$TARGET_ID" "$TARGET_VERSION" \
       "$previous_image" "$previous_id" "$previous_version" "$last_backup"
@@ -1269,6 +1653,7 @@ command_update() {
   [ "${#POSITIONAL_ARGS[@]}" -le 1 ] || die "too many arguments"
   requested="${POSITIONAL_ARGS[0]:-latest}"
   acquire_lock
+  if [ "$DEPLOY_MODE" = blue-green ]; then BG_RECORD_UPDATE=1; fi
   require_online_update_source
   require_no_snapshot_ddl_guard
   log "更新来源：${IMAGE_REPOSITORY}（GitHub：${GITHUB_REPOSITORY}）"
@@ -1287,6 +1672,9 @@ command_update() {
     reconcile_current_target "$current_image" "$current_version"
     return 0
   fi
+  if [[ "$DEPLOY_MODE" = blue-green && -f "$STATE_FILE" ]]; then
+    load_state; bg_state_aligned || die 'slot differs from initialized state; inspect and run init before switching'
+  fi
   [ "$DRY_RUN" -eq 0 ] || {
     log "dry run completed; no changes made"
     return 0
@@ -1297,19 +1685,23 @@ command_update() {
   log "[2/4] 在临时数据库预检新版本，旧服务继续运行。"
   preflight_target
   log "[3/4] 切换应用镜像并检查健康，MySQL/Redis 保持运行。"
-  deploy_target "$ACTIVE_BACKUP_DIR/docker-compose.yml"
-  log "[4/4] 记录运行版本并校验、封存恢复包。"
   state_previous_image="$current_image"
-  state_previous_id="$current_id"
-  state_previous_version="$current_version"
-  if [ "$current_id" = "$TARGET_ID" ]; then
-    state_previous_image=""
-    state_previous_id=""
-    state_previous_version=""
+  if [ "$DEPLOY_MODE" = blue-green ]; then
+    deploy_target_blue_green "$ACTIVE_BACKUP_DIR/docker-compose.yml" "$current_image" "$current_id" "$current_version" "$ACTIVE_BACKUP_DIR" "$current_id"
+  else
+    deploy_target "$ACTIVE_BACKUP_DIR/docker-compose.yml"
+    log "[4/4] 记录运行版本并校验、封存恢复包。"
+    state_previous_id="$current_id"
+    state_previous_version="$current_version"
+    if [ "$current_id" = "$TARGET_ID" ]; then
+      state_previous_image=""
+      state_previous_id=""
+      state_previous_version=""
+    fi
+    write_state "$TARGET_IMAGE" "$TARGET_ID" "$TARGET_VERSION" \
+      "$state_previous_image" "$state_previous_id" "$state_previous_version" "$ACTIVE_BACKUP_DIR"
+    RECOVERY_REQUIRED=0
   fi
-  write_state "$TARGET_IMAGE" "$TARGET_ID" "$TARGET_VERSION" \
-    "$state_previous_image" "$state_previous_id" "$state_previous_version" "$ACTIVE_BACKUP_DIR"
-  RECOVERY_REQUIRED=0
   append_history update "$current_image" "$TARGET_IMAGE" success "$ACTIVE_BACKUP_DIR" \
     || log "WARNING: could not append update history"
   if ! finalize_recovery_backup "$current_version"; then
@@ -1328,7 +1720,11 @@ command_rollback() {
   acquire_lock
   require_no_snapshot_ddl_guard
   load_state
-  [ -n "${PREVIOUS_IMAGE:-}" ] || die "no previous image is available"
+  [ -n "${PREVIOUS_IMAGE:-}" ] && [ -n "${PREVIOUS_ID:-}" ] || die "no previous image is available"
+  if [ "$DEPLOY_MODE" = blue-green ]; then
+    bg_state_aligned || die 'rollback source slot differs from state; inspect before init'
+    [[ "$PREVIOUS_IMAGE" =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+(:sha-[0-9a-f]{7,40}|@sha256:[0-9a-f]{64})$ ]] || die 'rollback requires an immutable previous image'
+  fi
 
   current_image="$(actual_image)"
   current_id="$(actual_image_id)"
@@ -1350,12 +1746,22 @@ command_rollback() {
   [ "$TARGET_ID" = "$PREVIOUS_ID" ] || die "previous image ID no longer matches release state"
 
   rollback_dir="$BACKUP_ROOT/$(date +%Y%m%d-%H%M%S)-rollback-$(safe_label "$current_version")"
-  install -d -m 700 "$rollback_dir"
+  if [ "$DEPLOY_MODE" = blue-green ]; then
+    rollback_dir="${rollback_dir}-$$"
+    install -d -m 700 "$BACKUP_ROOT"; mkdir -m 700 "$rollback_dir"
+  else
+    install -d -m 700 "$rollback_dir"
+  fi
   cp -a "$COMPOSE_FILE" "$rollback_dir/docker-compose.yml"
   ACTIVE_BACKUP_DIR="$rollback_dir"
-  deploy_target "$rollback_dir/docker-compose.yml"
-  write_state "$TARGET_IMAGE" "$TARGET_ID" "$TARGET_VERSION" "" "" "" "${LAST_BACKUP_DIR:-}"
-  RECOVERY_REQUIRED=0
+  if [ "$DEPLOY_MODE" = blue-green ]; then
+    deploy_target_blue_green "$rollback_dir/docker-compose.yml" "" "" "" "${LAST_BACKUP_DIR:-}" "$current_id"
+    nginx_snippet snapshot "$NEW_PORT" >"$rollback_dir/nginx-upstream-after.conf"
+  else
+    deploy_target "$rollback_dir/docker-compose.yml"
+    write_state "$TARGET_IMAGE" "$TARGET_ID" "$TARGET_VERSION" "" "" "" "${LAST_BACKUP_DIR:-}"
+    RECOVERY_REQUIRED=0
+  fi
   append_history rollback "$current_image" "$TARGET_IMAGE" success "$rollback_dir" \
     || log "WARNING: could not append rollback history"
   docker logs "$CONTAINER_NAME" >"$rollback_dir/rollback-success.log" 2>&1 \
@@ -1385,7 +1791,13 @@ command_init() {
 }
 
 command_status() {
-  local current_image current_id current_version declared_image
+  local current_image current_id current_version declared_image standby_snapshot standby_state="" drifted=0
+  if [ "$DEPLOY_MODE" = blue-green ]; then
+    select_active_slot
+    standby_snapshot="$(bg_container_snapshot "$STANDBY_CONTAINER")" || die 'cannot inspect standby'
+    standby_state="${standby_snapshot##* }"
+    case "$standby_state" in exited|created|missing) ;; *) drifted=1 ;; esac
+  fi
   current_image="$(actual_image)"
   current_id="$(actual_image_id)"
   current_version="$(actual_version)"
@@ -1405,13 +1817,18 @@ command_status() {
     printf 'state_current_version=%s\n' "$CURRENT_VERSION"
     printf 'state_previous=%s\n' "${PREVIOUS_IMAGE:-}"
     printf 'last_backup=%s\n' "${LAST_BACKUP_DIR:-}"
-    if [ "$current_id" = "$CURRENT_ID" ] && [ "$declared_image" = "$CURRENT_IMAGE" ]; then
+    if [ "$DEPLOY_MODE" = blue-green ]; then bg_state_aligned || drifted=1; fi
+    if [ "$drifted" = 0 ] && [ "$current_id" = "$CURRENT_ID" ] && [ "$declared_image" = "$CURRENT_IMAGE" ]; then
       printf 'release_state=synchronized\n'
     else
       printf 'release_state=drifted\n'
     fi
   else
-    printf 'release_state=not_initialized\n'
+    if [ "$drifted" = 1 ]; then printf 'release_state=drifted\n'; else printf 'release_state=not_initialized\n'; fi
+  fi
+  if [ "$DEPLOY_MODE" = blue-green ]; then
+    printf 'deploy_mode=blue-green\nactive_slot=%s\nactive_container=%s\nactive_port=%s\nstandby_slot=%s\nstandby_container=%s\nstandby_port=%s\nstandby_state=%s\nnginx_upstream_port=%s\n' \
+      "$ACTIVE_SLOT" "$CONTAINER_NAME" "$ACTIVE_PORT" "$STANDBY_SLOT" "$STANDBY_CONTAINER" "$STANDBY_PORT" "$standby_state" "$NGINX_UPSTREAM_PORT"
   fi
 }
 
@@ -1439,7 +1856,9 @@ main() {
   fi
   require_command python3
   load_source_config
+  if [[ "$DEPLOY_MODE" = blue-green && ( "$command_name" = update || "$command_name" = rollback ) ]]; then require_command "$NGINX_BIN"; fi
   if [[ "$command_name" == migration-stop || "$command_name" == migration-create ]]; then
+    [ "$DEPLOY_MODE" != blue-green ] || die "$command_name is not supported in blue-green mode"
     check_migration_prerequisites
   elif [[ "$command_name" == restart || "$command_name" == start || "$command_name" == stop || "$command_name" == status ]]; then
     check_restart_prerequisites

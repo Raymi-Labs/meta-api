@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -24,13 +25,50 @@ type QuotaData struct {
 	Quota     int    `json:"quota" gorm:"default:0"`
 }
 
+var quotaDataSaveExecMu sync.Mutex
+var quotaDataUpdaterStopped atomic.Bool
+
 func UpdateQuotaData() {
-	for {
-		if common.DataExportEnabled {
-			common.SysLog("正在更新数据看板数据...")
-			SaveQuotaDataCache()
+	quotaDataUpdaterStopped.Store(false)
+	go func() {
+		for {
+			if quotaDataUpdaterStopped.Load() {
+				return
+			}
+			common.OptionMapRWMutex.RLock()
+			enabled, interval := common.DataExportEnabled, common.DataExportInterval
+			common.OptionMapRWMutex.RUnlock()
+			if !stepQuotaDataUpdater(enabled) {
+				return
+			}
+			time.Sleep(time.Duration(interval) * time.Minute)
 		}
-		time.Sleep(time.Duration(common.DataExportInterval) * time.Minute)
+	}()
+}
+
+func stepQuotaDataUpdater(enabled bool) bool {
+	quotaDataSaveExecMu.Lock()
+	defer quotaDataSaveExecMu.Unlock()
+	if quotaDataUpdaterStopped.Load() {
+		return false
+	}
+	if enabled {
+		saveQuotaDataCacheLocked()
+	}
+	return true
+}
+
+// Wait for a save already in progress, even if data export was just disabled.
+func StopQuotaDataUpdater() {
+	quotaDataUpdaterStopped.Store(true)
+	quotaDataSaveExecMu.Lock()
+	quotaDataSaveExecMu.Unlock()
+}
+
+func FlushQuotaDataCache() {
+	quotaDataUpdaterStopped.Store(true)
+	if DB != nil {
+		SaveQuotaDataCache()
 	}
 }
 
@@ -136,7 +174,20 @@ func LogQuotaData(userId int, username string, modelName string, quota int, crea
 }
 
 func SaveQuotaDataCache() {
+	quotaDataSaveExecMu.Lock()
+	defer quotaDataSaveExecMu.Unlock()
+	saveQuotaDataCacheLocked()
+}
+
+func saveQuotaDataCacheLocked() {
+	if DB == nil {
+		return
+	}
 	CacheQuotaDataLock.Lock()
+	if len(CacheQuotaData) == 0 {
+		CacheQuotaDataLock.Unlock()
+		return
+	}
 	pendingQuotaData := CacheQuotaData
 	CacheQuotaData = make(map[string]*QuotaData)
 	CacheQuotaDataLock.Unlock()
@@ -154,7 +205,9 @@ func SaveQuotaDataCache() {
 			//quotaDataDB.Count += quotaData.Count
 			//quotaDataDB.Quota += quotaData.Quota
 			//DB.Table("quota_data").Save(quotaDataDB)
-			increaseQuotaData(quotaData.UserID, quotaData.Username, quotaData.ModelName, quotaData.Count, quotaData.Quota, quotaData.CreatedAt, quotaData.TokenUsed)
+			// Two nodes can both create the first bucket before either sees the other.
+			// Apply this delta to just the selected row, never to every duplicate.
+			increaseQuotaData(quotaDataDB.Id, quotaData.Count, quotaData.Quota, quotaData.TokenUsed)
 		} else {
 			DB.Table("quota_data").Create(quotaData)
 		}
@@ -163,9 +216,8 @@ func SaveQuotaDataCache() {
 	common.SysLog(fmt.Sprintf("保存数据看板数据成功，共保存%d条数据", size))
 }
 
-func increaseQuotaData(userId int, username string, modelName string, count int, quota int, createdAt int64, tokenUsed int) {
-	err := DB.Table("quota_data").Where("user_id = ? and username = ? and model_name = ? and created_at = ?",
-		userId, username, modelName, createdAt).Updates(map[string]interface{}{
+func increaseQuotaData(id, count, quota, tokenUsed int) {
+	err := DB.Table("quota_data").Where("id = ?", id).Updates(map[string]interface{}{
 		"count":      gorm.Expr("count + ?", count),
 		"quota":      gorm.Expr("quota + ?", quota),
 		"token_used": gorm.Expr("token_used + ?", tokenUsed),
