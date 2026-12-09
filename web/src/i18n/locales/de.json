@@ -7870,6 +7870,22 @@
     "待处理客户端反馈 {{count}} 条": "{{count}} offene Client-Rückmeldungen",
     "提交上游供货报价": "Upstream-Lieferangebote einreichen",
     "工单、供货商申请与客户端反馈": "Tickets, Lieferantenanträge und Client-Rückmeldungen",
-    "已配置 {{configuredCount}} 项": "{{configuredCount}} konfiguriert"
+    "已配置 {{configuredCount}} 项": "{{configuredCount}} konfiguriert",
+    "同步支付单号": "Zahlungsreferenzen synchronisieren",
+    "微信支付交易单号": "WeChat-Pay-Transaktionsnummer",
+    "支付宝交易号": "Alipay-Transaktionsnummer",
+    "第三方交易单号": "Transaktionsnummer des Drittanbieters",
+    "Stripe 单号": "Stripe-Zahlungs-ID",
+    "商户单号": "Händler-Bestellnummer",
+    "平台订单号": "Plattform-Bestellnummer",
+    "微信支付（Stripe）": "WeChat Pay (Stripe)",
+    "支付宝（Stripe）": "Alipay (Stripe)",
+    "银行卡（Stripe）": "Bankkarte (Stripe)",
+    "已成功同步 {{count}} 条支付单号": "{{count}} Zahlungsreferenz(en) synchronisiert",
+    "发票支付单号已是最新": "Die Zahlungsreferenzen der Rechnung sind bereits aktuell",
+    "若通过第三方收单渠道付款，上表已同步列示对应支付机构的交易单号及平台订单号，便于与支付账单核对。": "Bei Zahlung über einen externen Zahlungsdienstleister sind in der obigen Tabelle zusätzlich die Transaktionsnummer des jeweiligen Zahlungsinstituts sowie die Plattform-Bestellnummer aufgeführt, um den Abgleich mit Ihrem Zahlungsbeleg zu erleichtern.",
+    "同步支付单号失败": "Zahlungsreferenzen konnten nicht synchronisiert werden",
+    "{{method}}（Stripe）": "{{method}} (Stripe)",
+    "加载发票详情失败": "Rechnungsdetails konnten nicht geladen werden"
   }
 }

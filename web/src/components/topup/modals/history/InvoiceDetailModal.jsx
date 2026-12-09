@@ -23,12 +23,60 @@ import {
   Card,
   Modal,
   Space,
+  Spin,
   Table,
   Tag,
   Typography,
 } from '@douyinfe/semi-ui';
 import { renderQuota } from '../../../../helpers';
 import { formatPaymentRecordMoney as formatMoney } from '../../../../helpers/paymentRecordView';
+
+function getSafeTradeReferences(formatInvoiceTradeReferences, item) {
+  if (typeof formatInvoiceTradeReferences !== 'function') {
+    return [];
+  }
+  const refs = formatInvoiceTradeReferences(item);
+  return Array.isArray(refs) ? refs.filter((ref) => ref && ref.value) : [];
+}
+
+// 第三方支付单号逐行展示（标签 + 可复制单号）；无第三方单号时回退到订单编码。
+function InvoiceTradeReferences({
+  item,
+  formatInvoiceTradeReferences,
+  formatInvoiceCode,
+  fallbackMaxWidth = 190,
+}) {
+  const { Text } = Typography;
+  const tradeRefs = getSafeTradeReferences(formatInvoiceTradeReferences, item);
+  if (tradeRefs.length === 0) {
+    return (
+      <Text copyable ellipsis style={{ maxWidth: fallbackMaxWidth }}>
+        {formatInvoiceCode(item)}
+      </Text>
+    );
+  }
+  return (
+    <div
+      className='invoice-trade-refs'
+      style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}
+    >
+      {tradeRefs.map((ref, idx) => (
+        <div
+          key={`${ref.label}-${ref.value}`}
+          className='invoice-trade-ref'
+          style={{ marginBottom: idx < tradeRefs.length - 1 ? 6 : 0 }}
+        >
+          <Text type='tertiary' size='small'>
+            {ref.caption || ref.label}
+          </Text>
+          <Text copyable style={{ display: 'block', marginTop: 2 }}>
+            {ref.value}
+          </Text>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export default function InvoiceDetailModal({
   t,
@@ -57,6 +105,10 @@ export default function InvoiceDetailModal({
   closeInvoiceDetail,
   printInvoiceServiceConfirmation,
   printInvoiceDetail,
+  formatInvoiceTradeReferences,
+  isAdmin,
+  onSyncPaymentRefs,
+  syncPaymentRefsLoading,
 }) {
   const { Text } = Typography;
   const invoiceDetailItemColumns = useMemo(
@@ -97,11 +149,13 @@ export default function InvoiceDetailModal({
       {
         title: t('订单编码/交易号'),
         key: 'trade_no',
-        width: 220,
+        width: 240,
         render: (_, item) => (
-          <Text copyable ellipsis style={{ maxWidth: 190 }}>
-            {formatInvoiceCode(item)}
-          </Text>
+          <InvoiceTradeReferences
+            item={item}
+            formatInvoiceTradeReferences={formatInvoiceTradeReferences}
+            formatInvoiceCode={formatInvoiceCode}
+          />
         ),
       },
       {
@@ -115,10 +169,10 @@ export default function InvoiceDetailModal({
         title: t('支付渠道'),
         dataIndex: 'payment_method',
         key: 'payment_method',
-        width: 120,
+        width: 150,
         render: (_, item) => (
           <Tag shape='circle' color='grey'>
-            {t(getInvoicePaymentLabelForItem(item))}
+            {getInvoicePaymentLabelForItem(item)}
           </Tag>
         ),
       },
@@ -149,7 +203,15 @@ export default function InvoiceDetailModal({
           formatInvoiceTime(item?.complete_time || item?.create_time),
       },
     ],
-    [t],
+    [
+      t,
+      getInvoiceOrderTypeLabel,
+      formatInvoiceBusinessId,
+      formatInvoiceCode,
+      formatInvoiceTradeReferences,
+      getInvoicePaymentLabelForItem,
+      formatInvoiceTime,
+    ],
   );
 
   const invoiceProductItemColumns = useMemo(
@@ -228,6 +290,88 @@ export default function InvoiceDetailModal({
       </div>
     );
   };
+
+  const renderInvoiceDetailItemField = (label, content) => (
+    <>
+      <Text type='tertiary' size='small'>
+        {label}
+      </Text>
+      <div className='min-w-0 break-all'>{content}</div>
+    </>
+  );
+
+  // 移动端以卡片逐笔展示，保证第三方单号与支付渠道同屏可见，无需横向滚动。
+  const renderInvoiceDetailItemCards = (items) => (
+    <Spin spinning={Boolean(invoiceDetailLoading)}>
+      {items.length === 0 ? (
+        <div className='p-3'>{buildTableEmpty(t, '暂无交易明细')}</div>
+      ) : (
+        <div className='flex flex-col gap-3 p-3 invoice-detail-item-cards'>
+          {items.map((item, index) => (
+            <div
+              key={String(item?.id || getInvoiceItemKey(item) || index)}
+              className='rounded-lg p-3 invoice-detail-item-card'
+              style={{
+                background: 'var(--semi-color-fill-0)',
+                border: '1px solid var(--semi-color-border)',
+              }}
+            >
+              <div className='flex items-start justify-between gap-2'>
+                <Space wrap spacing={4}>
+                  <Tag shape='circle' size='small' color='blue'>
+                    {t(getInvoiceOrderTypeLabel(item?.order_type))}
+                  </Tag>
+                  <Tag shape='circle' size='small' color='grey'>
+                    {getInvoicePaymentLabelForItem(item)}
+                  </Tag>
+                </Space>
+                <Text type='danger' strong style={{ whiteSpace: 'nowrap' }}>
+                  {formatMoney(item?.money)}
+                </Text>
+              </div>
+              <div className='mt-2'>
+                <InvoiceTradeReferences
+                  item={item}
+                  formatInvoiceTradeReferences={formatInvoiceTradeReferences}
+                  formatInvoiceCode={formatInvoiceCode}
+                  fallbackMaxWidth='100%'
+                />
+              </div>
+              <div
+                className='mt-2 grid gap-x-3 gap-y-1 items-baseline'
+                style={{ gridTemplateColumns: 'auto minmax(0, 1fr)' }}
+              >
+                {renderInvoiceDetailItemField(
+                  t('业务编号'),
+                  formatInvoiceBusinessId(item),
+                )}
+                {renderInvoiceDetailItemField(
+                  t('商品/套餐'),
+                  displayValue(item?.product_name),
+                )}
+                {item?.payer_name || item?.payee_name
+                  ? renderInvoiceDetailItemField(
+                      t('付款方 / 收款方'),
+                      `${item?.payer_name || '-'} → ${item?.payee_name || '-'}`,
+                    )
+                  : null}
+                {Number(item?.amount || 0) > 0
+                  ? renderInvoiceDetailItemField(
+                      t('额度'),
+                      renderQuota(item.amount),
+                    )
+                  : null}
+                {renderInvoiceDetailItemField(
+                  t('支付时间'),
+                  formatInvoiceTime(item?.complete_time || item?.create_time),
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </Spin>
+  );
 
   const renderInvoiceDetailModalContent = () => {
     const detail = invoiceDetail;
@@ -380,16 +524,20 @@ export default function InvoiceDetailModal({
           bodyStyle={{ padding: 0 }}
           style={{ border: '1px solid var(--semi-color-border)' }}
         >
-          <Table
-            columns={invoiceDetailItemColumns}
-            dataSource={items}
-            loading={invoiceDetailLoading}
-            rowKey={(item) => String(item?.id || getInvoiceItemKey(item))}
-            size='small'
-            pagination={false}
-            scroll={{ x: '100%' }}
-            empty={buildTableEmpty(t, '暂无交易明细')}
-          />
+          {isMobile ? (
+            renderInvoiceDetailItemCards(items)
+          ) : (
+            <Table
+              columns={invoiceDetailItemColumns}
+              dataSource={items}
+              loading={invoiceDetailLoading}
+              rowKey={(item) => String(item?.id || getInvoiceItemKey(item))}
+              size='small'
+              pagination={false}
+              scroll={{ x: '100%' }}
+              empty={buildTableEmpty(t, '暂无交易明细')}
+            />
+          )}
         </Card>
 
         <Card
@@ -468,15 +616,32 @@ export default function InvoiceDetailModal({
     );
   };
 
+  const canSyncPaymentRefs =
+    Boolean(isAdmin) &&
+    typeof onSyncPaymentRefs === 'function' &&
+    Number(invoiceDetail?.id || 0) > 0 &&
+    !isManualInvoice(invoiceDetail) &&
+    (invoiceDetail?.status === 'pending' ||
+      invoiceDetail?.status === 'invoiced');
+
   return (
     <Modal
-      className='topup-history-modal'
+      className='topup-history-modal invoice-detail-modal'
       title={t('发票申请详情')}
       visible={invoiceDetailVisible}
       onCancel={closeInvoiceDetail}
       footer={
-        <Space>
+        <Space wrap style={{ justifyContent: 'flex-end' }}>
           <Button onClick={closeInvoiceDetail}>{t('关闭')}</Button>
+          {canSyncPaymentRefs ? (
+            <Button
+              loading={syncPaymentRefsLoading}
+              disabled={invoiceDetailLoading}
+              onClick={() => onSyncPaymentRefs(invoiceDetail.id)}
+            >
+              {t('同步支付单号')}
+            </Button>
+          ) : null}
           <Button
             loading={invoiceDetailLoading}
             disabled={!invoiceDetail}

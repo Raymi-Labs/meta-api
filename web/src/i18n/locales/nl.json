@@ -7870,6 +7870,22 @@
     "待处理客户端反馈 {{count}} 条": "{{count}} openstaande clientfeedback",
     "提交上游供货报价": "Upstream-leveringsoffertes indienen",
     "工单、供货商申请与客户端反馈": "Tickets, leveranciersaanvragen en clientfeedback",
-    "已配置 {{configuredCount}} 项": "{{configuredCount}} geconfigureerd"
+    "已配置 {{configuredCount}} 项": "{{configuredCount}} geconfigureerd",
+    "同步支付单号": "Betalingsreferenties synchroniseren",
+    "微信支付交易单号": "WeChat Pay-transactienummer",
+    "支付宝交易号": "Alipay-transactienummer",
+    "第三方交易单号": "Transactienummer externe partij",
+    "Stripe 单号": "Stripe-betalings-ID",
+    "商户单号": "Ordernummer handelaar",
+    "平台订单号": "Ordernummer platform",
+    "微信支付（Stripe）": "WeChat Pay (Stripe)",
+    "支付宝（Stripe）": "Alipay (Stripe)",
+    "银行卡（Stripe）": "Bankkaart (Stripe)",
+    "已成功同步 {{count}} 条支付单号": "{{count}} betalingsreferentie(s) gesynchroniseerd",
+    "发票支付单号已是最新": "De betalingsreferenties van de factuur zijn al up-to-date",
+    "若通过第三方收单渠道付款，上表已同步列示对应支付机构的交易单号及平台订单号，便于与支付账单核对。": "Bij betaling via een externe betaaldienstverlener vermeldt de bovenstaande tabel ook het transactienummer van de betreffende betaalinstelling en het ordernummer van het platform, zodat u deze eenvoudig kunt afstemmen met uw betalingsoverzicht.",
+    "同步支付单号失败": "Synchroniseren van betalingsreferenties mislukt",
+    "{{method}}（Stripe）": "{{method}} (Stripe)",
+    "加载发票详情失败": "Factuurgegevens laden mislukt"
   }
 }

@@ -218,10 +218,40 @@ function getInvoicePaymentLabel(paymentMethod) {
     : paymentMethod || '-';
 }
 
+function normalizeInvoiceText(value) {
+  return String(value || '').trim();
+}
+
+function normalizeInvoicePaymentMethod(value) {
+  return normalizeInvoiceText(value).toLowerCase();
+}
+
 function getInvoicePaymentLabelForItem(item) {
-  const label = getInvoicePaymentLabel(item?.payment_method);
-  if (item?.payment_method === 'bank_transfer' && item?.transfer_bank_name) {
-    return `${label}（${item.transfer_bank_name}）`;
+  const paymentMethod = normalizeInvoicePaymentMethod(item?.payment_method);
+  const label = getInvoicePaymentLabel(paymentMethod);
+  const transferBankName = normalizeInvoiceText(item?.transfer_bank_name);
+  if (paymentMethod === 'bank_transfer' && transferBankName) {
+    return `${label}（${transferBankName}）`;
+  }
+  const actualMethod = normalizeInvoicePaymentMethod(
+    item?.actual_payment_method,
+  );
+  if (paymentMethod === 'stripe' && actualMethod && actualMethod !== 'stripe') {
+    // 每个组合都是完整的翻译键，由目标语言决定括号与语序。
+    if (actualMethod === 'wechat_pay' || actualMethod === 'wxpay') {
+      return i18n.t('微信支付（Stripe）');
+    }
+    if (actualMethod === 'alipay') {
+      return i18n.t('支付宝（Stripe）');
+    }
+    if (actualMethod === 'card') {
+      return i18n.t('银行卡（Stripe）');
+    }
+    return i18n.t('{{method}}（Stripe）', {
+      method: PAYMENT_METHOD_MAP[actualMethod]
+        ? i18n.t(PAYMENT_METHOD_MAP[actualMethod])
+        : actualMethod,
+    });
   }
   return label;
 }
@@ -411,6 +441,60 @@ function formatInvoicePaymentAmount(item) {
   return formatInvoicePrintMoney(0);
 }
 
+function getInvoiceLabelSeparator() {
+  const language = String(
+    i18n.resolvedLanguage || i18n.language || '',
+  ).toLowerCase();
+  return /^(zh|ja)/.test(language) ? '：' : ': ';
+}
+
+// 返回第三方支付单号的展示行；未同步任何第三方单号时返回空数组，由调用方回退到订单编码。
+function formatInvoiceTradeReferences(item) {
+  const channelTradeNo = normalizeInvoiceText(item?.channel_trade_no);
+  const providerTradeNo = normalizeInvoiceText(item?.provider_trade_no);
+  const tradeNo = normalizeInvoiceText(item?.trade_no);
+  if (!channelTradeNo && !providerTradeNo) {
+    return [];
+  }
+
+  const paymentMethod = normalizeInvoicePaymentMethod(item?.payment_method);
+  const actualPaymentMethod = normalizeInvoicePaymentMethod(
+    item?.actual_payment_method,
+  );
+  const separator = getInvoiceLabelSeparator();
+  const refs = [];
+  const seen = new Set();
+  const pushRef = (label, value) => {
+    if (!value || seen.has(value)) return;
+    seen.add(value);
+    refs.push({ label, caption: `${label}${separator}`, value });
+  };
+
+  // 1. 支付机构官方交易号（微信 / 支付宝 / 其他收单机构）
+  if (
+    actualPaymentMethod === 'wechat_pay' ||
+    actualPaymentMethod === 'wxpay' ||
+    paymentMethod === 'wxpay'
+  ) {
+    pushRef(i18n.t('微信支付交易单号'), channelTradeNo);
+  } else if (actualPaymentMethod === 'alipay' || paymentMethod === 'alipay') {
+    pushRef(i18n.t('支付宝交易号'), channelTradeNo);
+  } else {
+    pushRef(i18n.t('第三方交易单号'), channelTradeNo);
+  }
+
+  // 2. 网关 / 商户侧单号
+  pushRef(
+    paymentMethod === 'stripe' ? i18n.t('Stripe 单号') : i18n.t('商户单号'),
+    providerTradeNo,
+  );
+
+  // 3. 平台订单号
+  pushRef(i18n.t('平台订单号'), tradeNo);
+
+  return refs;
+}
+
 function buildInvoicePrintSummary(invoice) {
   const items = invoice?.items || [];
   const summary = {
@@ -479,7 +563,8 @@ function buildInvoicePrintHtml(invoice, stampUrl = '', options = {}) {
       <p>人工转账记录不属于平台支付渠道自动回传订单，不会据此自动增加或扣减用户钱包余额。</p>`
       : invoiceText`<p>本文件中的银行转账信息由申请人自行填报，当前尚未完成平台核验，不构成到账、开票或服务交付证明。</p>
       <p>人工转账记录不会据此自动增加或扣减用户钱包余额。</p>`
-    : invoiceText`<p>本文件所列订单明细依据用户申请时选择的订单及平台系统快照生成。</p>`;
+    : invoiceText`<p>本文件所列订单明细依据用户申请时选择的订单及平台系统快照生成。</p>
+      <p>若通过第三方收单渠道付款，上表已同步列示对应支付机构的交易单号及平台订单号，便于与支付账单核对。</p>`;
   const totalParts = [
     invoiceText`支付金额合计人民币 ${formatInvoicePrintMoney(summary.money)}`,
   ];
@@ -499,17 +584,27 @@ function buildInvoicePrintHtml(invoice, stampUrl = '', options = {}) {
                 : payer !== '-'
                   ? payer
                   : payee;
+            const tradeRefs = formatInvoiceTradeReferences(item);
+            const tradeRefDisplay =
+              tradeRefs.length > 0
+                ? tradeRefs
+                    .map(
+                      (ref) =>
+                        `<div class="trade-ref">${cell(ref.caption)}<span class="trade-ref-value">${cell(ref.value)}</span></div>`,
+                    )
+                    .join('')
+                : cell(formatInvoiceCode(item));
             return `
               <tr>
                 <td class="center">${index + 1}</td>
                 <td class="center">${cell(getInvoiceOrderTypeLabel(item?.order_type))}</td>
                 <td class="center">${cell(formatInvoiceBusinessId(item))}</td>
-                <td>${cell(formatInvoiceCode(item))}</td>
+                <td class="trade-ref-cell">${tradeRefDisplay}</td>
                 <td class="center">${cell(parties)}</td>
                 <td class="center">${cell(item?.product_name)}</td>
-                <td class="center">${cell(getInvoicePaymentLabelForItem(item))}</td>
+                <td class="center payment-col">${cell(getInvoicePaymentLabelForItem(item))}</td>
                 <td class="money">${cell(formatInvoicePaymentAmount(item))}</td>
-                <td class="center">${cell(formatInvoiceTime(item?.complete_time || item?.create_time))}</td>
+                <td class="center time-cell">${cell(formatInvoiceTime(item?.complete_time || item?.create_time))}</td>
               </tr>
             `;
           })
@@ -534,34 +629,39 @@ function buildInvoicePrintHtml(invoice, stampUrl = '', options = {}) {
   <meta charset="utf-8" />
   <title>${cell(documentTitle)} #${cell(invoice?.id)}</title>
   <style>
-    @page { size: A4 landscape; margin: 14mm; }
+    @page { size: A4 landscape; margin: 10mm 11mm; }
     * { box-sizing: border-box; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-    body { margin: 0; color: #243244; background: #fff; font: 14px/1.55 "Noto Serif CJK SC", "Songti SC", "SimSun", serif; }
-    .certificate { position: relative; min-height: 176mm; padding: 4mm 18mm 6mm 2mm; overflow: hidden; }
-    h1 { margin: 0; text-align: center; font: 700 25px/1.25 "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; letter-spacing: 1px; color: #23364a; }
-    .title-line { height: 2px; margin: 14px 0 8px; background: #2d5f86; }
-    .intro { margin: 0 26px 16px; text-indent: 2em; font-size: 14px; }
-    h2 { margin: 0 0 8px; font: 700 16px/1.2 "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; color: #1f3447; }
-    table { width: calc(100% - 40px); border-collapse: collapse; table-layout: fixed; margin-left: 20px; }
-    th { background: #22364b; color: #fff; font-weight: 700; }
-    th, td { border: 1px solid #cfd8e3; padding: 6px 7px; vertical-align: middle; word-break: break-all; }
+    body { margin: 0; color: #243244; background: #fff; font: 12.5px/1.42 "Noto Serif CJK SC", "Songti SC", "SimSun", serif; }
+    .certificate { position: relative; padding: 2mm 4mm 4mm 2mm; overflow: hidden; }
+    h1 { margin: 0; text-align: center; font: 700 22px/1.2 "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; letter-spacing: 1px; color: #23364a; }
+    .title-line { height: 2px; margin: 8px 0 6px; background: #2d5f86; }
+    .intro { margin: 0 0 8px; text-indent: 2em; font-size: 12.5px; line-height: 1.42; }
+    h2 { margin: 6px 0 5px; font: 700 14.5px/1.2 "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; color: #1f3447; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; margin-left: 0; }
+    th { background: #22364b; color: #fff; font-weight: 700; word-break: normal; overflow-wrap: break-word; line-height: 1.3; }
+    th, td { border: 1px solid #cfd8e3; padding: 5px 6px; vertical-align: middle; word-break: break-all; font-size: 12.5px; line-height: 1.42; }
     thead { display: table-header-group; }
     tr { break-inside: avoid; page-break-inside: avoid; }
     tbody tr:nth-child(even) { background: #f7f9fb; }
     .center { text-align: center; }
     .money { text-align: right; white-space: nowrap; }
-    .summary { margin: 16px 20px 10px; padding: 9px 12px; border: 1px solid #b9c7d7; background: #f7f9fc; font-size: 14px; }
-    .summary div { margin: 2px 0; }
-    .notes { margin: 10px 20px 0; }
-    .notes p { margin: 5px 0; text-indent: 2em; }
-    .sign { display: flex; justify-content: flex-end; margin: 20px 20px 0; font-size: 14px; break-inside: avoid; page-break-inside: avoid; }
-    .sign-box { position: relative; min-width: 250px; min-height: 118px; break-inside: avoid; }
-    .sign-box p { margin: 8px 0; }
-    .stamp-hint { color: #526579; font-size: 13px; }
-    .sign-seal-image { position: absolute; width: 110px; height: 110px; right: 0; bottom: 0; object-fit: contain; opacity: 0.94; }
-    .pending-note { margin: 24px 20px 0; padding: 10px 12px; border: 1px solid #f59e0b; color: #9a5b00; background: #fff8e6; text-align: center; font-weight: 700; }
+    .time-cell { word-break: keep-all; overflow-wrap: normal; }
+    .payment-col { word-break: normal; overflow-wrap: break-word; }
+    .trade-ref-cell { font-size: 11.5px; line-height: 1.38; }
+    .trade-ref { word-break: normal; overflow-wrap: anywhere; }
+    .summary { margin: 6px 0; padding: 6px 10px; border: 1px solid #b9c7d7; background: #f7f9fc; font-size: 12.5px; line-height: 1.42; }
+    .summary div { margin: 0; }
+    .notes { margin: 6px 0 0; }
+    .notes h2 { margin-bottom: 3px; }
+    .notes p { margin: 2px 0; text-indent: 2em; font-size: 12.5px; line-height: 1.42; }
+    .sign { display: flex; justify-content: flex-end; margin: 12px 0 0; font-size: 12.5px; break-inside: avoid; page-break-inside: avoid; }
+    .sign-box { position: relative; min-width: 240px; min-height: 108px; padding-right: 4px; break-inside: avoid; }
+    .sign-box p { margin: 4px 0; line-height: 1.42; }
+    .stamp-hint { color: #526579; font-size: 12px; }
+    .sign-seal-image { position: absolute; width: 104px; height: 104px; right: 0; bottom: 0; object-fit: contain; opacity: 0.94; }
+    .pending-note { margin: 12px 0 0; padding: 8px 10px; border: 1px solid #f59e0b; color: #9a5b00; background: #fff8e6; text-align: center; font-weight: 700; font-size: 12.5px; }
     .draft-watermark { position: fixed; z-index: 10; left: 50%; top: 48%; transform: translate(-50%, -50%) rotate(-24deg); color: rgba(185, 28, 28, 0.16); font: 800 54px/1 "PingFang SC", sans-serif; letter-spacing: 5px; white-space: nowrap; pointer-events: none; }
-    .empty { padding: 18px; text-align: center; color: #697586; }
+    .empty { padding: 15px; text-align: center; color: #697586; }
     @media screen { body { padding: 18px; background: #eef2f7; } .certificate { max-width: 1120px; margin: 0 auto; padding: 28px 76px 72px 32px; background: #fff; box-shadow: 0 10px 34px rgba(15, 23, 42, 0.12); } }
   </style>
 </head>
@@ -576,15 +676,15 @@ function buildInvoicePrintHtml(invoice, stampUrl = '', options = {}) {
     <table>
       <thead>
         <tr>
-          <th style="width: 4%;">序号</th>
-          <th style="width: 8%;">交易类型</th>
-          <th style="width: 9%;">业务编号</th>
-          <th>订单编码/交易号</th>
-          <th style="width: 12%;">付款方/收款方</th>
-          <th style="width: 10%;">商品/套餐</th>
-          <th style="width: 10%;">支付渠道</th>
-          <th style="width: 10%;">支付金额</th>
-          <th style="width: 16%;">支付时间</th>
+          <th style="width: 4.5%;">序号</th>
+          <th style="width: 7%;">交易类型</th>
+          <th style="width: 7%;">业务编号</th>
+          <th style="width: 35%;">订单编码/交易号</th>
+          <th style="width: 10%;">付款方/收款方</th>
+          <th style="width: 7.5%;">商品/套餐</th>
+          <th style="width: 9%;">支付渠道</th>
+          <th style="width: 8%;">支付金额</th>
+          <th style="width: 12%;">支付时间</th>
         </tr>
       </thead>
       <tbody>${orderRows}</tbody>
@@ -874,6 +974,11 @@ const TopupHistoryModal = ({
   const [invoiceDetailVisible, setInvoiceDetailVisible] = useState(false);
   const [invoiceDetailLoading, setInvoiceDetailLoading] = useState(false);
   const [invoiceDetail, setInvoiceDetail] = useState(null);
+  const [syncPaymentRefsLoading, setSyncPaymentRefsLoading] = useState(false);
+  // 详情弹窗代次：每次打开/关闭都会递增，过期请求据此丢弃结果。
+  const invoiceDetailGeneration = useRef(0);
+  const invoiceDetailIdRef = useRef(0);
+  const syncPaymentRefsBusy = useRef(false);
 
   const isMobile = useIsMobile();
   const userIsAdmin = useMemo(() => isAdmin(), []);
@@ -1837,6 +1942,9 @@ const TopupHistoryModal = ({
         Toast.success({ content: t('发票申请已提交') });
         closeInvoiceApplyModal();
         if (data?.id) {
+          invoiceDetailGeneration.current += 1;
+          invoiceDetailIdRef.current = Number(data.id);
+          setInvoiceDetailLoading(false);
           setInvoiceDetail(data);
           setInvoiceDetailVisible(true);
         }
@@ -2076,7 +2184,7 @@ const TopupHistoryModal = ({
     }
   };
 
-  const loadInvoiceDetailData = async (record) => {
+  const loadInvoiceDetailData = async (record, requestOptions) => {
     const id = Number(record?.id || 0);
     if (!id) {
       throw new Error('参数错误');
@@ -2084,7 +2192,9 @@ const TopupHistoryModal = ({
     const endpoint = userIsAdmin
       ? `/api/user/invoices/${id}`
       : `/api/user/invoices/self/${id}`;
-    const res = await API.get(endpoint);
+    const res = requestOptions
+      ? await API.get(endpoint, requestOptions)
+      : await API.get(endpoint);
     const { success, message, data } = res.data || {};
     if (!success) {
       throw new Error(message || '加载发票详情失败');
@@ -2197,8 +2307,45 @@ const TopupHistoryModal = ({
     }
   };
 
+  const openInvoiceDetail = async (record) => {
+    const id = Number(record?.id || 0);
+    if (!id) {
+      return;
+    }
+    const generation = ++invoiceDetailGeneration.current;
+    invoiceDetailIdRef.current = id;
+    // 先用列表项占位，避免空白弹窗；完整详情返回后再替换。
+    setInvoiceDetail(record);
+    setInvoiceDetailVisible(true);
+    setInvoiceDetailLoading(true);
+    try {
+      const detail = await loadInvoiceDetailData(record, {
+        skipErrorHandler: true,
+      });
+      if (generation !== invoiceDetailGeneration.current) {
+        return;
+      }
+      setInvoiceDetail(detail);
+    } catch (error) {
+      if (generation !== invoiceDetailGeneration.current) {
+        return;
+      }
+      const message = error?.response?.data?.message || error?.message;
+      Toast.error({
+        content: message ? t(message) : t('加载发票详情失败'),
+      });
+    } finally {
+      if (generation === invoiceDetailGeneration.current) {
+        setInvoiceDetailLoading(false);
+      }
+    }
+  };
+
   const closeInvoiceDetail = () => {
+    invoiceDetailGeneration.current += 1;
+    invoiceDetailIdRef.current = 0;
     setInvoiceDetailVisible(false);
+    setInvoiceDetailLoading(false);
     setInvoiceDetail(null);
   };
 
@@ -2291,6 +2438,75 @@ const TopupHistoryModal = ({
       }
     } catch (error) {
       Toast.error({ content: t('生成产品明细清单失败') });
+    }
+  };
+
+  const syncInvoicePaymentRefs = async (invoiceId) => {
+    const id = Number(invoiceId || 0);
+    if (!id || syncPaymentRefsBusy.current) {
+      return;
+    }
+    syncPaymentRefsBusy.current = true;
+    const generation = invoiceDetailGeneration.current;
+    const isSameDetailOpen = () =>
+      generation === invoiceDetailGeneration.current &&
+      invoiceDetailIdRef.current === id;
+    setSyncPaymentRefsLoading(true);
+    try {
+      const res = await API.post(
+        `/api/user/invoices/${id}/sync-payment-refs`,
+        {},
+        { skipErrorHandler: true },
+      );
+      const { success, message, data } = res?.data || {};
+      if (!success) {
+        Toast.error({
+          content: message ? t(message) : t('同步支付单号失败'),
+        });
+        return;
+      }
+      // 弹窗已关闭或切换到其他发票时，不把过期结果写回当前详情。
+      if (
+        data?.invoice &&
+        Number(data.invoice.id) === id &&
+        isSameDetailOpen()
+      ) {
+        setInvoiceDetail(data.invoice);
+      }
+      const syncedCount = Math.max(0, Number(data?.synced) || 0);
+      const warnings = Array.isArray(data?.warnings)
+        ? data.warnings.filter(Boolean).map(String)
+        : [];
+      if (syncedCount > 0) {
+        Toast.success({
+          content: t('已成功同步 {{count}} 条支付单号', {
+            count: syncedCount,
+          }),
+        });
+      }
+      if (warnings.length > 0) {
+        Toast.warning({
+          content: (
+            <div>
+              {warnings.map((warning, index) => (
+                <div key={index}>{warning}</div>
+              ))}
+            </div>
+          ),
+        });
+      }
+      if (syncedCount === 0 && warnings.length === 0) {
+        Toast.info({ content: t('发票支付单号已是最新') });
+      }
+      await refreshInvoices();
+    } catch (error) {
+      const serverMessage = error?.response?.data?.message;
+      Toast.error({
+        content: serverMessage ? t(serverMessage) : t('同步支付单号失败'),
+      });
+    } finally {
+      syncPaymentRefsBusy.current = false;
+      setSyncPaymentRefsLoading(false);
     }
   };
 
@@ -2613,6 +2829,7 @@ const TopupHistoryModal = ({
               renderInvoiceSendStatusTag={renderInvoiceSendStatusTag}
               viewInvoiceDetailBill={viewInvoiceDetailBill}
               viewInvoiceServiceConfirmation={viewInvoiceServiceConfirmation}
+              openInvoiceDetail={openInvoiceDetail}
               openInvoiceReviewModal={openInvoiceReviewModal}
               openResendInvoiceEmailModal={openResendInvoiceEmailModal}
               invoiceFilters={invoiceFilters}
@@ -2770,6 +2987,10 @@ const TopupHistoryModal = ({
         closeInvoiceDetail={closeInvoiceDetail}
         printInvoiceServiceConfirmation={printInvoiceServiceConfirmation}
         printInvoiceDetail={printInvoiceDetail}
+        formatInvoiceTradeReferences={formatInvoiceTradeReferences}
+        isAdmin={userIsAdmin}
+        onSyncPaymentRefs={syncInvoicePaymentRefs}
+        syncPaymentRefsLoading={syncPaymentRefsLoading}
       />
 
       <InvoiceApplyModal
