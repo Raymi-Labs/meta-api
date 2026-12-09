@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -20,12 +21,14 @@ import (
 // Stripe moved the subscription and price fields under parent/pricing in
 // Basil. Webhook endpoints can be pinned independently of the outbound SDK.
 type stripePaidInvoice struct {
-	ID            string `json:"id"`
-	Status        string `json:"status"`
-	BillingReason string `json:"billing_reason"`
-	AmountPaid    int64  `json:"amount_paid"`
-	Currency      string `json:"currency"`
-	Subscription  any    `json:"subscription"`
+	ID            string          `json:"id"`
+	Status        string          `json:"status"`
+	BillingReason string          `json:"billing_reason"`
+	AmountPaid    int64           `json:"amount_paid"`
+	PaymentIntent json.RawMessage `json:"payment_intent"`
+	Payments      json.RawMessage `json:"payments"`
+	Currency      string          `json:"currency"`
+	Subscription  any             `json:"subscription"`
 	Parent        struct {
 		SubscriptionDetails struct {
 			Subscription any `json:"subscription"`
@@ -144,17 +147,41 @@ func stripeInvoicePaid(ctx context.Context, event stripe.Event) error {
 	if err != nil {
 		return err
 	}
-	payload := common.GetJsonString(map[string]any{"invoice": inv.ID, "subscription": subID, "amount_paid": inv.AmountPaid, "currency": inv.Currency})
+	payload, err := common.Marshal(map[string]any{"invoice": inv.ID, "subscription": subID, "amount_paid": inv.AmountPaid, "currency": inv.Currency})
+	if err != nil {
+		return err
+	}
 	input := service.PaymentCallbackValidationInput{TradeNo: trade, PaymentMethod: PaymentMethodStripe, PaymentProvider: model.PaymentProviderStripe,
-		ProviderAmount: stripeAmountFromMinorUnits(inv.AmountPaid, inv.Currency), Currency: inv.Currency, Source: "stripe_invoice_paid", ProviderPayload: payload}
+		ProviderAmount: stripeAmountFromMinorUnits(inv.AmountPaid, inv.Currency), Currency: inv.Currency, Source: "stripe_invoice_paid", ProviderPayload: string(payload)}
 	check, err := service.ValidateSubscriptionCallback(input)
 	if errors.Is(err, service.ErrPaymentCallbackRejected) {
 		return nil
 	}
-	if err != nil || check.AlreadyCompleted {
+	if err != nil {
 		return err
 	}
-	return model.CompleteSubscriptionOrderWithPayment(trade, payload, PaymentMethodStripe, model.PaymentProviderStripe)
+	intent, refs := inv.paymentRefs()
+	return completeStripeSubscriptionPayment(check, input, stripeRefQuery{Reference: trade, Intent: intent, Invoice: inv.ID}, refs)
+}
+
+// Subscription billing can supply either the legacy PaymentIntent or a paid
+// InvoicePayment. Optional or ambiguous evidence must not affect fulfillment.
+func (inv stripePaidInvoice) paymentRefs() (string, model.PaymentReferences) {
+	var payments struct {
+		HasMore bool `json:"has_more"`
+		Data    []struct {
+			Status  string `json:"status"`
+			Payment struct {
+				Intent json.RawMessage `json:"payment_intent"`
+			} `json:"payment"`
+		} `json:"data"`
+	}
+	if len(inv.Payments) > 0 && common.Unmarshal(inv.Payments, &payments) == nil && !payments.HasMore && len(payments.Data) == 1 && payments.Data[0].Status == "paid" {
+		if id, refs := stripeEventIntent(payments.Data[0].Payment.Intent); id != "" {
+			return id, refs
+		}
+	}
+	return stripeEventIntent(inv.PaymentIntent)
 }
 
 func syncStripeSubscription(ctx context.Context, event stripe.Event) error {

@@ -235,10 +235,13 @@ type SubscriptionOrder struct {
 	// PurchaseQuantity 表示本次购买份数，默认 1。
 	PurchaseQuantity int `json:"purchase_quantity" gorm:"type:int;not null;default:1"`
 
-	TradeNo         string `json:"trade_no" gorm:"unique;type:varchar(255);index"`
-	PaymentMethod   string `json:"payment_method" gorm:"type:varchar(50)"`
-	PaymentProvider string `json:"payment_provider" gorm:"type:varchar(50);default:''"`
-	PurchaseMode    string `json:"purchase_mode" gorm:"type:varchar(16);not null;default:'stack'"`
+	TradeNo             string `json:"trade_no" gorm:"unique;type:varchar(255);index"`
+	ProviderTradeNo     string `json:"provider_trade_no" gorm:"type:varchar(255);index:,length:191;not null;default:''"`
+	ChannelTradeNo      string `json:"channel_trade_no" gorm:"type:varchar(255);index:,length:191;not null;default:''"`
+	ActualPaymentMethod string `json:"actual_payment_method" gorm:"type:varchar(50);not null;default:''"`
+	PaymentMethod       string `json:"payment_method" gorm:"type:varchar(50)"`
+	PaymentProvider     string `json:"payment_provider" gorm:"type:varchar(50);default:''"`
+	PurchaseMode        string `json:"purchase_mode" gorm:"type:varchar(16);not null;default:'stack'"`
 	// RenewTargetSubscriptionId 仅在 purchase_mode=renew 时生效。
 	RenewTargetSubscriptionId int    `json:"renew_target_subscription_id" gorm:"index;default:0"`
 	Status                    string `json:"status"`
@@ -290,6 +293,42 @@ func GetSubscriptionOrderByTradeNoWithError(tradeNo string) (*SubscriptionOrder,
 		return nil, err
 	}
 	return order, nil
+}
+
+func (o *SubscriptionOrder) PaymentRefs() PaymentReferences {
+	return PaymentReferences{o.ProviderTradeNo, o.ChannelTradeNo, o.ActualPaymentMethod}
+}
+
+func updateSubscriptionPaymentRefsTx(tx *gorm.DB, order *SubscriptionOrder, refs PaymentReferences) error {
+	if refs == (PaymentReferences{}) {
+		return nil
+	}
+	if _, err := writePaymentRefs(tx, order, order.PaymentRefs(), refs); err != nil {
+		return err
+	}
+	// A historical completed order can lack a mirror. Replaying its callback
+	// must never create a new purchase or grant benefits.
+	var topup TopUp
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("trade_no = ? AND user_id = ?", order.TradeNo, order.UserId).First(&topup).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = writePaymentRefs(tx, &topup, topup.PaymentRefs(), refs)
+	return err
+}
+
+// UpdateSubscriptionPaymentRefs updates the paid order and its existing mirror together.
+func UpdateSubscriptionPaymentRefs(tradeNo string, refs PaymentReferences) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var order SubscriptionOrder
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&order, "trade_no = ? AND status = ?", tradeNo, common.TopUpStatusSuccess).Error; err != nil {
+			return err
+		}
+		return updateSubscriptionPaymentRefsTx(tx, &order, refs)
+	})
 }
 
 // 用户订阅实例
@@ -936,13 +975,17 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string) error {
 }
 
 func CompleteSubscriptionOrderWithPayment(tradeNo string, providerPayload string, actualPaymentMethod string, paymentProvider string) error {
+	return CompleteSubscriptionOrderWithPaymentRefs(tradeNo, providerPayload, actualPaymentMethod, paymentProvider, PaymentReferences{})
+}
+
+func CompleteSubscriptionOrderWithPaymentRefs(tradeNo string, providerPayload string, actualPaymentMethod string, paymentProvider string, refs PaymentReferences) error {
 	if tradeNo == "" {
 		return errors.New("tradeNo is empty")
 	}
 
 	result := subscriptionOrderCompletionResult{}
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		coreResult, err := completeSubscriptionOrderCoreTx(tx, tradeNo, providerPayload, actualPaymentMethod, paymentProvider)
+		coreResult, err := completeSubscriptionOrderCoreTx(tx, tradeNo, providerPayload, actualPaymentMethod, paymentProvider, refs)
 		if err != nil {
 			return err
 		}
@@ -1002,7 +1045,7 @@ type subscriptionOrderCompletionResult struct {
 	IssueSummary     string
 }
 
-func completeSubscriptionOrderCoreTx(tx *gorm.DB, tradeNo string, providerPayload string, actualPaymentMethod string, paymentProvider string) (subscriptionOrderCompletionResult, error) {
+func completeSubscriptionOrderCoreTx(tx *gorm.DB, tradeNo string, providerPayload string, actualPaymentMethod string, paymentProvider string, refs PaymentReferences) (subscriptionOrderCompletionResult, error) {
 	if tx == nil {
 		return subscriptionOrderCompletionResult{}, errors.New("tx is nil")
 	}
@@ -1027,8 +1070,11 @@ func completeSubscriptionOrderCoreTx(tx *gorm.DB, tradeNo string, providerPayloa
 		PurchaseQuantity: order.PurchaseQuantity,
 	}
 	if order.Status == common.TopUpStatusSuccess {
+		if refs != (PaymentReferences{}) && !PaymentProviderMatches(order.PaymentProvider, order.PaymentMethod, paymentProvider, actualPaymentMethod) {
+			return result, ErrPaymentMethodMismatch
+		}
 		result.AlreadyCompleted = true
-		return result, nil
+		return result, updateSubscriptionPaymentRefsTx(tx, &order, refs)
 	}
 	if order.Status != common.TopUpStatusPending {
 		return subscriptionOrderCompletionResult{}, ErrSubscriptionOrderStatusInvalid
@@ -1045,6 +1091,8 @@ func completeSubscriptionOrderCoreTx(tx *gorm.DB, tradeNo string, providerPayloa
 	if order.PaymentMethod == "" && actualPaymentMethod != "" {
 		order.PaymentMethod = actualPaymentMethod
 	}
+	merged := order.PaymentRefs().Merge(refs)
+	order.ProviderTradeNo, order.ChannelTradeNo, order.ActualPaymentMethod = merged.ProviderTradeNo, merged.ChannelTradeNo, merged.ActualPaymentMethod
 	result.PaymentMethod = order.PaymentMethod
 
 	plan, err := getSubscriptionPlanByIdTx(tx, order.PlanId)
@@ -1166,23 +1214,26 @@ func upsertSubscriptionTopUpTx(tx *gorm.DB, order *SubscriptionOrder) error {
 	session := tx.Session(&gorm.Session{NewDB: true})
 	now := common.GetTimestamp()
 	var topup TopUp
-	result := session.Where("trade_no = ?", order.TradeNo).Limit(1).Find(&topup)
+	result := session.Clauses(clause.Locking{Strength: "UPDATE"}).Where("trade_no = ?", order.TradeNo).Limit(1).Find(&topup)
 	if result.Error != nil {
 		return result.Error
 	}
 	if result.RowsAffected == 0 {
 		topup = TopUp{
-			UserId:          order.UserId,
-			Amount:          0,
-			Money:           order.Money,
-			PaidMoney:       order.Money,
-			PaidCurrency:    order.StripeCurrency,
-			TradeNo:         order.TradeNo,
-			PaymentMethod:   order.PaymentMethod,
-			PaymentProvider: order.PaymentProvider,
-			CreateTime:      order.CreateTime,
-			CompleteTime:    now,
-			Status:          common.TopUpStatusSuccess,
+			UserId:              order.UserId,
+			Amount:              0,
+			Money:               order.Money,
+			PaidMoney:           order.Money,
+			PaidCurrency:        order.StripeCurrency,
+			TradeNo:             order.TradeNo,
+			ProviderTradeNo:     order.ProviderTradeNo,
+			ChannelTradeNo:      order.ChannelTradeNo,
+			ActualPaymentMethod: order.ActualPaymentMethod,
+			PaymentMethod:       order.PaymentMethod,
+			PaymentProvider:     order.PaymentProvider,
+			CreateTime:          order.CreateTime,
+			CompleteTime:        now,
+			Status:              common.TopUpStatusSuccess,
 		}
 		return session.Create(&topup).Error
 	}
@@ -1194,6 +1245,7 @@ func upsertSubscriptionTopUpTx(tx *gorm.DB, order *SubscriptionOrder) error {
 	if topup.PaymentProvider == "" {
 		topup.PaymentProvider = order.PaymentProvider
 	}
+	topup.mergePaymentRefs(order.PaymentRefs())
 	if topup.CreateTime == 0 {
 		topup.CreateTime = order.CreateTime
 	}

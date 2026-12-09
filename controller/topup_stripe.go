@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -63,14 +64,16 @@ type stripeCheckoutResult struct {
 }
 
 type stripeCheckoutSessionEvent struct {
-	Subscription      any    `json:"subscription"`
-	Customer          any    `json:"customer"`
-	ClientReferenceID string `json:"client_reference_id"`
-	Status            string `json:"status"`
-	PaymentStatus     string `json:"payment_status"`
-	AmountTotal       int64  `json:"amount_total"`
-	AmountSubtotal    int64  `json:"amount_subtotal"`
-	Currency          string `json:"currency"`
+	ID                string          `json:"id"`
+	PaymentIntent     json.RawMessage `json:"payment_intent"`
+	Subscription      any             `json:"subscription"`
+	Customer          any             `json:"customer"`
+	ClientReferenceID string          `json:"client_reference_id"`
+	Status            string          `json:"status"`
+	PaymentStatus     string          `json:"payment_status"`
+	AmountTotal       int64           `json:"amount_total"`
+	AmountSubtotal    int64           `json:"amount_subtotal"`
+	Currency          string          `json:"currency"`
 	TotalDetails      *struct {
 		AmountDiscount int64 `json:"amount_discount"`
 	} `json:"total_details"`
@@ -284,7 +287,7 @@ func sessionCompleted(event stripe.Event, callerIp string) error {
 		if err != nil {
 			return err
 		}
-		// The invoice is the sole fulfillment event for every paid period.
+		// The invoice owns fulfillment and payment evidence for this period.
 		return model.BindStripeSubscription(order, stripeCheckoutCustomerID(checkout.Subscription), order.StripeRecurringPrice, order.StripeCurrency)
 	}
 	if checkout.Status != "complete" || checkout.PaymentStatus != "paid" {
@@ -313,11 +316,15 @@ func sessionCompleted(event stripe.Event, callerIp string) error {
 		discountAmount = stripeAmountFromMinorUnits(checkout.TotalDetails.AmountDiscount, discountCurrency)
 	}
 	customerId := stripeCheckoutCustomerID(checkout.Customer)
+	intentID, signedRefs := stripeEventIntent(checkout.PaymentIntent)
+	lookup := stripeRefQuery{Reference: referenceId, Customer: customerId, Session: checkout.ID, Intent: intentID}
 
 	LockOrder(referenceId)
 	defer UnlockOrder(referenceId)
-	payload := map[string]any{
+	payload, err := common.Marshal(map[string]any{
 		"customer":             customerId,
+		"session_id":           checkout.ID,
+		"payment_intent":       intentID,
 		"amount_total":         checkout.AmountTotal,
 		"amount_subtotal":      checkout.AmountSubtotal,
 		"amount_discount":      discountAmount,
@@ -326,6 +333,9 @@ func sessionCompleted(event stripe.Event, callerIp string) error {
 		"presentment_amount":   paymentDetails.PresentmentMoney,
 		"presentment_currency": paymentDetails.PresentmentCurrency,
 		"event_type":           string(event.Type),
+	})
+	if err != nil {
+		return err
 	}
 	subscriptionOrder, lookupErr := model.GetSubscriptionOrderByTradeNoWithError(referenceId)
 	if lookupErr != nil && !errors.Is(lookupErr, model.ErrSubscriptionOrderNotFound) {
@@ -340,7 +350,7 @@ func sessionCompleted(event stripe.Event, callerIp string) error {
 			ProviderSubtotal: subtotalAmount,
 			Currency:         paidCurrency,
 			Source:           "subscription_stripe_webhook",
-			ProviderPayload:  common.GetJsonString(payload),
+			ProviderPayload:  string(payload),
 		}
 		checkResult, err := service.ValidateSubscriptionCallback(validationInput)
 		if err != nil {
@@ -350,17 +360,10 @@ func sessionCompleted(event stripe.Event, callerIp string) error {
 			}
 			return err
 		}
-		if !checkResult.AlreadyCompleted {
-			if err := model.CompleteSubscriptionOrderWithPayment(referenceId, common.GetJsonString(payload), PaymentMethodStripe, model.PaymentProviderStripe); err != nil {
-				service.RecordSubscriptionProcessingRiskCase(validationInput, err)
-				log.Println("complete subscription order failed:", err.Error(), referenceId)
-				return err
-			}
-		}
-		return nil
+		return completeStripeSubscriptionPayment(checkResult, validationInput, lookup, signedRefs)
 	}
 
-	_, err = service.ValidateTopUpCallback(service.PaymentCallbackValidationInput{
+	checkResult, err := service.ValidateTopUpCallback(service.PaymentCallbackValidationInput{
 		TradeNo:                      referenceId,
 		PaymentMethod:                PaymentMethodStripe,
 		PaymentProvider:              model.PaymentProviderStripe,
@@ -368,7 +371,7 @@ func sessionCompleted(event stripe.Event, callerIp string) error {
 		ProviderSubtotal:             subtotalAmount,
 		Currency:                     paidCurrency,
 		Source:                       "stripe_webhook",
-		ProviderPayload:              common.GetJsonString(payload),
+		ProviderPayload:              string(payload),
 		AllowCompletedAmountBackfill: true,
 	})
 	if err != nil {
@@ -378,11 +381,13 @@ func sessionCompleted(event stripe.Event, callerIp string) error {
 		}
 		return err
 	}
+	paymentDetails.PaymentReferences = signedRefs
 	if err := model.RechargeWithPaymentDetails(referenceId, customerId, callerIp, paymentDetails); err != nil {
 		log.Println(err.Error(), referenceId)
 		return err
 	}
 
+	scheduleStripePaymentRefs(lookup, false, checkResult.PaymentRefs.Merge(signedRefs))
 	log.Printf("收到款项：%s, %.2f(%s)", referenceId, paidAmount, paidCurrency)
 	return nil
 }

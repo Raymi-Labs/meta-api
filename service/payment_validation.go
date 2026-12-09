@@ -27,6 +27,7 @@ type PaymentCallbackValidationInput struct {
 }
 
 type PaymentCallbackValidationResult struct {
+	PaymentRefs      model.PaymentReferences
 	AlreadyCompleted bool
 }
 
@@ -109,7 +110,7 @@ func ValidateTopUpCallback(input PaymentCallbackValidationInput) (PaymentCallbac
 		}
 		return PaymentCallbackValidationResult{}, ErrPaymentCallbackRejected
 	}
-	return PaymentCallbackValidationResult{AlreadyCompleted: alreadyCompleted}, nil
+	return PaymentCallbackValidationResult{AlreadyCompleted: alreadyCompleted, PaymentRefs: topUp.PaymentRefs()}, nil
 }
 
 func ValidateSubscriptionCallback(input PaymentCallbackValidationInput) (PaymentCallbackValidationResult, error) {
@@ -163,7 +164,7 @@ func ValidateSubscriptionCallback(input PaymentCallbackValidationInput) (Payment
 		}
 		return PaymentCallbackValidationResult{}, ErrPaymentCallbackRejected
 	}
-	return PaymentCallbackValidationResult{AlreadyCompleted: alreadyCompleted}, nil
+	return PaymentCallbackValidationResult{AlreadyCompleted: alreadyCompleted, PaymentRefs: order.PaymentRefs()}, nil
 }
 
 func paymentMethodMatches(expected string, actual string) bool {

@@ -115,17 +115,26 @@ func TestStripeSessionCompleted_CompletedSubscriptionDoesNotRequireTopUp(t *test
 			"payment_status":"paid",
 			"amount_subtotal":300,
 			"amount_total":300,
-			"currency":"usd"
+			"currency":"usd",
+			"id":"cs_replay",
+			"payment_intent":"pi_replay"
 		}`)},
 	}
 
 	require.NoError(t, sessionCompleted(event, "127.0.0.1"))
 	require.Nil(t, model.GetTopUpByTradeNo(order.TradeNo))
-	require.Equal(t, common.TopUpStatusSuccess, model.GetSubscriptionOrderByTradeNo(order.TradeNo).Status)
+	saved := model.GetSubscriptionOrderByTradeNo(order.TradeNo)
+	require.Equal(t, common.TopUpStatusSuccess, saved.Status)
+	require.Equal(t, "pi_replay", saved.ProviderTradeNo)
 }
 
 func TestStripeSessionCompleted_AdaptivePricingGrantsBenefitOnlyOnce(t *testing.T) {
 	setupTopupCallbackTestDB(t)
+	originalLoader := stripePaymentRefsLoader
+	stripePaymentRefsLoader = func(_ context.Context, _ string, _ stripeRefQuery) (model.PaymentReferences, error) {
+		return model.PaymentReferences{ProviderTradeNo: "ch_adaptive", ActualPaymentMethod: "card"}, nil
+	}
+	t.Cleanup(func() { paymentReferenceTasks.Wait(); stripePaymentRefsLoader = originalLoader })
 
 	originalQuotaPerUnit := common.QuotaPerUnit
 	common.QuotaPerUnit = 1
@@ -155,6 +164,8 @@ func TestStripeSessionCompleted_AdaptivePricingGrantsBenefitOnlyOnce(t *testing.
 			"amount_subtotal":300,
 			"amount_total":300,
 			"currency":"usd",
+			"id":"cs_adaptive",
+			"payment_intent":"pi_adaptive",
 			"presentment_details":{"presentment_amount":2000,"presentment_currency":"cny"}
 		}`)},
 	}
@@ -162,6 +173,7 @@ func TestStripeSessionCompleted_AdaptivePricingGrantsBenefitOnlyOnce(t *testing.
 	require.NoError(t, sessionCompleted(event, "127.0.0.1"))
 	event.Type = stripe.EventTypeCheckoutSessionAsyncPaymentSucceeded
 	require.NoError(t, sessionCompleted(event, "127.0.0.1"))
+	paymentReferenceTasks.Wait()
 
 	savedTopUp := model.GetTopUpByTradeNo(topUp.TradeNo)
 	require.Equal(t, common.TopUpStatusSuccess, savedTopUp.Status)
@@ -169,6 +181,8 @@ func TestStripeSessionCompleted_AdaptivePricingGrantsBenefitOnlyOnce(t *testing.
 	require.Equal(t, "USD", savedTopUp.PaidCurrency)
 	require.InDelta(t, 20, savedTopUp.PresentmentMoney, 0.0001)
 	require.Equal(t, "CNY", savedTopUp.PresentmentCurrency)
+	require.Equal(t, "ch_adaptive", savedTopUp.ProviderTradeNo)
+	require.Equal(t, "card", savedTopUp.ActualPaymentMethod)
 
 	savedUser, err := model.GetUserById(user.Id, false)
 	require.NoError(t, err)

@@ -107,24 +107,27 @@ type InvoiceRequest struct {
 }
 
 type InvoiceRequestItem struct {
-	Id                int     `json:"id"`
-	InvoiceRequestId  int     `json:"invoice_request_id" gorm:"index;not null"`
-	UserId            int     `json:"user_id" gorm:"index;not null"`
-	SourceType        string  `json:"source_type" gorm:"type:varchar(32);index;not null;default:'system_order'"`
-	OrderType         string  `json:"order_type" gorm:"type:varchar(32);index;not null"`
-	OrderId           int     `json:"order_id" gorm:"index;not null"`
-	TradeNo           string  `json:"trade_no" gorm:"type:varchar(255);index;not null;default:''"`
-	PaymentMethod     string  `json:"payment_method" gorm:"type:varchar(50);not null;default:''"`
-	Amount            int64   `json:"amount" gorm:"type:bigint;not null;default:0"`
-	Money             float64 `json:"money" gorm:"type:decimal(20,6);not null;default:0"`
-	ProductName       string  `json:"product_name" gorm:"type:varchar(255);not null;default:''"`
-	PayerName         string  `json:"payer_name" gorm:"type:varchar(128);not null;default:''"`
-	PayeeName         string  `json:"payee_name" gorm:"type:varchar(128);not null;default:''"`
-	TransferBankName  string  `json:"transfer_bank_name" gorm:"type:varchar(128);not null;default:''"`
-	TransferRemark    string  `json:"transfer_remark" gorm:"type:varchar(500);not null;default:''"`
-	ManualFingerprint *string `json:"-" gorm:"type:varchar(64);uniqueIndex"`
-	CreateTime        int64   `json:"create_time" gorm:"index"`
-	CompleteTime      int64   `json:"complete_time" gorm:"index"`
+	Id                  int     `json:"id"`
+	InvoiceRequestId    int     `json:"invoice_request_id" gorm:"index;not null"`
+	UserId              int     `json:"user_id" gorm:"index;not null"`
+	SourceType          string  `json:"source_type" gorm:"type:varchar(32);index;not null;default:'system_order'"`
+	OrderType           string  `json:"order_type" gorm:"type:varchar(32);index;not null"`
+	OrderId             int     `json:"order_id" gorm:"index;not null"`
+	TradeNo             string  `json:"trade_no" gorm:"type:varchar(255);index;not null;default:''"`
+	ProviderTradeNo     string  `json:"provider_trade_no" gorm:"type:varchar(255);index:,length:191;not null;default:''"`
+	ChannelTradeNo      string  `json:"channel_trade_no" gorm:"type:varchar(255);index:,length:191;not null;default:''"`
+	ActualPaymentMethod string  `json:"actual_payment_method" gorm:"type:varchar(50);not null;default:''"`
+	PaymentMethod       string  `json:"payment_method" gorm:"type:varchar(50);not null;default:''"`
+	Amount              int64   `json:"amount" gorm:"type:bigint;not null;default:0"`
+	Money               float64 `json:"money" gorm:"type:decimal(20,6);not null;default:0"`
+	ProductName         string  `json:"product_name" gorm:"type:varchar(255);not null;default:''"`
+	PayerName           string  `json:"payer_name" gorm:"type:varchar(128);not null;default:''"`
+	PayeeName           string  `json:"payee_name" gorm:"type:varchar(128);not null;default:''"`
+	TransferBankName    string  `json:"transfer_bank_name" gorm:"type:varchar(128);not null;default:''"`
+	TransferRemark      string  `json:"transfer_remark" gorm:"type:varchar(500);not null;default:''"`
+	ManualFingerprint   *string `json:"-" gorm:"type:varchar(64);uniqueIndex"`
+	CreateTime          int64   `json:"create_time" gorm:"index"`
+	CompleteTime        int64   `json:"complete_time" gorm:"index"`
 }
 
 type InvoiceRequestProductItem struct {
@@ -451,6 +454,9 @@ func GetUserInvoiceRequestsByParams(userID int, params InvoiceRequestSearchParam
 	if err := query.Preload("Items").Preload("ProductItems").Order("id desc").Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Find(&requests).Error; err != nil {
 		return nil, 0, err
 	}
+	if err := fillInvoiceRequestPaymentRefs(requests); err != nil {
+		return nil, 0, err
+	}
 	return requests, total, nil
 }
 
@@ -468,6 +474,9 @@ func GetAllInvoiceRequestsByParams(params InvoiceRequestSearchParams, pageInfo *
 	var requests []*InvoiceRequest
 	dataQuery := applyInvoiceRequestSearch(invoiceRequestListWithUser(DB), params, true)
 	if err := dataQuery.Preload("Items").Preload("ProductItems").Order("invoice_requests.id desc").Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Find(&requests).Error; err != nil {
+		return nil, 0, err
+	}
+	if err := fillInvoiceRequestPaymentRefs(requests); err != nil {
 		return nil, 0, err
 	}
 	return requests, total, nil
@@ -490,6 +499,9 @@ func GetUserInvoiceRequestDetail(userID int, id int) (*InvoiceRequest, error) {
 		}
 		return nil, err
 	}
+	if err := fillInvoiceRequestPaymentRefs([]*InvoiceRequest{&request}); err != nil {
+		return nil, err
+	}
 	return &request, nil
 }
 
@@ -508,6 +520,9 @@ func GetInvoiceRequestDetail(id int) (*InvoiceRequest, error) {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrInvoiceRequestNotFound
 		}
+		return nil, err
+	}
+	if err := fillInvoiceRequestPaymentRefs([]*InvoiceRequest{&request}); err != nil {
 		return nil, err
 	}
 	return &request, nil
@@ -833,15 +848,18 @@ func buildTopUpInvoiceItemTx(tx *gorm.DB, userID int, orderType string, orderID 
 		return nil, ErrInvoiceOrderUnavailable
 	}
 	return &InvoiceRequestItem{
-		UserId:        userID,
-		OrderType:     orderType,
-		OrderId:       topup.Id,
-		TradeNo:       topup.TradeNo,
-		PaymentMethod: topup.PaymentMethod,
-		Amount:        topup.Amount,
-		Money:         paymentMoney,
-		CreateTime:    topup.CreateTime,
-		CompleteTime:  topup.CompleteTime,
+		UserId:              userID,
+		OrderType:           orderType,
+		OrderId:             topup.Id,
+		TradeNo:             topup.TradeNo,
+		ProviderTradeNo:     topup.ProviderTradeNo,
+		ChannelTradeNo:      topup.ChannelTradeNo,
+		ActualPaymentMethod: topup.ActualPaymentMethod,
+		PaymentMethod:       topup.PaymentMethod,
+		Amount:              topup.Amount,
+		Money:               paymentMoney,
+		CreateTime:          topup.CreateTime,
+		CompleteTime:        topup.CompleteTime,
 	}, nil
 }
 
@@ -869,6 +887,115 @@ func buildSellableTokenInvoiceItemTx(tx *gorm.DB, userID int, orderID int) (*Inv
 		CreateTime:    row.CreateTime,
 		CompleteTime:  row.CompleteTime,
 	}, nil
+}
+
+func (item InvoiceRequestItem) IsSystemPaymentOrder() bool {
+	return item.OrderId > 0 && item.SourceType != InvoiceSourceTypeManualTransfer && (item.OrderType == PaymentRecordTypeTopUp || item.OrderType == PaymentOrderTypeSubscription)
+}
+
+func (item InvoiceRequestItem) PaymentRefs() PaymentReferences {
+	return PaymentReferences{item.ProviderTradeNo, item.ChannelTradeNo, item.ActualPaymentMethod}
+}
+
+// Preserve snapshot values and project only missing evidence from the same user's order.
+func fillInvoiceRequestPaymentRefs(requests []*InvoiceRequest) error {
+	items := make(map[int][]*InvoiceRequestItem)
+	var ids []int
+	for _, request := range requests {
+		for i := range request.Items {
+			item := &request.Items[i]
+			if !item.IsSystemPaymentOrder() || item.PaymentRefs().Complete() || item.UserId != request.UserId {
+				continue
+			}
+			if _, ok := items[item.OrderId]; !ok {
+				ids = append(ids, item.OrderId)
+			}
+			items[item.OrderId] = append(items[item.OrderId], item)
+		}
+	}
+	for len(ids) > 0 {
+		n := min(len(ids), 500)
+		var rows []TopUp
+		if err := DB.Select("id", "user_id", "trade_no", "provider_trade_no", "channel_trade_no", "actual_payment_method").Where("id IN ?", ids[:n]).Find(&rows).Error; err != nil {
+			return err
+		}
+		for _, row := range rows {
+			for _, item := range items[row.Id] {
+				if !item.MatchesPaymentOrder(&row) {
+					continue
+				}
+				if item.ProviderTradeNo == "" {
+					item.ProviderTradeNo = row.ProviderTradeNo
+				}
+				if item.ChannelTradeNo == "" {
+					item.ChannelTradeNo = row.ChannelTradeNo
+				}
+				if item.ActualPaymentMethod == "" {
+					item.ActualPaymentMethod = row.ActualPaymentMethod
+				}
+			}
+		}
+		ids = ids[n:]
+	}
+	return nil
+}
+
+func (item InvoiceRequestItem) MatchesPaymentOrder(row *TopUp) bool {
+	return row != nil && row.Id == item.OrderId && row.UserId == item.UserId && (item.TradeNo == "" || item.TradeNo == row.TradeNo)
+}
+
+// UpdateInvoiceItemPaymentRefs re-reads the actual snapshot after the upstream request.
+// Lock the invoice before the item, so a concurrent rejection cannot write a rejected proof.
+func UpdateInvoiceItemPaymentRefs(invoiceID, itemID int, refs PaymentReferences) (bool, error) {
+	var changed bool
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		lock := clause.Locking{Strength: "UPDATE"}
+		var invoice InvoiceRequest
+		if err := tx.Clauses(lock).Select("id", "user_id", "status", "source_type").First(&invoice, "id = ?", invoiceID).Error; err != nil {
+			return err
+		}
+		if invoice.SourceType == InvoiceSourceTypeManualTransfer || (invoice.Status != InvoiceStatusPending && invoice.Status != InvoiceStatusInvoiced) {
+			return ErrInvoiceOrderUnavailable
+		}
+		var item InvoiceRequestItem
+		if err := tx.Clauses(lock).First(&item, "id = ? AND invoice_request_id = ? AND user_id = ?", itemID, invoice.Id, invoice.UserId).Error; err != nil {
+			return err
+		}
+		if !item.IsSystemPaymentOrder() {
+			return ErrInvoiceOrderUnavailable
+		}
+		// Match the subscription completion lock order (subscription, then mirror).
+		var order SubscriptionOrder
+		if item.OrderType == PaymentOrderTypeSubscription && item.TradeNo != "" {
+			if err := tx.Clauses(lock).Where("trade_no = ? AND user_id = ? AND status = ?", item.TradeNo, item.UserId, common.TopUpStatusSuccess).Limit(1).Find(&order).Error; err != nil {
+				return err
+			}
+		}
+		var topup TopUp
+		if err := tx.Clauses(lock).First(&topup, "id = ? AND user_id = ?", item.OrderId, invoice.UserId).Error; err != nil {
+			return err
+		}
+		if !item.MatchesPaymentOrder(&topup) {
+			return ErrInvoiceOrderUnavailable
+		}
+		next := item.PaymentRefs().Merge(order.PaymentRefs()).Merge(topup.PaymentRefs()).Merge(refs)
+		orderChanged := false
+		if order.Id != 0 {
+			var err error
+			orderChanged, err = writePaymentRefs(tx, &order, order.PaymentRefs(), next)
+			if err != nil {
+				return err
+			}
+		}
+		topChanged, err := writePaymentRefs(tx, &topup, topup.PaymentRefs(), next)
+		if err != nil {
+			return err
+		}
+		itemChanged, err := writePaymentRefs(tx, &item, item.PaymentRefs(), next)
+		changed = topChanged || itemChanged || orderChanged
+		return err
+	})
+	return changed && err == nil, err
 }
 
 func isInvoiceOrderOccupiedTx(tx *gorm.DB, orderType string, orderID int) (bool, error) {
@@ -938,19 +1065,22 @@ func listEligibleInvoiceTopUpRecords(tx *gorm.DB, userID int) ([]*PaymentRecord,
 			continue
 		}
 		records = append(records, &PaymentRecord{
-			Id:                 topup.Id,
-			RecordType:         PaymentRecordTypeTopUp,
-			UserId:             topup.UserId,
-			TradeNo:            topup.TradeNo,
-			PaymentMethod:      topup.PaymentMethod,
-			Amount:             topup.Amount,
-			Money:              paymentMoney,
-			Currency:           "CNY",
-			PaymentAmountKnown: true,
-			Status:             topup.Status,
-			CreateTime:         topup.CreateTime,
-			CompleteTime:       topup.CompleteTime,
-			OrderType:          resolveTopUpPaymentOrderType(topup),
+			Id:                  topup.Id,
+			RecordType:          PaymentRecordTypeTopUp,
+			UserId:              topup.UserId,
+			TradeNo:             topup.TradeNo,
+			ProviderTradeNo:     topup.ProviderTradeNo,
+			ChannelTradeNo:      topup.ChannelTradeNo,
+			ActualPaymentMethod: topup.ActualPaymentMethod,
+			PaymentMethod:       topup.PaymentMethod,
+			Amount:              topup.Amount,
+			Money:               paymentMoney,
+			Currency:            "CNY",
+			PaymentAmountKnown:  true,
+			Status:              topup.Status,
+			CreateTime:          topup.CreateTime,
+			CompleteTime:        topup.CompleteTime,
+			OrderType:           resolveTopUpPaymentOrderType(topup),
 		})
 	}
 	return records, nil

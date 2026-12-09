@@ -214,12 +214,16 @@ func settleAutoTopup(rule model.WalletAutoTopup, pi *stripe.PaymentIntent) error
 		pi.Metadata["wallet_auto_topup"] != rule.Trade || pi.AmountReceived != rule.UnitMinor*rule.Quantity || !strings.EqualFold(string(pi.Currency), rule.Currency) {
 		return errors.New("Stripe 自动充值扣款与授权订单不符")
 	}
-	details := model.TopUpPaymentDetails{PaidMoney: rule.PaidMoney(), PaidCurrency: rule.Currency}
+	details := model.TopUpPaymentDetails{PaidMoney: rule.PaidMoney(), PaidCurrency: rule.Currency, PaymentReferences: stripeReferencesFromPaymentIntent(pi)}
 	_, err := service.ValidateTopUpCallback(service.PaymentCallbackValidationInput{TradeNo: rule.Trade, PaymentMethod: PaymentMethodStripe, PaymentProvider: model.PaymentProviderStripe, ProviderAmount: details.PaidMoney, Currency: rule.Currency, Source: "stripe_wallet_auto_topup", ProviderPayload: pi.ID})
 	if err != nil {
 		return err
 	}
-	return model.RechargeWithPaymentDetails(rule.Trade, "", "", details)
+	if err := model.RechargeWithPaymentDetails(rule.Trade, "", "", details); err != nil {
+		return err
+	}
+	scheduleStripePaymentRefs(stripeRefQuery{Reference: rule.Trade, Intent: pi.ID}, false, details.PaymentReferences)
+	return nil
 }
 
 func processWalletAutoTopup(ctx context.Context, userID int) error {

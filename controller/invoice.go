@@ -723,7 +723,7 @@ func buildInvoiceDetailBillHTML(request *model.InvoiceRequest) string {
 <td class="center">%d</td>
 <td class="center">%s</td>
 <td class="center">%s</td>
-<td>%s</td>
+<td class="order-code">%s</td>
 <td class="center">%s</td>
 <td class="center">%s</td>
 <td class="center">%s</td>
@@ -766,6 +766,7 @@ func buildInvoiceDetailBillHTML(request *model.InvoiceRequest) string {
     th { background: #22364b; color: #fff; font-weight: 700; }
     th, td { border: 1px solid #cfd8e3; padding: 5px 7px; vertical-align: middle; word-break: break-all; }
     tbody tr:nth-child(even) { background: #f7f9fb; }
+    .order-code { white-space: pre-line; }
     .center { text-align: center; }
     .money { text-align: right; white-space: nowrap; }
     .summary { margin: 16px 20px 10px; padding: 9px 12px; border: 1px solid #b9c7d7; background: #f7f9fc; font-size: 14px; }
@@ -878,9 +879,23 @@ func invoiceDetailBillPaymentLabel(paymentMethod string) string {
 }
 
 func invoiceDetailBillPaymentLabelForItem(item model.InvoiceRequestItem) string {
-	label := invoiceDetailBillPaymentLabel(item.PaymentMethod)
-	if item.PaymentMethod == model.InvoicePaymentMethodBankTransfer && strings.TrimSpace(item.TransferBankName) != "" {
-		return fmt.Sprintf("%s（%s）", label, strings.TrimSpace(item.TransferBankName))
+	method := model.NormalizePaymentMethod(item.PaymentMethod)
+	if method == model.InvoicePaymentMethodBankTransfer && strings.TrimSpace(item.TransferBankName) != "" {
+		return fmt.Sprintf("银行转账（%s）", strings.TrimSpace(item.TransferBankName))
+	}
+	actual := model.NormalizePaymentMethod(item.ActualPaymentMethod)
+	if actual == "" {
+		return invoiceDetailBillPaymentLabel(method)
+	}
+	label := invoiceDetailBillPaymentLabel(actual)
+	switch actual {
+	case "wechat_pay", "wxpay":
+		label = "微信支付"
+	case "card":
+		label = "银行卡"
+	}
+	if method == model.PaymentMethodStripe {
+		return label + "（Stripe）"
 	}
 	return label
 }
@@ -925,12 +940,36 @@ func invoiceDetailBillSourceWording(request *model.InvoiceRequest) (string, stri
 }
 
 func invoiceDetailBillCode(item model.InvoiceRequestItem) string {
-	if strings.TrimSpace(item.TradeNo) != "" {
-		return item.TradeNo
-	}
 	if item.SourceType == model.InvoiceSourceTypeManualTransfer || item.OrderType == model.InvoiceOrderTypeManualTransfer || item.OrderId <= 0 {
+		if tradeNo := strings.TrimSpace(item.TradeNo); tradeNo != "" {
+			return tradeNo
+		}
 		return "-"
 	}
+	channelTradeNo := strings.TrimSpace(item.ChannelTradeNo)
+	providerTradeNo := strings.TrimSpace(item.ProviderTradeNo)
+	platformTradeNo := strings.TrimSpace(item.TradeNo)
+	if channelTradeNo != "" || providerTradeNo != "" {
+		parts := make([]string, 0, 3)
+		if channelTradeNo != "" {
+			parts = append(parts, "官方交易号："+channelTradeNo)
+		}
+		if providerTradeNo != "" {
+			label := "商户单号："
+			if model.NormalizePaymentMethod(item.PaymentMethod) == model.PaymentMethodStripe {
+				label = "Stripe 单号："
+			}
+			parts = append(parts, label+providerTradeNo)
+		}
+		if platformTradeNo != "" {
+			parts = append(parts, "平台订单号："+platformTradeNo)
+		}
+		return strings.Join(parts, "\n")
+	}
+	if platformTradeNo != "" {
+		return platformTradeNo
+	}
+
 	return fmt.Sprintf("%s-%d", item.OrderType, item.OrderId)
 }
 

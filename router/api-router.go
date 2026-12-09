@@ -181,6 +181,8 @@ func SetApiRouter(router *gin.Engine) {
 			}
 
 			adminRoute := userRoute.Group("/")
+			// Authenticate the session before SyncInvoicePaymentRefs returns its explicit 403 for a non-admin.
+			adminRoute.POST("/invoices/:id/sync-payment-refs", middleware.UserAuth(), controller.SyncInvoicePaymentRefs)
 			adminRoute.Use(middleware.AdminAuth())
 			{
 				adminRoute.GET("/", controller.GetAllUsers)

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -23,6 +24,9 @@ func setupTopupCallbackTestDB(t *testing.T) {
 
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
 
 	originDB := model.DB
 	originLogDB := model.LOG_DB
@@ -33,6 +37,8 @@ func setupTopupCallbackTestDB(t *testing.T) {
 	originPayAddress := operation_setting.PayAddress
 	originEpayID := operation_setting.EpayId
 	originEpayKey := operation_setting.EpayKey
+	originEpayLoader := epayPaymentRefsLoader
+	originStripeLoader := stripePaymentRefsLoader
 
 	model.DB = db
 	model.LOG_DB = db
@@ -43,8 +49,17 @@ func setupTopupCallbackTestDB(t *testing.T) {
 	operation_setting.PayAddress = "https://epay.example.com"
 	operation_setting.EpayId = "1000"
 	operation_setting.EpayKey = "callback-secret"
+	epayPaymentRefsLoader = func(_ context.Context, _, _, _, _ string) (model.PaymentReferences, error) {
+		return model.PaymentReferences{}, nil
+	}
+	stripePaymentRefsLoader = func(_ context.Context, _ string, q stripeRefQuery) (model.PaymentReferences, error) {
+		return model.PaymentReferences{ProviderTradeNo: q.Intent}, nil
+	}
 
 	t.Cleanup(func() {
+		paymentReferenceTasks.Wait()
+		epayPaymentRefsLoader = originEpayLoader
+		stripePaymentRefsLoader = originStripeLoader
 		model.DB = originDB
 		model.LOG_DB = originLogDB
 		common.RedisEnabled = originRedisEnabled
@@ -54,6 +69,7 @@ func setupTopupCallbackTestDB(t *testing.T) {
 		operation_setting.PayAddress = originPayAddress
 		operation_setting.EpayId = originEpayID
 		operation_setting.EpayKey = originEpayKey
+		_ = sqlDB.Close()
 	})
 
 	require.NoError(t, db.AutoMigrate(

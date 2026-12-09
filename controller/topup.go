@@ -251,114 +251,96 @@ func parseEpayCallbackParams(c *gin.Context) (map[string]string, error) {
 	return params, nil
 }
 
-func EpayNotify(c *gin.Context) {
+func EpayNotify(c *gin.Context) { epayNotify(c, false) }
+
+func EpayReturn(c *gin.Context) { epayReturn(c, false) }
+
+func verifiedEpayCallback(c *gin.Context) (*epay.VerifyRes, bool) {
 	params, err := parseEpayCallbackParams(c)
 	if err != nil {
-		log.Println("epay notify parse failed:", err)
-		_, _ = c.Writer.Write([]byte("fail"))
-		return
+		return nil, false
 	}
-
 	client := GetEpayClient()
 	if client == nil {
-		log.Println("epay notify failed: payment config missing")
-		_, _ = c.Writer.Write([]byte("fail"))
-		return
+		return nil, false
 	}
-	verifyInfo, err := client.Verify(params)
-	if err != nil || !verifyInfo.VerifyStatus {
-		log.Println("epay notify signature verification failed")
-		_, _ = c.Writer.Write([]byte("fail"))
-		return
-	}
-	if verifyInfo.TradeStatus != epay.StatusTradeSuccess {
-		log.Printf("epay notify unexpected trade status: %v", verifyInfo)
-		_, _ = c.Writer.Write([]byte("fail"))
-		return
-	}
+	info, err := client.Verify(params)
+	return info, err == nil && info != nil && info.VerifyStatus
+}
 
-	payAmount, _ := strconv.ParseFloat(verifyInfo.Money, 64)
-	LockOrder(verifyInfo.ServiceTradeNo)
-	defer UnlockOrder(verifyInfo.ServiceTradeNo)
-	checkResult, err := service.ValidateTopUpCallback(service.PaymentCallbackValidationInput{
-		TradeNo:               verifyInfo.ServiceTradeNo,
-		PaymentMethod:         verifyInfo.Type,
-		PaymentProvider:       model.PaymentProviderEpay,
-		ProviderAmount:        payAmount,
-		Source:                "epay_notify",
-		ProviderPayload:       common.GetJsonString(verifyInfo),
-		ProviderPaymentMethod: verifyInfo.Type,
-	})
-	if err != nil {
-		log.Printf("epay notify validation failed: trade_no=%s err=%s", verifyInfo.ServiceTradeNo, err.Error())
+func epayNotify(c *gin.Context, subscription bool) {
+	info, ok := verifiedEpayCallback(c)
+	if !ok || info.TradeStatus != epay.StatusTradeSuccess || settleEpayPayment(info, c.ClientIP(), subscription, false) != nil {
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
 	}
-	if checkResult.AlreadyCompleted {
-		_, _ = c.Writer.Write([]byte("success"))
-		return
-	}
-	if err := model.CompleteTopUpByTradeNoWithPayment(verifyInfo.ServiceTradeNo, "epay", c.ClientIP(), verifyInfo.Type, model.PaymentProviderEpay, nil); err != nil {
-		log.Printf("epay notify complete order failed: trade_no=%s err=%s", verifyInfo.ServiceTradeNo, err.Error())
-		_, _ = c.Writer.Write([]byte("fail"))
-		return
-	}
-
 	_, _ = c.Writer.Write([]byte("success"))
 }
 
-func EpayReturn(c *gin.Context) {
-	failURL := system_setting.ServerAddress + "/console/topup?pay=fail"
-	successURL := system_setting.ServerAddress + "/console/topup?pay=success"
-	pendingURL := system_setting.ServerAddress + "/console/topup?pay=pending"
+func epayReturn(c *gin.Context, subscription bool) {
+	path := "/console/topup?pay="
+	if subscription {
+		path = "/console/subscription?pay="
+	}
+	result := "fail"
+	if info, ok := verifiedEpayCallback(c); ok {
+		if info.TradeStatus != epay.StatusTradeSuccess {
+			result = "pending"
+		} else if settleEpayPayment(info, c.ClientIP(), subscription, true) == nil {
+			result = "success"
+		}
+	}
+	c.Redirect(http.StatusFound, system_setting.ServerAddress+path+result)
+}
 
-	params, err := parseEpayCallbackParams(c)
+func settleEpayPayment(info *epay.VerifyRes, ip string, subscription, browserReturn bool) error {
+	trade := info.ServiceTradeNo
+	LockOrder(trade)
+	defer UnlockOrder(trade)
+	source := "epay_notify"
+	if browserReturn {
+		source = "epay_return"
+	}
+	if subscription {
+		source = "subscription_" + source
+	}
+	amount, _ := strconv.ParseFloat(info.Money, 64)
+	payload, err := common.Marshal(info)
 	if err != nil {
-		c.Redirect(http.StatusFound, failURL)
-		return
+		return err
 	}
-
-	client := GetEpayClient()
-	if client == nil {
-		c.Redirect(http.StatusFound, failURL)
-		return
+	input := service.PaymentCallbackValidationInput{
+		TradeNo: trade, PaymentMethod: info.Type, PaymentProvider: model.PaymentProviderEpay,
+		ProviderAmount: amount, Source: source, ProviderPayload: string(payload), ProviderPaymentMethod: info.Type,
 	}
-	verifyInfo, err := client.Verify(params)
-	if err != nil || !verifyInfo.VerifyStatus {
-		c.Redirect(http.StatusFound, failURL)
-		return
-	}
-	if verifyInfo.TradeStatus == epay.StatusTradeSuccess {
-		payAmount, _ := strconv.ParseFloat(verifyInfo.Money, 64)
-		LockOrder(verifyInfo.ServiceTradeNo)
-		defer UnlockOrder(verifyInfo.ServiceTradeNo)
-		checkResult, err := service.ValidateTopUpCallback(service.PaymentCallbackValidationInput{
-			TradeNo:               verifyInfo.ServiceTradeNo,
-			PaymentMethod:         verifyInfo.Type,
-			PaymentProvider:       model.PaymentProviderEpay,
-			ProviderAmount:        payAmount,
-			Source:                "epay_return",
-			ProviderPayload:       common.GetJsonString(verifyInfo),
-			ProviderPaymentMethod: verifyInfo.Type,
-		})
-		if err != nil {
-			log.Printf("epay return validation failed: trade_no=%s err=%s", verifyInfo.ServiceTradeNo, err.Error())
-			c.Redirect(http.StatusFound, failURL)
-			return
+	refs := model.PaymentReferences{ProviderTradeNo: info.TradeNo, ActualPaymentMethod: info.Type}
+	var check service.PaymentCallbackValidationResult
+	if subscription {
+		check, err = service.ValidateSubscriptionCallback(input)
+		if err == nil {
+			err = model.CompleteSubscriptionOrderWithPaymentRefs(trade, input.ProviderPayload, info.Type, model.PaymentProviderEpay, refs)
+			if err != nil && !check.AlreadyCompleted {
+				service.RecordSubscriptionProcessingRiskCase(input, err)
+			}
 		}
-		if checkResult.AlreadyCompleted {
-			c.Redirect(http.StatusFound, successURL)
-			return
+	} else {
+		check, err = service.ValidateTopUpCallback(input)
+		if err == nil {
+			logSource := "epay"
+			if browserReturn {
+				logSource = "epay_return"
+			}
+			err = model.CompleteTopUpByTradeNoWithPaymentRefs(trade, logSource, ip, info.Type, model.PaymentProviderEpay, nil, refs)
 		}
-		if err := model.CompleteTopUpByTradeNoWithPayment(verifyInfo.ServiceTradeNo, "epay_return", c.ClientIP(), verifyInfo.Type, model.PaymentProviderEpay, nil); err != nil {
-			log.Printf("epay return complete order failed: trade_no=%s err=%s", verifyInfo.ServiceTradeNo, err.Error())
-			c.Redirect(http.StatusFound, failURL)
-			return
-		}
-		c.Redirect(http.StatusFound, successURL)
-		return
 	}
-	c.Redirect(http.StatusFound, pendingURL)
+	if err != nil {
+		log.Printf("%s processing failed for order %s", source, trade)
+		if !check.AlreadyCompleted {
+			return err
+		}
+	}
+	scheduleEpayPaymentRefs(trade, subscription, check.PaymentRefs.Merge(refs))
+	return nil
 }
 
 func RequestAmount(c *gin.Context) {

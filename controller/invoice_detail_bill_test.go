@@ -146,3 +146,49 @@ func TestParseInvoiceEmailPayloadIncludesMultipartRecipient(t *testing.T) {
 		t.Fatalf("InvoiceSentTo = %q, want %q", payload.InvoiceSentTo, "new@example.com")
 	}
 }
+
+func TestInvoiceDetailBillPaymentRefsAndActualMethod(t *testing.T) {
+	html := buildInvoiceDetailBillHTML(&model.InvoiceRequest{
+		Id:         9,
+		UserId:     31,
+		Username:   "stripe-user",
+		TotalMoney: 88,
+		Items: []model.InvoiceRequestItem{{
+			OrderType:           model.PaymentRecordTypeTopUp,
+			OrderId:             41,
+			TradeNo:             "platform-ref-41",
+			ProviderTradeNo:     "ch_123",
+			ChannelTradeNo:      "wx-official-456",
+			ActualPaymentMethod: "wechat_pay",
+			PaymentMethod:       model.PaymentMethodStripe,
+			Money:               88,
+			CompleteTime:        1775702400,
+		}},
+	})
+	for _, want := range []string{
+		"微信支付（Stripe）",
+		"官方交易号：wx-official-456",
+		"Stripe 单号：ch_123",
+		"平台订单号：platform-ref-41",
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("detail bill html missing %q:\n%s", want, html)
+		}
+	}
+}
+
+func TestInvoiceDetailBillPaymentLabelsAndEscaping(t *testing.T) {
+	for method, want := range map[string]string{"wechat_pay": "微信支付（Stripe）", "alipay": "支付宝（Stripe）", "card": "银行卡（Stripe）", "": "Stripe"} {
+		item := model.InvoiceRequestItem{PaymentMethod: "stripe", ActualPaymentMethod: method}
+		if got := invoiceDetailBillPaymentLabelForItem(item); got != want {
+			t.Errorf("payment method %q: got %q, want %q", method, got, want)
+		}
+	}
+	item := model.InvoiceRequestItem{OrderType: model.PaymentRecordTypeTopUp, OrderId: 8, PaymentMethod: "wxpay", ActualPaymentMethod: "alipay", ChannelTradeNo: "official<id>", ProviderTradeNo: "gate&way", TradeNo: "platform"}
+	html := buildInvoiceDetailBillHTML(&model.InvoiceRequest{Items: []model.InvoiceRequestItem{item}})
+	for _, want := range []string{"官方交易号：official&lt;id&gt;", "商户单号：gate&amp;way", "平台订单号：platform", "支付宝"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}

@@ -24,6 +24,9 @@ type PaymentRecord struct {
 	Username            string  `json:"username,omitempty"`
 	DisplayName         string  `json:"display_name,omitempty"`
 	TradeNo             string  `json:"trade_no,omitempty"`
+	ProviderTradeNo     string  `json:"provider_trade_no,omitempty"`
+	ChannelTradeNo      string  `json:"channel_trade_no,omitempty"`
+	ActualPaymentMethod string  `json:"actual_payment_method,omitempty"`
 	PaymentMethod       string  `json:"payment_method,omitempty"`
 	Amount              int64   `json:"amount"`
 	Money               float64 `json:"money"`
@@ -233,6 +236,9 @@ func listTopUpPaymentRecords(userId *int, params PaymentRecordSearchParams, limi
 			Username:            topup.Username,
 			DisplayName:         topup.DisplayName,
 			TradeNo:             topup.TradeNo,
+			ProviderTradeNo:     topup.ProviderTradeNo,
+			ChannelTradeNo:      topup.ChannelTradeNo,
+			ActualPaymentMethod: topup.ActualPaymentMethod,
 			PaymentMethod:       topup.PaymentMethod,
 			Amount:              topup.Amount,
 			Money:               money,

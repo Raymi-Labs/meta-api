@@ -93,8 +93,8 @@ func TestStripeRenewalSignedWebhookAndCancellation(t *testing.T) {
 	t.Cleanup(func() { stripe.SetBackend(stripe.APIBackend, old) })
 
 	now := time.Now().Unix()
-	initial := fmt.Sprintf(`{"id":"in_first","subscription":"sub_test","status":"paid","billing_reason":"subscription_create","currency":"usd","amount_paid":1200,"lines":{"data":[{"price":{"id":"price_test"},"quantity":1,"period":{"start":%d,"end":%d}}]}}`, now-3600, now-5)
-	cycle := fmt.Sprintf(`{"id":"in_second","parent":{"subscription_details":{"subscription":"sub_test"}},"status":"paid","billing_reason":"subscription_cycle","currency":"usd","amount_paid":1200,"lines":{"data":[{"pricing":{"price_details":{"price":"price_test"}},"quantity":1,"period":{"start":%d,"end":%d}}]}}`, now-5, now+3600)
+	initial := fmt.Sprintf(`{"id":"in_first","payment_intent":{"id":"pi_first","latest_charge":{"id":"ch_first","payment_method_details":{"type":"card"}}},"subscription":"sub_test","status":"paid","billing_reason":"subscription_create","currency":"usd","amount_paid":1200,"lines":{"data":[{"price":{"id":"price_test"},"quantity":1,"period":{"start":%d,"end":%d}}]}}`, now-3600, now-5)
+	cycle := fmt.Sprintf(`{"id":"in_second","payments":{"data":[{"status":"paid","payment":{"payment_intent":{"id":"pi_cycle","latest_charge":{"id":"py_cycle","payment_method_details":{"type":"wechat_pay","wechat_pay":{"transaction_id":"wx_cycle"}}}}}}]},"parent":{"subscription_details":{"subscription":"sub_test"}},"status":"paid","billing_reason":"subscription_cycle","currency":"usd","amount_paid":1200,"lines":{"data":[{"pricing":{"price_details":{"price":"price_test"}},"quantity":1,"period":{"start":%d,"end":%d}}]}}`, now-5, now+3600)
 	require.Equal(t, 200, send("invoice.payment_failed", cycle))
 	require.Equal(t, 200, send("invoice.paid", cycle)) // before Checkout and before the older invoice
 	require.Equal(t, 200, send("invoice.paid", initial))
@@ -111,6 +111,10 @@ func TestStripeRenewalSignedWebhookAndCancellation(t *testing.T) {
 	require.NoError(t, model.DB.Find(&charges).Error)
 	require.Len(t, charges, 2)
 	require.Equal(t, "USD", charges[0].PaidCurrency)
+	require.Equal(t, model.PaymentReferences{ProviderTradeNo: "ch_first", ActualPaymentMethod: "card"}, model.GetTopUpByTradeNo(order.TradeNo).PaymentRefs())
+	cycleRefs := model.PaymentReferences{ProviderTradeNo: "py_cycle", ChannelTradeNo: "wx_cycle", ActualPaymentMethod: "wechat_pay"}
+	require.Equal(t, cycleRefs, model.GetSubscriptionOrderByTradeNo("sub_cycle_in_second").PaymentRefs())
+	require.Equal(t, cycleRefs, model.GetTopUpByTradeNo("sub_cycle_in_second").PaymentRefs())
 	cancel := func(userID int) string {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)

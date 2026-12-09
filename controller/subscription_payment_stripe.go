@@ -10,6 +10,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
@@ -198,4 +199,21 @@ func stripePlanCheckoutParams(ref string, user *model.User, plan *model.Subscrip
 		}
 	}
 	return params, nil
+}
+
+// Both one-time Checkout and recurring invoices use the order that owns this
+// payment. A replay may repair evidence on that order without granting again.
+func completeStripeSubscriptionPayment(check service.PaymentCallbackValidationResult, input service.PaymentCallbackValidationInput, lookup stripeRefQuery, refs model.PaymentReferences) error {
+	if !check.AlreadyCompleted {
+		if err := model.CompleteSubscriptionOrderWithPaymentRefs(input.TradeNo, input.ProviderPayload, PaymentMethodStripe, model.PaymentProviderStripe, refs); err != nil {
+			service.RecordSubscriptionProcessingRiskCase(input, err)
+			return err
+		}
+	} else if refs != (model.PaymentReferences{}) {
+		if err := model.UpdateSubscriptionPaymentRefs(input.TradeNo, refs); err != nil {
+			common.SysLog("Stripe 已完成订单的支付单号写回失败")
+		}
+	}
+	scheduleStripePaymentRefs(lookup, true, check.PaymentRefs.Merge(refs))
+	return nil
 }

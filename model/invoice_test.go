@@ -1,12 +1,14 @@
 package model
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func setupInvoiceTestDB(t *testing.T) {
@@ -778,4 +780,120 @@ func TestCreateInvoiceRequest_MinimumTotalCNY(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestInvoicePaymentRefsSnapshotProjectionAndAtomicBackfill(t *testing.T) {
+	setupInvoiceTestDB(t)
+	user := createPaymentRecordTestUser(t, "payment-ref-owner")
+	topup := createInvoiceTestTopUp(t, user.Id, "REF-PROJECTION-001", 100, common.TopUpStatusSuccess)
+	request, err := CreateInvoiceRequest(user.Id, createInvoiceRequestInput(PaymentRecordTypeTopUp, topup.Id))
+	require.NoError(t, err)
+	require.Empty(t, request.Items[0].ProviderTradeNo)
+
+	require.NoError(t, DB.Model(&TopUp{}).Where("id = ?", topup.Id).Updates(map[string]any{
+		"provider_trade_no":     "ch_projection",
+		"channel_trade_no":      "official_projection",
+		"actual_payment_method": "alipay",
+	}).Error)
+	detail, err := GetUserInvoiceRequestDetail(user.Id, request.Id)
+	require.NoError(t, err)
+	require.Equal(t, "ch_projection", detail.Items[0].ProviderTradeNo)
+	require.Equal(t, "official_projection", detail.Items[0].ChannelTradeNo)
+	require.Equal(t, "alipay", detail.Items[0].ActualPaymentMethod)
+	userPage, _, err := GetUserInvoiceRequestsByParams(user.Id, InvoiceRequestSearchParams{}, &common.PageInfo{Page: 1, PageSize: 10})
+	require.NoError(t, err)
+	require.Equal(t, "official_projection", userPage[0].Items[0].ChannelTradeNo)
+	adminPage, _, err := GetAllInvoiceRequestsByParams(InvoiceRequestSearchParams{}, &common.PageInfo{Page: 1, PageSize: 10})
+	require.NoError(t, err)
+	require.Equal(t, "ch_projection", adminPage[0].Items[0].ProviderTradeNo)
+
+	changed, err := UpdateInvoiceItemPaymentRefs(request.Id, detail.Items[0].Id, PaymentReferences{
+		ProviderTradeNo:     "ch_atomic",
+		ChannelTradeNo:      "official_atomic",
+		ActualPaymentMethod: "card",
+	})
+	require.NoError(t, err)
+	require.True(t, changed)
+	var item InvoiceRequestItem
+	require.NoError(t, DB.First(&item, detail.Items[0].Id).Error)
+	require.Equal(t, "ch_atomic", item.ProviderTradeNo)
+	require.Equal(t, "official_atomic", item.ChannelTradeNo)
+	require.Equal(t, "card", item.ActualPaymentMethod)
+	stored := GetTopUpById(topup.Id)
+	require.Equal(t, "ch_atomic", stored.ProviderTradeNo)
+	require.Equal(t, "official_atomic", stored.ChannelTradeNo)
+	require.Equal(t, "card", stored.ActualPaymentMethod)
+}
+
+func TestInvoicePaymentRefsSourceOwnershipProjectionAndWrites(t *testing.T) {
+	setupInvoiceTestDB(t)
+	require.NoError(t, DB.AutoMigrate(&SubscriptionOrder{}))
+	owner := createPaymentRecordTestUser(t, "refs-owner")
+	other := createPaymentRecordTestUser(t, "refs-other")
+	topup := createInvoiceTestSubscriptionTopUp(t, owner.Id, "sub_ref_ownership", 100)
+	order := SubscriptionOrder{TradeNo: topup.TradeNo, UserId: owner.Id, PaymentMethod: "stripe", Status: common.TopUpStatusSuccess}
+	require.NoError(t, order.Insert())
+	refs := PaymentReferences{ProviderTradeNo: "ch_snapshot", ChannelTradeNo: "official-snapshot", ActualPaymentMethod: "alipay"}
+	require.NoError(t, UpdateTopUpPaymentRefs(0, topup.TradeNo, PaymentReferences{ProviderTradeNo: " pi_fallback "}))
+	require.NoError(t, UpdateTopUpPaymentRefs(topup.Id, "", PaymentReferences{ProviderTradeNo: "ch_snapshot", ActualPaymentMethod: " ALIPAY ", ChannelTradeNo: refs.ChannelTradeNo}))
+	require.NoError(t, UpdateTopUpPaymentRefs(topup.Id, topup.TradeNo, PaymentReferences{ProviderTradeNo: "pi_fallback"}))
+	require.ErrorIs(t, UpdateTopUpPaymentRefs(topup.Id, "wrong-order", refs), ErrTopUpNotFound)
+	rows, _, err := GetEligibleInvoiceOrders(owner.Id, nil)
+	require.NoError(t, err)
+	require.Equal(t, refs.ChannelTradeNo, rows[0].ChannelTradeNo)
+	rows, _, err = GetUserPaymentRecordsByParams(owner.Id, PaymentRecordSearchParams{}, nil)
+	require.NoError(t, err)
+	require.Equal(t, refs.ProviderTradeNo, rows[0].ProviderTradeNo)
+	require.Equal(t, "alipay", rows[0].ActualPaymentMethod)
+	request, err := CreateInvoiceRequest(owner.Id, createInvoiceRequestInput(PaymentOrderTypeSubscription, topup.Id))
+	require.NoError(t, err)
+	item := request.Items[0]
+	require.Equal(t, refs, item.PaymentRefs())
+	require.NoError(t, DB.Model(&item).Updates(map[string]any{"provider_trade_no": "pi_preserve", "channel_trade_no": "", "actual_payment_method": ""}).Error)
+	detail, err := GetInvoiceRequestDetail(request.Id)
+	require.NoError(t, err)
+	require.Equal(t, "pi_preserve", detail.Items[0].ProviderTradeNo)
+	require.Equal(t, refs.ChannelTradeNo, detail.Items[0].ChannelTradeNo)
+	var raw InvoiceRequestItem
+	require.NoError(t, DB.First(&raw, item.Id).Error)
+	require.Empty(t, raw.ChannelTradeNo)
+	require.Empty(t, raw.ActualPaymentMethod)
+	changed, err := UpdateInvoiceItemPaymentRefs(request.Id, item.Id, PaymentReferences{})
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, refs, GetSubscriptionOrderByTradeNo(topup.TradeNo).PaymentRefs())
+	changed, err = UpdateInvoiceItemPaymentRefs(request.Id, item.Id, PaymentReferences{})
+	require.NoError(t, err)
+	require.False(t, changed)
+	otherOrder := createInvoiceTestTopUp(t, other.Id, "different-owner", 101, common.TopUpStatusSuccess)
+	require.NoError(t, UpdateTopUpPaymentRefs(otherOrder.Id, "", PaymentReferences{ChannelTradeNo: "private-other"}))
+	require.NoError(t, DB.Model(&item).Updates(map[string]any{"order_id": otherOrder.Id, "trade_no": otherOrder.TradeNo, "channel_trade_no": ""}).Error)
+	detail, err = GetUserInvoiceRequestDetail(owner.Id, request.Id)
+	require.NoError(t, err)
+	require.Empty(t, detail.Items[0].ChannelTradeNo)
+	changed, err = UpdateInvoiceItemPaymentRefs(request.Id, item.Id, refs)
+	require.Error(t, err)
+	require.False(t, changed)
+	require.Equal(t, "private-other", GetTopUpById(otherOrder.Id).ChannelTradeNo)
+}
+
+func TestInvoicePaymentRefsRollBackIfSnapshotWriteFails(t *testing.T) {
+	setupInvoiceTestDB(t)
+	u := createPaymentRecordTestUser(t, "refs-rollback")
+	top := createInvoiceTestTopUp(t, u.Id, "rollback", 100, common.TopUpStatusSuccess)
+	r, err := CreateInvoiceRequest(u.Id, createInvoiceRequestInput(PaymentRecordTypeTopUp, top.Id))
+	require.NoError(t, err)
+	// Fail the second update, after the first update has executed in this transaction.
+	require.NoError(t, DB.Callback().Update().Before("gorm:update").Register("test:fail-invoice-refs", func(tx *gorm.DB) {
+		if tx.Statement.Table == "invoice_request_items" {
+			tx.AddError(errors.New("simulated write failure"))
+		}
+	}))
+	changed, err := UpdateInvoiceItemPaymentRefs(r.Id, r.Items[0].Id, PaymentReferences{ProviderTradeNo: "gateway"})
+	require.Error(t, err)
+	require.False(t, changed)
+	require.Empty(t, GetTopUpById(top.Id).ProviderTradeNo)
+	var raw InvoiceRequestItem
+	require.NoError(t, DB.First(&raw, r.Items[0].Id).Error)
+	require.Empty(t, raw.ProviderTradeNo)
 }

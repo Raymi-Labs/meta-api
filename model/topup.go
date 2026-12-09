@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -26,6 +28,9 @@ type TopUp struct {
 	PresentmentMoney    float64 `json:"presentment_money" gorm:"type:decimal(20,6);not null;default:0"`
 	PresentmentCurrency string  `json:"presentment_currency" gorm:"type:varchar(16);not null;default:''"`
 	TradeNo             string  `json:"trade_no" gorm:"unique;type:varchar(255);index"`
+	ProviderTradeNo     string  `json:"provider_trade_no" gorm:"type:varchar(255);index:,length:191;not null;default:''"`
+	ChannelTradeNo      string  `json:"channel_trade_no" gorm:"type:varchar(255);index:,length:191;not null;default:''"`
+	ActualPaymentMethod string  `json:"actual_payment_method" gorm:"type:varchar(50);not null;default:''"`
 	PaymentMethod       string  `json:"payment_method" gorm:"type:varchar(50)"`
 	PaymentProvider     string  `json:"payment_provider" gorm:"type:varchar(50);default:''"`
 	CreateTime          int64   `json:"create_time"`
@@ -36,10 +41,105 @@ type TopUp struct {
 }
 
 type TopUpPaymentDetails struct {
+	PaymentReferences
 	PaidMoney           float64
 	PaidCurrency        string
 	PresentmentMoney    float64
 	PresentmentCurrency string
+}
+
+// PaymentReferences stores identifiers returned by the payment provider and the
+// terminal payment method. Empty values never clear previously stored values.
+type PaymentReferences struct {
+	ProviderTradeNo     string
+	ChannelTradeNo      string
+	ActualPaymentMethod string
+}
+
+// Ignore malformed evidence rather than failing settlement or truncating an identifier.
+func paymentReferenceValue(s string, maxLen int) string {
+	s = strings.TrimSpace(s)
+	if utf8.RuneCountInString(s) > maxLen || strings.IndexFunc(s, unicode.IsControl) >= 0 {
+		return ""
+	}
+	return s
+}
+
+// Merge uses verified non-empty values. A replay with only a Stripe intent
+// cannot replace an already observed charge with its less specific PI fallback.
+func (r PaymentReferences) Merge(newRefs PaymentReferences) PaymentReferences {
+	provider := paymentReferenceValue(newRefs.ProviderTradeNo, 255)
+	alreadyHasCharge := strings.HasPrefix(r.ProviderTradeNo, "ch_") || strings.HasPrefix(r.ProviderTradeNo, "py_")
+	if provider != "" && !(strings.HasPrefix(provider, "pi_") && alreadyHasCharge) {
+		r.ProviderTradeNo = provider
+	}
+	if v := paymentReferenceValue(newRefs.ChannelTradeNo, 255); v != "" {
+		r.ChannelTradeNo = v
+	}
+	if v := paymentReferenceValue(newRefs.ActualPaymentMethod, 50); v != "" {
+		r.ActualPaymentMethod = NormalizePaymentMethod(v)
+	}
+	return r
+}
+
+func (r PaymentReferences) Complete() bool {
+	return r.ProviderTradeNo != "" && r.ChannelTradeNo != "" && r.ActualPaymentMethod != ""
+}
+
+func (t *TopUp) PaymentRefs() PaymentReferences {
+	return PaymentReferences{t.ProviderTradeNo, t.ChannelTradeNo, t.ActualPaymentMethod}
+}
+
+func (t *TopUp) mergePaymentRefs(refs PaymentReferences) {
+	r := t.PaymentRefs().Merge(refs)
+	t.ProviderTradeNo, t.ChannelTradeNo, t.ActualPaymentMethod = r.ProviderTradeNo, r.ChannelTradeNo, r.ActualPaymentMethod
+}
+
+// The caller holds the row lock. Computing a delta also gives consistent
+// changed counts on databases with different matched/changed-row semantics.
+func writePaymentRefs(tx *gorm.DB, row any, current, refs PaymentReferences) (bool, error) {
+	next := current.Merge(refs)
+	if next == current {
+		return false, nil
+	}
+	updates := make(map[string]any, 3)
+	if next.ProviderTradeNo != current.ProviderTradeNo {
+		updates["provider_trade_no"] = next.ProviderTradeNo
+	}
+	if next.ChannelTradeNo != current.ChannelTradeNo {
+		updates["channel_trade_no"] = next.ChannelTradeNo
+	}
+	if next.ActualPaymentMethod != current.ActualPaymentMethod {
+		updates["actual_payment_method"] = next.ActualPaymentMethod
+	}
+	return true, tx.Model(row).Updates(updates).Error
+}
+
+// UpdateTopUpPaymentRefs accepts either selector. When supplied together they
+// must identify the same order.
+func UpdateTopUpPaymentRefs(id int, tradeNo string, refs PaymentReferences) error {
+	tradeNo = strings.TrimSpace(tradeNo)
+	if id <= 0 && tradeNo == "" {
+		return ErrTopUpNotFound
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		q := tx.Clauses(clause.Locking{Strength: "UPDATE"})
+		if id > 0 {
+			q = q.Where("id = ?", id)
+		}
+		if tradeNo != "" {
+			q = q.Where("trade_no = ?", tradeNo)
+		}
+		var topup TopUp
+		if err := q.First(&topup).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrTopUpNotFound
+			}
+			return err
+		}
+		_, err := writePaymentRefs(tx, &topup, topup.PaymentRefs(), refs)
+		return err
+	})
 }
 
 const (
@@ -318,6 +418,7 @@ func RechargeWithPaymentDetails(referenceId string, customerId string, callerIp 
 		}
 
 		applyTopUpPaymentDetails(topUp, details)
+		topUp.mergePaymentRefs(details.PaymentReferences)
 		if topUp.Status == common.TopUpStatusSuccess {
 			alreadyCompleted = true
 			if err := finishWalletAutoTopupTx(tx, topUp); err != nil {
@@ -571,6 +672,10 @@ func CompleteTopUpByTradeNo(tradeNo string, source string, callerIp string, admi
 }
 
 func CompleteTopUpByTradeNoWithPayment(tradeNo string, source string, callerIp string, actualPaymentMethod string, paymentProvider string, adminExtras map[string]interface{}) error {
+	return CompleteTopUpByTradeNoWithPaymentRefs(tradeNo, source, callerIp, actualPaymentMethod, paymentProvider, adminExtras, PaymentReferences{})
+}
+
+func CompleteTopUpByTradeNoWithPaymentRefs(tradeNo string, source string, callerIp string, actualPaymentMethod string, paymentProvider string, adminExtras map[string]interface{}, refs PaymentReferences) error {
 	if tradeNo == "" {
 		return errors.New("trade number is required")
 	}
@@ -597,8 +702,12 @@ func CompleteTopUpByTradeNoWithPayment(tradeNo string, source string, callerIp s
 		}
 
 		if topUp.Status == common.TopUpStatusSuccess {
+			if refs != (PaymentReferences{}) && !PaymentProviderMatches(topUp.PaymentProvider, topUp.PaymentMethod, paymentProvider, actualPaymentMethod) {
+				return ErrPaymentMethodMismatch
+			}
 			alreadyCompleted = true
-			return nil
+			_, err := writePaymentRefs(tx, topUp, topUp.PaymentRefs(), refs)
+			return err
 		}
 
 		if topUp.Status != common.TopUpStatusPending {
@@ -616,6 +725,7 @@ func CompleteTopUpByTradeNoWithPayment(tradeNo string, source string, callerIp s
 		if topUp.PaymentMethod == "" && actualPaymentMethod != "" {
 			topUp.PaymentMethod = actualPaymentMethod
 		}
+		topUp.mergePaymentRefs(refs)
 
 		calculatedQuota, calcErr := CalculateGrantedQuotaForTopUp(topUp)
 		if calcErr != nil {
