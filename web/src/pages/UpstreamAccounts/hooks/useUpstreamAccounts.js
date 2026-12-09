@@ -16,15 +16,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { API, showError, showSuccess } from '../../../helpers';
+import i18n from '../../../i18n/i18n';
 import {
   createDefaultUpstreamAccountDraft,
+  normalizeBalanceAlertThresholdUSD,
   getUpstreamAccountDraftValidation,
   getUpstreamAccountSuggestedName,
   normalizeUpstreamAccountBaseUrl,
   normalizeUpstreamAccountType,
   prepareUpstreamAccountDraftForSave,
+  DEFAULT_BALANCE_ALERT_THRESHOLD_USD,
 } from '../utils';
 
 const UPSTREAM_ACCOUNTS_API = '/api/upstream_accounts';
@@ -48,6 +51,12 @@ export const useUpstreamAccounts = () => {
   const [accountDraftSubmitted, setAccountDraftSubmitted] = useState(false);
   const [accountNameManuallyEdited, setAccountNameManuallyEdited] =
     useState(false);
+  const [defaultAlertThresholdUSD, setDefaultAlertThresholdUSD] = useState(
+    DEFAULT_BALANCE_ALERT_THRESHOLD_USD,
+  );
+  const [savingAlertThreshold, setSavingAlertThreshold] = useState(false);
+  // 全局警戒线设置的写入版本号：保存发起后，任何更早发起的读取 / 保存响应都不得覆盖新值
+  const alertSettingsVersionRef = useRef(0);
 
   const editingAccount = useMemo(
     () =>
@@ -75,9 +84,29 @@ export const useUpstreamAccounts = () => {
     }
   }, []);
 
+  const loadDefaultAlertThreshold = useCallback(async () => {
+    const requestVersion = alertSettingsVersionRef.current;
+    try {
+      const res = await API.get(`${UPSTREAM_ACCOUNTS_API}/settings`);
+      if (alertSettingsVersionRef.current !== requestVersion) return;
+      if (!res.data.success) {
+        showError(res.data.message);
+        return;
+      }
+      const nextUSD = normalizeBalanceAlertThresholdUSD(
+        res.data.data?.default_balance_alert_threshold_usd,
+      );
+      if (nextUSD !== null) setDefaultAlertThresholdUSD(nextUSD);
+    } catch (error) {
+      if (alertSettingsVersionRef.current !== requestVersion) return;
+      showError(error);
+    }
+  }, []);
+
   useEffect(() => {
-    loadAccounts();
-  }, [loadAccounts]);
+    // 并行加载账户列表和默认警戒线
+    Promise.all([loadAccounts(), loadDefaultAlertThreshold()]);
+  }, [loadAccounts, loadDefaultAlertThreshold]);
 
   useEffect(() => {
     if (!accounts.length) {
@@ -247,6 +276,9 @@ export const useUpstreamAccounts = () => {
         password_masked: account.password_masked || '',
         resource_display_mode: account.resource_display_mode || 'both',
         enabled: account.enabled !== false,
+        group_name: account.group_name || '',
+        balance_alert_threshold_usd:
+          account.balance_alert_threshold_usd ?? null,
       });
       setAccountDraftTouched({});
       setAccountDraftSubmitted(false);
@@ -410,6 +442,42 @@ export const useUpstreamAccounts = () => {
     [editingAccountId, loadAccounts, resetAccountDraft],
   );
 
+  const saveDefaultAlertThreshold = useCallback(async (nextUSD) => {
+    const normalizedUSD = normalizeBalanceAlertThresholdUSD(nextUSD);
+    if (normalizedUSD === null) {
+      showError(i18n.t('请输入不小于 0 的有效金额'));
+      return false;
+    }
+    const requestVersion = ++alertSettingsVersionRef.current;
+    setSavingAlertThreshold(true);
+    try {
+      const res = await API.put(`${UPSTREAM_ACCOUNTS_API}/settings`, {
+        default_balance_alert_threshold_usd: normalizedUSD,
+      });
+      if (!res.data.success) {
+        showError(res.data.message);
+        return false;
+      }
+      if (alertSettingsVersionRef.current === requestVersion) {
+        const savedUSD = normalizeBalanceAlertThresholdUSD(
+          res.data.data?.default_balance_alert_threshold_usd,
+        );
+        setDefaultAlertThresholdUSD(
+          savedUSD === null ? normalizedUSD : savedUSD,
+        );
+      }
+      showSuccess(i18n.t('全局余额警戒线已保存'));
+      return true;
+    } catch (error) {
+      showError(error);
+      return false;
+    } finally {
+      if (alertSettingsVersionRef.current === requestVersion) {
+        setSavingAlertThreshold(false);
+      }
+    }
+  }, []);
+
   return {
     accounts,
     accountsLoading,
@@ -444,5 +512,8 @@ export const useUpstreamAccounts = () => {
     closeSideSheet,
     openDetailSideSheet,
     closeDetailSideSheet,
+    defaultAlertThresholdUSD,
+    savingAlertThreshold,
+    saveDefaultAlertThreshold,
   };
 };

@@ -182,6 +182,9 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 		other["po"] = append([]string(nil), relayInfo.ParamOverrideAudit...)
 	}
 	if relayInfo.StreamStatus != nil {
+		if relayInfo.StreamStatus.EndReason == relaycommon.StreamEndReasonClientGone {
+			appendStreamCancellationDiagnostics(ctx, adminInfo)
+		}
 		status := "ok"
 		if relayInfo.StreamStatus.HasErrors() || !relayInfo.StreamStatus.IsNormalEnd() {
 			status = "error"

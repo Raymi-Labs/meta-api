@@ -21,11 +21,13 @@ import { Empty, SideSheet, Spin, Tag, Typography } from '@douyinfe/semi-ui';
 import { useIsMobile } from '@/hooks/common/useIsMobile';
 import dayjs from 'dayjs';
 import {
+  buildAccountResourceMetrics,
+  DEFAULT_BALANCE_ALERT_THRESHOLD_USD,
+  formatMoney as defaultFormatMoney,
   formatUpstreamExpiryDate,
-  formatUpstreamSubscriptionRemaining,
-  getAccountResourceSummaryTones,
   getUpstreamAccountSuggestedName,
   normalizeUpstreamAccountResourceDisplayMode,
+  resolveAccountBalanceAlertThreshold,
 } from '../utils';
 
 const { Text, Title } = Typography;
@@ -88,19 +90,44 @@ const SubscriptionRow = ({ item, formatMoney, t, status }) => {
   );
 };
 
+const getBalanceAlertDescription = (
+  account,
+  defaultAlertThresholdUSD,
+  status,
+  formatMoney,
+  t,
+) => {
+  const alert = resolveAccountBalanceAlertThreshold(
+    account,
+    defaultAlertThresholdUSD,
+  );
+  if (alert.source === 'custom') {
+    return alert.disabled
+      ? t('已关闭预警')
+      : `${t('自定义警戒线')} ${formatMoney(alert.thresholdUSD, status)}`;
+  }
+  return alert.disabled
+    ? `${t('继承全局')} · ${t('已关闭预警')}`
+    : `${t('继承全局')} ${formatMoney(alert.thresholdUSD, status)}`;
+};
+
 const AccountDetailSideSheet = ({
   visible,
   onClose,
   account,
   accountTrend,
   accountTrendLoading,
-  formatMoney,
+  formatMoney: formatMoneyProp,
   status,
+  defaultAlertThresholdUSD = DEFAULT_BALANCE_ALERT_THRESHOLD_USD,
   t,
 }) => {
+  const formatMoney =
+    typeof formatMoneyProp === 'function'
+      ? formatMoneyProp
+      : defaultFormatMoney;
   const subscriptions = accountTrend?.subscriptions || [];
   const isMobile = useIsMobile();
-  const summaryTones = getAccountResourceSummaryTones(account);
   const domainLabel = getUpstreamAccountSuggestedName(account?.base_url);
   const resourceDisplayMode = normalizeUpstreamAccountResourceDisplayMode(
     account?.resource_display_mode,
@@ -110,6 +137,17 @@ const AccountDetailSideSheet = ({
     resourceDisplayMode === 'both' || resourceDisplayMode === 'wallet';
   const showSubscription =
     resourceDisplayMode === 'both' || resourceDisplayMode === 'subscription';
+  // 与卡片共用同一套展示结论：失败 / 停用 / 待同步时钱包显示 -- 或中性色
+  const { metrics } = account
+    ? buildAccountResourceMetrics(account, status, t, {
+        defaultAlertThresholdUSD,
+      })
+    : { metrics: [] };
+  const walletMetric = metrics.find((item) => item.key === 'wallet');
+  const subscriptionMetric = metrics.find(
+    (item) => item.key === 'subscription',
+  );
+  const groupName = String(account?.group_name || '').trim();
 
   return (
     <SideSheet
@@ -120,12 +158,21 @@ const AccountDetailSideSheet = ({
     >
       <Spin spinning={accountTrendLoading}>
         {account ? (
-          <div className='space-y-4'>
+          <div className='space-y-4' data-testid='upstream-account-detail'>
             <div className='rounded-2xl border border-semi-color-border bg-semi-color-bg-1 p-4'>
               <div className='mb-3'>
-                <Title heading={6} style={{ margin: 0 }}>
-                  {t('账户总览')}
-                </Title>
+                <div className='flex flex-wrap items-center gap-2'>
+                  <Title heading={6} style={{ margin: 0 }}>
+                    {t('账户总览')}
+                  </Title>
+                  <Tag
+                    color={groupName ? 'blue' : 'grey'}
+                    size='small'
+                    data-testid='upstream-account-detail-group'
+                  >
+                    {groupName || t('未分组')}
+                  </Tag>
+                </div>
                 <Text type='tertiary' size='small' className='mt-1 block'>
                   {domainLabel || account.base_url}
                 </Text>
@@ -134,13 +181,33 @@ const AccountDetailSideSheet = ({
                     {account.base_url}
                   </Text>
                 ) : null}
+                {showWallet ? (
+                  <Text
+                    size='small'
+                    className='mt-2 block'
+                    data-testid='upstream-account-detail-alert'
+                  >
+                    <Text type='tertiary' size='small'>
+                      {t('余额警戒线')}
+                    </Text>{' '}
+                    <Text strong size='small'>
+                      {getBalanceAlertDescription(
+                        account,
+                        defaultAlertThresholdUSD,
+                        status,
+                        formatMoney,
+                        t,
+                      )}
+                    </Text>
+                  </Text>
+                ) : null}
               </div>
               <div className='grid gap-3 md:grid-cols-2 xl:grid-cols-4'>
                 {showWallet ? (
                   <SummaryItem
                     label={t('钱包剩余')}
-                    value={formatMoney(account.wallet_balance_usd, status)}
-                    tone={summaryTones.wallet}
+                    value={walletMetric?.value ?? '--'}
+                    tone={walletMetric?.valueTone}
                   />
                 ) : null}
                 {showWallet ? (
@@ -152,12 +219,8 @@ const AccountDetailSideSheet = ({
                 {showSubscription ? (
                   <SummaryItem
                     label={t('订阅剩余')}
-                    value={formatUpstreamSubscriptionRemaining(
-                      account,
-                      status,
-                      t,
-                    )}
-                    tone={summaryTones.subscription}
+                    value={subscriptionMetric?.value ?? '--'}
+                    tone={subscriptionMetric?.valueTone}
                   />
                 ) : null}
                 {showSubscription ? (

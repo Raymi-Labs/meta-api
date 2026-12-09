@@ -55,6 +55,9 @@ func main() {
 		return
 	}
 
+	if os.Getenv("MASTER_LEASE_FENCE_FILE") != "" && (!common.IsMasterNode || !common.RedisEnabled || common.RDB == nil) {
+		common.FatalLog("blue-green slots require a master-eligible node and shared Redis; refusing unfenced startup")
+	}
 	common.SysLog("New API " + common.Version + " started")
 	if os.Getenv("GIN_MODE") != "debug" {
 		gin.SetMode(gin.ReleaseMode)
@@ -62,21 +65,6 @@ func main() {
 	if common.DebugEnabled {
 		common.SysLog("running in debug mode")
 	}
-
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		if err := grouphealth.Flush(ctx); err != nil {
-			common.SysError("failed to flush group health metrics on shutdown: " + err.Error())
-		}
-		if err := routeinsight.Flush(ctx); err != nil {
-			common.SysError("failed to flush route insight metrics on shutdown: " + err.Error())
-		}
-		cancel()
-		err := model.CloseDB()
-		if err != nil {
-			common.FatalLog("failed to close database: " + err.Error())
-		}
-	}()
 
 	if common.RedisEnabled {
 		// for compatibility with old versions
@@ -109,58 +97,26 @@ func main() {
 	// Route health snapshot and attempt flushing; observation only.
 	routeinsight.Start()
 
-	// 数据看板
-	go model.UpdateQuotaData()
-	model.StartUserBalanceSnapshotTask()
+	// Per-process caches, switches and queues must be live even on a standby.
+	model.UpdateQuotaData()
 	perfmetrics.Init()
-	model.StartUpstreamAccountSyncTask()
 	model.StartOpenRouterFinanceSnapshotTask()
 	model.StartCashAccountingService()
 	model.StartCashReportSnapshotTask()
+	service.StartSlowTTFTBaselineTask()
+	service.StartInviteCommissionSettlementTask()
+	service.StartQuotaNoticeTask()
+	service.StartAnnouncementEmailTask()
+	service.StartRouteOutageTask()
 
-	if os.Getenv("CHANNEL_UPDATE_FREQUENCY") != "" {
-		frequency, err := strconv.Atoi(os.Getenv("CHANNEL_UPDATE_FREQUENCY"))
+	var channelUpdateFrequency int
+	frequency := os.Getenv("CHANNEL_UPDATE_FREQUENCY")
+	if frequency != "" {
+		channelUpdateFrequency, err = strconv.Atoi(frequency)
 		if err != nil {
 			common.FatalLog("failed to parse CHANNEL_UPDATE_FREQUENCY: " + err.Error())
 		}
-		go controller.AutomaticallyUpdateChannels(frequency)
 	}
-
-	go controller.AutomaticallyTestChannels()
-	model.StartGroupHealthProbeHistoryTask()
-	go controller.AutomaticallyCheckPendingDisableChannels()
-
-	// Codex credential auto-refresh check every 10 minutes, refresh when expires within 1 day
-	service.StartCodexCredentialAutoRefreshTask()
-	service.StartCRSObserverSyncTask()
-	service.StartSlowTTFTBaselineTask()
-	if common.IsMasterNode {
-		service.StartContentSafetyMaintenanceTask()
-		service.StartInviteStatementIssuingTask()
-		service.StartInvitePoolAdjustmentTask()
-		service.StartInviteTierPromotionTask()
-	}
-
-	// Subscription quota reset task (daily/weekly/monthly/custom)
-	controller.StartWalletAutoTopupTask()
-	service.StartSubscriptionQuotaResetTask()
-	service.StartChannelPeriodQuotaResetTask()
-	// 邀请充值返佣结算任务（T+1 日批）。
-	service.StartInviteCommissionSettlementTask()
-	// 渠道上游模型更新巡检任务。
-	controller.StartChannelUpstreamModelUpdateTask()
-	// 模型展示能力元数据自动补齐（不改变路由、计费或渠道能力）。
-	controller.StartModelCapabilitySyncTask()
-	controller.StartOfficialReasoningCatalogTask()
-	controller.StartModelDescriptionTranslationTask()
-	// 日志保留期清理任务（默认关闭，由 LOG_RETENTION_DAYS 启用）。
-	service.StartLogRetentionTask()
-	service.StartPulseBenefitLogTask()
-	service.StartQuotaNoticeTask()
-	service.StartEnterpriseMaintenanceTask()
-	service.StartTicketAutoTransitionTask()
-	service.StartAnnouncementEmailTask()
-	service.StartRouteOutageTask()
 
 	// Wire task polling adaptor factory (breaks service -> relay import cycle)
 	service.GetTaskAdaptorFunc = func(platform constant.TaskPlatform) service.TaskPollingAdaptor {
@@ -175,22 +131,21 @@ func main() {
 		return admission.Release, admission.Acquired
 	}
 
-	if common.IsMasterNode {
-		go controller.RecoverH3Submissions()
-	}
-	if common.IsMasterNode && constant.UpdateTask {
-		gopool.Go(func() {
-			controller.UpdateMidjourneyTaskBulk()
-		})
-		gopool.Go(func() {
-			controller.UpdateTaskBulk()
-		})
-	}
 	if os.Getenv("BATCH_UPDATE_ENABLED") == "true" {
 		common.BatchUpdateEnabled = true
 		common.SysLog("batch update enabled with interval " + strconv.Itoa(common.BatchUpdateInterval) + "s")
 		model.InitBatchUpdater()
 	}
+
+	leaseCtx, cancelMasterLease := context.WithCancel(context.Background())
+	startMasterBackgroundTasks := func() {
+		if frequency != "" {
+			go controller.AutomaticallyUpdateChannels(channelUpdateFrequency)
+		}
+		startMasterSchedulers()
+	}
+	masterLease := common.StartMasterLease(leaseCtx, startMasterBackgroundTasks)
+	shutdownTimeout := resolveShutdownTimeout(os.Getenv("SHUTDOWN_TIMEOUT"))
 
 	if os.Getenv("ENABLE_PPROF") == "true" {
 		gopool.Go(func() {
@@ -200,8 +155,7 @@ func main() {
 		common.SysLog("pprof enabled")
 	}
 
-	err = common.StartPyroScope()
-	if err != nil {
+	if err := common.StartPyroScope(); err != nil {
 		common.SysError(fmt.Sprintf("start pyroscope error : %v", err))
 	}
 
@@ -251,16 +205,116 @@ func main() {
 	go func() { serverErrors <- httpServer.ListenAndServe() }()
 	select {
 	case err = <-serverErrors:
-		if !errors.Is(err, http.ErrServerClosed) {
-			common.FatalLog("failed to start HTTP server: " + err.Error())
-		}
 	case <-shutdownSignal.Done():
 		stop()
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		if err := httpServer.Shutdown(ctx); err != nil {
-			common.SysError("HTTP shutdown exceeded grace period: " + err.Error())
-		}
-		cancel()
+	}
+	shutdownApplication(shutdownTimeout, shutdownSteps{
+		shutdownHTTP: httpServer.Shutdown,
+		cancelLease:  cancelMasterLease,
+		releaseLease: masterLease.Release,
+		flushBatch:   model.FlushBatchUpdater,
+		flushQuota: func() {
+			common.OptionMapRWMutex.RLock()
+			enabled := common.DataExportEnabled
+			common.OptionMapRWMutex.RUnlock()
+			if enabled {
+				model.FlushQuotaDataCache()
+			} else {
+				model.StopQuotaDataUpdater()
+			}
+		},
+		flushHealth: grouphealth.Flush,
+		flushRoute:  routeinsight.Flush,
+		closeDB:     model.CloseDB,
+	})
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		common.FatalLog("failed to start HTTP server: " + err.Error())
+	}
+}
+
+// All process-independent maintenance belongs behind the same election, including
+// immediate first ticks, H3 submission recovery and single-use credential refresh.
+func startMasterSchedulers() {
+	model.StartUserBalanceSnapshotTask()
+	model.StartUpstreamAccountSyncTask()
+	go controller.AutomaticallyTestChannels()
+	model.StartGroupHealthProbeHistoryTask()
+	go controller.AutomaticallyCheckPendingDisableChannels()
+	service.StartCodexCredentialAutoRefreshTask()
+	service.StartCRSObserverSyncTask()
+	service.StartContentSafetyMaintenanceTask()
+	service.StartInviteStatementIssuingTask()
+	service.StartInvitePoolAdjustmentTask()
+	service.StartInviteTierPromotionTask()
+	controller.StartWalletAutoTopupTask()
+	service.StartSubscriptionQuotaResetTask()
+	service.StartChannelPeriodQuotaResetTask()
+	controller.StartChannelUpstreamModelUpdateTask()
+	controller.StartModelCapabilitySyncTask()
+	controller.StartOfficialReasoningCatalogTask()
+	controller.StartModelDescriptionTranslationTask()
+	service.StartLogRetentionTask()
+	service.StartPulseBenefitLogTask()
+	service.StartEnterpriseMaintenanceTask()
+	service.StartTicketAutoTransitionTask()
+	go controller.RecoverH3Submissions()
+	if constant.UpdateTask {
+		gopool.Go(controller.UpdateMidjourneyTaskBulk)
+		gopool.Go(controller.UpdateTaskBulk)
+	}
+}
+
+func resolveShutdownTimeout(raw string) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 30 * time.Second
+	}
+	seconds, err := strconv.ParseInt(raw, 10, 64)
+	// ParseInt can report range before seeing a later non-digit.
+	digits := strings.TrimPrefix(raw, "+")
+	positiveOverflow := errors.Is(err, strconv.ErrRange) && strings.Trim(digits, "0123456789") == ""
+	if (err != nil && !positiveOverflow) || seconds <= 0 {
+		common.SysError("invalid SHUTDOWN_TIMEOUT; using 30 seconds")
+		return 30 * time.Second
+	}
+	if seconds > 3600 {
+		common.SysError("SHUTDOWN_TIMEOUT exceeds 3600 seconds; clamping to 3600")
+		return time.Hour
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+type shutdownSteps struct {
+	shutdownHTTP            func(context.Context) error
+	cancelLease             func()
+	releaseLease            func(context.Context)
+	flushBatch, flushQuota  func()
+	flushHealth, flushRoute func(context.Context) error
+	closeDB                 func() error
+}
+
+func shutdownApplication(grace time.Duration, steps shutdownSteps) {
+	ctx, cancel := context.WithTimeout(context.Background(), grace)
+	if err := steps.shutdownHTTP(ctx); err != nil {
+		common.SysError("HTTP shutdown exceeded grace period: " + err.Error())
+	}
+	cancel()
+	steps.cancelLease()
+	ctx, cancel = context.WithTimeout(context.Background(), 3*time.Second)
+	steps.releaseLease(ctx)
+	cancel()
+	steps.flushBatch()
+	steps.flushQuota()
+	ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
+	if err := steps.flushHealth(ctx); err != nil {
+		common.SysError("failed to flush group health metrics: " + err.Error())
+	}
+	if err := steps.flushRoute(ctx); err != nil {
+		common.SysError("failed to flush route insight metrics: " + err.Error())
+	}
+	cancel()
+	if err := steps.closeDB(); err != nil {
+		common.FatalLog("failed to close database: " + err.Error())
 	}
 }
 

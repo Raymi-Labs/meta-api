@@ -15,10 +15,13 @@ import (
 )
 
 func canFailoverResponseHeaderTimeout(c *gin.Context, info *relaycommon.RelayInfo, err *types.NewAPIError) bool {
-	if c == nil || c.Request == nil || info == nil || err == nil || !err.ResponseHeaderTimeout || err.StatusCode != http.StatusGatewayTimeout || common.RetryTimes < 1 || len(c.GetStringSlice("use_channel")) < 1 || len(c.GetStringSlice("use_channel")) > common.RetryTimes {
+	if c == nil || c.Request == nil || info == nil || err == nil || common.RetryTimes < 1 || len(c.GetStringSlice("use_channel")) < 1 || len(c.GetStringSlice("use_channel")) > common.RetryTimes {
 		return false
 	}
-	return canReplayConversationBeforeOutput(c, info)
+	headerTimeout := err.ResponseHeaderTimeout && err.StatusCode == http.StatusGatewayTimeout
+	upstream504 := !types.IsSkipRetryError(err) && info.StreamStatus == nil &&
+		(err.UpstreamStatusCode == http.StatusGatewayTimeout || err.StatusCode == http.StatusGatewayTimeout)
+	return (headerTimeout || upstream504) && canReplayConversationBeforeOutput(c, info)
 }
 
 func canFailoverClaudeCapability(c *gin.Context, info *relaycommon.RelayInfo, err *types.NewAPIError) bool {
@@ -37,6 +40,9 @@ func canReplayConversationBeforeOutput(c *gin.Context, info *relaycommon.RelayIn
 	channelPassThrough := model_setting.GetGlobalSettings().PassThroughRequestEnabled
 	hasParamOverride := false
 	if info.ChannelMeta != nil {
+		if info.UsesUpstreamConversationState {
+			return false
+		}
 		channelPassThrough = channelPassThrough || info.ChannelSetting.PassThroughBodyEnabled
 		hasParamOverride = len(info.ParamOverride) > 0
 	}
@@ -57,13 +63,16 @@ func canReplayConversationRequest(c *gin.Context, info *relaycommon.RelayInfo, c
 		if c.Request.URL.Path != "/v1/chat/completions" || req == nil || len(req.ExtraBody) > 0 || len(req.Audio) > 0 || len(req.Modalities) > 0 || req.WebSearchOptions != nil || hasTimeoutReplayState(req.SearchParameters) || hasTimeoutReplayState(req.EnableSearch) || hasTimeoutReplayState(req.WebSearch) || hasTimeoutReplayState(req.ImageConfig) {
 			return false
 		}
+		if store := bytes.TrimSpace(req.Store); hasTimeoutReplayState(store) && !bytes.Equal(store, []byte("false")) {
+			return false
+		}
 		for _, tool := range req.Tools {
 			if tool.Type != "function" {
 				return false
 			}
 		}
 	case *dto.ClaudeRequest:
-		if c.Request.URL.Path != "/v1/messages" || req == nil || hasTimeoutReplayState(req.Container) || hasTimeoutReplayState(req.McpServers) {
+		if c.Request.URL.Path != "/v1/messages" || req == nil || hasTimeoutReplayState(req.Container) || hasTimeoutReplayState(req.McpServers) || hasTimeoutReplayState(req.ContextManagement) {
 			return false
 		}
 		if req.Tools != nil {

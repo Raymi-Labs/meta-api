@@ -236,6 +236,12 @@ func ResetStatusCode(newApiErr *types.NewAPIError, statusCodeMappingStr string) 
 	if statusCodeMappingStr == "" || statusCodeMappingStr == "{}" {
 		return
 	}
+	// This gateway-generated terminal comes from reading an HTTP 200 stream.
+	// Channel mappings describe upstream status codes, not a local read timeout.
+	if newApiErr.StatusCode == http.StatusGatewayTimeout && newApiErr.UpstreamStatusCode == 0 &&
+		newApiErr.GetErrorCode() == types.ErrorCodeBadResponseBody && types.IsSkipRetryError(newApiErr) {
+		return
+	}
 	statusCodeMapping := make(map[string]any)
 	err := common.Unmarshal([]byte(statusCodeMappingStr), &statusCodeMapping)
 	if err != nil {

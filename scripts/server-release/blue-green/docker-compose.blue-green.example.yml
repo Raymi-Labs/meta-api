@@ -1,0 +1,29 @@
+# Merge these services into the existing project, keeping MySQL/Redis and
+# their volumes/networks unchanged. Replace BOTH example SHA tags with the
+# same verified immutable, lease-capable image before initial commissioning.
+name: newapi
+x-newapi-common: &newapi-common
+  env_file: .env.app
+  environment:
+    SHUTDOWN_TIMEOUT: "300"
+    MASTER_LEASE_KEY: newapi:master:lease
+    MASTER_LEASE_FENCE_FILE: /run/newapi-master/owner.lock
+  volumes:
+    - ./data:/data
+    - ./logs:/app/logs
+    - ./master-fence:/run/newapi-master
+  restart: unless-stopped
+  stop_grace_period: 320s
+services:
+  new-api-blue:
+    <<: *newapi-common
+    image: ghcr.io/raymi-labs/meta-api:sha-85e965f
+    container_name: new-api-blue
+    ports:
+      - "127.0.0.1:3001:3000"
+  new-api-green:
+    <<: *newapi-common
+    image: ghcr.io/raymi-labs/meta-api:sha-85e965f
+    container_name: new-api-green
+    ports:
+      - "127.0.0.1:3002:3000"

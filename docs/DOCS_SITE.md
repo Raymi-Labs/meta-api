@@ -22,7 +22,7 @@
 
 1. 下载同一 Release 的文档包和校验文件，执行 `sha256sum -c`，检查 `build-info.json`。解压到 `/var/www/newapi-docs/releases/<版本>/`，不要覆盖旧版本。
 2. 确认 DNS 的 `docs` 无冲突后，新增指向文档服务器的记录。首次申请证书时仅开放独立 HTTP 虚拟主机的 `/.well-known/acme-challenge/`，目录为 `/var/www/newapi-docs/acme`；其他路径返回 503。沿用服务器既有 ACME 账户和续期流程申请该域名证书；安装 `deploy/docs-site/renew-hook.sh` 为 `/etc/letsencrypt/renewal-hooks/deploy/50-newapi-docs-reload`（0755），仅该证书续期后校验并重载 Nginx。
-3. 安装 `deploy/docs-site/public-api.conf` 到 `/etc/nginx/snippets/newapi-docs-public-api.conf`，另安装 `docs.meta-api.com.conf` 为独立站点。其公开接口固定 `127.0.0.1:3000`，部署前核实本机业务监听地址；不允许将整个应用代理到该域名。
+3. 安装 `deploy/docs-site/public-api.conf` 到 `/etc/nginx/snippets/newapi-docs-public-api.conf`，另安装 `docs.meta-api.com.conf` 为独立站点。两个只读接口通过 HTTP/1.1 `nan_cluster` 回源，不转发用户凭据或查询参数。先确认业务 `http {}` 已定义且仅定义一次该 upstream：单容器指向 `127.0.0.1:3000`，双槽使用[蓝绿手册](installation/one-click-update.md#单机蓝绿平滑更新)的受管片段；不允许将整个应用代理到该域名。
 4. 原子切换 `current` 软链，执行 `nginx -t` 后 graceful reload。失败时恢复原软链/配置，不停止正在服务的业务容器。
 5. 验证 HTTPS 证书、主页、深层链接、静态资源、`build-info.json`；`/api/status` 和 `/api/pricing` 只能 GET/HEAD 且不传身份。其他 API、控制台和非只读方法应拒绝。核对业务容器 ID/健康状态未变。
 6. 通过平台现有设置将 `DocsLink` 配置为 `https://docs.meta-api.com/`；该设置只切换文档入口，不代表业务程序升级。新版主站导航、首页阅读按钮与页脚会携带 `lang`；文档消费合法语言参数并移除，随后以用户手动选择为准。

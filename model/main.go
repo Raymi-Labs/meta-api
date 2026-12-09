@@ -876,6 +876,8 @@ func ensureUpstreamAccountColumnsSQLite() error {
 		{Name: "resource_display_mode", DDL: "`resource_display_mode` varchar(24) DEFAULT 'both'"},
 		{Name: "email", DDL: "`email` varchar(255)"},
 		{Name: "password_encrypted", DDL: "`password_encrypted` text"},
+		{Name: "group_name", DDL: "`group_name` varchar(64) DEFAULT ''"},
+		{Name: "balance_alert_threshold_usd", DDL: "`balance_alert_threshold_usd` decimal(18,6)"},
 	}
 	for _, col := range required {
 		if _, ok := existing[col.Name]; ok {

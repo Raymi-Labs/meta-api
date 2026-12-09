@@ -53,7 +53,7 @@ meta-api status
 meta-api-update --dry-run
 ```
 
-配置文件仅允许以下两个键，按数据解析而不执行 shell；文件及其父目录必须安全、由 root 管理，
+以下两个仓库键必填，另允许[蓝绿参数](#单机蓝绿平滑更新)，按数据解析而不执行 shell；文件及其父目录必须安全、由 root 管理，
 不能由普通用户写入或使用符号链接。缺失默认文件时保留原个人源兼容行为，显式指定
 `NEWAPI_RELEASE_CONFIG` 时缺失/无效配置直接报错；显式 `NEWAPI_IMAGE_REPOSITORY` /
 `NEWAPI_GITHUB_REPOSITORY` 环境变量仍优先，隔离演练可使用。
@@ -219,3 +219,35 @@ python3 -B scripts/server-release/exercise-restart.py --execute --fixture-image 
 该脚本只操作随机命名的 HTTP 测试容器及独立网络，无生产挂载，端口只绑定回环地址，
 不拉取镜像；覆盖创建后启动、运行中重启、手动停止、SIGKILL 后恢复、锁冲突及预览，
 新增菜单入口的 start 幂等性和 stop/start；最后清理测试资源。未改动的 MySQL 快照锁查询在此演练使用独立命令替身，绝不读取生产 MySQL；其真实锁行为由 release-safety 的 MySQL 测试覆盖。命令替身回归与真实 Docker 演练分别验证不同层面的行为。
+
+## 单机蓝绿平滑更新
+
+默认 `single` 不需要 Nginx。蓝绿只在**同一宿主机**运行两个应用容器，共用原 MySQL、Redis、会话密钥及数据。Nginx 当前片段决定活跃槽；磁盘状态用于交叉核对。不要将待命槽设为 slave，也不要整组 `compose up`（会同时启动两槽及依赖）。
+
+| `release.conf` 可选键（同名环境变量优先） | 默认值 / 校验 |
+| --- | --- |
+| `NEWAPI_DEPLOY_MODE` | `single` 或 `blue-green` |
+| `NEWAPI_BLUE_PORT`、`NEWAPI_GREEN_PORT` | `3001`、`3002`；各为 1024–65535，互异且与网关端口不同 |
+| `NEWAPI_NGINX_UPSTREAM_SNIPPET` | `/etc/nginx/snippets/newapi-upstream-server.conf`；安全绝对 `.conf` 路径，不能是软链、硬链接或组/其他人可写 |
+| `NEWAPI_DRAIN_TIMEOUT` | `315` 秒，范围 1–3660；应覆盖 HTTP 排空及刷盘时间 |
+
+仅环境变量：`NEWAPI_BLUE_SERVICE` / `NEWAPI_GREEN_SERVICE`、`NEWAPI_BLUE_CONTAINER` / `NEWAPI_GREEN_CONTAINER` 默认分别为 `new-api-blue` / `new-api-green`；`NEWAPI_NGINX_BIN` 默认 `nginx`。`NEWAPI_HEALTH_URL` 指向**回环 Nginx**（默认 `http://127.0.0.1:3000/api/status`）。除了 HTTP 200、JSON `success: true`，工具还检查模板生成的 `X-Newapi-Upstream`，避免把 reload 前旧 worker 的响应误认作切流成功。外部代理不应公开此头。
+
+### 一次性启用：分两阶段交接端口
+
+1. **阶段一：原容器保留 3000，先接通蓝槽。** 只在单独授权的维护窗口操作。用现有单容器发布流程预先升级到**含新租约和停机逻辑**的固定镜像。备份原 Compose、状态、`release.conf` 和 Nginx 配置，核实恢复包、兼容 DDL、同引擎和排序规则的预检及内存余量。协调其他发布，人工配置期间持同一发布锁，调用管理命令前先释放（不要嵌套锁）。将[双槽示例](../../scripts/server-release/blue-green/docker-compose.blue-green.example.yml)合入原项目，保留原应用、依赖服务、项目名、网络和卷；**两个示例 SHA 都替换为已核实含本次代码的不可变镜像**，不要在 `image:` 中使用变量。核对 `.env.app` 中数据库、Redis、密钥；同一 Redis 上不同部署使用不同 `MASTER_LEASE_KEY`。预建两槽共享、仅应用可写的本地 `./master-fence/`。应在前述单容器更新前将同一 Redis 键、同一围栏挂载和 `MASTER_LEASE_FENCE_FILE` 配入原单服务，由那次正式更新生效；不会遵守租约的旧进程不能与新 Master 同时运行。
+2. 只拉起 `new-api-blue`；核实镜像 ID、重启数、日志及 `127.0.0.1:3001/api/status`。安装[蓝色初始片段](../../scripts/server-release/blue-green/newapi-upstream-server.conf)（root 管理，0644）。**先仅启用**[Nginx 模板](../../scripts/server-release/blue-green/newapi-blue-green.nginx.conf)中 `map` 和 `upstream nan_cluster`，此时不要启用模板的 `listen 127.0.0.1:3000`。已有同名 upstream 就原位修改，不重复定义。主站/API 及[文档站公开片段](../../deploy/docs-site/public-api.conf)直接转发到 `nan_cluster`；所有 SSE 入口使用 HTTP/1.1、不缓冲和足够的空闲超时。在 nginx.conf **主上下文**配置 `worker_shutdown_timeout 310s;`。`nginx -t` 通过再 reload，从外部分别验证主站、文档 `/api/status` 和 `/api/pricing`；失败时恢复原 Nginx 配置，旧容器仍在 3000 服务。
+3. **阶段二：确认释放再监听。** 在维护窗口冻结并排空 Meta Pulse 私网 `10.77.0.1:3000` 直连；该 socket 的 `systemd-socket-proxyd` 指向 `127.0.0.1:3000`。核对旧单容器 ID，禁用其自动重启，经受保护的单容器 `meta-api stop --yes` 优雅停止。确认旧容器已退出、3000 实际释放，才启用模板的回环监听；`nginx -t`、reload，从回环验证蓝槽地址头，从私网验证请求后恢复流量。不需修改 WireGuard/socket/service。初次交接两个监听者并非原子操作，未冻结的直连可能短暂失败。
+4. 原子安装安全权限的 `NEWAPI_DEPLOY_MODE=blue-green` 配置，运行 `newapi-release init`（仅在已核实上一不可变镜像时追加 SHA）、`meta-api status`、`meta-api-update --dry-run`。确认 active=blue、standby=green 且后者退出或不存在。后续只经 `meta-api-update` / `meta-api rollback` 切换。
+
+### 正常更新与撤回
+
+- 旧槽在备份和预检期间保持在线。仅待命槽被重建；直连连续两次健康、统一网关确认新 peer 后立即写状态，再禁用旧槽自启并排空。恢复包含切换前后 Nginx 片段、槽位和新槽日志，使用 `newapi-release verify-backup DIRECTORY` 离线校验。
+- 提交前失败：恢复原配置并确认旧路由，停止候选；绝不重建旧槽。如果恢复原路由失败，命令报告严重错误并保留诊断，须人工检查回源。提交后失败不逆切，检查 `status`、旧槽 restart policy / exit code、`failed-deployment.log`、`old-slot-drain.log`；不能把未封存目录当作完整恢复包。活跃槽已退出仍可按记录 `rollback`，仅回退程序，不还原数据库。`start`/`restart` 只动当前槽；`stop --yes` 同时清理待命槽；双活或槽位漂移时 `status` 报 `drifted`。
+- **回到单容器拓扑（区别于版本 rollback）**：备份并预约维护窗口，保持当前蓝绿活跃槽及 `nan_cluster` 公网、文档入口在线。冻结并排空私网直连；只移除 Nginx 的回环 3000 监听，校验、reload，确认旧 worker 和端口都已释放。使用兼容当前 schema 的固定镜像、相同 Redis/围栏/密钥，恢复原单服务到 `127.0.0.1:3000`。核实容器 ID、直连健康、私网后再把 `nan_cluster` 改指单容器，校验、reload，确认各入口。待旧连接排空后禁用两槽自启并停止它们；恢复单容器 Compose 与 `release.conf`（`single`），重新 `init`、`status`。各阶段失败优先恢复仍在线的回源，禁止 Compose down 或回灌数据库。
+
+`SHUTDOWN_TIMEOUT` 单位为秒（缺省 30，非法/非正数回退 30，超过 3600 钳至 3600）。示例窗口为应用 300s / Nginx worker 310s / Docker stop 315s / Compose grace 320s。HTTP 排空后释放 Redis 主租约、刷盘、关库；没有取消接口的旧调度器通过共享内核文件锁隔离到进程退出，新槽随后轮询接管（每 2s；崩溃遗留 Redis 键最多等 45s）。两槽必须使用同一 Redis 实例和同一个文件锁 inode，不可删除或轮换锁文件。Redis 故障、磁盘慢、未完成的外部异步操作不能保证无断档或恰好一次。
+
+超过宽限的 SSE、WebSocket（HTTP Shutdown 不等待已 hijack 的连接）及无限长请求不保证完整；超时请求可能丢失未刷盘统计。共存期本地缓存短时独立，须为双槽内存和连接池峰值留余量。不兼容 DDL、长时间表锁或不可逆数据格式需分阶段兼容迁移；Nginx、Redis、MySQL、宿主机等共享依赖故障不在应用蓝绿保证内。
+
+隔离演练：在非生产机准备本地 Python 3 镜像、Docker Compose 和 Nginx，先查看 `python3 -B scripts/server-release/exercise-blue-green.py --help`；只有显式 `--execute --fixture-image <本地镜像>` 才会创建临时资源。

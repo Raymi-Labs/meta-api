@@ -31,7 +31,7 @@ type requestCancellationObservation struct {
 	delivery *common.StreamDeliveryObservation
 }
 
-func (o *requestCancellationObservation) freeze() {
+func (o *requestCancellationObservation) freeze() CancellationDiagnostics {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.frozen == nil {
@@ -41,6 +41,7 @@ func (o *requestCancellationObservation) freeze() {
 			o.frozen.Delivery = &snapshot
 		}
 	}
+	return *o.frozen
 }
 
 // BeginRequestCancellationObservation installs one bounded observation per
@@ -128,10 +129,13 @@ func appendCancellationDiagnostics(c *gin.Context, err *types.NewAPIError, admin
 	}
 	snapshot := CancellationDiagnostics{DurationMs: elapsed.Milliseconds(), Phase: "unknown"}
 	if o := cancellationObservation(c); o != nil {
-		o.freeze()
-		o.mu.Lock()
-		snapshot = *o.frozen
-		o.mu.Unlock()
+		snapshot = o.freeze()
 	}
 	admin["cancellation"] = snapshot
+}
+
+func appendStreamCancellationDiagnostics(c *gin.Context, admin map[string]interface{}) {
+	if o := cancellationObservation(c); o != nil {
+		admin["cancellation"] = o.freeze()
+	}
 }

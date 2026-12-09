@@ -189,7 +189,10 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	// 检查是否为音频模型
 	isAudioModel := strings.Contains(strings.ToLower(model), "audio")
 
-	helper.StreamScannerWithFirstOutput(c, resp, info, hasOpenAIStreamOutput, func(data string) bool {
+	helper.StreamScannerWithOptions(c, resp, info, helper.StreamScannerOptions{
+		FirstOutput:     hasOpenAIStreamOutput,
+		EffectiveOutput: hasOpenAIStreamProgress,
+	}, func(data string) bool {
 		if !immediate && lastStreamData != "" {
 			err := HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent)
 			if err != nil {
@@ -274,6 +277,12 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	if terminalError != nil {
 		info.StreamStatus.MarkOutcome(relaycommon.ResponseOutcomeFailed)
 		return nil, FinishChatStreamError(c, info, terminalError)
+	}
+	if info.StreamStatus.EndReason == relaycommon.StreamEndReasonTimeout && !completed {
+		if !containStreamUsage {
+			_ = processTokens(info.RelayMode, streamItems, &responseTextBuilder, &toolCount)
+		}
+		return nil, FinishChatStreamError(c, info, streamTimeoutError(c, info, usage, responseTextBuilder.String()))
 	}
 	info.StreamStatus.RequireTerminal()
 	if completed || (info.StreamStatus != nil && info.StreamStatus.EndReason == relaycommon.StreamEndReasonDone) {

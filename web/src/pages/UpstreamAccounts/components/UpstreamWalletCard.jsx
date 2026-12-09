@@ -16,13 +16,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Button,
   Card,
   Empty,
   Input,
+  InputNumber,
   Modal,
+  Popover,
+  Radio,
+  RadioGroup,
+  Select,
   Space,
   Tag,
   Typography,
@@ -31,22 +36,49 @@ import {
   AlertCircle,
   AlertTriangle,
   Pencil,
-  Plus,
   RefreshCw,
   Search,
   Trash2,
-  Wallet,
 } from 'lucide-react';
 import { timestamp2string } from '../../../helpers';
 import {
   buildAccountResourceMetrics,
+  buildUpstreamAccountGroupSections,
+  collectUpstreamAccountGroups,
+  displayThresholdToUSD,
+  filterAndSortUpstreamAccounts,
+  filterUpstreamAccountsByScope,
+  formatMoney,
+  getDisplayCurrency,
   getUpstreamAccountSuggestedName,
   getWalletStatusMeta,
+  isAccountBelowBalanceAlert,
+  normalizeUpstreamAccountViewPrefs,
+  usdToDisplayThreshold,
 } from '../utils';
 import AccountDetailSideSheet from './AccountDetailSideSheet';
 import AccountEditSideSheet from './AccountEditSideSheet';
 
 const { Text, Title } = Typography;
+
+const VIEW_PREFS_STORAGE_KEY = 'upstreamAccountsViewPrefs';
+
+const readViewPrefs = () => {
+  try {
+    const raw = localStorage.getItem(VIEW_PREFS_STORAGE_KEY);
+    return normalizeUpstreamAccountViewPrefs(raw ? JSON.parse(raw) : null);
+  } catch (error) {
+    return normalizeUpstreamAccountViewPrefs(null);
+  }
+};
+
+const writeViewPrefs = (prefs) => {
+  try {
+    localStorage.setItem(VIEW_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch (error) {
+    // 隐私模式或存储被禁用时仅放弃记忆偏好，不影响页面使用
+  }
+};
 
 const ResourceMetric = ({ metric }) => (
   <div className='rounded-xl border border-semi-color-border bg-semi-color-fill-0 p-3'>
@@ -121,15 +153,26 @@ const AccountCard = ({
 
   return (
     <div
-      className='rounded-xl border border-l-4 bg-semi-color-bg-1 transition-colors'
+      className='min-w-0 rounded-xl border border-l-4 bg-semi-color-bg-1 transition-colors'
       style={{ borderLeftColor: resourceMeta.accentBorderColor }}
+      data-upstream-account-card={item.id}
+      data-upstream-account-name={item.name}
     >
-      <div className='flex items-start justify-between gap-3 px-4 pt-3 pb-2'>
-        <div className='min-w-0 flex-1'>
+      <div className='flex flex-wrap items-start justify-between gap-x-3 gap-y-2 px-4 pt-3 pb-2'>
+        <div className='min-w-[12rem] flex-1'>
           <div className='flex min-w-0 flex-wrap items-center gap-2'>
             <Title heading={6} ellipsis style={{ margin: 0, maxWidth: '100%' }}>
               {item.name}
             </Title>
+            {item.group_name ? (
+              <Tag
+                color='blue'
+                size='small'
+                data-upstream-account-group={item.group_name}
+              >
+                {item.group_name}
+              </Tag>
+            ) : null}
             <Tag color={statusMeta.color} size='small'>
               {statusMeta.label}
             </Tag>
@@ -196,17 +239,17 @@ const AccountCard = ({
 
         {/* 统一状态行：错误 > 警告 > statusBar > 正常同步时间 */}
         {item.error_message ? (
-          <div className='mt-3 flex items-start gap-1.5 rounded-lg bg-red-500/5 px-3 py-2 text-xs text-red-600 dark:text-red-300'>
-            <AlertCircle size={12} className='mt-0.5 shrink-0 text-red-500' />
-            <div>
+          <div className='mt-3 flex items-start gap-1.5 rounded-lg bg-semi-color-danger-light-default px-3 py-2 text-xs text-semi-color-danger'>
+            <AlertCircle size={12} className='mt-0.5 shrink-0' />
+            <div className='min-w-0 break-words'>
               <span>{item.error_message}</span>
-              <div className='mt-1 text-red-500/60'>
+              <div className='mt-1 opacity-70'>
                 {t('同步')} <span className='font-medium'>{syncTime}</span>
               </div>
             </div>
           </div>
         ) : item.status === 'needs_baseline' || item.status === 'failed' ? (
-          <div className='mt-3 flex items-start gap-1.5 rounded-lg bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:bg-amber-500/10 dark:text-amber-300'>
+          <div className='mt-3 flex items-start gap-1.5 rounded-lg bg-semi-color-warning-light-default px-3 py-2 text-xs text-semi-color-warning'>
             <AlertCircle size={12} className='mt-0.5 shrink-0' />
             <div>
               <span>
@@ -215,20 +258,20 @@ const AccountCard = ({
                   : t('远端同步失败，请检查配置或网络')}
               </span>
               {item.snapshot_count != null && (
-                <span className='ml-1 text-amber-600/70 dark:text-amber-400/70'>
+                <span className='ml-1 opacity-70'>
                   {t('(快照 {{count}} 个)', { count: item.snapshot_count })}
                 </span>
               )}
-              <div className='mt-1 text-amber-600/60 dark:text-amber-400/60'>
+              <div className='mt-1 opacity-70'>
                 {t('同步')} <span className='font-medium'>{syncTime}</span>
               </div>
             </div>
           </div>
         ) : resourceMeta.statusBar ? (
           <div
-            className={`mt-3 flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs font-medium ${resourceMeta.statusBar.tone}`}
+            className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs font-medium ${resourceMeta.statusBar.tone}`}
           >
-            <div className='flex items-center gap-2'>
+            <div className='flex min-w-0 items-center gap-2'>
               <AlertTriangle size={13} className='shrink-0' />
               <span>{resourceMeta.statusBar.text}</span>
             </div>
@@ -249,6 +292,125 @@ const AccountCard = ({
   );
 };
 
+const isValidThresholdInput = (value) =>
+  value !== '' &&
+  value !== null &&
+  value !== undefined &&
+  Number.isFinite(Number(value)) &&
+  Number(value) >= 0;
+
+const AlertThresholdPopover = ({ value, onSave, saving, status, t }) => {
+  const { symbol, rate } = getDisplayCurrency(status);
+  const [visible, setVisible] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [showError, setShowError] = useState(false);
+  const [inputValue, setInputValue] = useState(() =>
+    usdToDisplayThreshold(value, status),
+  );
+
+  // 外部值（如初始设置异步加载完成）或显示币种变化时，未在编辑中则同步输入框
+  useEffect(() => {
+    if (!dirty) setInputValue(usdToDisplayThreshold(value, status));
+    // status 以 symbol/rate 代表其影响，避免对象引用变化导致的重复同步
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, symbol, rate, dirty]);
+
+  const open = () => {
+    setInputValue(usdToDisplayThreshold(value, status));
+    setDirty(false);
+    setShowError(false);
+    setVisible(true);
+  };
+
+  const close = () => {
+    setVisible(false);
+    setDirty(false);
+    setShowError(false);
+  };
+
+  const handleSave = async () => {
+    if (!isValidThresholdInput(inputValue)) {
+      setShowError(true);
+      return;
+    }
+    const usdValue = displayThresholdToUSD(Number(inputValue), status);
+    const saved = await onSave(usdValue);
+    if (saved) close();
+  };
+
+  const content = (
+    <div
+      className='w-64 max-w-[calc(100vw-48px)] space-y-3 p-3'
+      data-testid='global-alert-threshold-popover'
+    >
+      <div>
+        <Text type='tertiary' size='small' className='mb-1 block'>
+          {t('全局余额警戒线')}
+        </Text>
+        <InputNumber
+          value={inputValue}
+          onChange={(next) => {
+            setInputValue(next);
+            setDirty(true);
+            setShowError(false);
+          }}
+          onEnterPress={handleSave}
+          prefix={symbol}
+          min={0}
+          style={{ width: '100%' }}
+          aria-label={t('全局余额警戒线')}
+        />
+        {showError ? (
+          <Text type='danger' size='small' className='mt-1 block'>
+            {t('请输入不小于 0 的有效金额')}
+          </Text>
+        ) : (
+          <Text type='tertiary' size='small' className='mt-1 block'>
+            {t('设为 0 表示关闭全局默认预警')}
+          </Text>
+        )}
+      </div>
+      <div className='flex gap-2'>
+        <Button size='small' onClick={close} style={{ flex: 1 }}>
+          {t('取消')}
+        </Button>
+        <Button
+          theme='solid'
+          type='primary'
+          size='small'
+          loading={saving}
+          onClick={handleSave}
+          style={{ flex: 1 }}
+        >
+          {t('保存')}
+        </Button>
+      </div>
+    </div>
+  );
+
+  return (
+    <Popover
+      content={content}
+      position='bottomRight'
+      trigger='custom'
+      visible={visible}
+      onClickOutSide={close}
+      onEscKeyDown={close}
+      closeOnEsc
+      showArrow={false}
+    >
+      <Button
+        type='tertiary'
+        size='small'
+        onClick={() => (visible ? close() : open())}
+        data-testid='global-alert-threshold-trigger'
+      >
+        {t('警戒线')} {formatMoney(value, status)}
+      </Button>
+    </Popover>
+  );
+};
+
 const UpstreamWalletCard = ({
   accounts,
   accountDraft,
@@ -263,112 +425,306 @@ const UpstreamWalletCard = ({
   accountTrendLoading,
   saveAccount,
   syncAccount,
-  syncAllAccounts,
   deleteAccount,
   savingAccount,
   syncingAccountId,
-  syncingAllAccounts,
   deletingAccountId,
   detailSideSheetVisible,
-  formatMoney,
+  formatMoney: formatMoneyProp = formatMoney,
   status,
   openDetailSideSheet,
   closeDetailSideSheet,
   openEditSideSheet,
-  openCreateSideSheet,
   sideSheetVisible,
   closeSideSheet,
+  defaultAlertThresholdUSD,
+  savingAlertThreshold,
+  saveDefaultAlertThreshold,
   t,
 }) => {
+  const formatMoneyFn =
+    typeof formatMoneyProp === 'function' ? formatMoneyProp : formatMoney;
+  const [initialPrefs] = useState(readViewPrefs);
   const [searchQuery, setSearchQuery] = useState('');
+  const [groupFilter, setGroupFilter] = useState('__all__');
+  const [sortBy, setSortBy] = useState(initialPrefs.sortBy);
+  const [viewMode, setViewMode] = useState(initialPrefs.viewMode);
+  const [onlyAlerts, setOnlyAlerts] = useState(false);
 
-  const filteredAccounts = useMemo(() => {
-    if (!searchQuery.trim()) return accounts;
-    const q = searchQuery.trim().toLowerCase();
-    return accounts.filter(
-      (item) =>
-        (item.name || '').toLowerCase().includes(q) ||
-        (item.base_url || '').toLowerCase().includes(q),
-    );
-  }, [accounts, searchQuery]);
+  useEffect(() => {
+    writeViewPrefs({ viewMode, sortBy });
+  }, [viewMode, sortBy]);
 
-  return (
-    <Card
-      bordered={false}
-      className='rounded-xl'
-      title={
-        <div className='flex items-center gap-2'>
-          <Wallet size={16} />
-          <span>{t('上游账户')}</span>
-        </div>
-      }
-      headerExtraContent={
-        <Space wrap>
-          <Button
-            type='tertiary'
-            icon={<RefreshCw size={14} />}
-            loading={syncingAllAccounts}
-            onClick={syncAllAccounts}
-            size='small'
-          >
-            {t('全部同步')}
-          </Button>
-          <Button
-            theme='solid'
-            type='primary'
-            icon={<Plus size={14} />}
-            onClick={openCreateSideSheet}
-            size='small'
-          >
-            {t('新建')}
-          </Button>
-        </Space>
-      }
-    >
-      {filteredAccounts.length > 0 ? (
-        <div className='space-y-3'>
-          {accounts.length > 3 && (
-            <Input
-              prefix={<Search size={14} />}
-              placeholder={t('搜索账户名称或域名')}
-              value={searchQuery}
-              onChange={setSearchQuery}
-              showClear
-              size='small'
-            />
-          )}
-          <div className='grid gap-3 md:grid-cols-2 2xl:grid-cols-3'>
-            {filteredAccounts.map((item) => {
-              const statusMeta = getWalletStatusMeta(item.status, t);
-              const resourceMeta = buildAccountResourceMetrics(item, status, t);
+  const availableGroups = useMemo(
+    () => collectUpstreamAccountGroups(accounts),
+    [accounts],
+  );
 
-              return (
-                <AccountCard
-                  key={item.id}
-                  item={item}
-                  statusMeta={statusMeta}
-                  resourceMeta={resourceMeta}
-                  syncingAccountId={syncingAccountId}
-                  syncAccount={syncAccount}
-                  openEditSideSheet={openEditSideSheet}
-                  openDetailSideSheet={openDetailSideSheet}
-                  deleteAccount={deleteAccount}
-                  deletingAccountId={deletingAccountId}
-                  t={t}
-                />
-              );
-            })}
-          </div>
-        </div>
-      ) : (
+  // 当前筛选的分组被改名或清空后自动回到“全部分组”，避免停留在不存在的选项上
+  useEffect(() => {
+    if (
+      groupFilter !== '__all__' &&
+      groupFilter !== '__ungrouped__' &&
+      !availableGroups.includes(groupFilter)
+    ) {
+      setGroupFilter('__all__');
+    }
+  }, [availableGroups, groupFilter]);
+
+  // 预警数量基于“搜索 + 分组”后的范围计算，不受“仅看预警”影响，
+  // 以保证切换到仅看预警后依然可以看到入口并切回全部。
+  const alertCount = useMemo(
+    () =>
+      filterUpstreamAccountsByScope(accounts, {
+        searchQuery,
+        groupFilter,
+      }).filter((item) =>
+        isAccountBelowBalanceAlert(item, defaultAlertThresholdUSD),
+      ).length,
+    [accounts, searchQuery, groupFilter, defaultAlertThresholdUSD],
+  );
+
+  const filteredAndSorted = useMemo(
+    () =>
+      filterAndSortUpstreamAccounts(accounts, {
+        searchQuery,
+        groupFilter,
+        sortBy,
+        onlyAlerts,
+        globalAlertThresholdUSD: defaultAlertThresholdUSD,
+      }),
+    [
+      accounts,
+      searchQuery,
+      groupFilter,
+      sortBy,
+      onlyAlerts,
+      defaultAlertThresholdUSD,
+    ],
+  );
+
+  const sections = useMemo(
+    () =>
+      viewMode === 'grouped'
+        ? buildUpstreamAccountGroupSections(filteredAndSorted, {
+            globalAlertThresholdUSD: defaultAlertThresholdUSD,
+          })
+        : [],
+    [viewMode, filteredAndSorted, defaultAlertThresholdUSD],
+  );
+
+  const hasActiveFilters =
+    !!searchQuery.trim() || groupFilter !== '__all__' || onlyAlerts;
+
+  const resetFilters = () => {
+    setSearchQuery('');
+    setGroupFilter('__all__');
+    setOnlyAlerts(false);
+  };
+
+  const renderAccountCard = (item) => (
+    <AccountCard
+      key={item.id}
+      item={item}
+      statusMeta={getWalletStatusMeta(item.status, t)}
+      resourceMeta={buildAccountResourceMetrics(item, status, t, {
+        defaultAlertThresholdUSD,
+      })}
+      syncingAccountId={syncingAccountId}
+      syncAccount={syncAccount}
+      openEditSideSheet={openEditSideSheet}
+      openDetailSideSheet={openDetailSideSheet}
+      deleteAccount={deleteAccount}
+      deletingAccountId={deletingAccountId}
+      t={t}
+    />
+  );
+
+  const getSectionTitle = (section) => {
+    if (section.type === 'alert') return t('低于警戒线');
+    if (section.type === 'ungrouped') return t('未分组');
+    return section.groupName;
+  };
+
+  const renderAccountList = () => {
+    if (filteredAndSorted.length === 0) {
+      return (
         <Empty
           image={null}
           description={
-            searchQuery.trim()
-              ? t('没有匹配"{{query}}"的账户', { query: searchQuery.trim() })
-              : t('点击右上角新建账户')
+            hasActiveFilters ? t('没有匹配的账户') : t('点击右上角新建账户')
           }
-        />
+        >
+          {hasActiveFilters ? (
+            <Button
+              type='primary'
+              theme='light'
+              size='small'
+              onClick={resetFilters}
+            >
+              {t('重置筛选')}
+            </Button>
+          ) : null}
+        </Empty>
+      );
+    }
+
+    if (viewMode === 'grouped') {
+      return (
+        <div className='space-y-6'>
+          {sections.map((section) => {
+            const isAlert = section.type === 'alert';
+            return (
+              <section
+                key={section.id}
+                data-upstream-section={section.type}
+                data-upstream-section-name={section.groupName}
+              >
+                <div
+                  className={`mb-3 flex items-center justify-between gap-2 rounded-lg px-3 py-2 ${
+                    isAlert
+                      ? 'bg-semi-color-warning-light-default text-semi-color-warning'
+                      : 'bg-semi-color-fill-1'
+                  }`}
+                >
+                  <div className='flex min-w-0 items-center gap-2'>
+                    {isAlert ? (
+                      <AlertTriangle size={15} className='shrink-0' />
+                    ) : null}
+                    <Title
+                      heading={6}
+                      ellipsis
+                      style={{ margin: 0, color: 'inherit' }}
+                    >
+                      {getSectionTitle(section)}
+                    </Title>
+                  </div>
+                  <Tag
+                    size='small'
+                    color={isAlert ? 'orange' : 'grey'}
+                    shape='circle'
+                    data-upstream-section-count={section.accounts.length}
+                  >
+                    {section.accounts.length}
+                  </Tag>
+                </div>
+                <div className='grid gap-3 md:grid-cols-2 2xl:grid-cols-3'>
+                  {section.accounts.map(renderAccountCard)}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      );
+    }
+
+    return (
+      <div className='grid gap-3 md:grid-cols-2 2xl:grid-cols-3'>
+        {filteredAndSorted.map(renderAccountCard)}
+      </div>
+    );
+  };
+
+  return (
+    <Card bordered={false} className='rounded-xl'>
+      {accounts.length > 0 ? (
+        <div className='space-y-3'>
+          {/* 工具栏 */}
+          <div
+            className='space-y-3 rounded-lg border border-semi-color-border bg-semi-color-fill-0 p-3'
+            data-testid='upstream-account-toolbar'
+          >
+            <div className='flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center'>
+              <Input
+                prefix={<Search size={14} />}
+                placeholder={t('搜索名称、域名、分组、备注')}
+                value={searchQuery}
+                onChange={setSearchQuery}
+                showClear
+                size='small'
+                className='w-full sm:w-auto sm:min-w-[220px] sm:max-w-[300px] sm:flex-1'
+                aria-label={t('搜索名称、域名、分组、备注')}
+              />
+              <div className='grid grid-cols-2 gap-2 sm:flex sm:items-center'>
+                <Select
+                  value={groupFilter}
+                  onChange={setGroupFilter}
+                  optionList={[
+                    { label: t('全部分组'), value: '__all__' },
+                    { label: t('未分组'), value: '__ungrouped__' },
+                    ...availableGroups.map((group) => ({
+                      label: group,
+                      value: group,
+                    })),
+                  ]}
+                  size='small'
+                  className='w-full sm:w-auto'
+                  style={{ minWidth: 140 }}
+                  data-testid='upstream-account-group-filter'
+                />
+                <Select
+                  value={sortBy}
+                  onChange={setSortBy}
+                  optionList={[
+                    { label: t('余额 ↑ 少'), value: 'balance_asc' },
+                    { label: t('余额 ↓ 多'), value: 'balance_desc' },
+                    { label: t('名称 A-Z'), value: 'name_asc' },
+                    { label: t('最近同步'), value: 'last_synced_desc' },
+                  ]}
+                  size='small'
+                  className='w-full sm:w-auto'
+                  style={{ minWidth: 140 }}
+                  data-testid='upstream-account-sort'
+                />
+              </div>
+              <div className='flex flex-wrap items-center gap-2'>
+                <RadioGroup
+                  value={viewMode}
+                  onChange={(event) => setViewMode(event.target.value)}
+                  type='button'
+                  size='small'
+                >
+                  <Radio value='flat'>{t('平铺')}</Radio>
+                  <Radio value='grouped'>{t('按分组')}</Radio>
+                </RadioGroup>
+                <AlertThresholdPopover
+                  value={defaultAlertThresholdUSD}
+                  onSave={saveDefaultAlertThreshold}
+                  saving={savingAlertThreshold}
+                  status={status}
+                  t={t}
+                />
+              </div>
+            </div>
+            {alertCount > 0 || onlyAlerts ? (
+              <div
+                className='flex flex-wrap items-center justify-between gap-2 rounded-lg bg-semi-color-warning-light-default px-2.5 py-2 text-xs text-semi-color-warning'
+                data-testid='upstream-account-alert-banner'
+              >
+                <span className='flex min-w-0 items-center gap-1.5'>
+                  <AlertTriangle size={13} className='shrink-0' />
+                  {alertCount > 0
+                    ? t('{{count}} 个账户低于余额警戒线，已排在最前面', {
+                        count: alertCount,
+                      })
+                    : t('当前筛选范围内没有低于余额警戒线的账户')}
+                </span>
+                <Button
+                  type='tertiary'
+                  size='small'
+                  onClick={() => setOnlyAlerts((prev) => !prev)}
+                >
+                  {onlyAlerts ? t('查看全部') : t('仅看预警')}
+                </Button>
+              </div>
+            ) : null}
+          </div>
+
+          {/* 账户列表或分组视图 */}
+          {renderAccountList()}
+        </div>
+      ) : (
+        <Empty image={null} description={t('点击右上角新建账户')} />
       )}
 
       <AccountEditSideSheet
@@ -385,6 +741,9 @@ const UpstreamWalletCard = ({
         deleteAccount={deleteAccount}
         savingAccount={savingAccount}
         deletingAccountId={deletingAccountId}
+        availableGroups={availableGroups}
+        defaultAlertThresholdUSD={defaultAlertThresholdUSD}
+        status={status}
         t={t}
       />
 
@@ -394,8 +753,9 @@ const UpstreamWalletCard = ({
         account={editingAccount}
         accountTrend={accountTrend}
         accountTrendLoading={accountTrendLoading}
-        formatMoney={formatMoney}
+        formatMoney={formatMoneyFn}
         status={status}
+        defaultAlertThresholdUSD={defaultAlertThresholdUSD}
         t={t}
       />
     </Card>

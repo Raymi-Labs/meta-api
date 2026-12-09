@@ -464,9 +464,11 @@ func GetPreferredChannelByAffinity(c *gin.Context, modelName string, usingGroup 
 			ttlSeconds = setting.DefaultTTLSeconds
 		}
 		cacheKeySuffix := buildChannelAffinityCacheKeySuffix(rule, usingGroup, affinityValue)
-		cacheKeyFull := channelAffinityCacheNamespace + ":" + cacheKeySuffix
+		cache := getChannelAffinityCache()
+		// Treat the entire suffix as opaque, even when a session begins with the namespace.
+		cacheKey := channelAffinityCacheNamespace + ":" + cacheKeySuffix
 		setChannelAffinityContext(c, channelAffinityMeta{
-			CacheKey:       cacheKeyFull,
+			CacheKey:       cacheKey,
 			TTLSeconds:     ttlSeconds,
 			RuleName:       rule.Name,
 			SkipRetry:      rule.SkipRetryOnFailure,
@@ -480,10 +482,9 @@ func GetPreferredChannelByAffinity(c *gin.Context, modelName string, usingGroup 
 			RequestPath:    path,
 		})
 
-		cache := getChannelAffinityCache()
-		channelID, found, err := cache.Get(cacheKeySuffix)
+		channelID, found, err := cache.Get(cacheKey)
 		if err != nil {
-			common.SysError(fmt.Sprintf("channel affinity cache get failed: key=%s, err=%v", cacheKeyFull, err))
+			common.SysError(fmt.Sprintf("channel affinity cache get failed: err=%v", err))
 			return 0, false
 		}
 		if found {
@@ -578,15 +579,49 @@ func AppendChannelAffinityAdminInfo(c *gin.Context, adminInfo map[string]interfa
 	adminInfo["channel_affinity"] = anyInfo
 }
 
+// Failed upstream attempts release only the current session. Client disconnects,
+// local delivery failures and pre-execution capacity refusals retain affinity.
+func ShouldReleaseChannelAffinityOnFailure(info *relaycommon.RelayInfo, err *types.NewAPIError) bool {
+	if err != nil && (types.ClassifyFailure(err) == types.FailureClientCanceled || RelayErrorSource(err) == "local") {
+		return false
+	}
+	if info != nil && info.StreamStatus != nil {
+		status := info.StreamStatus
+		switch status.EndReason {
+		case relaycommon.StreamEndReasonClientGone, relaycommon.StreamEndReasonPingFail:
+			return false
+		case relaycommon.StreamEndReasonTimeout, relaycommon.StreamEndReasonScannerErr, relaycommon.StreamEndReasonEOF:
+			if !status.IsSuccessful() || err != nil {
+				return true
+			}
+		}
+	}
+	return IsGatewayFailure(err)
+}
+
+// A late failure must not evict a healthy binding installed by another request.
+func ReleaseChannelAffinityOnFailure(c *gin.Context, channelID int) {
+	if c == nil || channelID <= 0 {
+		return
+	}
+	meta, ok := getChannelAffinityMeta(c)
+	if !ok || meta.CacheKey == "" {
+		return
+	}
+	if _, err := cachex.DeleteIfEqual(getChannelAffinityCache(), meta.CacheKey, channelID); err != nil {
+		common.SysError(fmt.Sprintf("channel affinity cache release failed: err=%v", err))
+	}
+}
+
 func RecordChannelAffinity(c *gin.Context, channelID int) {
-	if channelID <= 0 {
+	if channelID <= 0 || c == nil || c.Writer == nil || !RequestSucceeded(c) {
 		return
 	}
 	setting := operation_setting.GetChannelAffinitySetting()
 	if setting == nil || !setting.Enabled {
 		return
 	}
-	if setting.SwitchOnSuccess && c != nil {
+	if setting.SwitchOnSuccess {
 		if successChannelID := c.GetInt("channel_id"); successChannelID > 0 {
 			channelID = successChannelID
 		}
@@ -603,7 +638,7 @@ func RecordChannelAffinity(c *gin.Context, channelID int) {
 	}
 	cache := getChannelAffinityCache()
 	if err := cache.SetWithTTL(cacheKey, channelID, time.Duration(ttlSeconds)*time.Second); err != nil {
-		common.SysError(fmt.Sprintf("channel affinity cache set failed: key=%s, err=%v", cacheKey, err))
+		common.SysError(fmt.Sprintf("channel affinity cache set failed: err=%v", err))
 	}
 }
 

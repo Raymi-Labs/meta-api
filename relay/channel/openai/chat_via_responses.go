@@ -475,7 +475,10 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		return true
 	}
 
-	helper.StreamScannerHandler(c, resp, info, func(data string) bool {
+	var observedUsage *dto.Usage
+	helper.StreamScannerWithOptions(c, resp, info, helper.StreamScannerOptions{
+		EffectiveOutput: hasEffectiveResponsesStreamData,
+	}, func(data string) bool {
 		if streamErr != nil {
 			return false
 		}
@@ -488,6 +491,9 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 
 		if streamResp.Response != nil {
 			info.ObserveResponseModel(streamResp.Response.Model)
+			if streamResp.Response.Usage != nil {
+				observedUsage = streamResp.Response.Usage
+			}
 		}
 		if failure := privateErrorInCompletedEvent(streamResp, data); failure != nil {
 			streamErr = failure
@@ -715,7 +721,7 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 				}
 				sentStart = true
 				sentStop = true
-				break
+				return false
 			}
 
 			if !sendStartIfNeeded() {
@@ -738,6 +744,7 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 				}
 				sentStop = true
 			}
+			return false // response.completed is terminal even if the upstream keeps the socket open.
 
 		case "error", "response.error", "response.failed", "response.incomplete":
 			streamErr = responsesFailureWithPrivateDetails(streamResp, data)
@@ -749,6 +756,9 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		return true
 	})
 
+	if info.StreamStatus.EndReason == relaycommon.StreamEndReasonTimeout {
+		return nil, FinishChatStreamError(c, info, streamTimeoutError(c, info, observedUsage, usageText.String()))
+	}
 	if streamErr != nil {
 		return nil, streamErr
 	}

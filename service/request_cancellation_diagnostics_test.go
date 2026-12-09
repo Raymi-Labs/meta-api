@@ -10,6 +10,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -129,4 +130,53 @@ func TestCancellationFreezesDownstreamDelivery(t *testing.T) {
 	again := map[string]interface{}{}
 	appendCancellationDiagnostics(c, types.NewClientCanceledError(), again, time.Minute)
 	require.Equal(t, admin, again)
+}
+
+func TestConsumeLogClientGoneFrozenDelivery(t *testing.T) {
+	c := failureLogContext(t)
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}, StreamStatus: relaycommon.NewStreamStatus()}
+	info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, nil)
+	generate := func() map[string]interface{} { return GenerateTextOtherInfo(c, info, 1, 1, 1, 0, 1, 1, 1) }
+	require.NotContains(t, generate()["admin_info"], "cancellation")
+	start := time.Now().Add(-time.Second)
+	finish := BeginRequestCancellationObservation(c, start)
+	defer finish()
+	body := ObserveCancellationHTTPResponse(c, io.NopCloser(strings.NewReader("received")))
+	_, err := io.ReadAll(body)
+	require.NoError(t, err)
+	require.NoError(t, body.Close())
+	common.ObserveStreamDelivery(c, true, false, nil)
+	common.ObserveStreamDelivery(c, false, true, nil)
+	common.ObserveStreamDelivery(c, false, false, io.ErrClosedPipe)
+	other := generate()
+	o := other["admin_info"].(map[string]interface{})["cancellation"].(CancellationDiagnostics)
+	require.Equal(t, "receiving_body", o.Phase)
+	require.True(t, *o.UpstreamResponseStarted)
+	require.GreaterOrEqual(t, o.DurationMs, int64(1000))
+	require.True(t, o.Delivery.Observed)
+	require.True(t, o.Delivery.WriteFailed)
+	require.EqualValues(t, 1, o.Delivery.Heartbeats)
+	require.EqualValues(t, 1, o.Delivery.EffectiveFrames)
+	require.NotNil(t, o.Delivery.FirstHeartbeatMs)
+	require.NotNil(t, o.Delivery.FirstEffectiveMs)
+	require.NotNil(t, o.Delivery.LastEffectiveAgoMs)
+	common.ObserveStreamDelivery(c, true, false, nil)
+	require.Equal(t, other["admin_info"], generate()["admin_info"])
+	info.StreamStatus = relaycommon.NewStreamStatus()
+	info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonDone, nil)
+	require.NotContains(t, generate()["admin_info"], "cancellation")
+	old := common.LogConsumeEnabled
+	common.LogConsumeEnabled = true
+	t.Cleanup(func() { common.LogConsumeEnabled = old })
+	model.RecordConsumeLog(c, c.GetInt("id"), model.RecordConsumeLogParams{Quota: 3, Other: other, IsStream: true})
+	var row model.Log
+	require.NoError(t, model.LOG_DB.Where("type = ?", model.LogTypeConsume).First(&row).Error)
+	require.Contains(t, row.Other, `"first_heartbeat_ms"`)
+	require.Contains(t, row.Other, `"delivery"`)
+	rows, _, err := model.GetUserLogs(c.GetInt("id"), model.LogTypeConsume, 0, 0, "", "", 0, 20, "", "")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.NotContains(t, rows[0].Other, "admin_info")
+	require.NotContains(t, rows[0].Other, "delivery")
+	require.NotContains(t, rows[0].Other, "cancellation")
 }

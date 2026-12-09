@@ -18,9 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React, { useContext, useState } from 'react';
-import { Card, Skeleton, Tabs, Typography } from '@douyinfe/semi-ui';
-import { Server, ServerCog, WalletCards } from 'lucide-react';
+import { Button, Card, Skeleton, Tabs, Typography } from '@douyinfe/semi-ui';
+import { Plus, RefreshCw, Server, ServerCog, WalletCards } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useIsMobile } from '@/hooks/common/useIsMobile';
 import { StatusContext } from '../../context/Status';
 import OpenRouterAccountDashboard from './components/OpenRouterAccountDashboard';
 import CPAAccountDashboard from './components/CPAAccountDashboard';
@@ -36,6 +37,32 @@ const UpstreamAccountsPage = () => {
   const [statusState] = useContext(StatusContext);
   const [activeTab, setActiveTab] = useState('wallet');
   const accountsHook = useUpstreamAccounts();
+  const isMobile = useIsMobile();
+
+  // 上游账户的全局操作只渲染一处：桌面端并入页签栏右侧，移动端放在列表上方单独一行
+  const walletActions = (
+    <div
+      className='flex items-center justify-end gap-2'
+      data-testid='upstream-account-actions'
+    >
+      <Button
+        type='tertiary'
+        icon={<RefreshCw size={14} />}
+        loading={accountsHook.syncingAllAccounts}
+        onClick={accountsHook.syncAllAccounts}
+      >
+        {t('全部同步')}
+      </Button>
+      <Button
+        theme='solid'
+        type='primary'
+        icon={<Plus size={14} />}
+        onClick={accountsHook.openCreateSideSheet}
+      >
+        {t('新建')}
+      </Button>
+    </div>
+  );
 
   return (
     <div className='space-y-4 px-2 pb-6'>
@@ -64,6 +91,11 @@ const UpstreamAccountsPage = () => {
         activeKey={activeTab}
         onChange={setActiveTab}
         keepDOM
+        tabBarExtraContent={
+          !isMobile && activeTab === 'wallet' ? (
+            <div className='flex h-full items-center'>{walletActions}</div>
+          ) : null
+        }
       >
         <Tabs.TabPane
           itemKey='wallet'
@@ -75,6 +107,7 @@ const UpstreamAccountsPage = () => {
           }
         >
           <div className='mt-3'>
+            {isMobile ? <div className='mb-3'>{walletActions}</div> : null}
             {accountsHook.accountsLoading && !accountsHook.accounts.length ? (
               <Card>
                 <Skeleton.Title style={{ width: 200 }} />
@@ -100,21 +133,23 @@ const UpstreamAccountsPage = () => {
                 accountTrendLoading={accountsHook.accountTrendLoading}
                 saveAccount={accountsHook.saveAccount}
                 syncAccount={accountsHook.syncAccount}
-                syncAllAccounts={accountsHook.syncAllAccounts}
                 deleteAccount={accountsHook.deleteAccount}
                 savingAccount={accountsHook.savingAccount}
                 syncingAccountId={accountsHook.syncingAccountId}
-                syncingAllAccounts={accountsHook.syncingAllAccounts}
                 deletingAccountId={accountsHook.deletingAccountId}
                 sideSheetVisible={accountsHook.sideSheetVisible}
                 detailSideSheetVisible={accountsHook.detailSideSheetVisible}
-                openCreateSideSheet={accountsHook.openCreateSideSheet}
                 openEditSideSheet={accountsHook.openEditSideSheet}
                 closeSideSheet={accountsHook.closeSideSheet}
                 openDetailSideSheet={accountsHook.openDetailSideSheet}
                 closeDetailSideSheet={accountsHook.closeDetailSideSheet}
                 formatMoney={formatMoney}
                 status={statusState?.status}
+                defaultAlertThresholdUSD={accountsHook.defaultAlertThresholdUSD}
+                savingAlertThreshold={accountsHook.savingAlertThreshold}
+                saveDefaultAlertThreshold={
+                  accountsHook.saveDefaultAlertThreshold
+                }
                 t={t}
               />
             )}

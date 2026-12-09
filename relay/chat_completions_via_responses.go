@@ -221,6 +221,7 @@ func chatCompletionsViaResponses(c *gin.Context, info *relaycommon.RelayInfo, ad
 		requestAttempt++
 		service.SyncRelayReasoningEffortFromResponsesPayload(info, jsonData)
 		service.CaptureFinalReasoningAdaptation(c, info, jsonData)
+		info.UsesUpstreamConversationState = responsesReqForUpstream.PreviousResponseID != ""
 		resp, err := adaptor.DoRequest(c, info, bytes.NewBuffer(jsonData))
 		if err != nil {
 			return nil, types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError)

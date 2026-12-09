@@ -20,8 +20,9 @@ type RetryParam struct {
 	ModelName       string
 	Retry           *int
 	resetNextTry    bool
-	AllowedChannels []int // token 允许使用的渠道白名单；为空表示不限制
-	ExcludeChannels []int // 需要排除的渠道 ID（重试时跳过已失败的渠道）
+	AllowedChannels []int           // token 允许使用的渠道白名单；为空表示不限制
+	ExcludeChannels []int           // 需要排除的渠道 ID（重试时跳过已失败的渠道）
+	AvoidBaseURLs   map[string]bool // 不排空当前组：只在有异源备选时避让
 	// SameChannelFailoverDone 同渠道额度错误快速切换只允许触发一次，避免重试风暴。
 	SameChannelFailoverDone bool
 	baseURLChannelCache     map[string][]int
@@ -231,7 +232,10 @@ func cacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 			}
 			logger.LogDebug(param.Ctx, "Auto selecting group: %s, priorityRetry: %d", autoGroup, priorityRetry)
 
-			channel, _ = model.GetRandomSatisfiedChannel(autoGroup, param.ModelName, param.priorityRetry(i, priorityRetry), param.AllowedChannels, param.ExcludeChannels, filters...)
+			channel, err = param.randomChannelInGroup(autoGroup, param.priorityRetry(i, priorityRetry), filters)
+			if err != nil {
+				return nil, autoGroup, err
+			}
 			if channel == nil {
 				// Current group has no available channel for this model, try next group
 				// 当前分组没有该模型的可用渠道，尝试下一个分组
@@ -269,7 +273,7 @@ func cacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 			break
 		}
 	} else {
-		channel, err = model.GetRandomSatisfiedChannel(param.TokenGroup, param.ModelName, param.priorityRetry(0, param.GetRetry()), param.AllowedChannels, param.ExcludeChannels, filters...)
+		channel, err = param.randomChannelInGroup(param.TokenGroup, param.priorityRetry(0, param.GetRetry()), filters)
 		if err != nil {
 			return nil, param.TokenGroup, err
 		}
@@ -292,14 +296,7 @@ func CacheGetSatisfiedChannelCandidates(param *RetryParam) ([]*model.Channel, st
 	filters := buildChannelSelectionFilters(param)
 
 	if param.TokenGroup != "auto" {
-		channels, err := model.GetSatisfiedChannelCandidates(
-			param.TokenGroup,
-			param.ModelName,
-			param.priorityRetry(0, param.GetRetry()),
-			param.AllowedChannels,
-			param.ExcludeChannels,
-			filters...,
-		)
+		channels, err := param.candidatesInGroup(param.TokenGroup, param.priorityRetry(0, param.GetRetry()), filters)
 		return channels, selectGroup, err
 	}
 
@@ -322,14 +319,7 @@ func CacheGetSatisfiedChannelCandidates(param *RetryParam) ([]*model.Channel, st
 		}
 		logger.LogDebug(param.Ctx, "Auto selecting capacity candidates: group=%s, priorityRetry=%d", autoGroup, priorityRetry)
 
-		channels, err := model.GetSatisfiedChannelCandidates(
-			autoGroup,
-			param.ModelName,
-			param.priorityRetry(i, priorityRetry),
-			param.AllowedChannels,
-			param.ExcludeChannels,
-			filters...,
-		)
+		channels, err := param.candidatesInGroup(autoGroup, param.priorityRetry(i, priorityRetry), filters)
 		if err != nil {
 			return nil, autoGroup, err
 		}
@@ -385,6 +375,35 @@ func CommitChannelCandidateSelection(param *RetryParam, selectGroup string) {
 		return
 	}
 	common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex, selectedIndex)
+}
+
+// Soft avoidance belongs inside one group lookup, before priority selection. All
+// authorization and health filters still apply to both passes. A database error
+// is not evidence that the group has no independent provider.
+func (p *RetryParam) preferOtherOrigins(filters []model.ChannelFilter) []model.ChannelFilter {
+	return append(slices.Clip(filters), func(ch *model.Channel) bool {
+		return ch != nil && !p.AvoidBaseURLs[channelRetryOrigin(ch)]
+	})
+}
+
+func (p *RetryParam) candidatesInGroup(group string, retry int, filters []model.ChannelFilter) ([]*model.Channel, error) {
+	if len(p.AvoidBaseURLs) != 0 {
+		channels, err := model.GetSatisfiedChannelCandidates(group, p.ModelName, retry, p.AllowedChannels, p.ExcludeChannels, p.preferOtherOrigins(filters)...)
+		if err != nil || len(channels) != 0 {
+			return channels, err
+		}
+	}
+	return model.GetSatisfiedChannelCandidates(group, p.ModelName, retry, p.AllowedChannels, p.ExcludeChannels, filters...)
+}
+
+func (p *RetryParam) randomChannelInGroup(group string, retry int, filters []model.ChannelFilter) (*model.Channel, error) {
+	if len(p.AvoidBaseURLs) != 0 {
+		channel, err := model.GetRandomSatisfiedChannel(group, p.ModelName, retry, p.AllowedChannels, p.ExcludeChannels, p.preferOtherOrigins(filters)...)
+		if err != nil || channel != nil {
+			return channel, err
+		}
+	}
+	return model.GetRandomSatisfiedChannel(group, p.ModelName, retry, p.AllowedChannels, p.ExcludeChannels, filters...)
 }
 
 func buildChannelSelectionFilters(param *RetryParam) []model.ChannelFilter {

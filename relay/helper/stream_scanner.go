@@ -59,6 +59,13 @@ func GetStreamPingConfig(info *relaycommon.RelayInfo) (bool, time.Duration) {
 	return true, NormalizeStreamPingInterval(time.Duration(generalSettings.PingIntervalSeconds) * time.Second)
 }
 
+// StreamScannerOptions adds protocol-aware effective-output progress tracking.
+// The existing line idle timeout remains active independently.
+type StreamScannerOptions struct {
+	FirstOutput     func(string) bool
+	EffectiveOutput func(string) bool
+}
+
 type scannedStreamLine struct {
 	text string
 	err  error
@@ -72,6 +79,18 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 }
 
 func StreamScannerWithFirstOutput(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo, firstOutput func(string) bool, dataHandler func(data string) bool) {
+	StreamScannerWithOptions(c, resp, info, StreamScannerOptions{FirstOutput: firstOutput}, dataHandler)
+}
+
+// The override is local to the injected Go request context. It cannot leak
+// into concurrent requests, and is never read from headers or request bodies.
+type streamStallTestKey struct{}
+
+func WithStreamStallTimeoutForTesting(ctx context.Context, timeout time.Duration) context.Context {
+	return context.WithValue(ctx, streamStallTestKey{}, timeout)
+}
+
+func StreamScannerWithOptions(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo, options StreamScannerOptions, dataHandler func(data string) bool) {
 	if resp == nil || resp.Body == nil || dataHandler == nil {
 		return
 	}
@@ -90,6 +109,21 @@ func StreamScannerWithFirstOutput(c *gin.Context, resp *http.Response, info *rel
 	}
 	idle := time.NewTimer(streamingTimeout)
 	defer idle.Stop()
+
+	var stallTimer *time.Timer
+	var stall <-chan time.Time
+	var stallTimeout time.Duration
+	if options.EffectiveOutput != nil {
+		stallTimeout = time.Duration(operation_setting.GetRouteRoutingSetting().StreamStallTimeoutSeconds) * time.Second
+		if override, ok := c.Request.Context().Value(streamStallTestKey{}).(time.Duration); ok {
+			stallTimeout = override
+		}
+		if stallTimeout > 0 {
+			stallTimer = time.NewTimer(stallTimeout)
+			stall = stallTimer.C
+			defer stallTimer.Stop()
+		}
+	}
 
 	var ping <-chan time.Time
 	if enabled, interval := GetStreamPingConfig(info); enabled {
@@ -151,6 +185,14 @@ func StreamScannerWithFirstOutput(c *gin.Context, resp *http.Response, info *rel
 		}
 	}()
 
+	// Cancellation can race a timer tick or EOF when the peer disconnects.
+	endUnlessCanceled := func(reason relaycommon.StreamEndReason) {
+		if err := c.Request.Context().Err(); err != nil {
+			status.SetEndReason(relaycommon.StreamEndReasonClientGone, err)
+		} else {
+			status.SetEndReason(reason, nil)
+		}
+	}
 	acknowledge := false
 	for {
 		if acknowledge {
@@ -162,7 +204,10 @@ func StreamScannerWithFirstOutput(c *gin.Context, resp *http.Response, info *rel
 			status.SetEndReason(relaycommon.StreamEndReasonClientGone, c.Request.Context().Err())
 			return
 		case <-idle.C:
-			status.SetEndReason(relaycommon.StreamEndReasonTimeout, nil)
+			endUnlessCanceled(relaycommon.StreamEndReasonTimeout)
+			return
+		case <-stall:
+			endUnlessCanceled(relaycommon.StreamEndReasonTimeout)
 			return
 		case <-ping:
 			err := StreamPing(c, info.RelayFormat)
@@ -172,7 +217,7 @@ func StreamScannerWithFirstOutput(c *gin.Context, resp *http.Response, info *rel
 			}
 		case line, ok := <-lines:
 			if !ok {
-				status.SetEndReason(relaycommon.StreamEndReasonEOF, nil)
+				endUnlessCanceled(relaycommon.StreamEndReasonEOF)
 				return
 			}
 			if line.err != nil {
@@ -205,10 +250,13 @@ func StreamScannerWithFirstOutput(c *gin.Context, resp *http.Response, info *rel
 				return
 			}
 			if info != nil {
-				if !info.HasSendResponse() && (firstOutput == nil || firstOutput(data)) {
+				if !info.HasSendResponse() && (options.FirstOutput == nil || options.FirstOutput(data)) {
 					info.SetFirstResponseTime()
 				}
 				info.ReceivedResponseCount++
+			}
+			if stallTimer != nil && options.EffectiveOutput(data) {
+				stallTimer.Reset(stallTimeout)
 			}
 			if !dataHandler(data) {
 				if status.HasDeliveredCompletion() {

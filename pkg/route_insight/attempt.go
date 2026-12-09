@@ -63,6 +63,12 @@ func ClassifyAttempt(in AttemptInput) Outcome {
 		return OutcomeLocalDelivery
 	case in.CapacityRejection:
 		return OutcomeCapacityRejected
+	case in.Info != nil && in.Info.StreamStatus != nil && in.Info.StreamStatus.EndReason == relaycommon.StreamEndReasonTimeout &&
+		(in.Err != nil || !in.Info.StreamStatus.IsSuccessful()):
+		if in.Err != nil && types.ClassifyFailure(in.Err) == types.FailureClientCanceled {
+			return OutcomeClientCanceled
+		}
+		return OutcomeServiceFailure
 	case in.Err != nil:
 		if in.Err.StatusCode == http.StatusTooManyRequests || in.Err.UpstreamStatusCode == http.StatusTooManyRequests {
 			if outcome := grouphealth.OutcomeForError(in.Err); outcome == grouphealth.OutcomeServiceFailure {
@@ -75,9 +81,6 @@ func ClassifyAttempt(in AttemptInput) Outcome {
 		return OutcomeUnknownFailure
 	}
 	if in.Info != nil && !in.Info.StreamStatus.IsSuccessful() {
-		if in.Info.StreamStatus.EndReason == relaycommon.StreamEndReasonTimeout {
-			return OutcomeServiceFailure
-		}
 		if in.Info.StreamStatus.EndReason == relaycommon.StreamEndReasonClientGone {
 			return OutcomeClientCanceled
 		}

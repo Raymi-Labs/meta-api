@@ -8,6 +8,7 @@ import (
 )
 
 type openAIStreamOutputProbe struct {
+	Type    string `json:"type"`
 	Choices []struct {
 		Text  json.RawMessage `json:"text"`
 		Delta struct {
@@ -40,22 +41,66 @@ func hasNonEmptyJSONValue(raw json.RawMessage) bool {
 // Completions SSE data payload carries generated output rather than role-only,
 // empty-content, keepalive, or usage-only metadata.
 func hasOpenAIStreamOutput(data string) bool {
+	return openAIStreamHasOutput(data, hasNonEmptyJSONValue)
+}
+
+// First-response timing historically includes tool announcements and annotation
+// envelopes. Only payload-bearing deltas count as progress for the watchdog.
+func hasOpenAIStreamProgress(data string) bool {
+	return openAIStreamHasOutput(data, hasGeneratedPayload)
+}
+
+func hasGeneratedPayload(raw json.RawMessage) bool {
+	if !hasNonEmptyJSONValue(raw) {
+		return false
+	}
+	if bytes.TrimSpace(raw)[0] == '"' {
+		return true
+	}
+	var nested any
+	return common.Unmarshal(raw, &nested) == nil && containsGeneratedPayload(nested)
+}
+
+func containsGeneratedPayload(value any) bool {
+	switch v := value.(type) {
+	case string:
+		return v != ""
+	case []any:
+		for _, part := range v {
+			if containsGeneratedPayload(part) {
+				return true
+			}
+		}
+	case map[string]any:
+		for field, part := range v {
+			switch field {
+			case "text", "content", "reasoning", "summary", "refusal", "data", "transcript", "image_url", "url", "url_citation", "title", "function", "name", "arguments", "custom", "input":
+				if containsGeneratedPayload(part) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func openAIStreamHasOutput(data string, hasValue func(json.RawMessage) bool) bool {
 	var chunk openAIStreamOutputProbe
-	if err := common.UnmarshalJsonStr(data, &chunk); err != nil {
+	if err := common.UnmarshalJsonStr(data, &chunk); err != nil || chunk.Type == "ping" || chunk.Type == "heartbeat" {
 		return false
 	}
 	for _, choice := range chunk.Choices {
-		if hasNonEmptyJSONValue(choice.Text) ||
-			hasNonEmptyJSONValue(choice.Delta.Content) ||
-			hasNonEmptyJSONValue(choice.Delta.ReasoningContent) ||
-			hasNonEmptyJSONValue(choice.Delta.Reasoning) ||
-			hasNonEmptyJSONValue(choice.Delta.ReasoningDetails) ||
-			hasNonEmptyJSONValue(choice.Delta.Refusal) ||
-			hasNonEmptyJSONValue(choice.Delta.ToolCalls) ||
-			hasNonEmptyJSONValue(choice.Delta.FunctionCall) ||
-			hasNonEmptyJSONValue(choice.Delta.Audio) ||
-			hasNonEmptyJSONValue(choice.Delta.Annotations) ||
-			hasNonEmptyJSONValue(choice.Delta.Images) {
+		if hasValue(choice.Text) ||
+			hasValue(choice.Delta.Content) ||
+			hasValue(choice.Delta.ReasoningContent) ||
+			hasValue(choice.Delta.Reasoning) ||
+			hasValue(choice.Delta.ReasoningDetails) ||
+			hasValue(choice.Delta.Refusal) ||
+			hasValue(choice.Delta.ToolCalls) ||
+			hasValue(choice.Delta.FunctionCall) ||
+			hasValue(choice.Delta.Audio) ||
+			hasValue(choice.Delta.Annotations) ||
+			hasValue(choice.Delta.Images) {
 			return true
 		}
 	}

@@ -1,0 +1,723 @@
+/*
+Copyright (C) 2025 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { describe, it, expect } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  DEFAULT_BALANCE_ALERT_THRESHOLD_USD,
+  UPSTREAM_ACCOUNT_RISK_I18N_KEYS,
+  buildAccountResourceMetrics,
+  buildUpstreamAccountGroupSections,
+  collectUpstreamAccountGroups,
+  displayThresholdToUSD,
+  filterAndSortUpstreamAccounts,
+  filterUpstreamAccountsByScope,
+  getAccountResourceSummaryTones,
+  getDisplayCurrency,
+  isAccountBelowBalanceAlert,
+  normalizeBalanceAlertThresholdUSD,
+  normalizeUpstreamAccountViewPrefs,
+  prepareUpstreamAccountDraftForSave,
+  resolveAccountBalanceAlertThreshold,
+  shouldAccountParticipateInWalletAlert,
+  usdToDisplayThreshold,
+} from './utils';
+
+const identityT = (key, values) =>
+  values
+    ? Object.entries(values).reduce(
+        (text, [name, value]) => text.replace(`{{${name}}}`, value),
+        key,
+      )
+    : key;
+
+const USD = { quota_display_type: 'USD' };
+const CNY = { quota_display_type: 'CNY', usd_exchange_rate: 7.3 };
+
+const synced = {
+  enabled: true,
+  status: 'ready',
+  account_type: 'newapi',
+  resource_display_mode: 'both',
+  last_success_at: 1796400000,
+  snapshot_count: 3,
+  balance_alert_threshold_usd: null,
+};
+
+// 与浏览器验收脚本一致的 8 个夹具账户
+const fixtureAccounts = () => [
+  {
+    ...synced,
+    id: 1,
+    name: '主力-A',
+    group_name: '主力线路',
+    wallet_balance_usd: 80,
+    balance_alert_threshold_usd: 200,
+    last_synced_at: 1796400100,
+  },
+  {
+    ...synced,
+    id: 2,
+    name: '中转-低额',
+    group_name: '备用中转',
+    wallet_balance_usd: 12.5,
+    last_synced_at: 1796400200,
+  },
+  {
+    ...synced,
+    id: 3,
+    name: '主力-告急',
+    group_name: '主力线路',
+    wallet_balance_usd: 4.2,
+    last_synced_at: 1796400300,
+  },
+  {
+    ...synced,
+    id: 4,
+    name: '备用-小号',
+    group_name: '备用中转',
+    wallet_balance_usd: 18,
+    balance_alert_threshold_usd: 10,
+    last_synced_at: 1796400400,
+  },
+  {
+    ...synced,
+    id: 5,
+    name: '大额-直连',
+    group_name: '',
+    wallet_balance_usd: 320,
+    last_synced_at: 1796400050,
+  },
+  {
+    ...synced,
+    id: 6,
+    name: '纯订阅包月',
+    group_name: '包月池',
+    resource_display_mode: 'subscription',
+    wallet_balance_usd: 0,
+    has_subscription_data: true,
+    subscription_remaining_quota_usd: 60,
+    last_synced_at: 1796400500,
+  },
+  {
+    ...synced,
+    id: 7,
+    name: '同步异常号',
+    group_name: '备用中转',
+    status: 'failed',
+    error_message: '远端 502',
+    wallet_balance_usd: 0,
+    last_synced_at: 1796400600,
+  },
+  {
+    ...synced,
+    id: 8,
+    name: '已停用旧号',
+    group_name: '备用中转',
+    enabled: false,
+    status: 'disabled',
+    wallet_balance_usd: 0,
+    last_synced_at: 1796400700,
+  },
+];
+
+const names = (list) => list.map((item) => item.name);
+
+describe('resolveAccountBalanceAlertThreshold', () => {
+  it('returns custom threshold when valid positive number', () => {
+    expect(
+      resolveAccountBalanceAlertThreshold(
+        { balance_alert_threshold_usd: 100 },
+        50,
+      ),
+    ).toEqual({ thresholdUSD: 100, source: 'custom', disabled: false });
+  });
+
+  it('returns disabled when custom threshold is 0', () => {
+    expect(
+      resolveAccountBalanceAlertThreshold(
+        { balance_alert_threshold_usd: 0 },
+        50,
+      ),
+    ).toEqual({ thresholdUSD: 0, source: 'custom', disabled: true });
+  });
+
+  it('inherits global threshold when custom is null / blank', () => {
+    for (const value of [null, undefined, '']) {
+      expect(
+        resolveAccountBalanceAlertThreshold(
+          { balance_alert_threshold_usd: value },
+          30,
+        ),
+      ).toEqual({ thresholdUSD: 30, source: 'global', disabled: false });
+    }
+  });
+
+  it('treats global 0 as disabled and falls back to default for invalid global', () => {
+    expect(resolveAccountBalanceAlertThreshold({}, 0)).toEqual({
+      thresholdUSD: 0,
+      source: 'global',
+      disabled: true,
+    });
+    expect(resolveAccountBalanceAlertThreshold({}, null).thresholdUSD).toBe(
+      DEFAULT_BALANCE_ALERT_THRESHOLD_USD,
+    );
+    expect(resolveAccountBalanceAlertThreshold({}, -5).thresholdUSD).toBe(
+      DEFAULT_BALANCE_ALERT_THRESHOLD_USD,
+    );
+  });
+});
+
+describe('shouldAccountParticipateInWalletAlert / isAccountBelowBalanceAlert', () => {
+  it('excludes disabled, failed, subscription-only and never-synced accounts', () => {
+    const base = { ...synced, wallet_balance_usd: 1 };
+    expect(
+      shouldAccountParticipateInWalletAlert({ ...base, enabled: false }),
+    ).toBe(false);
+    expect(
+      shouldAccountParticipateInWalletAlert({ ...base, status: 'disabled' }),
+    ).toBe(false);
+    expect(
+      shouldAccountParticipateInWalletAlert({
+        ...base,
+        status: 'not_configured',
+      }),
+    ).toBe(false);
+    expect(
+      shouldAccountParticipateInWalletAlert({ ...base, status: 'failed' }),
+    ).toBe(false);
+    expect(
+      shouldAccountParticipateInWalletAlert({
+        ...base,
+        resource_display_mode: 'subscription',
+      }),
+    ).toBe(false);
+    expect(
+      shouldAccountParticipateInWalletAlert({
+        ...base,
+        last_success_at: 0,
+        snapshot_count: 0,
+      }),
+    ).toBe(false);
+    expect(shouldAccountParticipateInWalletAlert(base)).toBe(true);
+    expect(shouldAccountParticipateInWalletAlert(null)).toBe(false);
+  });
+
+  it('uses the independent threshold over the global one', () => {
+    // 主力号 $80 / 独立 $200：低于警戒线
+    expect(
+      isAccountBelowBalanceAlert(
+        { ...synced, wallet_balance_usd: 80, balance_alert_threshold_usd: 200 },
+        50,
+      ),
+    ).toBe(true);
+    // 备用号 $15 / 独立 $10：即使低于全局 $50 也不预警
+    expect(
+      isAccountBelowBalanceAlert(
+        { ...synced, wallet_balance_usd: 15, balance_alert_threshold_usd: 10 },
+        50,
+      ),
+    ).toBe(false);
+    // 独立 0：关闭预警
+    expect(
+      isAccountBelowBalanceAlert(
+        { ...synced, wallet_balance_usd: 0, balance_alert_threshold_usd: 0 },
+        50,
+      ),
+    ).toBe(false);
+  });
+
+  it('never alerts subscription-only, failed or disabled accounts with $0 wallet', () => {
+    const [, , , , , subscription, failed, disabled] = fixtureAccounts();
+    for (const account of [subscription, failed, disabled]) {
+      expect(isAccountBelowBalanceAlert(account, 50)).toBe(false);
+    }
+  });
+});
+
+describe('collectUpstreamAccountGroups', () => {
+  it('collects unique trimmed names sorted with zh-CN collation', () => {
+    const groups = collectUpstreamAccountGroups([
+      { group_name: '主力线路' },
+      { group_name: ' 备用中转 ' },
+      { group_name: '包月池' },
+      { group_name: '主力线路' },
+      { group_name: '' },
+      { group_name: null },
+    ]);
+    expect(groups).toEqual(
+      ['主力线路', '备用中转', '包月池'].sort((a, b) =>
+        a.localeCompare(b, 'zh-CN'),
+      ),
+    );
+    expect(collectUpstreamAccountGroups(undefined)).toEqual([]);
+  });
+});
+
+describe('filterAndSortUpstreamAccounts', () => {
+  const ALERTS = ['主力-告急', '中转-低额', '主力-A'];
+  const TAIL = ['同步异常号', '纯订阅包月', '已停用旧号'];
+
+  it('puts Tier 0 alerts first, then normal, Tier 2, Tier 3 (balance_asc)', () => {
+    expect(
+      names(
+        filterAndSortUpstreamAccounts(fixtureAccounts(), {
+          globalAlertThresholdUSD: 50,
+        }),
+      ),
+    ).toEqual([...ALERTS, '备用-小号', '大额-直连', ...TAIL]);
+  });
+
+  it('keeps Tier 0 pinned in the same order for every sort option', () => {
+    const cases = {
+      balance_desc: ['大额-直连', '备用-小号'],
+      name_asc: ['备用-小号', '大额-直连'].sort((a, b) =>
+        a.toLowerCase().localeCompare(b.toLowerCase(), 'zh-CN'),
+      ),
+      last_synced_desc: ['备用-小号', '大额-直连'],
+    };
+    for (const [sortBy, normal] of Object.entries(cases)) {
+      expect(
+        names(
+          filterAndSortUpstreamAccounts(fixtureAccounts(), {
+            sortBy,
+            globalAlertThresholdUSD: 50,
+          }),
+        ),
+      ).toEqual([...ALERTS, ...normal, ...TAIL]);
+    }
+  });
+
+  it('orders Tier 2 as failed > unsynced > subscription and sinks disabled subscription to Tier 3', () => {
+    const accounts = [
+      {
+        ...synced,
+        id: 21,
+        name: 'disabled-subscription',
+        enabled: false,
+        status: 'disabled',
+        resource_display_mode: 'subscription',
+      },
+      {
+        ...synced,
+        id: 22,
+        name: 'subscription',
+        resource_display_mode: 'subscription',
+      },
+      {
+        ...synced,
+        id: 23,
+        name: 'unsynced',
+        status: '',
+        last_success_at: 0,
+        snapshot_count: 0,
+      },
+      { ...synced, id: 24, name: 'failed', status: 'failed' },
+      { ...synced, id: 25, name: 'healthy', wallet_balance_usd: 500 },
+      {
+        ...synced,
+        id: 26,
+        name: 'not-configured',
+        status: 'not_configured',
+        wallet_balance_usd: 1,
+      },
+    ];
+    const result = names(
+      filterAndSortUpstreamAccounts(accounts, { globalAlertThresholdUSD: 50 }),
+    );
+    expect(result.slice(0, 4)).toEqual([
+      'healthy',
+      'failed',
+      'unsynced',
+      'subscription',
+    ]);
+    expect(result.slice(4).sort()).toEqual([
+      'disabled-subscription',
+      'not-configured',
+    ]);
+  });
+
+  it('never mutates the input array', () => {
+    const input = Object.freeze(fixtureAccounts());
+    const before = names(input);
+    const result = filterAndSortUpstreamAccounts(input, {
+      globalAlertThresholdUSD: 50,
+    });
+    expect(names(input)).toEqual(before);
+    expect(result).not.toBe(input);
+  });
+
+  it('applies search, group filter and onlyAlerts', () => {
+    expect(
+      names(
+        filterAndSortUpstreamAccounts(fixtureAccounts(), {
+          groupFilter: '主力线路',
+          globalAlertThresholdUSD: 50,
+        }),
+      ),
+    ).toEqual(['主力-告急', '主力-A']);
+    expect(
+      names(
+        filterAndSortUpstreamAccounts(fixtureAccounts(), {
+          groupFilter: '__ungrouped__',
+          globalAlertThresholdUSD: 50,
+        }),
+      ),
+    ).toEqual(['大额-直连']);
+    expect(
+      names(
+        filterAndSortUpstreamAccounts(fixtureAccounts(), {
+          onlyAlerts: true,
+          globalAlertThresholdUSD: 50,
+        }),
+      ),
+    ).toEqual(ALERTS);
+    expect(
+      names(
+        filterAndSortUpstreamAccounts(fixtureAccounts(), {
+          searchQuery: '  备用中转 ',
+          globalAlertThresholdUSD: 50,
+        }),
+      ),
+    ).toEqual(['中转-低额', '备用-小号', '同步异常号', '已停用旧号']);
+  });
+
+  it('recomputes alerts when the global threshold changes', () => {
+    expect(
+      names(
+        filterAndSortUpstreamAccounts(fixtureAccounts(), {
+          onlyAlerts: true,
+          globalAlertThresholdUSD: 10,
+        }),
+      ),
+    ).toEqual(['主力-告急', '主力-A']);
+  });
+});
+
+describe('filterUpstreamAccountsByScope', () => {
+  it('returns a copy filtered by search and group only', () => {
+    const input = fixtureAccounts();
+    const result = filterUpstreamAccountsByScope(input, {
+      groupFilter: '备用中转',
+    });
+    expect(result).not.toBe(input);
+    expect(result.length).toBe(4);
+    expect(filterUpstreamAccountsByScope(null)).toEqual([]);
+  });
+});
+
+describe('buildUpstreamAccountGroupSections', () => {
+  it('builds a cross-group alert section followed by named groups and ungrouped', () => {
+    const sorted = filterAndSortUpstreamAccounts(fixtureAccounts(), {
+      globalAlertThresholdUSD: 50,
+    });
+    const sections = buildUpstreamAccountGroupSections(sorted, {
+      globalAlertThresholdUSD: 50,
+    });
+    expect(sections[0]).toMatchObject({
+      id: '__alerts__',
+      type: 'alert',
+      groupName: '',
+    });
+    expect(names(sections[0].accounts)).toEqual([
+      '主力-告急',
+      '中转-低额',
+      '主力-A',
+    ]);
+    // 预警账户保留原分组字段，便于卡片继续展示分组 Tag
+    expect(sections[0].accounts.map((item) => item.group_name)).toEqual([
+      '主力线路',
+      '备用中转',
+      '主力线路',
+    ]);
+
+    const named = sections.filter((section) => section.type === 'group');
+    expect(named.map((section) => section.groupName)).toEqual(
+      ['包月池', '备用中转'].sort((a, b) => a.localeCompare(b, 'zh-CN')),
+    );
+    expect(
+      names(named.find((section) => section.groupName === '备用中转').accounts),
+    ).toEqual(['备用-小号', '同步异常号', '已停用旧号']);
+    // 所有成员都在预警区的分组不会出现空分区
+    expect(named.some((section) => section.groupName === '主力线路')).toBe(
+      false,
+    );
+
+    const last = sections.at(-1);
+    expect(last).toMatchObject({ id: '__ungrouped__', type: 'ungrouped' });
+    expect(names(last.accounts)).toEqual(['大额-直连']);
+
+    // 不重复、不遗漏
+    const all = sections.flatMap((section) =>
+      section.accounts.map((item) => item.id),
+    );
+    expect(all.length).toBe(8);
+    expect(new Set(all).size).toBe(8);
+    // 不生成任何展示文案
+    for (const section of sections) expect(section.name).toBeUndefined();
+  });
+
+  it('omits the alert section when nothing is below threshold', () => {
+    const sections = buildUpstreamAccountGroupSections(
+      [
+        {
+          ...synced,
+          id: 1,
+          name: 'a',
+          group_name: 'g',
+          wallet_balance_usd: 100,
+        },
+      ],
+      { globalAlertThresholdUSD: 50 },
+    );
+    expect(sections.map((section) => section.type)).toEqual(['group']);
+  });
+});
+
+describe('prepareUpstreamAccountDraftForSave', () => {
+  const draft = {
+    id: 3,
+    name: 'n',
+    base_url: 'example.com',
+    account_type: 'newapi',
+    user_id: 1,
+  };
+
+  it('normalizes blank thresholds to an explicit null (inherit global)', () => {
+    for (const value of ['', '   ', null, undefined]) {
+      const prepared = prepareUpstreamAccountDraftForSave({
+        ...draft,
+        balance_alert_threshold_usd: value,
+      });
+      expect(prepared.balance_alert_threshold_usd).toBeNull();
+      expect(JSON.stringify(prepared)).toContain(
+        '"balance_alert_threshold_usd":null',
+      );
+    }
+  });
+
+  it('keeps 0 (alert off) and positive numbers, drops invalid values', () => {
+    expect(
+      prepareUpstreamAccountDraftForSave({
+        ...draft,
+        balance_alert_threshold_usd: 0,
+      }).balance_alert_threshold_usd,
+    ).toBe(0);
+    expect(
+      prepareUpstreamAccountDraftForSave({
+        ...draft,
+        balance_alert_threshold_usd: '12.5',
+      }).balance_alert_threshold_usd,
+    ).toBe(12.5);
+    expect(
+      prepareUpstreamAccountDraftForSave({
+        ...draft,
+        balance_alert_threshold_usd: -1,
+      }).balance_alert_threshold_usd,
+    ).toBeNull();
+    expect(normalizeBalanceAlertThresholdUSD('abc')).toBeNull();
+  });
+
+  it('always sends group_name, trimmed and capped at 64 characters', () => {
+    const cleared = prepareUpstreamAccountDraftForSave({
+      ...draft,
+      group_name: undefined,
+    });
+    expect(cleared.group_name).toBe('');
+    expect(JSON.stringify(cleared)).toContain('"group_name":""');
+    expect(
+      prepareUpstreamAccountDraftForSave({
+        ...draft,
+        group_name: '  主力线路  ',
+      }).group_name,
+    ).toBe('主力线路');
+    expect(
+      Array.from(
+        prepareUpstreamAccountDraftForSave({
+          ...draft,
+          group_name: '组'.repeat(80),
+        }).group_name,
+      ).length,
+    ).toBe(64);
+  });
+});
+
+describe('currency conversion', () => {
+  it('converts thresholds between USD and the display currency', () => {
+    expect(usdToDisplayThreshold(50, USD)).toBe(50);
+    expect(usdToDisplayThreshold(50, CNY)).toBe(365);
+    expect(displayThresholdToUSD(365, CNY)).toBe(50);
+    expect(
+      usdToDisplayThreshold(10, {
+        quota_display_type: 'CUSTOM',
+        custom_currency_symbol: '€',
+        custom_currency_exchange_rate: 0.9,
+      }),
+    ).toBe(9);
+  });
+
+  it('keeps blank input blank and removes float noise', () => {
+    expect(usdToDisplayThreshold(null, CNY)).toBe('');
+    expect(usdToDisplayThreshold('', CNY)).toBe('');
+    expect(displayThresholdToUSD('', CNY)).toBeNull();
+    expect(displayThresholdToUSD(null, CNY)).toBeNull();
+    // 12.34 CNY 往返不产生抖动
+    const usd = displayThresholdToUSD(12.34, CNY);
+    expect(usdToDisplayThreshold(usd, CNY)).toBe(12.34);
+    expect(usdToDisplayThreshold(0.1 + 0.2, USD)).toBe(0.3);
+  });
+
+  it('falls back to rate 1 for invalid exchange rates', () => {
+    expect(
+      getDisplayCurrency({ quota_display_type: 'CNY', usd_exchange_rate: 0 })
+        .rate,
+    ).toBe(1);
+    expect(
+      getDisplayCurrency({
+        quota_display_type: 'CNY',
+        usd_exchange_rate: '7.2',
+      }).rate,
+    ).toBe(7.2);
+  });
+});
+
+describe('buildAccountResourceMetrics / getAccountResourceSummaryTones consistency', () => {
+  const NEUTRAL = 'text-semi-color-text-0';
+  const walletOf = (account) =>
+    buildAccountResourceMetrics(account, USD, identityT, {
+      defaultAlertThresholdUSD: 50,
+    }).metrics.find((item) => item.key === 'wallet');
+
+  it('isolates failed accounts: wallet shows -- with neutral tone', () => {
+    const failed = fixtureAccounts()[6];
+    expect(walletOf(failed).value).toBe('--');
+    expect(walletOf(failed).valueTone).toBe(NEUTRAL);
+    expect(
+      getAccountResourceSummaryTones(failed, { defaultAlertThresholdUSD: 50 }),
+    ).toEqual({
+      wallet: NEUTRAL,
+      subscription: NEUTRAL,
+    });
+  });
+
+  it('isolates disabled accounts (enabled=false) with neutral tones', () => {
+    const disabled = { ...fixtureAccounts()[7], status: 'ready' };
+    expect(walletOf(disabled).valueTone).toBe(NEUTRAL);
+    expect(walletOf(disabled).statusLabel).toBe('已停用');
+    expect(
+      getAccountResourceSummaryTones(disabled, { defaultAlertThresholdUSD: 50 })
+        .wallet,
+    ).toBe(NEUTRAL);
+  });
+
+  it('isolates never-synced accounts: wallet shows -- with neutral tone', () => {
+    const unsynced = {
+      ...synced,
+      id: 9,
+      last_success_at: 0,
+      snapshot_count: 0,
+      wallet_balance_usd: 0,
+    };
+    expect(walletOf(unsynced).value).toBe('--');
+    expect(walletOf(unsynced).statusLabel).toBe('待同步');
+    expect(
+      getAccountResourceSummaryTones(unsynced, { defaultAlertThresholdUSD: 50 })
+        .wallet,
+    ).toBe(NEUTRAL);
+  });
+
+  it('agrees on alert tones and honours the independent threshold', () => {
+    const [mainA, , critical, backup] = fixtureAccounts();
+    for (const account of [mainA, critical, backup]) {
+      expect(
+        getAccountResourceSummaryTones(account, {
+          defaultAlertThresholdUSD: 50,
+        }).wallet,
+      ).toBe(walletOf(account).valueTone);
+    }
+    expect(walletOf(mainA).risk.level).toBe('warning');
+    expect(walletOf(critical).risk.level).toBe('critical');
+    expect(walletOf(backup).risk.level).toBe('healthy');
+    expect(
+      walletOf({ ...mainA, balance_alert_threshold_usd: 0 }).metaItems.map(
+        (item) => item.value,
+      ),
+    ).toContain('已关闭');
+  });
+});
+
+describe('normalizeUpstreamAccountViewPrefs', () => {
+  it('accepts only whitelisted values', () => {
+    expect(
+      normalizeUpstreamAccountViewPrefs({
+        viewMode: 'grouped',
+        sortBy: 'name_asc',
+      }),
+    ).toEqual({
+      viewMode: 'grouped',
+      sortBy: 'name_asc',
+    });
+    expect(
+      normalizeUpstreamAccountViewPrefs({
+        viewMode: 'table',
+        sortBy: '__proto__',
+      }),
+    ).toEqual({ viewMode: 'flat', sortBy: 'balance_asc' });
+    expect(normalizeUpstreamAccountViewPrefs(null)).toEqual({
+      viewMode: 'flat',
+      sortBy: 'balance_asc',
+    });
+  });
+});
+
+describe('dynamic risk labels are translated in every locale', () => {
+  const localeDir = path.join(import.meta.dir, '../../i18n/locales');
+  const locales = fs
+    .readdirSync(localeDir)
+    .filter((file) => file.endsWith('.json'));
+
+  it('covers all 17 site languages', () => {
+    expect(locales.length).toBe(17);
+  });
+
+  for (const file of locales) {
+    it(`${file} contains every dynamic risk key`, () => {
+      const dictionary = JSON.parse(
+        fs.readFileSync(path.join(localeDir, file), 'utf8'),
+      ).translation;
+      for (const key of [
+        ...UPSTREAM_ACCOUNT_RISK_I18N_KEYS,
+        '低于警戒线',
+        '全局余额警戒线已保存',
+        '重置筛选',
+        '继承全局',
+        '自定义警戒线',
+        '已关闭预警',
+        '未分组',
+      ]) {
+        expect(typeof dictionary[key]).toBe('string');
+        expect(dictionary[key].trim().length).toBeGreaterThan(0);
+        // 非中文/日文语言不得残留汉字
+        if (!/^(zh|ja)/.test(file)) {
+          expect(/[一-鿿]/.test(dictionary[key])).toBe(false);
+        }
+      }
+    });
+  }
+});
