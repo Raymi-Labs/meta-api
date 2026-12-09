@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -594,4 +595,21 @@ func TestStreamResponseClaude2OpenAI_ArgToolKeepsIDNameOnDelta(t *testing.T) {
 	assert.Equal(t, "toolu_2", deltaChunk.Choices[0].Delta.ToolCalls[0].ID)
 	assert.Equal(t, "search_notes", deltaChunk.Choices[0].Delta.ToolCalls[0].Function.Name)
 	assert.Equal(t, partial, deltaChunk.Choices[0].Delta.ToolCalls[0].Function.Arguments)
+}
+
+func TestRouteErrorUntypedClaudeBody(t *testing.T) {
+	for _, stream := range []bool{true, false} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		data := `{"type":"error","error":{"code":"model_not_found","message":"分组 private-group 下模型 demo 无可用渠道（distributor）"}}`
+		var err *types.NewAPIError
+		if stream {
+			err = HandleStreamResponseData(c, &relaycommon.RelayInfo{}, &ClaudeResponseInfo{}, data)
+		} else {
+			err = HandleClaudeResponseData(c, &relaycommon.RelayInfo{}, &ClaudeResponseInfo{}, nil, []byte(data))
+		}
+		require.Error(t, err)
+		require.Equal(t, types.ModelUnavailableMessage, err.PrivateAvailabilityMessage())
+		require.Empty(t, rec.Body.String())
+	}
 }

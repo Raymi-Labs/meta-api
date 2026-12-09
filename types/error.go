@@ -107,6 +107,8 @@ type NewAPIError struct {
 	Metadata           json.RawMessage
 	Upstream           *UpstreamDiagnostics
 
+	thinkingSignatureRejection bool
+
 	// ResponseHeaderTimeout is local transport evidence, never inferred from an upstream 504.
 	ResponseHeaderTimeout bool `json:"-"`
 }

@@ -594,6 +594,16 @@ func (c *ClaudeResponse) GetClaudeError() *types.ClaudeError {
 		if errMsg, ok := err["message"].(string); ok {
 			claudeErr.Message = errMsg
 		}
+		// Some compatible gateways send OpenAI code/message inside a Claude error frame.
+		if claudeErr.Type == "" {
+			code, _ := err["code"].(string)
+			if types.PrivateAvailabilityMessage(code, claudeErr.Message) != "" {
+				claudeErr.Type = code
+				if code == "" {
+					claudeErr.Type = "upstream_error"
+				}
+			}
+		}
 		return claudeErr
 	case string:
 		// 处理简单字符串错误

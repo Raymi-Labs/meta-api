@@ -203,6 +203,9 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 		requestBody = bytes.NewBuffer(jsonData)
 	}
 
+	// Do not attribute a rejected block to the caller if the gateway may have
+	// rewritten the outgoing history (overrides or a local adjustment retry).
+	originalHistory := passThroughEnabled || len(info.ParamOverride) == 0
 	statusCodeMappingStr := c.GetString("status_code_mapping")
 	var httpResp *http.Response
 	resp, err := adaptor.DoRequest(c, info, requestBody)
@@ -215,17 +218,20 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 		if httpResp.StatusCode != http.StatusOK {
 			if healedResp, healed := tryHealClaudeParamError(c, info, adaptor, healRequestJSON, httpResp); healed {
 				httpResp = healedResp
+				originalHistory = false
 			} else if healedResp, healed := tryHealDeepSeekThinkingError(c, info, adaptor, healRequestJSON, httpResp); healed {
 				httpResp = healedResp
+				originalHistory = false
 			} else if healedResp, healed := tryHealClaudeInvalidThinkingSignature(c, info, adaptor, healRequestJSON, httpResp); healed {
 				httpResp = healedResp
+				originalHistory = false
 			}
 		}
 		info.IsStream = info.IsStream || strings.HasPrefix(httpResp.Header.Get("Content-Type"), "text/event-stream")
 		if httpResp.StatusCode != http.StatusOK {
 			newAPIError = service.RelayErrorHandler(c.Request.Context(), httpResp, false)
 			// reset status code 重置状态码
-			service.ResetStatusCode(newAPIError, statusCodeMappingStr)
+			setClaudeFinalErrorStatus(info, httpResp, newAPIError, statusCodeMappingStr, originalHistory)
 			return newAPIError
 		}
 	}
@@ -234,7 +240,7 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 	//log.Printf("usage: %v", usage)
 	if newAPIError != nil {
 		// reset status code 重置状态码
-		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
+		setClaudeFinalErrorStatus(info, httpResp, newAPIError, statusCodeMappingStr, originalHistory)
 		return newAPIError
 	}
 

@@ -49,12 +49,12 @@ func TestDistributeSeparatesUnknownModelFromUnavailableRoutes(t *testing.T) {
 		status                   int
 	}{
 		{"unknown", "typo", "public", "model_not_found", nil, 404},
-		{"disabled", "kimi-k3", "public", "no_available_channel", nil, 503},
+		{"disabled", "kimi-k3", "public", "api_error", nil, 503},
 		{"foreign_group", "private-model", "public", "model_not_found", nil, 404},
-		{"normalized_alias", "gpt-4-gizmo-test", "public", "no_available_channel", nil, 503},
+		{"normalized_alias", "gpt-4-gizmo-test", "public", "api_error", nil, 503},
 		{"channel_restricted", "kimi-k3", "public", "model_not_found", []int{2}, 404},
 		{"empty_channel_scope", "kimi-k3", "public", "model_not_found", []int{}, 404},
-		{"auto_disabled", "backup-model", "auto", "no_available_channel", nil, 503},
+		{"auto_disabled", "backup-model", "auto", "api_error", nil, 503},
 		{"auto_foreign", "private-model", "auto", "model_not_found", nil, 404},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -75,9 +75,16 @@ func TestDistributeSeparatesUnknownModelFromUnavailableRoutes(t *testing.T) {
 				common.SetContextKey(c, constant.ContextKeyTokenChannelLimitEnabled, true)
 				common.SetContextKey(c, constant.ContextKeyTokenChannelLimit, allowed)
 			}
+			c.Set(common.RequestIdKey, "local-id")
 			Distribute()(c)
 			require.Equal(t, tc.status, recorder.Code, recorder.Body.String())
 			require.Contains(t, recorder.Body.String(), `"code":"`+tc.code+`"`)
+			if tc.status == 503 {
+				require.Contains(t, recorder.Body.String(), "当前模型服务暂不可用")
+				require.Contains(t, recorder.Body.String(), "local-id")
+				require.NotContains(t, recorder.Body.String(), "distributor")
+				require.NotContains(t, recorder.Body.String(), tc.group)
+			}
 		})
 	}
 	require.NoError(t, db.Migrator().DropTable(&model.Ability{}))
