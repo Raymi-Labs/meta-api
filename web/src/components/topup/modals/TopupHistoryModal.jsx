@@ -599,7 +599,7 @@ function buildInvoicePrintHtml(invoice, stampUrl = '', options = {}) {
                 <td class="center">${index + 1}</td>
                 <td class="center">${cell(getInvoiceOrderTypeLabel(item?.order_type))}</td>
                 <td class="center">${cell(formatInvoiceBusinessId(item))}</td>
-                <td>${tradeRefDisplay}</td>
+                <td class="trade-ref-cell">${tradeRefDisplay}</td>
                 <td class="center">${cell(parties)}</td>
                 <td class="center">${cell(item?.product_name)}</td>
                 <td class="center payment-col">${cell(getInvoicePaymentLabelForItem(item))}</td>
@@ -629,17 +629,17 @@ function buildInvoicePrintHtml(invoice, stampUrl = '', options = {}) {
   <meta charset="utf-8" />
   <title>${cell(documentTitle)} #${cell(invoice?.id)}</title>
   <style>
-    @page { size: A4 landscape; margin: 14mm; }
+    @page { size: A4 landscape; margin: 10mm 11mm; }
     * { box-sizing: border-box; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-    body { margin: 0; color: #243244; background: #fff; font: 14px/1.55 "Noto Serif CJK SC", "Songti SC", "SimSun", serif; }
-    .certificate { position: relative; padding: 2mm 12mm 4mm 2mm; overflow: hidden; }
-    h1 { margin: 0; text-align: center; font: 700 24px/1.2 "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; letter-spacing: 1px; color: #23364a; }
-    .title-line { height: 2px; margin: 10px 0 6px; background: #2d5f86; }
-    .intro { margin: 0 20px 10px; text-indent: 2em; font-size: 13px; line-height: 1.4; }
-    h2 { margin: 6px 0 6px; font: 700 15px/1.2 "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; color: #1f3447; }
-    table { width: calc(100% - 40px); border-collapse: collapse; table-layout: fixed; margin-left: 20px; }
-    th { background: #22364b; color: #fff; font-weight: 700; }
-    th, td { border: 1px solid #cfd8e3; padding: 5px 6px; vertical-align: middle; word-break: break-all; font-size: 13px; line-height: 1.3; }
+    body { margin: 0; color: #243244; background: #fff; font: 12.5px/1.42 "Noto Serif CJK SC", "Songti SC", "SimSun", serif; }
+    .certificate { position: relative; padding: 2mm 4mm 4mm 2mm; overflow: hidden; }
+    h1 { margin: 0; text-align: center; font: 700 22px/1.2 "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; letter-spacing: 1px; color: #23364a; }
+    .title-line { height: 2px; margin: 8px 0 6px; background: #2d5f86; }
+    .intro { margin: 0 0 8px; text-indent: 2em; font-size: 12.5px; line-height: 1.42; }
+    h2 { margin: 6px 0 5px; font: 700 14.5px/1.2 "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; color: #1f3447; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; margin-left: 0; }
+    th { background: #22364b; color: #fff; font-weight: 700; word-break: normal; overflow-wrap: break-word; line-height: 1.3; }
+    th, td { border: 1px solid #cfd8e3; padding: 5px 6px; vertical-align: middle; word-break: break-all; font-size: 12.5px; line-height: 1.42; }
     thead { display: table-header-group; }
     tr { break-inside: avoid; page-break-inside: avoid; }
     tbody tr:nth-child(even) { background: #f7f9fb; }
@@ -647,17 +647,19 @@ function buildInvoicePrintHtml(invoice, stampUrl = '', options = {}) {
     .money { text-align: right; white-space: nowrap; }
     .time-cell { word-break: keep-all; overflow-wrap: normal; }
     .payment-col { word-break: normal; overflow-wrap: break-word; }
+    .trade-ref-cell { font-size: 11.5px; line-height: 1.38; }
     .trade-ref { word-break: normal; overflow-wrap: anywhere; }
-    .summary { margin: 6px 20px 6px; padding: 7px 10px; border: 1px solid #b9c7d7; background: #f7f9fc; font-size: 13px; line-height: 1.3; }
-    .summary div { margin: 1px 0; }
-    .notes { margin: 6px 20px 0; }
-    .notes p { margin: 3px 0; text-indent: 2em; font-size: 13px; line-height: 1.3; }
-    .sign { display: flex; justify-content: flex-end; margin: 8px 20px 0; font-size: 13px; break-inside: avoid; page-break-inside: avoid; }
-    .sign-box { position: relative; min-width: 240px; min-height: 110px; break-inside: avoid; }
-    .sign-box p { margin: 5px 0; line-height: 1.3; }
+    .summary { margin: 6px 0; padding: 6px 10px; border: 1px solid #b9c7d7; background: #f7f9fc; font-size: 12.5px; line-height: 1.42; }
+    .summary div { margin: 0; }
+    .notes { margin: 6px 0 0; }
+    .notes h2 { margin-bottom: 3px; }
+    .notes p { margin: 2px 0; text-indent: 2em; font-size: 12.5px; line-height: 1.42; }
+    .sign { display: flex; justify-content: flex-end; margin: 12px 0 0; font-size: 12.5px; break-inside: avoid; page-break-inside: avoid; }
+    .sign-box { position: relative; min-width: 240px; min-height: 108px; padding-right: 4px; break-inside: avoid; }
+    .sign-box p { margin: 4px 0; line-height: 1.42; }
     .stamp-hint { color: #526579; font-size: 12px; }
-    .sign-seal-image { position: absolute; width: 100px; height: 100px; right: 0; bottom: 0; object-fit: contain; opacity: 0.94; }
-    .pending-note { margin: 12px 20px 0; padding: 8px 10px; border: 1px solid #f59e0b; color: #9a5b00; background: #fff8e6; text-align: center; font-weight: 700; font-size: 13px; }
+    .sign-seal-image { position: absolute; width: 104px; height: 104px; right: 0; bottom: 0; object-fit: contain; opacity: 0.94; }
+    .pending-note { margin: 12px 0 0; padding: 8px 10px; border: 1px solid #f59e0b; color: #9a5b00; background: #fff8e6; text-align: center; font-weight: 700; font-size: 12.5px; }
     .draft-watermark { position: fixed; z-index: 10; left: 50%; top: 48%; transform: translate(-50%, -50%) rotate(-24deg); color: rgba(185, 28, 28, 0.16); font: 800 54px/1 "PingFang SC", sans-serif; letter-spacing: 5px; white-space: nowrap; pointer-events: none; }
     .empty { padding: 15px; text-align: center; color: #697586; }
     @media screen { body { padding: 18px; background: #eef2f7; } .certificate { max-width: 1120px; margin: 0 auto; padding: 28px 76px 72px 32px; background: #fff; box-shadow: 0 10px 34px rgba(15, 23, 42, 0.12); } }
@@ -675,14 +677,14 @@ function buildInvoicePrintHtml(invoice, stampUrl = '', options = {}) {
       <thead>
         <tr>
           <th style="width: 4.5%;">序号</th>
-          <th style="width: 7.5%;">交易类型</th>
+          <th style="width: 7%;">交易类型</th>
           <th style="width: 7%;">业务编号</th>
-          <th style="width: 26%;">订单编码/交易号</th>
-          <th style="width: 11.5%;">付款方/收款方</th>
-          <th style="width: 9.5%;">商品/套餐</th>
-          <th style="width: 11%;">支付渠道</th>
-          <th style="width: 9%;">支付金额</th>
-          <th style="width: 14%;">支付时间</th>
+          <th style="width: 35%;">订单编码/交易号</th>
+          <th style="width: 10%;">付款方/收款方</th>
+          <th style="width: 7.5%;">商品/套餐</th>
+          <th style="width: 9%;">支付渠道</th>
+          <th style="width: 8%;">支付金额</th>
+          <th style="width: 12%;">支付时间</th>
         </tr>
       </thead>
       <tbody>${orderRows}</tbody>

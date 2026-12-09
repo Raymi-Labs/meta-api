@@ -410,7 +410,10 @@ createRoot(document.getElementById('root')).render(
     'detail modal shows the clicked invoice',
   );
   const syncButton = await footerButton(desktop, '同步支付单号');
-  assert.ok(await syncButton.evaluate((node) => Boolean(node)), 'admin sync button visible');
+  assert.ok(
+    await syncButton.evaluate((node) => Boolean(node)),
+    'admin sync button visible',
+  );
 
   const listCallsBefore = (await calls(desktop)).filter(
     (call) =>
@@ -464,9 +467,9 @@ createRoot(document.getElementById('root')).render(
   await desktop.evaluate(() => {
     window.__syncMode = 'warnings';
   });
-  await (await footerButton(desktop, '同步支付单号')).evaluate((button) =>
-    button.click(),
-  );
+  await (
+    await footerButton(desktop, '同步支付单号')
+  ).evaluate((button) => button.click());
   await waitToast(desktop, '已成功同步 2 条支付单号');
   await waitToast(desktop, 'Stripe 渠道暂未返回 1 笔订单的支付机构单号');
 
@@ -474,9 +477,9 @@ createRoot(document.getElementById('root')).render(
   await desktop.evaluate(() => {
     window.__syncMode = 'error';
   });
-  await (await footerButton(desktop, '同步支付单号')).evaluate((button) =>
-    button.click(),
-  );
+  await (
+    await footerButton(desktop, '同步支付单号')
+  ).evaluate((button) => button.click());
   await waitToast(desktop, '上游支付查询超时');
   assert.equal(await countToast(desktop, '上游支付查询超时'), 1);
   assert.equal(await countToast(desktop, '同步支付单号失败'), 0);
@@ -489,12 +492,12 @@ createRoot(document.getElementById('root')).render(
   await desktop.evaluate(() => {
     window.__syncMode = 'slow';
   });
-  await (await footerButton(desktop, '同步支付单号')).evaluate((button) =>
-    button.click(),
-  );
-  await (await footerButton(desktop, '关闭')).evaluate((button) =>
-    button.click(),
-  );
+  await (
+    await footerButton(desktop, '同步支付单号')
+  ).evaluate((button) => button.click());
+  await (
+    await footerButton(desktop, '关闭')
+  ).evaluate((button) => button.click());
   await clickRowDetail(desktop, 1000, '详情');
   await desktop.waitForFunction(
     (selector) =>
@@ -518,7 +521,10 @@ createRoot(document.getElementById('root')).render(
   await clickRowDetail(mobile, 999, '详情');
   await waitRefs(mobile, beforeRefs);
   const mobileSync = await footerButton(mobile, '同步支付单号');
-  assert.ok(await mobileSync.evaluate((node) => Boolean(node)), 'mobile sync button visible');
+  assert.ok(
+    await mobileSync.evaluate((node) => Boolean(node)),
+    'mobile sync button visible',
+  );
   await mobileSync.evaluate((button) => button.click());
   await waitRefs(mobile, afterRefs);
   await waitToast(mobile, '已成功同步 1 条支付单号');
@@ -547,7 +553,10 @@ createRoot(document.getElementById('root')).render(
   const overflow = await mobile.evaluate(
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
-  assert.ok(overflow <= 0, `mobile has no horizontal page overflow (${overflow})`);
+  assert.ok(
+    overflow <= 0,
+    `mobile has no horizontal page overflow (${overflow})`,
+  );
   await mobile.screenshot({ path: mobileShot });
   await mobile.close();
 
@@ -568,7 +577,9 @@ createRoot(document.getElementById('root')).render(
     'user detail uses the self endpoint',
   );
   assert.equal(
-    await (await footerButton(userPage, '同步支付单号')).evaluate((node) => Boolean(node)),
+    await (
+      await footerButton(userPage, '同步支付单号')
+    ).evaluate((node) => Boolean(node)),
     false,
     'regular users cannot sync payment references',
   );

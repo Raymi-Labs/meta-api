@@ -132,7 +132,8 @@ const cases = [
           order_id: 1,
           order_type: 'topup',
           source_type: 'platform',
-          trade_no: 'QA-ORDER-001',
+          // Real EPay platform order numbers are 25 characters long.
+          trade_no: 'USR9075NOQA00011794111967',
           product_name: 'AI API 额度',
           payer_name: '虚构付款方',
           payee_name: '上海曜算智能科技有限公司',
@@ -150,7 +151,8 @@ const cases = [
           order_id: 2,
           order_type: 'topup',
           source_type: 'platform',
-          trade_no: 'QA-ORDER-002',
+          // Real Stripe platform order numbers are `ref_` + 40-char SHA-1.
+          trade_no: 'ref_0000000000000000000000000000000000000001',
           product_name: 'AI API 额度',
           payer_name: '虚构付款方',
           payee_name: '上海曜算智能科技有限公司',
@@ -160,7 +162,7 @@ const cases = [
           amount: 500000,
           complete_time: timestamp + 1,
           channel_trade_no: '4500000552202611079674601573',
-          provider_trade_no: 'py_3UZ8Fm23UvHgD4dF1XCKy0WM',
+          provider_trade_no: 'py_3QA000000000000000000000',
           actual_payment_method: 'wechat_pay',
         },
       ],
@@ -225,8 +227,9 @@ try {
     const page = await browser.newPage();
     // Match the printable width, since @page margins are applied by printToPDF,
     // while emulateMediaType alone does not apply them to the viewport.
+    // Landscape: 297mm - 2 * 11mm; portrait: 210mm - 2 * 12mm.
     await page.setViewport({
-      width: Math.floor(((landscape ? 269 : 186) * 96) / 25.4),
+      width: Math.floor(((landscape ? 275 : 186) * 96) / 25.4),
       height: 1000,
       deviceScaleFactor: 1,
     });
@@ -239,8 +242,69 @@ try {
     const layout = await page.evaluate(() => {
       const certificate = document.querySelector('.certificate');
       const box = certificate.getBoundingClientRect();
+      // Counts rendered lines of an element, or of one substring inside it.
+      const lineCount = (element, needle = '') => {
+        const range = document.createRange();
+        if (needle) {
+          const walker = document.createTreeWalker(
+            element,
+            NodeFilter.SHOW_TEXT,
+          );
+          let node;
+          while ((node = walker.nextNode())) {
+            const start = node.textContent.indexOf(needle);
+            if (start >= 0) {
+              range.setStart(node, start);
+              range.setEnd(node, start + needle.length);
+              break;
+            }
+          }
+          if (!node) return 0;
+        } else {
+          range.selectNodeContents(element);
+        }
+        return new Set(
+          Array.from(range.getClientRects())
+            .filter((rect) => rect.width > 0)
+            .map((rect) => Math.round(rect.top)),
+        ).size;
+      };
+      const firstRow = document.querySelector('tbody tr');
       return {
         certificate: { width: box.width, height: box.height },
+        headers: Array.from(document.querySelectorAll('thead th'), (th) => ({
+          text: th.textContent.trim(),
+          lines: lineCount(th),
+        })),
+        firstRowTimeLines: firstRow?.querySelector('.time-cell')
+          ? lineCount(firstRow.querySelector('.time-cell'))
+          : 0,
+        tradeRefs: Array.from(
+          document.querySelectorAll('.trade-ref'),
+          (ref) => ({
+            value: ref.querySelector('.trade-ref-value').textContent,
+            lines: lineCount(ref),
+          }),
+        ),
+        stripeWordLines: Array.from(document.querySelectorAll('.payment-col'))
+          .filter((cell) => cell.textContent.includes('Stripe'))
+          .map((cell) => lineCount(cell, 'Stripe')),
+        seal: (() => {
+          const seal = document.querySelector('.sign-seal-image');
+          const signBox = document.querySelector('.sign-box');
+          if (!seal || !signBox) return null;
+          const a = seal.getBoundingClientRect();
+          const b = signBox.getBoundingClientRect();
+          return {
+            width: a.width,
+            height: a.height,
+            inside:
+              a.left >= b.left - 0.5 &&
+              a.right <= b.right + 0.5 &&
+              a.top >= b.top - 0.5 &&
+              a.bottom <= b.bottom + 0.5,
+          };
+        })(),
         images: Array.from(document.images, (img) => ({
           width: img.naturalWidth,
           height: img.naturalHeight,
@@ -315,12 +379,40 @@ try {
     );
     assert.match(text, /100\.00/, `${name}: monetary value`);
     for (let row = 1; row <= invoice.items.length; row++) {
-      const marker = `${landscape ? 'QA-ORDER' : 'QA-PRODUCT'}-${String(row).padStart(3, '0')}`;
+      const tradeNo = invoice.items[row - 1].trade_no;
+      const marker = landscape
+        ? tradeNo.match(/^QA-ORDER-\d{3}/)?.[0] || tradeNo
+        : `QA-PRODUCT-${String(row).padStart(3, '0')}`;
       // Text extraction may wrap an identifier at a valid CSS line-break.
       assert.ok(
         text.replace(/\s/g, '').includes(marker),
         `${name}: all rows survive pagination (${marker})`,
       );
+    }
+    if (landscape) {
+      for (const header of layout.headers.slice(0, 3))
+        assert.equal(
+          header.lines,
+          1,
+          `${name}: header ${header.text} stays on one line`,
+        );
+      assert.equal(
+        layout.firstRowTimeLines,
+        1,
+        `${name}: payment time stays on one line`,
+      );
+      assert.ok(
+        layout.stripeWordLines.every((lines) => lines === 1),
+        `${name}: Stripe is never split across lines`,
+      );
+      if (official)
+        assert.ok(
+          layout.seal &&
+            layout.seal.inside &&
+            layout.seal.width >= 102 &&
+            layout.seal.width <= 110,
+          `${name}: seal fits inside the signature box`,
+        );
     }
     if (name.endsWith('-long'))
       assert.ok(pages > 1, `${name}: multipage fixture`);
@@ -341,6 +433,17 @@ try {
       assert.ok(
         textCompact.includes('4500000552202611079674601573'),
         `${name}: WeChat channel trade number`,
+      );
+      for (const ref of layout.tradeRefs)
+        assert.ok(
+          ref.lines <= (ref.value.startsWith('ref_') ? 2 : 1),
+          `${name}: ${ref.value} wraps at most ${ref.value.startsWith('ref_') ? 2 : 1} line(s), got ${ref.lines}`,
+        );
+      // Leave >= 8% headroom below the 190mm (718px) printable height so taller
+      // Linux CJK fallback fonts still keep the seal on page 1.
+      assert.ok(
+        layout.certificate.height < 660,
+        `${name}: certificate height ${layout.certificate.height}px leaves single-page headroom`,
       );
     }
     assert.equal(
