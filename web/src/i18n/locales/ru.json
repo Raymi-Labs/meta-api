@@ -8325,6 +8325,22 @@
     "待处理客户端反馈 {{count}} 条": "Ожидающих отзывов клиента: {{count}}",
     "提交上游供货报价": "Отправка предложений апстрим-поставок",
     "工单、供货商申请与客户端反馈": "Обращения, заявки поставщиков и отзывы клиента",
-    "已配置 {{configuredCount}} 项": "Настроено: {{configuredCount}}"
+    "已配置 {{configuredCount}} 项": "Настроено: {{configuredCount}}",
+    "同步支付单号": "Sync Payment References",
+    "微信支付交易单号": "WeChat Transaction Number",
+    "支付宝交易号": "Alipay Transaction Number",
+    "第三方交易单号": "Third-party Transaction Number",
+    "Stripe 单号": "Stripe Order Number",
+    "商户单号": "Merchant Order Number",
+    "平台订单号": "Platform Order Number",
+    "微信支付（Stripe）": "WeChat Pay (Stripe)",
+    "支付宝（Stripe）": "Alipay (Stripe)",
+    "银行卡（Stripe）": "Bank Card (Stripe)",
+    "已成功同步": "Successfully synced",
+    "条支付单号": "payment reference(s)",
+    "发票支付单号已是最新": "Invoice payment references are up to date",
+    "若通过第三方收单渠道付款，上表已同步列示对应支付机构的交易单号及平台订单号，便于与支付账单核对。": "If paid through a third-party acquiring channel, the transaction numbers and platform order numbers from the corresponding payment institutions are listed in the table above for reconciliation with your payment statements.",
+    "同步支付单号失败": "Failed to sync payment references",
+    "{{PRINT_VALUE_12}}不得擅自修改、涂改、拆分或用于与申请目的不一致的其他用途。": "{{PRINT_VALUE_12}} shall not be modified, altered, split or used for other purposes inconsistent with the purpose of application."
   }
 }

@@ -111,6 +111,87 @@ const cases = [
   ['service-long', 'service_confirmation', fixture(50, true)],
   ['detail-draft', 'detail_bill', fixture(2, true, true)],
   ['service-draft', 'service_confirmation', fixture(2, true, true)],
+  [
+    'detail-mixed-refs',
+    'detail_bill',
+    {
+      id: 987654,
+      user_id: 123,
+      username: 'PDF-QA-ONLY',
+      display_name: '虚构测试账户',
+      title: '虚构测试有限公司',
+      status: 'invoiced',
+      created_at: timestamp,
+      reviewed_at: timestamp,
+      total_money: 200,
+      total_quota: 1000000,
+      source_type: 'platform',
+      items: [
+        {
+          id: 1,
+          order_id: 1,
+          order_type: 'topup',
+          source_type: 'platform',
+          trade_no: 'QA-ORDER-001',
+          product_name: 'AI API 额度',
+          payer_name: '虚构付款方',
+          payee_name: '上海曜算智能科技有限公司',
+          payment_method: 'alipay',
+          transfer_bank_name: '',
+          money: 100,
+          amount: 500000,
+          complete_time: timestamp,
+          channel_trade_no: '2026110823001422481401879745',
+          provider_trade_no: '2026110812260861645',
+          actual_payment_method: 'alipay',
+        },
+        {
+          id: 2,
+          order_id: 2,
+          order_type: 'topup',
+          source_type: 'platform',
+          trade_no: 'QA-ORDER-002',
+          product_name: 'AI API 额度',
+          payer_name: '虚构付款方',
+          payee_name: '上海曜算智能科技有限公司',
+          payment_method: 'stripe',
+          transfer_bank_name: '',
+          money: 100,
+          amount: 500000,
+          complete_time: timestamp + 1,
+          channel_trade_no: '4500000552202611079674601573',
+          provider_trade_no: 'py_3UZ8Fm23UvHgD4dF1XCKy0WM',
+          actual_payment_method: 'wechat_pay',
+        },
+      ],
+      product_items: [
+        {
+          product_name: 'QA-PRODUCT-001',
+          specification: '标准额度',
+          quantity: 1,
+          unit: '项',
+          unit_price: 100,
+          money: 100,
+          quota: 500000,
+          service_start_at: timestamp,
+          service_end_at: timestamp + 86400 * 30,
+          remark: '仅用于自动化验证',
+        },
+        {
+          product_name: 'QA-PRODUCT-002',
+          specification: '标准额度',
+          quantity: 1,
+          unit: '项',
+          unit_price: 100,
+          money: 100,
+          quota: 500000,
+          service_start_at: timestamp,
+          service_end_at: timestamp + 86400 * 30,
+          remark: '仅用于自动化验证',
+        },
+      ],
+    },
+  ],
 ];
 const chrome =
   process.env.INVOICE_PDF_CHROME_PATH ||
@@ -243,8 +324,22 @@ try {
     }
     if (name.endsWith('-long'))
       assert.ok(pages > 1, `${name}: multipage fixture`);
-    else if (name.endsWith('-normal'))
+    else if (name.endsWith('-normal') || name === 'detail-mixed-refs')
       assert.equal(pages, 1, `${name}: ordinary invoice fits one page`);
+    if (name === 'detail-mixed-refs') {
+      assert.ok(
+        text.includes('微信支付（Stripe）'),
+        `${name}: Stripe WeChat payment label`,
+      );
+      assert.ok(
+        text.includes('2026110823001422481401879745'),
+        `${name}: Alipay channel trade number`,
+      );
+      assert.ok(
+        text.includes('4500000552202611079674601573'),
+        `${name}: WeChat channel trade number`,
+      );
+    }
     assert.equal(
       text.includes('待审核'),
       !official,

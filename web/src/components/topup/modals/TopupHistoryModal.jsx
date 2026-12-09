@@ -223,6 +223,20 @@ function getInvoicePaymentLabelForItem(item) {
   if (item?.payment_method === 'bank_transfer' && item?.transfer_bank_name) {
     return `${label}（${item.transfer_bank_name}）`;
   }
+  if (item?.payment_method === 'stripe' && item?.actual_payment_method) {
+    const actualMethod = item.actual_payment_method.toLowerCase();
+    let methodLabel;
+    if (actualMethod === 'wechat_pay' || actualMethod === 'wxpay') {
+      methodLabel = invoiceText`微信支付`;
+    } else if (actualMethod === 'alipay') {
+      methodLabel = invoiceText`支付宝`;
+    } else if (actualMethod === 'card') {
+      methodLabel = invoiceText`银行卡`;
+    } else {
+      methodLabel = i18n.t(PAYMENT_METHOD_MAP[actualMethod] || actualMethod);
+    }
+    return `${methodLabel}（Stripe）`;
+  }
   return label;
 }
 
@@ -411,6 +425,69 @@ function formatInvoicePaymentAmount(item) {
   return formatInvoicePrintMoney(0);
 }
 
+function formatInvoiceTradeReferences(item) {
+  const hasChannelTradeNo = item?.channel_trade_no;
+  const hasProviderTradeNo = item?.provider_trade_no;
+  const hasTradeNo = item?.trade_no;
+
+  if (!hasChannelTradeNo && !hasProviderTradeNo) {
+    return [];
+  }
+
+  const refs = [];
+  const actualPaymentMethod = item?.actual_payment_method?.toLowerCase();
+  const paymentMethod = item?.payment_method?.toLowerCase();
+
+  // 1. Official third-party trade number
+  if (hasChannelTradeNo) {
+    if (actualPaymentMethod === 'wechat_pay' || actualPaymentMethod === 'wxpay' || paymentMethod === 'wxpay') {
+      refs.push({
+        label: invoiceText`微信支付交易单号`,
+        value: item.channel_trade_no,
+      });
+    } else if (actualPaymentMethod === 'alipay' || paymentMethod === 'alipay') {
+      refs.push({
+        label: invoiceText`支付宝交易号`,
+        value: item.channel_trade_no,
+      });
+    } else {
+      refs.push({
+        label: invoiceText`第三方交易单号`,
+        value: item.channel_trade_no,
+      });
+    }
+  }
+
+  // 2. Gateway/merchant trade number
+  if (
+    hasProviderTradeNo &&
+    item.provider_trade_no !== item.channel_trade_no &&
+    item.provider_trade_no !== item.trade_no
+  ) {
+    if (paymentMethod === 'stripe') {
+      refs.push({
+        label: invoiceText`Stripe 单号`,
+        value: item.provider_trade_no,
+      });
+    } else {
+      refs.push({
+        label: invoiceText`商户单号`,
+        value: item.provider_trade_no,
+      });
+    }
+  }
+
+  // 3. Platform order number
+  if (hasTradeNo && item.trade_no !== item.channel_trade_no && item.trade_no !== item.provider_trade_no) {
+    refs.push({
+      label: invoiceText`平台订单号`,
+      value: item.trade_no,
+    });
+  }
+
+  return refs;
+}
+
 function buildInvoicePrintSummary(invoice) {
   const items = invoice?.items || [];
   const summary = {
@@ -499,17 +576,21 @@ function buildInvoicePrintHtml(invoice, stampUrl = '', options = {}) {
                 : payer !== '-'
                   ? payer
                   : payee;
+            const tradeRefs = formatInvoiceTradeReferences(item);
+            const tradeRefDisplay = tradeRefs.length > 0
+              ? tradeRefs.map((ref) => `${ref.label}：${ref.value}`).join('<br/>')
+              : cell(formatInvoiceCode(item));
             return `
               <tr>
                 <td class="center">${index + 1}</td>
                 <td class="center">${cell(getInvoiceOrderTypeLabel(item?.order_type))}</td>
                 <td class="center">${cell(formatInvoiceBusinessId(item))}</td>
-                <td>${cell(formatInvoiceCode(item))}</td>
+                <td>${tradeRefDisplay}</td>
                 <td class="center">${cell(parties)}</td>
                 <td class="center">${cell(item?.product_name)}</td>
                 <td class="center">${cell(getInvoicePaymentLabelForItem(item))}</td>
                 <td class="money">${cell(formatInvoicePaymentAmount(item))}</td>
-                <td class="center">${cell(formatInvoiceTime(item?.complete_time || item?.create_time))}</td>
+                <td class="center time-cell">${cell(formatInvoiceTime(item?.complete_time || item?.create_time))}</td>
               </tr>
             `;
           })
@@ -537,31 +618,32 @@ function buildInvoicePrintHtml(invoice, stampUrl = '', options = {}) {
     @page { size: A4 landscape; margin: 14mm; }
     * { box-sizing: border-box; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
     body { margin: 0; color: #243244; background: #fff; font: 14px/1.55 "Noto Serif CJK SC", "Songti SC", "SimSun", serif; }
-    .certificate { position: relative; min-height: 176mm; padding: 4mm 18mm 6mm 2mm; overflow: hidden; }
-    h1 { margin: 0; text-align: center; font: 700 25px/1.25 "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; letter-spacing: 1px; color: #23364a; }
-    .title-line { height: 2px; margin: 14px 0 8px; background: #2d5f86; }
-    .intro { margin: 0 26px 16px; text-indent: 2em; font-size: 14px; }
-    h2 { margin: 0 0 8px; font: 700 16px/1.2 "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; color: #1f3447; }
+    .certificate { position: relative; padding: 2mm 12mm 4mm 2mm; overflow: hidden; }
+    h1 { margin: 0; text-align: center; font: 700 24px/1.2 "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; letter-spacing: 1px; color: #23364a; }
+    .title-line { height: 2px; margin: 10px 0 6px; background: #2d5f86; }
+    .intro { margin: 0 20px 10px; text-indent: 2em; font-size: 13px; line-height: 1.4; }
+    h2 { margin: 6px 0 6px; font: 700 15px/1.2 "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; color: #1f3447; }
     table { width: calc(100% - 40px); border-collapse: collapse; table-layout: fixed; margin-left: 20px; }
     th { background: #22364b; color: #fff; font-weight: 700; }
-    th, td { border: 1px solid #cfd8e3; padding: 6px 7px; vertical-align: middle; word-break: break-all; }
+    th, td { border: 1px solid #cfd8e3; padding: 5px 6px; vertical-align: middle; word-break: break-all; font-size: 13px; line-height: 1.3; }
     thead { display: table-header-group; }
     tr { break-inside: avoid; page-break-inside: avoid; }
     tbody tr:nth-child(even) { background: #f7f9fb; }
     .center { text-align: center; }
     .money { text-align: right; white-space: nowrap; }
-    .summary { margin: 16px 20px 10px; padding: 9px 12px; border: 1px solid #b9c7d7; background: #f7f9fc; font-size: 14px; }
-    .summary div { margin: 2px 0; }
-    .notes { margin: 10px 20px 0; }
-    .notes p { margin: 5px 0; text-indent: 2em; }
-    .sign { display: flex; justify-content: flex-end; margin: 20px 20px 0; font-size: 14px; break-inside: avoid; page-break-inside: avoid; }
-    .sign-box { position: relative; min-width: 250px; min-height: 118px; break-inside: avoid; }
-    .sign-box p { margin: 8px 0; }
-    .stamp-hint { color: #526579; font-size: 13px; }
-    .sign-seal-image { position: absolute; width: 110px; height: 110px; right: 0; bottom: 0; object-fit: contain; opacity: 0.94; }
-    .pending-note { margin: 24px 20px 0; padding: 10px 12px; border: 1px solid #f59e0b; color: #9a5b00; background: #fff8e6; text-align: center; font-weight: 700; }
+    .time-cell { white-space: nowrap; word-break: keep-all; }
+    .summary { margin: 6px 20px 6px; padding: 7px 10px; border: 1px solid #b9c7d7; background: #f7f9fc; font-size: 13px; line-height: 1.3; }
+    .summary div { margin: 1px 0; }
+    .notes { margin: 6px 20px 0; }
+    .notes p { margin: 3px 0; text-indent: 2em; font-size: 13px; line-height: 1.3; }
+    .sign { display: flex; justify-content: flex-end; margin: 8px 20px 0; font-size: 13px; break-inside: avoid; page-break-inside: avoid; }
+    .sign-box { position: relative; min-width: 240px; min-height: 110px; break-inside: avoid; }
+    .sign-box p { margin: 5px 0; line-height: 1.3; }
+    .stamp-hint { color: #526579; font-size: 12px; }
+    .sign-seal-image { position: absolute; width: 100px; height: 100px; right: 0; bottom: 0; object-fit: contain; opacity: 0.94; }
+    .pending-note { margin: 12px 20px 0; padding: 8px 10px; border: 1px solid #f59e0b; color: #9a5b00; background: #fff8e6; text-align: center; font-weight: 700; font-size: 13px; }
     .draft-watermark { position: fixed; z-index: 10; left: 50%; top: 48%; transform: translate(-50%, -50%) rotate(-24deg); color: rgba(185, 28, 28, 0.16); font: 800 54px/1 "PingFang SC", sans-serif; letter-spacing: 5px; white-space: nowrap; pointer-events: none; }
-    .empty { padding: 18px; text-align: center; color: #697586; }
+    .empty { padding: 15px; text-align: center; color: #697586; }
     @media screen { body { padding: 18px; background: #eef2f7; } .certificate { max-width: 1120px; margin: 0 auto; padding: 28px 76px 72px 32px; background: #fff; box-shadow: 0 10px 34px rgba(15, 23, 42, 0.12); } }
   </style>
 </head>
@@ -576,15 +658,15 @@ function buildInvoicePrintHtml(invoice, stampUrl = '', options = {}) {
     <table>
       <thead>
         <tr>
-          <th style="width: 4%;">序号</th>
-          <th style="width: 8%;">交易类型</th>
-          <th style="width: 9%;">业务编号</th>
-          <th>订单编码/交易号</th>
-          <th style="width: 12%;">付款方/收款方</th>
-          <th style="width: 10%;">商品/套餐</th>
+          <th style="width: 3.5%;">序号</th>
+          <th style="width: 7%;">交易类型</th>
+          <th style="width: 7%;">业务编号</th>
+          <th style="width: 20%;">订单编码/交易号</th>
+          <th style="width: 11%;">付款方/收款方</th>
+          <th style="width: 9%;">商品/套餐</th>
           <th style="width: 10%;">支付渠道</th>
-          <th style="width: 10%;">支付金额</th>
-          <th style="width: 16%;">支付时间</th>
+          <th style="width: 9%;">支付金额</th>
+          <th style="width: 13%;">支付时间</th>
         </tr>
       </thead>
       <tbody>${orderRows}</tbody>
@@ -599,6 +681,7 @@ function buildInvoicePrintHtml(invoice, stampUrl = '', options = {}) {
     <section class="notes">
       <h2>说明</h2>
       ${sourceNotes}
+      ${!manual ? invoiceText`<p>若通过第三方收单渠道付款，上表已同步列示对应支付机构的交易单号及平台订单号，便于与支付账单核对。</p>` : ''}
       <p>${official ? invoiceText`本证明` : invoiceText`本预览`}不得擅自修改、涂改、拆分或用于与申请目的不一致的其他用途。</p>
       <p>本文件中所列时间均为北京时间（UTC+08:00）。</p>
       ${official ? invoiceText`<p>本证明经上海曜算智能科技有限公司加盖公章后生效。</p>` : ''}
@@ -874,6 +957,7 @@ const TopupHistoryModal = ({
   const [invoiceDetailVisible, setInvoiceDetailVisible] = useState(false);
   const [invoiceDetailLoading, setInvoiceDetailLoading] = useState(false);
   const [invoiceDetail, setInvoiceDetail] = useState(null);
+  const [syncPaymentRefsLoading, setSyncPaymentRefsLoading] = useState(false);
 
   const isMobile = useIsMobile();
   const userIsAdmin = useMemo(() => isAdmin(), []);
@@ -2294,6 +2378,39 @@ const TopupHistoryModal = ({
     }
   };
 
+  const syncInvoicePaymentRefs = async (invoiceId) => {
+    if (!invoiceId) {
+      return;
+    }
+    setSyncPaymentRefsLoading(true);
+    try {
+      const res = await API.post(`/api/user/invoices/${invoiceId}/sync-payment-refs`);
+      const { success, message, data } = res.data || {};
+      if (!success) {
+        Toast.error({ content: t(message || '同步支付单号失败') });
+        return;
+      }
+      if (data?.invoice) {
+        setInvoiceDetail(data.invoice);
+      }
+      if (data?.warnings && data.warnings.length > 0) {
+        Toast.warning({ content: data.warnings.join('；') });
+      } else {
+        const syncedCount = data?.synced || 0;
+        if (syncedCount > 0) {
+          Toast.success({ content: t(`已成功同步 ${syncedCount} 条支付单号`) });
+        } else {
+          Toast.success({ content: t('发票支付单号已是最新') });
+        }
+      }
+      await loadInvoiceList(1, 10, appliedFilters);
+    } catch (error) {
+      Toast.error({ content: t('同步支付单号失败') });
+    } finally {
+      setSyncPaymentRefsLoading(false);
+    }
+  };
+
   const viewInvoiceDetailBill = async (record) => {
     const targetWindow = window.open('', '_blank', 'width=960,height=720');
     if (!targetWindow) {
@@ -2770,6 +2887,10 @@ const TopupHistoryModal = ({
         closeInvoiceDetail={closeInvoiceDetail}
         printInvoiceServiceConfirmation={printInvoiceServiceConfirmation}
         printInvoiceDetail={printInvoiceDetail}
+        formatInvoiceTradeReferences={formatInvoiceTradeReferences}
+        isAdmin={isAdmin(userState.user)}
+        onSyncPaymentRefs={syncInvoicePaymentRefs}
+        syncPaymentRefsLoading={syncPaymentRefsLoading}
       />
 
       <InvoiceApplyModal

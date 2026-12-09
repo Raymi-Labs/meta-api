@@ -57,6 +57,10 @@ export default function InvoiceDetailModal({
   closeInvoiceDetail,
   printInvoiceServiceConfirmation,
   printInvoiceDetail,
+  formatInvoiceTradeReferences,
+  isAdmin,
+  onSyncPaymentRefs,
+  syncPaymentRefsLoading,
 }) {
   const { Text } = Typography;
   const invoiceDetailItemColumns = useMemo(
@@ -97,12 +101,29 @@ export default function InvoiceDetailModal({
       {
         title: t('订单编码/交易号'),
         key: 'trade_no',
-        width: 220,
-        render: (_, item) => (
-          <Text copyable ellipsis style={{ maxWidth: 190 }}>
-            {formatInvoiceCode(item)}
-          </Text>
-        ),
+        width: 240,
+        render: (_, item) => {
+          const tradeRefs = formatInvoiceTradeReferences(item);
+          if (tradeRefs.length > 0) {
+            return (
+              <div style={{ wordBreak: 'break-word', whiteSpace: 'normal' }}>
+                {tradeRefs.map((ref, idx) => (
+                  <div key={idx} style={{ marginBottom: idx < tradeRefs.length - 1 ? '6px' : 0 }}>
+                    <Text type='tertiary' size='small'>{ref.label}：</Text>
+                    <Text copyable style={{ display: 'block', marginTop: '2px' }}>
+                      {ref.value}
+                    </Text>
+                  </div>
+                ))}
+              </div>
+            );
+          }
+          return (
+            <Text copyable ellipsis style={{ maxWidth: 190 }}>
+              {formatInvoiceCode(item)}
+            </Text>
+          );
+        },
       },
       {
         title: t('商品/套餐'),
@@ -477,6 +498,15 @@ export default function InvoiceDetailModal({
       footer={
         <Space>
           <Button onClick={closeInvoiceDetail}>{t('关闭')}</Button>
+          {isAdmin && invoiceDetail && !isManualInvoice(invoiceDetail) &&
+           (invoiceDetail?.status === 'pending' || invoiceDetail?.status === 'invoiced') ? (
+            <Button
+              loading={syncPaymentRefsLoading}
+              onClick={() => onSyncPaymentRefs(invoiceDetail?.id)}
+            >
+              {t('同步支付单号')}
+            </Button>
+          ) : null}
           <Button
             loading={invoiceDetailLoading}
             disabled={!invoiceDetail}
