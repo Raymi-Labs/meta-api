@@ -18,6 +18,8 @@ Status: implemented
 
 活跃笔记检索命中[全站语言](../feature/2026-10-25-site-language.md)（部分重叠，保留发票模板多语言与保护占位符约束）和[公开通知](../feature/2026-10-25-public-notification-bell.md)（仅含发票未读请求说明，与 PDF 无关）。本笔记不改变这些决定。
 
+横版交易明细的机构、网关和平台单号共用详情格式，混合长单号与签章新增单页回归。见[支付单号与横版排版](2026-12-09-invoice-payment-trade-refs.md)。
+
 ## Alternatives considered
 
 - 恢复 canvas 截图：仅前端即可执行，但不能保留原生打印分页、可选文本和样式，已由历史失败证实不适合。
@@ -26,7 +28,7 @@ Status: implemented
 
 ## Verification
 
-`bun web/scripts/invoice-pdf.browser.mjs` 使用当前模板构造六类合成文档，覆盖单页、50 行长表、正式印章、草稿水印；共 24 页经服务端白名单与 Chromium 渲染后，与同版本 Chrome 原生打印的尺寸、文字和像素逐页一致。首末及中间页视觉检查通过。明细列宽采用百分比，清单逐行分页、跨页重复表头，旋转印章保留边距。
+本次引入渲染器时，`bun web/scripts/invoice-pdf.browser.mjs` 构造六类合成文档，覆盖单页、50 行长表、正式印章、草稿水印；共 24 页经服务端白名单与 Chromium 渲染后，与同版本 Chrome 原生打印的尺寸、文字和像素逐页一致。首末及中间页视觉检查通过。明细列宽采用百分比，清单逐行分页、跨页重复表头，旋转印章保留边距。
 
 `node --test web/scripts/invoice-pdf.test.mjs web/scripts/invoice-template-language.test.mjs web/scripts/site-language-resources.test.mjs` 覆盖选择项、上传/已存优先、缺失生成、生成中止与17语言。`INVOICE_PDF_INTEGRATION=1 go test ./service ./controller ./model ./common -run 'Invoice|Email' -count=1` 覆盖接口、附件持久化、邮件与真实浏览器隔离；相关路径的 Linux CI 执行同组检查。`bun web/scripts/invoice-send.browser.mjs` 挂载真实审核组件并模拟 API，验证自动生成后提交、失败保留输入再重试、取消选项、已存附件直接重发四个流程。完整前端/文档构建、Go 编译及笔记门禁通过。测试只使用合成申请及本机 SMTP，不发送客户邮件。
 
