@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -56,6 +58,14 @@ func TestSyncInvoicePaymentRefs_IdempotentAndRedactsWarnings(t *testing.T) {
 
 	oldLoader := epayPaymentRefsLoader
 	t.Cleanup(func() { epayPaymentRefsLoader = oldLoader })
+	t.Cleanup(func() { paymentRefAutoCooldown.Delete(topup.TradeNo) })
+	epayPaymentRefsLoader = func(context.Context, string, string, string, string) (model.PaymentReferences, error) {
+		return model.PaymentReferences{ProviderTradeNo: "gateway-admin"}, nil
+	}
+	scheduleEpayPaymentRefs(topup.TradeNo, false, topup.PaymentRefs())
+	paymentReferenceTasks.Wait()
+	partial := model.GetTopUpById(topup.Id).PaymentRefs()
+	require.Equal(t, model.PaymentReferences{ProviderTradeNo: "gateway-admin"}, partial)
 	epays := 0
 	epayPaymentRefsLoader = func(_ context.Context, _, _, _, tradeNo string) (model.PaymentReferences, error) {
 		epays++
@@ -64,6 +74,9 @@ func TestSyncInvoicePaymentRefs_IdempotentAndRedactsWarnings(t *testing.T) {
 		}
 		return model.PaymentReferences{ChannelTradeNo: "official-admin", ProviderTradeNo: "gateway-admin", ActualPaymentMethod: "alipay"}, nil
 	}
+	scheduleEpayPaymentRefs(topup.TradeNo, false, partial)
+	paymentReferenceTasks.Wait()
+	require.Zero(t, epays, "a partial response starts the callback cooldown")
 
 	ctx, recorder := invoicePaymentRefsContext(common.RoleAdminUser, request.Id)
 	SyncInvoicePaymentRefs(ctx)
@@ -78,6 +91,59 @@ func TestSyncInvoicePaymentRefs_IdempotentAndRedactsWarnings(t *testing.T) {
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Equal(t, 1, epays, "complete references should not trigger another upstream query")
 	require.Contains(t, recorder.Body.String(), `"synced":0`)
+}
+
+func TestSyncInvoicePaymentRefsOverallTimeoutKeepsEarlierWrites(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		setupTopupCallbackTestDB(t)
+		require.NoError(t, model.DB.AutoMigrate(&model.InvoiceRequest{}, &model.InvoiceRequestItem{}, &model.InvoiceRequestProductItem{}))
+		user := createTopupCallbackTestUser(t, "invoice-ref-timeout")
+		invoice := model.InvoiceRequest{UserId: user.Id, Status: model.InvoiceStatusPending}
+		require.NoError(t, model.DB.Create(&invoice).Error)
+		for n := range 9 {
+			order := &model.TopUp{UserId: user.Id, TradeNo: fmt.Sprintf("timeout-%d", n), PaymentMethod: "alipay", PaymentProvider: model.PaymentProviderEpay, Status: common.TopUpStatusSuccess}
+			require.NoError(t, order.Insert())
+			item := model.InvoiceRequestItem{InvoiceRequestId: invoice.Id, UserId: user.Id, OrderId: order.Id, OrderType: model.PaymentRecordTypeTopUp, TradeNo: order.TradeNo}
+			require.NoError(t, model.DB.Create(&item).Error)
+		}
+
+		calls := 0
+		epayPaymentRefsLoader = func(ctx context.Context, _, _, _, trade string) (model.PaymentReferences, error) {
+			calls++
+			select {
+			case <-time.After(4 * time.Second): // Each individual query fits its 5s timeout.
+				return model.PaymentReferences{ProviderTradeNo: "gw-" + trade, ChannelTradeNo: "ali-" + trade, ActualPaymentMethod: "alipay"}, nil
+			case <-ctx.Done():
+				return model.PaymentReferences{}, ctx.Err()
+			}
+		}
+		ctx, rec := invoicePaymentRefsContext(common.RoleAdminUser, invoice.Id)
+		start := time.Now()
+		SyncInvoicePaymentRefs(ctx)
+		require.Equal(t, 30*time.Second, time.Since(start))
+		require.Equal(t, 8, calls)
+		var res struct {
+			Success bool
+			Data    struct {
+				Synced   int
+				Warnings []string
+				Invoice  model.InvoiceRequest
+			}
+		}
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &res))
+		require.True(t, res.Success)
+		require.Equal(t, 7, res.Data.Synced)
+		require.Len(t, res.Data.Warnings, 1)
+		require.Contains(t, res.Data.Warnings[0], "整体时限")
+		saved, err := model.GetInvoiceRequestDetail(invoice.Id)
+		require.NoError(t, err)
+		require.Len(t, res.Data.Invoice.Items, 9)
+		require.ElementsMatch(t, saved.Items, res.Data.Invoice.Items)
+		var committed int64
+		require.NoError(t, model.DB.Model(&model.InvoiceRequestItem{}).Where("invoice_request_id = ? AND channel_trade_no <> ?", invoice.Id, "").Count(&committed).Error)
+		require.EqualValues(t, 7, committed)
+	})
 }
 
 func TestSyncInvoicePaymentRefs_PartialFailureWarningIsSafe(t *testing.T) {

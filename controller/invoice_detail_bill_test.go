@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 
 	"github.com/QuantumNous/new-api/model"
 )
@@ -167,7 +168,7 @@ func TestInvoiceDetailBillPaymentRefsAndActualMethod(t *testing.T) {
 	})
 	for _, want := range []string{
 		"微信支付（Stripe）",
-		"官方交易号：wx-official-456",
+		"微信支付交易单号：wx-official-456",
 		"Stripe 单号：ch_123",
 		"平台订单号：platform-ref-41",
 	} {
@@ -186,9 +187,22 @@ func TestInvoiceDetailBillPaymentLabelsAndEscaping(t *testing.T) {
 	}
 	item := model.InvoiceRequestItem{OrderType: model.PaymentRecordTypeTopUp, OrderId: 8, PaymentMethod: "wxpay", ActualPaymentMethod: "alipay", ChannelTradeNo: "official<id>", ProviderTradeNo: "gate&way", TradeNo: "platform"}
 	html := buildInvoiceDetailBillHTML(&model.InvoiceRequest{Items: []model.InvoiceRequestItem{item}})
-	for _, want := range []string{"官方交易号：official&lt;id&gt;", "商户单号：gate&amp;way", "平台订单号：platform", "支付宝"} {
+	for _, want := range []string{"微信支付交易单号：official&lt;id&gt;", "商户单号：gate&amp;way", "平台订单号：platform", "支付宝"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("missing %q", want)
 		}
+	}
+}
+
+func TestInvoiceDetailBillCodeLabelsAndDeduplication(t *testing.T) {
+	for _, tc := range []struct{ method, actual, channel, provider, platform, want string }{
+		{"stripe", " ALIPAY ", " same-id ", "same-id", "same-id", "支付宝交易号：same-id"},
+		{"stripe", "card", "third-party", "ch_123", "ch_123", "第三方交易单号：third-party\nStripe 单号：ch_123"},
+		{"alipay", "", "ali", "gateway", "ali", "支付宝交易号：ali\n商户单号：gateway"},
+		{"wxpay", "", "wx", "", "platform", "微信支付交易单号：wx\n平台订单号：platform"},
+		{"stripe", "", "", "", "platform", "platform"},
+	} {
+		item := model.InvoiceRequestItem{OrderId: 9, PaymentMethod: tc.method, ActualPaymentMethod: tc.actual, ChannelTradeNo: tc.channel, ProviderTradeNo: tc.provider, TradeNo: tc.platform}
+		require.Equal(t, tc.want, invoiceDetailBillCode(item))
 	}
 }

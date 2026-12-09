@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -454,7 +455,7 @@ func GetUserInvoiceRequestsByParams(userID int, params InvoiceRequestSearchParam
 	if err := query.Preload("Items").Preload("ProductItems").Order("id desc").Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Find(&requests).Error; err != nil {
 		return nil, 0, err
 	}
-	if err := fillInvoiceRequestPaymentRefs(requests); err != nil {
+	if err := fillInvoiceRequestPaymentRefs(DB, requests); err != nil {
 		return nil, 0, err
 	}
 	return requests, total, nil
@@ -476,7 +477,7 @@ func GetAllInvoiceRequestsByParams(params InvoiceRequestSearchParams, pageInfo *
 	if err := dataQuery.Preload("Items").Preload("ProductItems").Order("invoice_requests.id desc").Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Find(&requests).Error; err != nil {
 		return nil, 0, err
 	}
-	if err := fillInvoiceRequestPaymentRefs(requests); err != nil {
+	if err := fillInvoiceRequestPaymentRefs(DB, requests); err != nil {
 		return nil, 0, err
 	}
 	return requests, total, nil
@@ -499,19 +500,24 @@ func GetUserInvoiceRequestDetail(userID int, id int) (*InvoiceRequest, error) {
 		}
 		return nil, err
 	}
-	if err := fillInvoiceRequestPaymentRefs([]*InvoiceRequest{&request}); err != nil {
+	if err := fillInvoiceRequestPaymentRefs(DB, []*InvoiceRequest{&request}); err != nil {
 		return nil, err
 	}
 	return &request, nil
 }
 
 func GetInvoiceRequestDetail(id int) (*InvoiceRequest, error) {
+	return GetInvoiceRequestDetailContext(context.Background(), id)
+}
+
+func GetInvoiceRequestDetailContext(ctx context.Context, id int) (*InvoiceRequest, error) {
 	if id <= 0 {
 		return nil, ErrInvoiceRequestNotFound
 	}
 
 	var request InvoiceRequest
-	err := invoiceRequestDetailWithUser(DB).
+	db := DB.WithContext(ctx)
+	err := invoiceRequestDetailWithUser(db).
 		Preload("Items").
 		Preload("ProductItems").
 		Where("invoice_requests.id = ?", id).
@@ -522,7 +528,7 @@ func GetInvoiceRequestDetail(id int) (*InvoiceRequest, error) {
 		}
 		return nil, err
 	}
-	if err := fillInvoiceRequestPaymentRefs([]*InvoiceRequest{&request}); err != nil {
+	if err := fillInvoiceRequestPaymentRefs(db, []*InvoiceRequest{&request}); err != nil {
 		return nil, err
 	}
 	return &request, nil
@@ -898,7 +904,7 @@ func (item InvoiceRequestItem) PaymentRefs() PaymentReferences {
 }
 
 // Preserve snapshot values and project only missing evidence from the same user's order.
-func fillInvoiceRequestPaymentRefs(requests []*InvoiceRequest) error {
+func fillInvoiceRequestPaymentRefs(db *gorm.DB, requests []*InvoiceRequest) error {
 	items := make(map[int][]*InvoiceRequestItem)
 	var ids []int
 	for _, request := range requests {
@@ -916,7 +922,7 @@ func fillInvoiceRequestPaymentRefs(requests []*InvoiceRequest) error {
 	for len(ids) > 0 {
 		n := min(len(ids), 500)
 		var rows []TopUp
-		if err := DB.Select("id", "user_id", "trade_no", "provider_trade_no", "channel_trade_no", "actual_payment_method").Where("id IN ?", ids[:n]).Find(&rows).Error; err != nil {
+		if err := db.Select("id", "user_id", "trade_no", "provider_trade_no", "channel_trade_no", "actual_payment_method").Where("id IN ?", ids[:n]).Find(&rows).Error; err != nil {
 			return err
 		}
 		for _, row := range rows {
@@ -944,11 +950,17 @@ func (item InvoiceRequestItem) MatchesPaymentOrder(row *TopUp) bool {
 	return row != nil && row.Id == item.OrderId && row.UserId == item.UserId && (item.TradeNo == "" || item.TradeNo == row.TradeNo)
 }
 
-// UpdateInvoiceItemPaymentRefs re-reads the actual snapshot after the upstream request.
-// Lock the invoice before the item, so a concurrent rejection cannot write a rejected proof.
 func UpdateInvoiceItemPaymentRefs(invoiceID, itemID int, refs PaymentReferences) (bool, error) {
+	_, changed, err := UpdateInvoiceItemPaymentRefsContext(context.Background(), invoiceID, itemID, refs)
+	return changed, err
+}
+
+// Return the committed snapshot so a timed-out batch can report earlier items.
+// Lock the invoice before the item, so a concurrent rejection cannot write a rejected proof.
+func UpdateInvoiceItemPaymentRefsContext(ctx context.Context, invoiceID, itemID int, refs PaymentReferences) (PaymentReferences, bool, error) {
+	var next PaymentReferences
 	var changed bool
-	err := DB.Transaction(func(tx *gorm.DB) error {
+	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		lock := clause.Locking{Strength: "UPDATE"}
 		var invoice InvoiceRequest
 		if err := tx.Clauses(lock).Select("id", "user_id", "status", "source_type").First(&invoice, "id = ?", invoiceID).Error; err != nil {
@@ -978,7 +990,7 @@ func UpdateInvoiceItemPaymentRefs(invoiceID, itemID int, refs PaymentReferences)
 		if !item.MatchesPaymentOrder(&topup) {
 			return ErrInvoiceOrderUnavailable
 		}
-		next := item.PaymentRefs().Merge(order.PaymentRefs()).Merge(topup.PaymentRefs()).Merge(refs)
+		next = item.PaymentRefs().Merge(order.PaymentRefs()).Merge(topup.PaymentRefs()).Merge(refs)
 		orderChanged := false
 		if order.Id != 0 {
 			var err error
@@ -995,7 +1007,10 @@ func UpdateInvoiceItemPaymentRefs(invoiceID, itemID int, refs PaymentReferences)
 		changed = topChanged || itemChanged || orderChanged
 		return err
 	})
-	return changed && err == nil, err
+	if err != nil {
+		return PaymentReferences{}, false, err
+	}
+	return next, changed, nil
 }
 
 func isInvoiceOrderOccupiedTx(tx *gorm.DB, orderType string, orderID int) (bool, error) {

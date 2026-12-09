@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/samber/hot"
 	"github.com/stripe/stripe-go/v81"
 	stripeclient "github.com/stripe/stripe-go/v81/client"
 )
@@ -26,10 +27,16 @@ var (
 	paymentReferenceTasks     sync.WaitGroup
 	paymentRefSlots           = make(chan struct{}, 16)
 	paymentRefInFlight        sync.Map
+	paymentRefAutoCooldown    = hot.NewHotCache[string, struct{}](hot.LRU, 10_000).WithTTL(paymentRefAutoCooldownTTL).Build()
+	epayPaymentRefsTransport  http.RoundTripper // nil uses http.DefaultTransport
 )
 
-const epayRefTimeout = 5 * time.Second
-const stripeRefTimeout = 8 * time.Second
+const (
+	epayRefTimeout                 = 5 * time.Second
+	stripeRefTimeout               = 8 * time.Second
+	paymentRefAutoCooldownTTL      = 5 * time.Minute
+	stripeCheckoutSessionsMaxPages = 5
+)
 
 func configuredEpayLookup() func(context.Context, string) (model.PaymentReferences, error) {
 	common.OptionMapRWMutex.RLock()
@@ -43,17 +50,23 @@ func configuredEpayLookup() func(context.Context, string) (model.PaymentReferenc
 	}
 }
 
-// The merchant key is a query parameter: never follow redirects (including
-// their Referer header), return a request URL, or surface a gateway error body.
+// The merchant key is a query parameter. Use TLS for the first request and
+// refuse redirects, including same-host redirects that could send a Referer.
 func loadEpayPaymentRefs(ctx context.Context, address, pid, key, trade string) (model.PaymentReferences, error) {
 	u, err := url.Parse(strings.TrimSpace(address))
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || pid == "" || key == "" || trade == "" {
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || pid == "" || key == "" || trade == "" {
 		return model.PaymentReferences{}, errPaymentRefsUnavailable
 	}
 	u = u.JoinPath("api.php")
 	u.Fragment = ""
 	u.RawQuery = url.Values{"act": {"order"}, "pid": {pid}, "key": {key}, "out_trade_no": {trade}}.Encode()
-	client := &http.Client{Timeout: epayRefTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{
+		Timeout:   epayRefTimeout,
+		Transport: epayPaymentRefsTransport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return model.PaymentReferences{}, errPaymentRefsUnavailable
@@ -73,13 +86,14 @@ func loadEpayPaymentRefs(ctx context.Context, address, pid, key, trade string) (
 	}
 	var result struct {
 		Code          json.Number     `json:"code"`
+		Status        json.Number     `json:"status"`
 		Trade         json.RawMessage `json:"trade_no"`
 		PlatformTrade json.RawMessage `json:"out_trade_no"`
 		Channel       json.RawMessage `json:"api_trade_no"`
 		Bill          json.RawMessage `json:"bill_trade_no"`
 		Method        string          `json:"type"`
 	}
-	if err := common.Unmarshal(body, &result); err != nil || result.Code != "1" {
+	if err := common.Unmarshal(body, &result); err != nil || result.Code != "1" || result.Status != "1" {
 		return model.PaymentReferences{}, errPaymentRefsUnavailable
 	}
 	if len(result.PlatformTrade) > 0 && common.GetJsonType(result.PlatformTrade) != "null" && epayTradeID(result.PlatformTrade) != trade {
@@ -200,14 +214,31 @@ func queryStripePaymentRefs(ctx context.Context, api *stripeclient.API, q stripe
 	if q.Customer == "" || q.Reference == "" {
 		return model.PaymentReferences{}, errPaymentRefsUnavailable
 	}
-	params := &stripe.CheckoutSessionListParams{Customer: stripe.String(q.Customer), ListParams: stripe.ListParams{Limit: stripe.Int64(100)}}
-	params.Context = ctx
+	params := &stripe.CheckoutSessionListParams{
+		Customer:   stripe.String(q.Customer),
+		ListParams: stripe.ListParams{Context: ctx, Limit: stripe.Int64(100), Single: true},
+	}
 	params.AddExpand("data.payment_intent")
 	params.AddExpand("data.payment_intent.latest_charge")
-	for it := api.CheckoutSessions.List(params); it.Next(); {
-		if refs, ok := fromSession(it.CheckoutSession()); ok {
-			return refs, nil
+	for page := 0; page < stripeCheckoutSessionsMaxPages && ctx.Err() == nil; page++ {
+		it := api.CheckoutSessions.List(params)
+		if it.Err() != nil {
+			break
 		}
+		list := it.CheckoutSessionList()
+		for _, session := range list.Data {
+			if refs, ok := fromSession(session); ok {
+				return refs, nil
+			}
+		}
+		if !list.HasMore || len(list.Data) == 0 {
+			break
+		}
+		last := list.Data[len(list.Data)-1]
+		if last == nil || last.ID == "" || last.ID == stripe.StringValue(params.StartingAfter) {
+			break
+		}
+		params.StartingAfter = stripe.String(last.ID)
 	}
 	return model.PaymentReferences{}, errPaymentRefsUnavailable
 }
@@ -272,42 +303,44 @@ func needsPaymentLookup(provider string, refs model.PaymentReferences) bool {
 	return refs.ChannelTradeNo == ""
 }
 
-// Settlement never waits on upstream I/O. Coalesce replays and bound total
-// in-flight work; a skipped/failed lookup is recoverable by replay or admin sync.
-func schedulePaymentRefs(trade string, subscription bool, lookup func(context.Context) (model.PaymentReferences, error)) {
-	key := struct {
-		trade        string
-		subscription bool
-	}{trade, subscription}
-	if _, ok := paymentRefInFlight.LoadOrStore(key, struct{}{}); ok {
+// Only callbacks pass through this gate. Hold the trade's in-flight marker
+// until its evidence is written and any retry deadline has been recorded.
+func schedulePaymentRefs(trade string, subscription bool, provider string, known model.PaymentReferences, lookup func(context.Context) (model.PaymentReferences, error)) {
+	if _, busy := paymentRefInFlight.LoadOrStore(trade, struct{}{}); busy {
+		return
+	}
+	// Has only checks presence. Read the entry so an expired cooldown can retry.
+	if _, cooling := paymentRefAutoCooldown.MustGet(trade); cooling {
+		paymentRefInFlight.Delete(trade)
 		return
 	}
 	select {
 	case paymentRefSlots <- struct{}{}:
 	default:
-		paymentRefInFlight.Delete(key)
+		paymentRefInFlight.Delete(trade)
 		common.SysLog("支付单号查单繁忙，可稍后同步")
 		return
 	}
 	paymentReferenceTasks.Add(1)
 	go func() {
 		defer paymentReferenceTasks.Done()
-		defer func() { <-paymentRefSlots; paymentRefInFlight.Delete(key) }()
+		defer paymentRefInFlight.Delete(trade)
+		defer func() { <-paymentRefSlots }()
 		refs, err := lookup(context.Background())
 		if err != nil {
 			common.SysLog("支付单号上游查单未完成，已保留入账结果")
-			return
+		} else if refs != (model.PaymentReferences{}) {
+			if subscription {
+				err = model.UpdateSubscriptionPaymentRefs(trade, refs)
+			} else {
+				err = model.UpdateTopUpPaymentRefs(0, trade, refs)
+			}
+			if err != nil {
+				common.SysLog("支付单号补全写入失败，可稍后同步")
+			}
 		}
-		if refs == (model.PaymentReferences{}) {
-			return
-		}
-		if subscription {
-			err = model.UpdateSubscriptionPaymentRefs(trade, refs)
-		} else {
-			err = model.UpdateTopUpPaymentRefs(0, trade, refs)
-		}
-		if err != nil {
-			common.SysLog("支付单号补全写入失败，可稍后同步")
+		if err != nil || needsPaymentLookup(provider, known.Merge(refs)) {
+			paymentRefAutoCooldown.Set(trade, struct{}{})
 		}
 	}()
 }
@@ -317,7 +350,7 @@ func scheduleEpayPaymentRefs(trade string, subscription bool, known model.Paymen
 		return
 	}
 	load := configuredEpayLookup()
-	schedulePaymentRefs(trade, subscription, func(ctx context.Context) (model.PaymentReferences, error) { return load(ctx, trade) })
+	schedulePaymentRefs(trade, subscription, model.PaymentProviderEpay, known, func(ctx context.Context) (model.PaymentReferences, error) { return load(ctx, trade) })
 }
 
 func scheduleStripePaymentRefs(q stripeRefQuery, subscription bool, known model.PaymentReferences) {
@@ -325,5 +358,5 @@ func scheduleStripePaymentRefs(q stripeRefQuery, subscription bool, known model.
 		return
 	}
 	load := configuredStripeLookup()
-	schedulePaymentRefs(q.Reference, subscription, func(ctx context.Context) (model.PaymentReferences, error) { return load(ctx, q) })
+	schedulePaymentRefs(q.Reference, subscription, model.PaymentProviderStripe, known, func(ctx context.Context) (model.PaymentReferences, error) { return load(ctx, q) })
 }

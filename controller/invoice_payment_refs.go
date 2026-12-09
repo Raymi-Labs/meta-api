@@ -2,15 +2,19 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 )
+
+const invoicePaymentRefsSyncTimeout = 30 * time.Second
 
 // SyncInvoicePaymentRefs refreshes missing upstream payment references for the
 // system orders included in an invoice request. Upstream failures are returned
@@ -25,7 +29,9 @@ func SyncInvoicePaymentRefs(c *gin.Context) {
 		common.ApiErrorMsg(c, "参数错误")
 		return
 	}
-	invoice, err := model.GetInvoiceRequestDetail(id)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), invoicePaymentRefsSyncTimeout)
+	defer cancel()
+	invoice, err := model.GetInvoiceRequestDetailContext(ctx, id)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -41,17 +47,21 @@ func SyncInvoicePaymentRefs(c *gin.Context) {
 		return
 	}
 	synced := 0
-	ctx := c.Request.Context()
-	for _, item := range invoice.Items {
+	db := model.DB.WithContext(ctx)
+	for i := range invoice.Items {
+		if ctx.Err() != nil {
+			break
+		}
+		item := &invoice.Items[i]
 		if !item.IsSystemPaymentOrder() {
 			continue
 		}
-		if ctx.Err() != nil {
-			return
-		}
 		var topup model.TopUp
 		var fresh model.PaymentReferences
-		if item.UserId != invoice.UserId || model.DB.First(&topup, "id = ? AND user_id = ?", item.OrderId, invoice.UserId).Error != nil || !item.MatchesPaymentOrder(&topup) {
+		if item.UserId != invoice.UserId || db.First(&topup, "id = ? AND user_id = ?", item.OrderId, invoice.UserId).Error != nil || !item.MatchesPaymentOrder(&topup) {
+			if ctx.Err() != nil {
+				break
+			}
 			warnings = append(warnings, fmt.Sprintf("明细 %d 对应的支付订单不可用", item.Id))
 			continue
 		}
@@ -63,9 +73,12 @@ func SyncInvoicePaymentRefs(c *gin.Context) {
 			case model.PaymentProviderEpay:
 				fresh, queryErr = configuredEpayLookup()(ctx, topup.TradeNo)
 			case model.PaymentProviderStripe:
-				fresh, queryErr = lookupInvoiceStripeRefs(ctx, &topup, item, known)
+				fresh, queryErr = lookupInvoiceStripeRefs(ctx, &topup, *item, known)
 			default:
 				queryErr = errPaymentRefsUnavailable
+			}
+			if ctx.Err() != nil {
+				break
 			}
 			if queryErr != nil {
 				fresh = model.PaymentReferences{}
@@ -74,25 +87,41 @@ func SyncInvoicePaymentRefs(c *gin.Context) {
 				warnings = append(warnings, fmt.Sprintf("明细 %d 上游尚未提供完整支付信息", item.Id))
 			}
 		}
-		changed, err := model.UpdateInvoiceItemPaymentRefs(invoice.Id, item.Id, fresh)
+		committed, changed, err := model.UpdateInvoiceItemPaymentRefsContext(ctx, invoice.Id, item.Id, fresh)
 		if err != nil {
+			if ctx.Err() != nil {
+				break
+			}
 			warnings = append(warnings, fmt.Sprintf("明细 %d 写回失败", item.Id))
 			continue
 		}
+		item.ProviderTradeNo = committed.ProviderTradeNo
+		item.ChannelTradeNo = committed.ChannelTradeNo
+		item.ActualPaymentMethod = committed.ActualPaymentMethod
 		if changed {
 			synced++
 		}
 	}
 
-	updatedInvoice, err := model.GetInvoiceRequestDetail(id)
-	if err != nil {
-		common.ApiError(c, err)
+	if ctx.Err() == nil {
+		updated, err := model.GetInvoiceRequestDetailContext(ctx, id)
+		if err == nil {
+			invoice = updated
+		} else if ctx.Err() == nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		warnings = append(warnings, "支付单号同步已达到整体时限，已保留成功写入的明细，可再次同步剩余订单")
+	} else if ctx.Err() != nil {
 		return
 	}
-	common.ApiSuccess(c, gin.H{"invoice": updatedInvoice, "synced": synced, "warnings": warnings})
+	common.ApiSuccess(c, gin.H{"invoice": invoice, "synced": synced, "warnings": warnings})
 }
 
 func lookupInvoiceStripeRefs(ctx context.Context, topup *model.TopUp, item model.InvoiceRequestItem, known model.PaymentReferences) (model.PaymentReferences, error) {
+	db := model.DB.WithContext(ctx)
 	q := stripeRefQuery{Reference: topup.TradeNo}
 	switch {
 	case strings.HasPrefix(known.ProviderTradeNo, "pi_"):
@@ -106,7 +135,7 @@ func lookupInvoiceStripeRefs(ctx context.Context, topup *model.TopUp, item model
 		// can differ from the user's current customer) in the fulfillment payload.
 		if item.OrderType == model.PaymentOrderTypeSubscription {
 			var order model.SubscriptionOrder
-			if err := model.DB.Select("provider_payload").Where("trade_no = ? AND user_id = ?", topup.TradeNo, topup.UserId).Take(&order).Error; err == nil {
+			if err := db.Select("provider_payload").Where("trade_no = ? AND user_id = ?", topup.TradeNo, topup.UserId).Take(&order).Error; err == nil {
 				var stored struct {
 					Customer string `json:"customer"`
 					Session  string `json:"session_id"`
@@ -120,7 +149,7 @@ func lookupInvoiceStripeRefs(ctx context.Context, topup *model.TopUp, item model
 		}
 		if !q.usable() {
 			var u model.User
-			if err := model.DB.Select("stripe_customer").First(&u, "id = ?", topup.UserId).Error; err != nil {
+			if err := db.Select("stripe_customer").First(&u, "id = ?", topup.UserId).Error; err != nil {
 				return model.PaymentReferences{}, errPaymentRefsUnavailable
 			}
 			q.Customer = u.StripeCustomer

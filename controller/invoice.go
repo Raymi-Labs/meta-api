@@ -940,37 +940,47 @@ func invoiceDetailBillSourceWording(request *model.InvoiceRequest) (string, stri
 }
 
 func invoiceDetailBillCode(item model.InvoiceRequestItem) string {
+	platform := strings.TrimSpace(item.TradeNo)
 	if item.SourceType == model.InvoiceSourceTypeManualTransfer || item.OrderType == model.InvoiceOrderTypeManualTransfer || item.OrderId <= 0 {
-		if tradeNo := strings.TrimSpace(item.TradeNo); tradeNo != "" {
-			return tradeNo
+		if platform != "" {
+			return platform
 		}
 		return "-"
 	}
-	channelTradeNo := strings.TrimSpace(item.ChannelTradeNo)
-	providerTradeNo := strings.TrimSpace(item.ProviderTradeNo)
-	platformTradeNo := strings.TrimSpace(item.TradeNo)
-	if channelTradeNo != "" || providerTradeNo != "" {
-		parts := make([]string, 0, 3)
-		if channelTradeNo != "" {
-			parts = append(parts, "官方交易号："+channelTradeNo)
+	channel := strings.TrimSpace(item.ChannelTradeNo)
+	provider := strings.TrimSpace(item.ProviderTradeNo)
+	if channel == "" && provider == "" {
+		if platform != "" {
+			return platform
 		}
-		if providerTradeNo != "" {
-			label := "商户单号："
-			if model.NormalizePaymentMethod(item.PaymentMethod) == model.PaymentMethodStripe {
-				label = "Stripe 单号："
-			}
-			parts = append(parts, label+providerTradeNo)
-		}
-		if platformTradeNo != "" {
-			parts = append(parts, "平台订单号："+platformTradeNo)
-		}
-		return strings.Join(parts, "\n")
-	}
-	if platformTradeNo != "" {
-		return platformTradeNo
+		return fmt.Sprintf("%s-%d", item.OrderType, item.OrderId)
 	}
 
-	return fmt.Sprintf("%s-%d", item.OrderType, item.OrderId)
+	// Match formatInvoiceTradeReferences: keep the first label for each value.
+	method := model.NormalizePaymentMethod(item.PaymentMethod)
+	actual := model.NormalizePaymentMethod(item.ActualPaymentMethod)
+	parts := make([]string, 0, 3)
+	if channel != "" {
+		label := "第三方交易单号："
+		switch {
+		case actual == "wechat_pay" || actual == "wxpay" || method == "wxpay":
+			label = "微信支付交易单号："
+		case actual == "alipay" || method == "alipay":
+			label = "支付宝交易号："
+		}
+		parts = append(parts, label+channel)
+	}
+	if provider != "" && provider != channel {
+		label := "商户单号："
+		if method == model.PaymentMethodStripe {
+			label = "Stripe 单号："
+		}
+		parts = append(parts, label+provider)
+	}
+	if platform != "" && platform != provider && platform != channel {
+		parts = append(parts, "平台订单号："+platform)
+	}
+	return strings.Join(parts, "\n")
 }
 
 func invoiceDetailBillOrderTime(item model.InvoiceRequestItem) int64 {
