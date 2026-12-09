@@ -49,6 +49,7 @@ export default function InvoicesTab({
   renderInvoiceSendStatusTag,
   viewInvoiceDetailBill,
   viewInvoiceServiceConfirmation,
+  openInvoiceDetail,
   openInvoiceReviewModal,
   openResendInvoiceEmailModal,
   invoiceFilters,
@@ -291,13 +292,24 @@ export default function InvoicesTab({
       },
     );
 
-    if (isReviewMode) {
-      columns.push({
-        title: t('操作'),
-        key: 'action',
-        width: 260,
-        render: (_, record) => (
+    const detailButton = (record) => (
+      <Button
+        size='small'
+        theme='outline'
+        onClick={() => openInvoiceDetail(record)}
+      >
+        {t('详情')}
+      </Button>
+    );
+
+    columns.push({
+      title: t('操作'),
+      key: 'action',
+      width: isReviewMode ? 320 : 100,
+      render: (_, record) =>
+        isReviewMode ? (
           <Space wrap>
+            {detailButton(record)}
             <Button
               size='small'
               theme='outline'
@@ -343,12 +355,22 @@ export default function InvoicesTab({
               </Button>
             ) : null}
           </Space>
+        ) : (
+          detailButton(record)
         ),
-      });
-    }
+    });
 
     return columns;
-  }, [userIsAdmin, activeTab, t]);
+  }, [
+    userIsAdmin,
+    activeTab,
+    t,
+    openInvoiceDetail,
+    viewInvoiceDetailBill,
+    viewInvoiceServiceConfirmation,
+    openInvoiceReviewModal,
+    openResendInvoiceEmailModal,
+  ]);
 
   return (
     <>
