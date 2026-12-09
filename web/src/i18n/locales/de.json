@@ -7882,6 +7882,7 @@
     "支付宝（Stripe）": "Alipay (Stripe)",
     "银行卡（Stripe）": "Bank Card (Stripe)",
     "已成功同步": "Successfully synced",
+    "已成功同步 {{count}} 条支付单号": "Erfolgreich {{count}} Zahlungsreferenz(en) synchronisiert",
     "条支付单号": "payment reference(s)",
     "发票支付单号已是最新": "Invoice payment references are up to date",
     "若通过第三方收单渠道付款，上表已同步列示对应支付机构的交易单号及平台订单号，便于与支付账单核对。": "If paid through a third-party acquiring channel, the transaction numbers and platform order numbers from the corresponding payment institutions are listed in the table above for reconciliation with your payment statements.",

@@ -327,16 +327,19 @@ try {
     else if (name.endsWith('-normal') || name === 'detail-mixed-refs')
       assert.equal(pages, 1, `${name}: ordinary invoice fits one page`);
     if (name === 'detail-mixed-refs') {
+      // Payment label might be split across lines in PDF text extraction
+      const textCompact = text.replace(/[\n\s]+/g, '');
       assert.ok(
-        text.includes('微信支付（Stripe）'),
+        textCompact.includes('微信支付（Stripe）'),
         `${name}: Stripe WeChat payment label`,
       );
+      // Trade numbers might be split across lines too
       assert.ok(
-        text.includes('2026110823001422481401879745'),
+        textCompact.includes('2026110823001422481401879745'),
         `${name}: Alipay channel trade number`,
       );
       assert.ok(
-        text.includes('4500000552202611079674601573'),
+        textCompact.includes('4500000552202611079674601573'),
         `${name}: WeChat channel trade number`,
       );
     }

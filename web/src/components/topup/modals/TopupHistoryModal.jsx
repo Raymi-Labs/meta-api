@@ -225,6 +225,9 @@ function getInvoicePaymentLabelForItem(item) {
   }
   if (item?.payment_method === 'stripe' && item?.actual_payment_method) {
     const actualMethod = item.actual_payment_method.toLowerCase();
+    if (actualMethod === 'stripe') {
+      return label;
+    }
     let methodLabel;
     if (actualMethod === 'wechat_pay' || actualMethod === 'wxpay') {
       methodLabel = invoiceText`微信支付`;
@@ -435,26 +438,18 @@ function formatInvoiceTradeReferences(item) {
   }
 
   const refs = [];
+  const pushRef = (label, value) => refs.push({ label, value: String(value ?? '') });
   const actualPaymentMethod = item?.actual_payment_method?.toLowerCase();
   const paymentMethod = item?.payment_method?.toLowerCase();
 
   // 1. Official third-party trade number
   if (hasChannelTradeNo) {
     if (actualPaymentMethod === 'wechat_pay' || actualPaymentMethod === 'wxpay' || paymentMethod === 'wxpay') {
-      refs.push({
-        label: '微信支付交易单号',
-        value: item.channel_trade_no,
-      });
+      pushRef(i18n.t('微信支付交易单号'), item.channel_trade_no);
     } else if (actualPaymentMethod === 'alipay' || paymentMethod === 'alipay') {
-      refs.push({
-        label: '支付宝交易号',
-        value: item.channel_trade_no,
-      });
+      pushRef(i18n.t('支付宝交易号'), item.channel_trade_no);
     } else {
-      refs.push({
-        label: '第三方交易单号',
-        value: item.channel_trade_no,
-      });
+      pushRef(i18n.t('第三方交易单号'), item.channel_trade_no);
     }
   }
 
@@ -465,24 +460,15 @@ function formatInvoiceTradeReferences(item) {
     item.provider_trade_no !== item.trade_no
   ) {
     if (paymentMethod === 'stripe') {
-      refs.push({
-        label: 'Stripe 单号',
-        value: item.provider_trade_no,
-      });
+      pushRef(i18n.t('Stripe 单号'), item.provider_trade_no);
     } else {
-      refs.push({
-        label: '商户单号',
-        value: item.provider_trade_no,
-      });
+      pushRef(i18n.t('商户单号'), item.provider_trade_no);
     }
   }
 
   // 3. Platform order number
   if (hasTradeNo && item.trade_no !== item.channel_trade_no && item.trade_no !== item.provider_trade_no) {
-    refs.push({
-      label: '平台订单号',
-      value: item.trade_no,
-    });
+    pushRef(i18n.t('平台订单号'), item.trade_no);
   }
 
   return refs;
@@ -588,7 +574,7 @@ function buildInvoicePrintHtml(invoice, stampUrl = '', options = {}) {
                 <td>${tradeRefDisplay}</td>
                 <td class="center">${cell(parties)}</td>
                 <td class="center">${cell(item?.product_name)}</td>
-                <td class="center">${cell(getInvoicePaymentLabelForItem(item))}</td>
+                <td class="center payment-col">${cell(getInvoicePaymentLabelForItem(item))}</td>
                 <td class="money">${cell(formatInvoicePaymentAmount(item))}</td>
                 <td class="center time-cell">${cell(formatInvoiceTime(item?.complete_time || item?.create_time))}</td>
               </tr>
@@ -632,6 +618,7 @@ function buildInvoicePrintHtml(invoice, stampUrl = '', options = {}) {
     .center { text-align: center; }
     .money { text-align: right; white-space: nowrap; }
     .time-cell { white-space: nowrap; word-break: keep-all; }
+    .payment-col { word-break: normal; overflow-wrap: break-word; }
     .summary { margin: 6px 20px 6px; padding: 7px 10px; border: 1px solid #b9c7d7; background: #f7f9fc; font-size: 13px; line-height: 1.3; }
     .summary div { margin: 1px 0; }
     .notes { margin: 6px 20px 0; }
@@ -664,7 +651,7 @@ function buildInvoicePrintHtml(invoice, stampUrl = '', options = {}) {
           <th style="width: 20%;">订单编码/交易号</th>
           <th style="width: 11%;">付款方/收款方</th>
           <th style="width: 9%;">商品/套餐</th>
-          <th style="width: 10%;">支付渠道</th>
+          <th style="width: 11%;">支付渠道</th>
           <th style="width: 9%;">支付金额</th>
           <th style="width: 13%;">支付时间</th>
         </tr>
@@ -2398,12 +2385,12 @@ const TopupHistoryModal = ({
       } else {
         const syncedCount = data?.synced || 0;
         if (syncedCount > 0) {
-          Toast.success({ content: t(`已成功同步 ${syncedCount} 条支付单号`) });
+          Toast.success({ content: t('已成功同步 {{count}} 条支付单号', { count: syncedCount }) });
         } else {
           Toast.success({ content: t('发票支付单号已是最新') });
         }
       }
-      await loadInvoiceList(1, 10, appliedFilters);
+      await refreshInvoices();
     } catch (error) {
       Toast.error({ content: t('同步支付单号失败') });
     } finally {
@@ -2888,7 +2875,7 @@ const TopupHistoryModal = ({
         printInvoiceServiceConfirmation={printInvoiceServiceConfirmation}
         printInvoiceDetail={printInvoiceDetail}
         formatInvoiceTradeReferences={formatInvoiceTradeReferences}
-        isAdmin={isAdmin(userState.user)}
+        isAdmin={userIsAdmin}
         onSyncPaymentRefs={syncInvoicePaymentRefs}
         syncPaymentRefsLoading={syncPaymentRefsLoading}
       />
