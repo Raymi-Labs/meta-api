@@ -306,25 +306,108 @@ func (e *NewAPIError) ToOpenAIError() OpenAIError {
 	return result
 }
 
+// claudeStandardErrorTypes are the Anthropic Messages API error types. Once a
+// stream has committed HTTP 200, clients and downstream relays can only classify
+// an SSE error event by this field; anything else ("<nil>", placeholders,
+// provider codes) is commonly treated as a 500.
+var claudeStandardErrorTypes = map[string]struct{}{
+	"invalid_request_error": {},
+	"authentication_error":  {},
+	"permission_error":      {},
+	"not_found_error":       {},
+	"request_too_large":     {},
+	"rate_limit_error":      {},
+	"api_error":             {},
+	"overloaded_error":      {},
+}
+
+func standardClaudeErrorType(value string) (string, bool) {
+	normalized := strings.ToLower(strings.TrimSpace(value))
+	_, ok := claudeStandardErrorTypes[normalized]
+	return normalized, ok
+}
+
+// claudeErrorTypeForStatus derives a standard type from the status this error is
+// (or would be) returned with. Unlisted 4xx stay client errors; anything else
+// is a server error, so a real upstream 5xx is never reported as a 4xx.
+func claudeErrorTypeForStatus(statusCode int) string {
+	switch statusCode {
+	case http.StatusBadRequest:
+		return "invalid_request_error"
+	case http.StatusUnauthorized:
+		return "authentication_error"
+	case http.StatusForbidden:
+		return "permission_error"
+	case http.StatusNotFound:
+		return "not_found_error"
+	case http.StatusRequestEntityTooLarge:
+		return "request_too_large"
+	case http.StatusTooManyRequests:
+		return "rate_limit_error"
+	case 529:
+		return "overloaded_error"
+	}
+	if statusCode >= 400 && statusCode < 500 {
+		return "invalid_request_error"
+	}
+	return "api_error"
+}
+
+// upstreamClaudeErrorType returns the first standard candidate (e.g. an
+// Anthropic body parsed as a generic error carries type but a nil code), and
+// otherwise maps the HTTP status. Placeholders such as "upstream_error" and
+// provider-specific types are never forwarded. On a 5xx only server types are
+// accepted: a 4xx type in the body would make clients treat a service fault as
+// their own request error.
+func upstreamClaudeErrorType(statusCode int, candidates ...string) string {
+	for _, candidate := range candidates {
+		errorType, ok := standardClaudeErrorType(candidate)
+		if !ok {
+			continue
+		}
+		if statusCode >= http.StatusInternalServerError && errorType != "api_error" && errorType != "overloaded_error" {
+			continue
+		}
+		return errorType
+	}
+	return claudeErrorTypeForStatus(statusCode)
+}
+
+func claudeErrorTypeFromOpenAI(openAIError OpenAIError, statusCode int) string {
+	var code string
+	switch value := openAIError.Code.(type) {
+	case string:
+		code = value
+	case ErrorCode:
+		code = string(value)
+	}
+	return upstreamClaudeErrorType(statusCode, openAIError.Type, code)
+}
+
 func (e *NewAPIError) ToClaudeError() ClaudeError {
 	var result ClaudeError
 	switch e.errorType {
 	case ErrorTypeOpenAIError:
+		result.Message = e.Error()
 		if openAIError, ok := e.RelayError.(OpenAIError); ok {
-			result = ClaudeError{
-				Message: e.Error(),
-				Type:    fmt.Sprintf("%v", openAIError.Code),
-			}
+			result.Type = claudeErrorTypeFromOpenAI(openAIError, e.StatusCode)
 		}
 	case ErrorTypeClaudeError:
 		if claudeError, ok := e.RelayError.(ClaudeError); ok {
+			// Copy only: RelayError keeps the raw type for ToOpenAIError and logs.
 			result = claudeError
+			result.Type = upstreamClaudeErrorType(e.StatusCode, claudeError.Type)
 		}
 	default:
+		// Local errors keep their established non-empty "new_api_error" type;
+		// the HTTP status remains authoritative for non-stream responses.
 		result = ClaudeError{
 			Message: e.Error(),
 			Type:    string(e.errorType),
 		}
+	}
+	if trimmed := strings.TrimSpace(result.Type); trimmed == "" || strings.EqualFold(trimmed, "<nil>") {
+		result.Type = claudeErrorTypeForStatus(e.StatusCode)
 	}
 	if e.errorCode != ErrorCodeCountTokenFailed {
 		result.Message = common.MaskSensitiveInfo(result.Message)

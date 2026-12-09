@@ -1222,6 +1222,10 @@ func resolveClaudeErrorStatusCode(claudeError *types.ClaudeError, fallbackStatus
 		return http.StatusUnauthorized
 	case "permission_error":
 		return http.StatusForbidden
+	case "not_found_error":
+		return http.StatusNotFound
+	case "request_too_large":
+		return http.StatusRequestEntityTooLarge
 	case "invalid_request_error":
 		return http.StatusBadRequest
 	case "rate_limit_error":

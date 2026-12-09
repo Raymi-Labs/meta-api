@@ -137,10 +137,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		// Map "request body too large" to 413 so clients can handle it correctly
 		if common.IsRequestBodyTooLargeError(err) || errors.Is(err, common.ErrRequestBodyTooLarge) {
 			newAPIError = newRequestBodyTooLargeRelayError(c, 0)
-		} else if relayFormat == types.RelayFormatDecisions {
-			newAPIError = types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 		} else {
-			newAPIError = types.NewError(err, types.ErrorCodeInvalidRequest)
+			newAPIError = requestValidationRelayError(err)
 		}
 		return
 	}
@@ -240,7 +238,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		contains, words := service.CheckSensitiveText(meta.CombineText)
 		if contains {
 			logger.LogWarn(c, fmt.Sprintf("user sensitive words detected: %s", strings.Join(words, ", ")))
-			newAPIError = types.NewError(err, types.ErrorCodeSensitiveWordsDetected)
+			newAPIError = types.NewErrorWithStatusCode(errors.New(string(types.ErrorCodeSensitiveWordsDetected)), types.ErrorCodeSensitiveWordsDetected, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 			healthRequest.ExcludeUserError(relayInfo.UsingGroup)
 			return
 		}
@@ -620,6 +618,22 @@ func newRequestBodyTooLargeRelayError(c *gin.Context, actualBytes int64) *types.
 	}, http.StatusRequestEntityTooLarge, types.ErrOptionWithSkipRetry())
 }
 
+// requestValidationRelayError reports parse/validation failures as client
+// faults on every relay format. Typed validator errors (e.g. max_tokens_exceeded
+// with its param) keep their code and cause; only the legacy local 500 default
+// is lowered, so callers do not retry or report a service fault.
+func requestValidationRelayError(err error) *types.NewAPIError {
+	var existing *types.NewAPIError
+	if errors.As(err, &existing) {
+		if existing.StatusCode == 0 || existing.StatusCode == http.StatusInternalServerError {
+			existing.StatusCode = http.StatusBadRequest
+		}
+		types.ErrOptionWithSkipRetry()(existing)
+		return existing
+	}
+	return types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+}
+
 func appendUniqueInt(ids []int, id int) []int {
 	for _, existing := range ids {
 		if existing == id {
@@ -702,7 +716,8 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 			if capabilityErr := service.InputCapabilitySelectionError(c); capabilityErr != nil {
 				return nil, capabilityErr
 			}
-			return nil, types.NewError(fmt.Errorf("分组 %s 下模型 %s 的可用渠道不存在（retry）", selectGroup, info.OriginModelName), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
+			// No eligible channel is temporary unavailability; lookup failures above stay 500.
+			return nil, types.NewErrorWithStatusCode(fmt.Errorf("分组 %s 下模型 %s 的可用渠道不存在（retry）", selectGroup, info.OriginModelName), types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
 		}
 
 		newAPIError := middleware.SetupContextForSelectedChannel(c, channel, info.OriginModelName)

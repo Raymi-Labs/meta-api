@@ -235,7 +235,7 @@ func selectChannelWithConcurrency(
 // acquireFixedChannelCapacityWithWait 为必须锁定渠道的请求申请容量，例如任务 remix。
 func acquireFixedChannelCapacityWithWait(c *gin.Context, channel *model.Channel) (func(), *types.NewAPIError) {
 	if channel == nil {
-		return nil, types.NewError(errors.New("channel is nil"), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
+		return nil, types.NewErrorWithStatusCode(errors.New("channel is nil"), types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
 	}
 	if !middleware.ChannelConcurrencyEnabled() {
 		if service.VMCapacityEnabled(channel) {
@@ -353,9 +353,11 @@ func getChannelCapacityCandidates(
 		)
 	}
 	if len(channels) == 0 {
-		return nil, selectGroup, types.NewError(
+		// No eligible channel is temporary unavailability; lookup failures above stay 500.
+		return nil, selectGroup, types.NewErrorWithStatusCode(
 			fmt.Errorf("分组 %s 下模型 %s 的可用渠道不存在（capacity）", selectGroup, info.OriginModelName),
 			types.ErrorCodeGetChannelFailed,
+			http.StatusServiceUnavailable,
 			types.ErrOptionWithSkipRetry(),
 		)
 	}

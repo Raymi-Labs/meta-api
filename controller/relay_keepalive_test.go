@@ -208,9 +208,11 @@ func TestRelayRequestKeepAlivePreservesValidationJSON(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"claude-sonnet-4-20250514","stream":true}`))
 	c.Request.Header.Set("Content-Type", "application/json")
 	Relay(c, types.RelayFormatClaude)
-	// Preserve the local validation status; this port only changes heartbeat
-	// ownership, not the existing invalid-request error mapping.
-	require.Equal(t, http.StatusInternalServerError, recorder.Code)
+	// A prompt validation failure finishes inside the first-ping grace, so it
+	// keeps a native JSON body and its client-error status instead of SSE.
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
 	require.Contains(t, recorder.Header().Get("Content-Type"), "application/json")
 	require.NotContains(t, recorder.Body.String(), "event: ping")
+	require.NotContains(t, recorder.Body.String(), "<nil>")
+	require.Contains(t, recorder.Body.String(), `"type":"error"`)
 }

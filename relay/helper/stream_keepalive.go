@@ -31,6 +31,30 @@ type keepAliveEvidence struct {
 
 const requestKeepAliveWriterKey = "request_keepalive_writer"
 
+// DefaultInitialStreamPingDelay is the grace before the first request-level
+// heartbeat commits HTTP 200. Production streaming 400s mostly return within
+// 1-3s, so a 3s grace keeps them as native HTTP 400 instead of 200 SSE errors,
+// while staying below the ~4s idle cutoff observed for some callers. The steady
+// interval (MaxPingInterval) is unaffected.
+// Note: .agents/notes/implemented/bug-fix/2026-12-09-claude-error-status-and-keepalive-grace.md
+const DefaultInitialStreamPingDelay = 3 * time.Second
+
+// initialStreamPingDelay is a variable only so tests can shorten real waits.
+var initialStreamPingDelay = DefaultInitialStreamPingDelay
+
+// initialStreamPingWait never returns a non-positive wait: a zero timer would
+// commit HTTP 200 immediately and defeat the grace for prompt failures.
+func initialStreamPingWait(period time.Duration) time.Duration {
+	if period <= 0 {
+		period = NormalizeStreamPingInterval(period)
+	}
+	delay := initialStreamPingDelay
+	if delay <= 0 {
+		delay = DefaultInitialStreamPingDelay
+	}
+	return min(period, delay)
+}
+
 func requestKeepAliveWriter(c *gin.Context) *streamKeepAliveWriter {
 	value, _ := c.Get(requestKeepAliveWriterKey)
 	writer, _ := value.(*streamKeepAliveWriter)
@@ -161,8 +185,8 @@ func canReplayBeforeOutput(c *gin.Context, format types.RelayFormat) bool {
 
 // StartStreamKeepAlive covers preparation and retry gaps. Nested HTTP attempts
 // borrow an active request heartbeat, so returning from one attempt cannot stop
-// it. The first heartbeat waits at most one second, preserving ordinary JSON errors
-// and headers for requests that finish promptly.
+// it. The first heartbeat waits min(period, initialStreamPingDelay), preserving
+// ordinary JSON errors and HTTP status for requests that fail promptly.
 func StartStreamKeepAlive(c *gin.Context, interval time.Duration, format types.RelayFormat) func() {
 	if c == nil || c.Writer == nil || c.Request == nil || c.Request.Context().Err() != nil {
 		return func() {}
@@ -196,6 +220,8 @@ func StartStreamKeepAlive(c *gin.Context, interval time.Duration, format types.R
 	w := &streamKeepAliveWriter{ResponseWriter: c.Writer, cancel: cancel, done: make(chan struct{}), pingContext: pingContext, format: format, evidence: evidence}
 	c.Writer = w
 	c.Set(requestKeepAliveWriterKey, w)
+	period := NormalizeStreamPingInterval(interval)
+	firstPing := initialStreamPingWait(period)
 	go func() {
 		defer close(w.done)
 		defer cancel()
@@ -205,8 +231,7 @@ func StartStreamKeepAlive(c *gin.Context, interval time.Duration, format types.R
 				logger.LogError(pingContext, "request keepalive panic")
 			}
 		}()
-		period := NormalizeStreamPingInterval(interval)
-		ticker := time.NewTimer(min(period, time.Second))
+		ticker := time.NewTimer(firstPing)
 		defer ticker.Stop()
 		for {
 			select {
@@ -236,4 +261,3 @@ func StreamPing(c *gin.Context, format types.RelayFormat) error {
 	}
 	return PingData(c)
 }
-

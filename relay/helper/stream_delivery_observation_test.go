@@ -64,6 +64,9 @@ func TestStreamDeliveryObservationWriteFailureIsNotDelivery(t *testing.T) {
 }
 
 func TestStreamKeepAliveEarlyFirstFrameRealHTTP(t *testing.T) {
+	// Shorten the real 3s grace so the plumbing is exercised quickly; the
+	// constant itself is pinned by TestInitialStreamPingWait.
+	setInitialStreamPingDelayForTest(t, 200*time.Millisecond)
 	for _, format := range []types.RelayFormat{types.RelayFormatOpenAI, types.RelayFormatOpenAIResponses, types.RelayFormatClaude} {
 		t.Run(string(format), func(t *testing.T) {
 			released := make(chan struct{})
@@ -94,7 +97,7 @@ func TestStreamKeepAliveEarlyFirstFrameRealHTTP(t *testing.T) {
 			resp, err := server.Client().Do(req)
 			require.NoError(t, err)
 			defer resp.Body.Close()
-			require.Less(t, time.Since(start), 3*time.Second, "first frame must precede a short idle timeout even with legacy interval")
+			require.Less(t, time.Since(start), 2*time.Second, "a legacy interval must not delay the first frame past the initial grace")
 			reader := bufio.NewReader(resp.Body)
 			line, err := reader.ReadString('\n')
 			require.NoError(t, err)
