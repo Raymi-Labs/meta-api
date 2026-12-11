@@ -56,6 +56,9 @@ func ChannelInputCapabilityError(c *gin.Context, ch *model.Channel, requestedMod
 	if c == nil || c.Request == nil || ch == nil {
 		return nil
 	}
+	if constant.IsDeepSeekToolPath(c.Request.URL.Path) && ch.Type != constant.ChannelTypeDeepSeek {
+		return inputCapabilityError("deepseek_tool_channel_required")
+	}
 	switch ch.Type {
 	case constant.ChannelTypeAnthropic, constant.ChannelTypeAws, constant.ChannelTypeVertexAi:
 	default:
@@ -88,6 +91,9 @@ func inputCapabilityError(code string) *types.NewAPIError {
 	message := "当前可用渠道无法将 video_url 转换为 Claude Messages；请改用支持视频输入的模型与渠道，或移除视频后重试。"
 	if code == "unsupported_endpoint" {
 		message = "当前可用渠道尚未实现 Responses 协议转换；请改用该模型支持的接口，或选择支持 Responses 的渠道。"
+	}
+	if code == "deepseek_tool_channel_required" {
+		message = "DeepSeek 网页工具仅支持 DeepSeek 类型渠道。"
 	}
 	return types.NewErrorWithStatusCode(errors.New(message), types.ErrorCode(code), http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 }

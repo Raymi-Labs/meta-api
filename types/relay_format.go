@@ -14,6 +14,7 @@ const (
 	RelayFormatAliTTS                                = "ali_tts"
 	RelayFormatRerank                                = "rerank"
 	RelayFormatDecisions                             = "decisions"
+	RelayFormatDeepSeekTool                          = "deepseek_tool"
 	RelayFormatEmbedding                             = "embedding"
 
 	RelayFormatTask    = "task"

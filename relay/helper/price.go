@@ -2,7 +2,7 @@ package helper
 
 import (
 	"fmt"
-	"github.com/tidwall/sjson"
+	"math"
 	"net/http"
 	"strings"
 
@@ -20,6 +20,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
+	"github.com/tidwall/sjson"
 )
 
 const defaultConservativeCompletionTokens = 4096
@@ -392,6 +393,10 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (types
 	timeRatio := timeRatioInfo.EffectiveRatio()
 
 	modelPrice, success := ratio_setting.GetModelPrice(info.OriginModelName, true)
+	deepSeekTool := info.RelayFormat == types.RelayFormatDeepSeekTool
+	if deepSeekTool && (!success || modelPrice < 0) {
+		return types.PriceData{}, fmt.Errorf("configure a non-negative per-call price for %s", info.OriginModelName)
+	}
 	// 如果没有配置价格，则使用默认价格
 	if !success {
 		defaultPrice, ok := ratio_setting.GetDefaultModelPriceMap()[info.OriginModelName]
@@ -401,7 +406,17 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (types
 			modelPrice = defaultPrice
 		}
 	}
-	quota := int(modelPrice * common.QuotaPerUnit * groupRatioInfo.GroupRatio * timeRatio)
+	rawQuota := modelPrice * common.QuotaPerUnit * groupRatioInfo.GroupRatio * timeRatio
+	quota := int(rawQuota)
+	if deepSeekTool {
+		quota, err = billingexpr.QuotaRoundChecked(math.Trunc(rawQuota))
+		if err != nil {
+			return types.PriceData{}, err
+		}
+		if quota == 0 && modelPrice > 0 && groupRatioInfo.GroupRatio > 0 && timeRatio > 0 {
+			return types.PriceData{}, fmt.Errorf("effective per-call price for %s is below one quota unit", info.OriginModelName)
+		}
+	}
 
 	// 免费模型检测（与 ModelPriceHelper 对齐）
 	freeModel := false
@@ -414,6 +429,7 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (types
 
 	priceData := types.PriceData{
 		FreeModel:      freeModel,
+		UsePrice:       deepSeekTool,
 		ModelPrice:     modelPrice,
 		Quota:          quota,
 		GroupRatioInfo: groupRatioInfo,
