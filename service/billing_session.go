@@ -482,7 +482,7 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 
 		session := &BillingSession{
 			relayInfo: relayInfo,
-			funding:   &WalletFunding{userId: relayInfo.UserId, requireAvailableQuota: relayInfo.ImageRequestCount > 0 || relayInfo.TaskRelayInfo != nil || relayInfo.RelayFormat == types.RelayFormatAliTTS || (relayInfo.RelayMode == relayconstant.RelayModeAudioSpeech && relayInfo.ForcePreConsume), requestID: synchronousFundingRequestID(relayInfo)},
+			funding:   &WalletFunding{userId: relayInfo.UserId, requireAvailableQuota: relayInfo.ImageRequestCount > 0 || relayInfo.TaskRelayInfo != nil || relayInfo.RelayFormat == types.RelayFormatAliTTS || relayInfo.RelayFormat == types.RelayFormatDeepSeekTool || (relayInfo.RelayMode == relayconstant.RelayModeAudioSpeech && relayInfo.ForcePreConsume), requestID: synchronousFundingRequestID(relayInfo)},
 		}
 		if apiErr := session.preConsume(c, preConsumedQuota); apiErr != nil {
 			return nil, apiErr
@@ -549,10 +549,12 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 	}
 }
 
-// Async, realtime and forced image reservations remain unproven until their
-// full later settlement/refund lifecycle has an attributable durable contract.
+// Async, realtime and other forced reservations use their own lifecycle.
 func synchronousFundingRequestID(info *relaycommon.RelayInfo) string {
-	if info == nil || info.TaskRelayInfo != nil || info.ForcePreConsume || info.RelayFormat == types.RelayFormatOpenAIRealtime {
+	if info == nil || info.TaskRelayInfo != nil || info.RelayFormat == types.RelayFormatOpenAIRealtime {
+		return ""
+	}
+	if info.ForcePreConsume && info.RelayFormat != types.RelayFormatDeepSeekTool {
 		return ""
 	}
 	return info.RequestId
