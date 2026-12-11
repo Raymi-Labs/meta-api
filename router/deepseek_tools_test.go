@@ -10,8 +10,11 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/QuantumNous/new-api/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -32,11 +35,18 @@ func TestDeepSeekWebToolsRelayAndBilling(t *testing.T) {
 		method, path, auth, contentType, body string
 	}
 	responses := make(chan upstreamResponse, 1)
+	const oversizedPage = `{"url":"https://example.com/large"}`
 	requests := make(chan upstreamRequest, 5)
 	calls := api.relayTo(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		assert.NoError(t, err)
 		requests <- upstreamRequest{r.Method, r.URL.Path, r.Header.Get("Authorization"), r.Header.Get("Content-Type"), string(body)}
+		if string(body) == oversizedPage {
+			// The upstream can declare an oversized page without allocating it in this test.
+			w.Header().Set("Content-Length", "1073741824")
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		select {
 		case response := <-responses:
 			w.Header().Set("Content-Type", "application/json")
@@ -58,7 +68,7 @@ func TestDeepSeekWebToolsRelayAndBilling(t *testing.T) {
 	require.NoError(t, model.DB.First(&other, 1).Error)
 	deepseek := model.Channel{
 		Id: 2, Name: "DeepSeek web fixture", Type: constant.ChannelTypeDeepSeek,
-		Status: common.ChannelStatusEnabled, Key: "web-tool-provider-key", BaseURL: common.GetPointer(other.GetBaseURL() + "/"),
+		Status: common.ChannelStatusEnabled, Key: "web-tool-provider-key", BaseURL: common.GetPointer(other.GetBaseURL() + "/v1/"),
 		Group: "default", Models: searchModel + "," + fetchModel,
 	}
 	require.NoError(t, model.DB.Create(&deepseek).Error)
@@ -91,6 +101,11 @@ func TestDeepSeekWebToolsRelayAndBilling(t *testing.T) {
 	w = api.relayCall(token, http.MethodPost, constant.DeepSeekSearchPath, searchPayload)
 	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), "per-call price")
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"deepseek-web-search":0.000000001}`))
+	w = api.relayCall(token, http.MethodPost, constant.DeepSeekSearchPath, searchPayload)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	require.Contains(t, w.Body.String(), "one quota unit")
+	require.Zero(t, calls.Load())
 	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(configuredPrices))
 
 	require.NoError(t, model.DB.Model(&model.Ability{}).Where("channel_id = ?", deepseek.Id).Update("enabled", false).Error)
@@ -108,6 +123,9 @@ func TestDeepSeekWebToolsRelayAndBilling(t *testing.T) {
 		{"search success", constant.DeepSeekSearchPath, searchPayload, ` { "results": [{"title":"first","content":""},{"title":"second"}] } `, 200, 0.00075},
 		{"fetch success", constant.DeepSeekFetchPath, fetchPayload, `{"title":"","content":"# Article","other":9007199254740993}`, 200, 0.001},
 		{"search empty", constant.DeepSeekSearchPath, searchPayload, `{"results":[]}`, 200, 0},
+		{"search placeholders", constant.DeepSeekSearchPath, searchPayload, `{"results":[null,{}]}`, 200, 0},
+		{"invalid JSON", constant.DeepSeekFetchPath, fetchPayload, `{"content":"incomplete"`, 200, 0},
+		{"page content is not a provider error", constant.DeepSeekFetchPath, fetchPayload, `{"content":"no available accounts in group fixture"}`, 200, 0.001},
 		{"fetch empty", constant.DeepSeekFetchPath, fetchPayload, `{"title":"Only title","content":" \n "}`, 200, 0},
 		{"fetch failure", constant.DeepSeekFetchPath, fetchPayload, `{"error":{"param":null,"message":"not found"}}`, 404, 0},
 		{"search server error", constant.DeepSeekSearchPath, searchPayload, `{"results":[{"title":"ignore on error"}]}`, 500, 0},
@@ -141,6 +159,7 @@ func TestDeepSeekWebToolsRelayAndBilling(t *testing.T) {
 				assert.NoError(collect, model.DB.First(&storedToken, token.Id).Error)
 				assert.Equal(collect, before-charged, storedUser.Quota)
 				assert.Equal(collect, tokenBefore.RemainQuota-charged, storedToken.RemainQuota)
+				assert.Equal(collect, tokenBefore.UsedQuota+charged, storedToken.UsedQuota)
 			}, time.Second, 10*time.Millisecond)
 			var countAfter int64
 			require.NoError(t, logs.Count(&countAfter).Error)
@@ -163,4 +182,102 @@ func TestDeepSeekWebToolsRelayAndBilling(t *testing.T) {
 			require.Contains(t, log.Other, `"deepseek_tool":"`+tool+`"`)
 		})
 	}
+	// A rejected or empty call must leave *all* payer counters unchanged, not just the wallet.
+	assertRefunded := func(t *testing.T, before model.Token, wallet int) {
+		t.Helper()
+		require.EventuallyWithT(t, func(a *assert.CollectT) {
+			var after model.Token
+			assert.NoError(a, model.DB.First(&after, before.Id).Error)
+			assert.Equal(a, before.RemainQuota, after.RemainQuota)
+			assert.Equal(a, before.UsedQuota, after.UsedQuota)
+			assert.Equal(a, wallet, api.personalQuota(user))
+		}, time.Second, time.Millisecond*10)
+	}
+	for _, tc := range []upstreamResponse{{200, `{"results":[]}`}, {429, `{"error":{"message":"slow down"}}`}} {
+		t.Run("unlimited refund "+http.StatusText(tc.status), func(t *testing.T) {
+			var before model.Token
+			require.NoError(t, model.DB.First(&before, searchOnly.Id).Error)
+			wallet := api.personalQuota(user)
+			responses <- tc
+			w := api.relayCall(searchOnly, http.MethodPost, constant.DeepSeekSearchPath, searchPayload)
+			require.Equal(t, tc.status, w.Code)
+			<-requests
+			assertRefunded(t, before, wallet)
+		})
+	}
+	t.Run("private diagnostic only in admin log", func(t *testing.T) {
+		old := constant.ErrorLogEnabled
+		constant.ErrorLogEnabled = true
+		t.Cleanup(func() { constant.ErrorLogEnabled = old })
+		for _, status := range []int{429, 200} {
+			var before model.Token
+			require.NoError(t, model.DB.First(&before, token.Id).Error)
+			wallet := api.personalQuota(user)
+			responses <- upstreamResponse{status, `{"error":{"code":"no_available_accounts","message":"fixture-private-detail"}}`}
+			w := api.relayCall(token, http.MethodPost, constant.DeepSeekSearchPath, searchPayload)
+			<-requests
+			require.Equal(t, status, w.Code)
+			require.Contains(t, w.Body.String(), types.ModelBusyMessage)
+			require.NotContains(t, w.Body.String(), "fixture-private-detail")
+			if status == 429 {
+				require.Equal(t, "7", w.Header().Get("Retry-After"))
+			}
+			var log model.Log
+			require.NoError(t, model.LOG_DB.Where("user_id = ? AND type = ?", user.Id, model.LogTypeError).Order("id desc").First(&log).Error)
+			require.Contains(t, log.Other, "fixture-private-detail")
+			require.NotContains(t, log.Content, "fixture-private-detail")
+			assertRefunded(t, before, wallet)
+		}
+	})
+	t.Run("oversized page costs nothing", func(t *testing.T) {
+		var before model.Token
+		require.NoError(t, model.DB.First(&before, token.Id).Error)
+		wallet := api.personalQuota(user)
+		attempts := calls.Load()
+		w := api.relayCall(token, http.MethodPost, constant.DeepSeekFetchPath, oversizedPage)
+		require.Equal(t, http.StatusBadGateway, w.Code)
+		require.Contains(t, w.Body.String(), "size limit")
+		require.Equal(t, attempts+1, calls.Load())
+		<-requests
+		assertRefunded(t, before, wallet)
+	})
+	t.Run("channel admission before upstream", func(t *testing.T) {
+		settings := operation_setting.GetChannelConcurrencySetting()
+		old := *settings
+		t.Cleanup(func() { *settings = old })
+		settings.Enabled = true
+		settings.WaitTimeoutMs = 15
+		settings.DefaultMaxConcurrency = 1
+		var before model.Token
+		require.NoError(t, model.DB.First(&before, token.Id).Error)
+		wallet := api.personalQuota(user)
+		held := middleware.AcquireChannelCapacityForChannel(&deepseek, "fixture-held")
+		require.True(t, held.Acquired)
+		defer held.Release()
+		attempts := calls.Load()
+		w := api.relayCall(token, http.MethodPost, constant.DeepSeekSearchPath, searchPayload)
+		require.Equal(t, http.StatusServiceUnavailable, w.Code)
+		require.NotEmpty(t, w.Header().Get("Retry-After"))
+		require.Equal(t, attempts, calls.Load())
+		assertRefunded(t, before, wallet)
+		held.Release()
+		usage, err := middleware.QueryChannelCapacityUsages([]int{deepseek.Id}, time.Minute)
+		require.NoError(t, err)
+		settings.DefaultRpmLimit = int(usage[deepseek.Id].RpmUsed) + 1
+		responses <- upstreamResponse{200, `{"results":[]}`}
+		w = api.relayCall(token, http.MethodPost, constant.DeepSeekSearchPath, searchPayload)
+		require.Equal(t, 200, w.Code)
+		<-requests
+		assertRefunded(t, before, wallet)
+		var otherBefore model.Token
+		require.NoError(t, model.DB.First(&otherBefore, searchOnly.Id).Error)
+		w = api.relayCall(searchOnly, http.MethodPost, constant.DeepSeekSearchPath, searchPayload)
+		require.Equal(t, 429, w.Code)
+		require.NotEmpty(t, w.Header().Get("Retry-After"))
+		require.Equal(t, attempts+1, calls.Load())
+		assertRefunded(t, otherBefore, wallet)
+		active, err := middleware.QueryChannelConcurrency(deepseek.Id)
+		require.NoError(t, err)
+		require.Zero(t, active)
+	})
 }

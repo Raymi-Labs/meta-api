@@ -413,6 +413,9 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (types
 		if err != nil {
 			return types.PriceData{}, err
 		}
+		if quota == 0 && modelPrice > 0 && groupRatioInfo.GroupRatio > 0 && timeRatio > 0 {
+			return types.PriceData{}, fmt.Errorf("effective per-call price for %s is below one quota unit", info.OriginModelName)
+		}
 	}
 
 	// 免费模型检测（与 ModelPriceHelper 对齐）

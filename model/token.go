@@ -672,6 +672,10 @@ func increaseTokenQuotaWithResolvedToken(token *Token, quota int) error {
 	if token.PackageEnabled {
 		return increaseTokenQuotaWithPackage(token, quota)
 	}
+	// Mirror the usage-only debit: an unlimited token did not spend remain_quota.
+	if token.UnlimitedQuota {
+		return updateTokenUsageOnly(token.Id, -quota)
+	}
 	if common.RedisEnabled {
 		gopool.Go(func() {
 			err := cacheIncrTokenQuota(token.Key, int64(quota))

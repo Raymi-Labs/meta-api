@@ -2,7 +2,6 @@ package controller
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,14 +18,17 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
+
+const maxDeepSeekToolResponseBytes = 32 << 20
 
 func RelayDeepSeekTool(c *gin.Context) {
 	path := c.Request.URL.Path
 	info := relaycommon.GenRelayInfoDeepSeekTool(c)
 	respondError := func(err *types.NewAPIError) {
 		service.MarkRequestFailure(c, err)
-		c.AbortWithStatusJSON(err.StatusCode, gin.H{"error": err.ToOpenAIError()})
+		c.AbortWithStatusJSON(err.StatusCode, gin.H{"error": err.ForClient(info.RequestId).ToOpenAIError()})
 	}
 	if info.ChannelType != constant.ChannelTypeDeepSeek {
 		respondError(types.NewErrorWithStatusCode(errors.New("DeepSeek web tools require a DeepSeek channel"), "deepseek_tool_channel_required", http.StatusBadRequest))
@@ -52,7 +54,7 @@ func RelayDeepSeekTool(c *gin.Context) {
 	if base == "" {
 		base = constant.ChannelBaseURLs[constant.ChannelTypeDeepSeek]
 	}
-	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, strings.TrimRight(base, "/")+path, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, strings.TrimSuffix(strings.TrimRight(base, "/"), "/v1")+path, bytes.NewReader(payload))
 	if err != nil {
 		respondError(types.NewErrorWithStatusCode(errors.New("invalid DeepSeek channel base URL"), types.ErrorCodeDoRequestFailed, http.StatusBadGateway))
 		return
@@ -81,6 +83,21 @@ func RelayDeepSeekTool(c *gin.Context) {
 		defer info.Billing.Refund(c)
 	}
 
+	// Distribute has selected the channel, group and key. Admission must not rotate
+	// that key or replay an upstream call after a rejection.
+	channel, err := model.CacheGetChannel(info.ChannelId)
+	if err != nil || channel == nil || channel.Type != constant.ChannelTypeDeepSeek {
+		respondError(types.NewErrorWithStatusCode(errors.New("selected DeepSeek channel unavailable"), types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable))
+		return
+	}
+	release, capacityErr := acquireFixedChannelCapacityWithWait(c, channel)
+	if capacityErr != nil {
+		respondError(capacityErr)
+		return
+	}
+	if release != nil {
+		defer release()
+	}
 	resp, err := upstream.Do(req)
 	if err != nil {
 		respondError(types.NewErrorWithStatusCode(errors.New("DeepSeek web tool request failed"), types.ErrorCodeDoRequestFailed, http.StatusBadGateway))
@@ -88,13 +105,16 @@ func RelayDeepSeekTool(c *gin.Context) {
 	}
 	defer resp.Body.Close()
 	info.SetFirstResponseTime()
-	data, err := io.ReadAll(resp.Body)
+	data, err := readDeepSeekToolResponse(resp, maxDeepSeekToolResponseBytes)
 	if err != nil {
-		respondError(types.NewErrorWithStatusCode(errors.New("unable to read DeepSeek web tool response"), types.ErrorCodeBadResponseBody, http.StatusBadGateway))
+		respondError(types.NewErrorWithStatusCode(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway))
 		return
 	}
 
-	success := resp.StatusCode == http.StatusOK && deepSeekToolHasResult(path, data)
+	if retryAfter := resp.Header.Get("Retry-After"); retryAfter != "" {
+		c.Header("Retry-After", retryAfter)
+	}
+	success, upstreamErr := deepSeekToolOutcome(path, resp.StatusCode, data)
 	c.Set(service.RequestOutcomeKey, success)
 	if success {
 		if info.Billing != nil {
@@ -105,27 +125,77 @@ func RelayDeepSeekTool(c *gin.Context) {
 			}
 		}
 		recordDeepSeekToolConsumption(c, info, path, price)
-	} else if resp.StatusCode >= http.StatusBadRequest {
-		err := fmt.Errorf("DeepSeek web tool returned HTTP %d", resp.StatusCode)
-		service.MarkRequestFailure(c, types.NewErrorWithStatusCode(err, types.ErrorCodeBadResponseStatusCode, resp.StatusCode))
-	}
-	if retryAfter := resp.Header.Get("Retry-After"); retryAfter != "" {
-		c.Header("Retry-After", retryAfter)
+	} else if upstreamErr != nil {
+		if upstreamErr.PrivateAvailabilityMessage() != "" {
+			respondError(upstreamErr)
+			return
+		}
+		service.MarkRequestFailure(c, upstreamErr)
 	}
 	c.Data(resp.StatusCode, resp.Header.Get("Content-Type"), data)
 }
 
-func deepSeekToolHasResult(path string, data []byte) bool {
-	if path == constant.DeepSeekSearchPath {
-		var result struct {
-			Results []json.RawMessage `json:"results"`
+func readDeepSeekToolResponse(resp *http.Response, limit int64) ([]byte, error) {
+	tooLarge := errors.New("DeepSeek web tool response exceeds size limit")
+	if resp.ContentLength > limit {
+		return nil, tooLarge
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, errors.New("unable to read DeepSeek web tool response")
+	}
+	if int64(len(data)) > limit {
+		return nil, tooLarge
+	}
+	return data, nil
+}
+
+// Only inspect protocol fields: never classify search results or fetched page text as errors.
+func deepSeekToolOutcome(path string, status int, data []byte) (bool, *types.NewAPIError) {
+	var root gjson.Result
+	if gjson.ValidBytes(data) {
+		root = gjson.ParseBytes(data)
+	}
+	detail := root.Get("error")
+	if status >= http.StatusBadRequest || (status == http.StatusOK && detail.Exists() && detail.Type != gjson.Null) {
+		var provider types.OpenAIError
+		if detail.IsObject() {
+			_ = common.UnmarshalJsonStr(detail.Raw, &provider)
+		} else if detail.Type == gjson.String {
+			provider.Message = detail.Str
 		}
-		return common.Unmarshal(data, &result) == nil && len(result.Results) > 0
+		if provider.Message == "" {
+			provider.Message = root.Get("message").String()
+		}
+		if provider.Message == "" {
+			provider.Message = fmt.Sprintf("DeepSeek web tool returned HTTP %d", status)
+		}
+		err := types.WithOpenAIError(provider, status)
+		err.UpstreamStatusCode = status
+		return false, err
 	}
-	var result struct {
-		Content string `json:"content"`
+	if status != http.StatusOK {
+		return false, nil
 	}
-	return common.Unmarshal(data, &result) == nil && strings.TrimSpace(result.Content) != ""
+	if path == constant.DeepSeekSearchPath {
+		results := root.Get("results")
+		found := false
+		if results.IsArray() {
+			results.ForEach(func(_, item gjson.Result) bool {
+				// An actual search hit has a URL or title. A null/empty placeholder is not billable.
+				for _, field := range []string{"url", "title"} {
+					if v := item.Get(field); v.Type == gjson.String && strings.TrimSpace(v.Str) != "" {
+						found = true
+						return false
+					}
+				}
+				return true
+			})
+		}
+		return found, nil
+	}
+	content := root.Get("content")
+	return path == constant.DeepSeekFetchPath && content.Type == gjson.String && strings.TrimSpace(content.Str) != "", nil
 }
 
 func recordDeepSeekToolConsumption(c *gin.Context, info *relaycommon.RelayInfo, path string, price types.PriceData) {

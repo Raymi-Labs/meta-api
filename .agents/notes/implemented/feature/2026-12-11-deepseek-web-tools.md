@@ -10,15 +10,15 @@ ChatShare3 需要用 Meta API 令牌调用 DeepSeek 网页搜索和抓取。现�
 
 两个 `/v1/tools` POST 复用 TokenAuth、令牌限流、模型请求限流和 Distribute。路径决定虚拟模型，客户 JSON 中的字段不参与内部选路。常规、亲和和指定渠道的候选都经过协议能力检查，DeepSeek 是这两个端点支持的渠道类型。
 
-网关用选中渠道的基址和 Key 提交原始 JSON，由 DeepSeek 验证参数并抓取网页。网关保留上游 HTTP 状态、响应正文、Content-Type 和 Retry-After，禁止重定向和重试。计费判断只读取 200 响应的 `results` 或 `content`。
+网关用选中渠道的基址和 Key 提交原始 JSON，由 DeepSeek 验证参数并抓取网页。取得固定价预留后、发起唯一一次上游 HTTP 请求前，在同一选中渠道执行既有并发/RPM 容量准入。拒绝不出站并退预扣，取得的并发名额覆盖响应读取并在所有出口释放。网关不跟随重定向，也不重发 429。常规上游状态、正文、Content-Type 和 Retry-After 原样返回；结构化账号池或无可用渠道错误沿用[错误公开规则](../bug-fix/2026-12-07-account-pool-error-privacy.md)，客户端只见公开原因，管理员诊断保留经脱敏的原始错误。HTTP 200 内的错误对象也不能触发结算，不扫描网页正文查错误词。
 
-模型固定价复用分组和时段倍率，通过 BillingSession 预扣。钱包复用既有原子预留和账本，防止并发请求共用同一余额。Search 以 `results` 数组非空为成功，Fetch 以非空白 `content` 为成功。成功记录普通消费日志，`billing_unit` 为 `request`，`deepseek_tool` 区分 `search` 和 `fetch`。失败和空结果走统一退款。
+模型固定价复用分组和时段倍率，通过 BillingSession 预扣。钱包复用既有原子预留和账本，防止并发请求共用同一余额。Search 要求 `results` 至少含一项带非空标题或网址的结果，空占位不计费，Fetch 以非空白 `content` 为成功。成功记录普通消费日志，`billing_unit` 为 `request`，`deepseek_tool` 区分 `search` 和 `fetch`。失败和空结果走统一退款。普通无限额令牌的扣、退只调整已用量；剩余额度不参与，套餐令牌仍走套餐账本。
 
 [DeepSeek 原生 Responses](../bug-fix/2026-10-18-deepseek-native-responses.md) 继续定义生成请求的协议、适配与历史字段，本篇定义独立工具的选路与账单。关于 DeepSeek 余额和推理后缀的功能地图条目仍指向原实现，独立工具有自己的入口。
 
 ## Official API
 
-Search 的 `query` 为 1–128 个 Unicode 字符且不能全为空白，`count` 为 1–50、默认 10，`ori_question` 可空、非空时 1–128 字符，`localization` 默认为空 IP 字符串，`need_content` 默认为 false。计费只看 `results` 是否非空，各项 `content` 可以为空。[网页搜索](https://api-docs.deepseek.com/zh-cn/api/search/)
+Search 的 `query` 为 1–128 个 Unicode 字符且不能全为空白，`count` 为 1–50、默认 10，`ori_question` 可空、非空时 1–128 字符，`localization` 默认为空 IP 字符串，`need_content` 默认为 false。计费检查 `results` 中是否有结果项，各项 `content` 可以为空。[网页搜索](https://api-docs.deepseek.com/zh-cn/api/search/)
 
 Fetch 的 `url` 最长 8192 字符，要求带 host 的 HTTP/HTTPS 地址且不能含用户凭据。响应为 `title` 和 Markdown `content`，计费检查正文。[网页抓取](https://api-docs.deepseek.com/zh-cn/api/fetch/)
 
@@ -37,8 +37,8 @@ Fetch 的 `url` 最长 8192 字符，要求带 host 的 HTTP/HTTPS 地址且不�
 
 ## Consequences
 
-管理员必须为启用的工具显式设固定价。额度不足或缺价会在出站前拒绝。上游超限原样返回，客户端自行安排下一次尝试。响应缓冲到完整读取后再判断是否收费。这两个接口复用现有 GORM 账本表，无数据库迁移。
+管理员必须为启用的工具显式设固定价。额度不足、缺价、非零有效价格小于一个最小额度单位均在出站前拒绝；显式零价或零倍率与既有免费策略一致。基址若已带 `/v1` 不重复拼接。上游超限原样返回，客户端自行安排下一次尝试。响应解码前有 32 MiB 上限，同时检查声明长度和实际读取量（包括没有 Content-Length 的响应）。超限不传递不完整正文，返回 502 并退款。这两个接口复用现有 GORM 账本表，无数据库迁移。
 
 ## Verification
 
-`go test ./router -run '^TestDeepSeekWebToolsRelayAndBilling$' -count=1` 通过。通过真实中继路由连接本地 HTTP 上游和 SQLite，覆盖双接口鉴权、模型白名单、按路径选模型、错误渠道拒绝、原始字节、钱包与令牌扣退、消费日志和 429 单次提交。未连接真实 DeepSeek 付费账号，也未运行 MySQL 或 PostgreSQL 实机。
+`go test ./router -run '^TestDeepSeekWebToolsRelayAndBilling$' -count=1` 通过。通过真实中继路由连接本地 HTTP 上游和 SQLite，覆盖双接口鉴权、模型白名单、按路径选模型、错误渠道拒绝、原始字节、钱包与令牌扣退、消费日志和 429 单次提交。另覆盖无限额令牌的两个计数、满渠道零出站、跨令牌 RPM、错误公开投影、正文误判、超大及分块响应边界。未用真实 DeepSeek 付费账号。
