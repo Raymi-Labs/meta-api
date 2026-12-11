@@ -9,7 +9,6 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -137,7 +136,8 @@ func EnqueueInviteCommissionFromTopUpTx(tx *gorm.DB, topUp *TopUp) error {
 	if !common.InviteCommissionConfigured() && !common.GetInviteTierSettings().Enabled {
 		return nil
 	}
-	if operation_setting.Price <= 0 || math.IsNaN(operation_setting.Price) || math.IsInf(operation_setting.Price, 0) {
+	pricing := currentInviteCommissionPricing()
+	if !validPaymentMoney(pricing.price) {
 		common.SysError(fmt.Sprintf("skip invite commission for top-up %d: invalid payment price setting", topUp.Id))
 		return nil
 	}
@@ -146,7 +146,7 @@ func EnqueueInviteCommissionFromTopUpTx(tx *gorm.DB, topUp *TopUp) error {
 	// The row lock serializes payment reversal so a reversed order cannot be
 	// re-enqueued in the gap between validation and ledger creation.
 	dbTopUp := &TopUp{}
-	query := tx.Select("id", "user_id", "trade_no", "money", "paid_money", "paid_currency", "presentment_money", "presentment_currency", "payment_method", "payment_provider", "complete_time", "status")
+	query := tx.Select("id", "user_id", "amount", "trade_no", "money", "paid_money", "paid_currency", "presentment_money", "presentment_currency", "payment_method", "payment_provider", "complete_time", "status")
 	if !common.UsingSQLite {
 		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
@@ -157,19 +157,17 @@ func EnqueueInviteCommissionFromTopUpTx(tx *gorm.DB, topUp *TopUp) error {
 		return nil
 	}
 
-	paidMoney, ok := dbTopUp.CNYPaymentAmount()
-	if !ok {
+	basis, ok, amountErr := dbTopUp.inviteCommissionAmounts(pricing)
+	if errors.Is(amountErr, errStripeCommissionPricing) {
 		return nil
 	}
-
-	baseQuota, amountErr := inviteBaseQuota(paidMoney)
 	if amountErr != nil {
 		return amountErr
 	}
-	if baseQuota <= 0 {
+	if !ok || basis.baseQuota <= 0 {
 		return nil
 	}
-	return enqueueInviteCommissionWithDB(tx, dbTopUp.UserId, dbTopUp.TradeNo, dbTopUp.CompleteTime, baseQuota, decimal.NewFromFloat(paidMoney))
+	return enqueueInviteCommissionWithDB(tx, dbTopUp.UserId, dbTopUp.TradeNo, dbTopUp.CompleteTime, basis.baseQuota, basis.paidCNY())
 }
 
 // EnqueueInviteCommissionFromSubscriptionOrderTx 将“订阅支付成功”纳入邀请返佣口径。
@@ -186,7 +184,8 @@ func EnqueueInviteCommissionFromSubscriptionOrderTx(tx *gorm.DB, order *Subscrip
 	if !common.InviteCommissionConfigured() && !common.GetInviteTierSettings().Enabled {
 		return nil
 	}
-	if operation_setting.Price <= 0 || math.IsNaN(operation_setting.Price) || math.IsInf(operation_setting.Price, 0) {
+	pricing := currentInviteCommissionPricing()
+	if !validPaymentMoney(pricing.price) {
 		common.SysError(fmt.Sprintf("skip invite commission for subscription order %d: invalid payment price setting", order.Id))
 		return nil
 	}
@@ -206,7 +205,7 @@ func EnqueueInviteCommissionFromSubscriptionOrderTx(tx *gorm.DB, order *Subscrip
 		return nil
 	}
 
-	baseQuota, amountErr := inviteBaseQuota(dbOrder.Money)
+	baseQuota, amountErr := pricing.inviteBaseQuota(dbOrder.Money)
 	if amountErr != nil {
 		return amountErr
 	}
@@ -217,7 +216,7 @@ func EnqueueInviteCommissionFromSubscriptionOrderTx(tx *gorm.DB, order *Subscrip
 	return enqueueInviteCommissionWithDB(tx, dbOrder.UserId, dbOrder.TradeNo, dbOrder.CompleteTime, baseQuota, decimal.NewFromFloat(dbOrder.Money))
 }
 
-func enqueueInviteCommissionWithDB(db *gorm.DB, inviteeUserID int, tradeNo string, completeTime int64, baseQuota int64, paidAmounts ...decimal.Decimal) error {
+func enqueueInviteCommissionWithDB(db *gorm.DB, inviteeUserID int, tradeNo string, completeTime int64, baseQuota int64, paidCNY decimal.Decimal) error {
 	if db == nil {
 		return errors.New("db is nil")
 	}
@@ -229,12 +228,8 @@ func enqueueInviteCommissionWithDB(db *gorm.DB, inviteeUserID int, tradeNo strin
 	// 检查是否启用档位返佣系统
 	settings := common.GetInviteTierSettings()
 	if settings.Enabled {
-		paid := decimal.NewFromInt(baseQuota).Mul(decimal.NewFromFloat(operation_setting.Price)).Div(decimal.NewFromFloat(common.QuotaPerUnit))
-		if len(paidAmounts) > 0 {
-			paid = paidAmounts[0]
-		}
 		// 使用新版档位引擎
-		if err := enqueueTierBasedCommission(db, tradeNo, inviteeUserID, completeTime, baseQuota, paid); err != nil {
+		if err := enqueueTierBasedCommission(db, tradeNo, inviteeUserID, completeTime, baseQuota, paidCNY); err != nil {
 			return err
 		}
 		// 尝试标记被邀请人资格
@@ -732,7 +727,7 @@ func reconcilePendingInviteCommissionAmountTx(tx *gorm.DB, ledger *InviteCommiss
 		return InviteCommissionRiskReasonRedemptionNotCommissionable, nil
 	}
 	topUp := &TopUp{}
-	query := tx.Select("id", "money", "paid_money", "paid_currency", "presentment_money", "presentment_currency", "payment_method", "payment_provider", "status")
+	query := tx.Select("id", "amount", "trade_no", "money", "paid_money", "paid_currency", "presentment_money", "presentment_currency", "payment_method", "payment_provider", "status")
 	if !common.UsingSQLite {
 		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
@@ -753,32 +748,32 @@ func reconcilePendingInviteCommissionAmountTx(tx *gorm.DB, ledger *InviteCommiss
 		}
 		return "", nil
 	}
-	// Existing unversioned pending records retain the legacy reconciliation.
-	if operation_setting.Price <= 0 || math.IsNaN(operation_setting.Price) || math.IsInf(operation_setting.Price, 0) {
+	// Only unversioned pending records reprice from the successful payment.
+	pricing := currentInviteCommissionPricing()
+	if !validPaymentMoney(pricing.price) {
 		return "", errors.New("invalid payment price for legacy commission")
 	}
 
-	paidMoney, ok := topUp.CNYPaymentAmount()
+	basis, ok, amountErr := topUp.inviteCommissionAmounts(pricing)
+	if amountErr != nil {
+		return "", amountErr
+	}
 	if !ok {
 		return InviteCommissionRiskReasonPaidMoneyMissing, nil
 	}
 	if ledger.CommissionRate <= 0 || math.IsNaN(ledger.CommissionRate) || math.IsInf(ledger.CommissionRate, 0) {
 		return InviteCommissionRiskReasonPaymentSourceInvalid, nil
 	}
-
-	baseQuota := int64(decimal.NewFromFloat(paidMoney).
-		Mul(decimal.NewFromFloat(common.QuotaPerUnit)).
-		Div(decimal.NewFromFloat(operation_setting.Price)).IntPart())
-	if baseQuota <= 0 {
+	if basis.baseQuota <= 0 {
 		return InviteCommissionRiskReasonPaidMoneyMissing, nil
 	}
-	commissionQuota := int64(decimal.NewFromInt(int64(baseQuota)).
-		Mul(decimal.NewFromFloat(ledger.CommissionRate)).IntPart())
+	commissionQuota := decimal.NewFromInt(basis.baseQuota).
+		Mul(decimal.NewFromFloat(ledger.CommissionRate)).IntPart()
 	if commissionQuota <= 0 {
 		return InviteCommissionRiskReasonPaidMoneyMissing, nil
 	}
 
-	ledger.BaseQuota = int64(baseQuota)
+	ledger.BaseQuota = basis.baseQuota
 	ledger.CommissionQuota = commissionQuota
 	return "", nil
 }

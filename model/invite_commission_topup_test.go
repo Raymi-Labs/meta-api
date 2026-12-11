@@ -1,10 +1,12 @@
 package model
 
 import (
+	"math"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,21 +19,25 @@ func setupInviteCommissionTopUpTest(t *testing.T) {
 	originEnabled := common.InviterCommissionEnabled
 	originRate := common.InviterRechargeCommissionRate
 	originSecondLevelRate := common.InviterRechargeSecondLevelCommissionRate
-	originQuotaPerUnit := common.QuotaPerUnit
-	originPrice := operation_setting.Price
+	setInviteCommissionTestPrices(t, 1, 1, 1000)
 	t.Cleanup(func() {
 		common.InviterCommissionEnabled = originEnabled
 		common.InviterRechargeCommissionRate = originRate
 		common.InviterRechargeSecondLevelCommissionRate = originSecondLevelRate
-		common.QuotaPerUnit = originQuotaPerUnit
-		operation_setting.Price = originPrice
 	})
 
 	common.InviterCommissionEnabled = true
 	common.InviterRechargeCommissionRate = 0.1
 	common.InviterRechargeSecondLevelCommissionRate = 0
-	common.QuotaPerUnit = 1000
-	operation_setting.Price = 1
+}
+
+func setInviteCommissionTestPrices(t *testing.T, price, stripeUnitPrice, quotaPerUnit float64) {
+	t.Helper()
+	oldPrice, oldStripePrice, oldQuota := operation_setting.Price, setting.StripeUnitPrice, common.QuotaPerUnit
+	t.Cleanup(func() {
+		operation_setting.Price, setting.StripeUnitPrice, common.QuotaPerUnit = oldPrice, oldStripePrice, oldQuota
+	})
+	operation_setting.Price, setting.StripeUnitPrice, common.QuotaPerUnit = price, stripeUnitPrice, quotaPerUnit
 }
 
 func TestEnqueueInviteCommissionFromTopUp_CreatesAndSettlesTwoLevels(t *testing.T) {
@@ -251,25 +257,80 @@ func TestEnqueueInviteCommissionFromTopUp_UsesPaidMoneyAndDatabaseOrder(t *testi
 	assert.EqualValues(t, 1, count)
 }
 
-func TestEnqueueInviteCommissionFromTopUp_StripeUsesCNYPresentmentInsteadOfGrantedMoney(t *testing.T) {
+func TestInviteCommissionStripeSettlement(t *testing.T) {
+	for _, tc := range []struct {
+		trade, paidCurrency, displayCurrency string
+		paid, displayed                      float64
+		wantBase                             int64
+	}{
+		{"ref_usd_cny", "USD", "CNY", 3, 20.80, 50_000_000}, // 4% above the equivalent CNY 20
+		{"ref_usd", "USD", "", 3, 0, 50_000_000},
+		{"ref_usd_hkd", "USD", "HKD", 3, 24, 50_000_000},
+		{"ref_usd_zar", "USD", "ZAR", 3, 55, 50_000_000},
+		{"ref_discount", "USD", "CNY", 2.25, 15.60, 37_500_000}, // 100 units list for 3 USD
+		{"sub_wallet", "HKD", "", 150, 0, 2_500_000_000},        // positive Amount even with a sub prefix
+	} {
+		t.Run(tc.trade, func(t *testing.T) {
+			setupInviteCommissionTopUpTest(t)
+			setInviteCommissionTestPrices(t, 0.2, 0.03, 500_000)
+			owner := createInviteCommissionTestUser(t, "stripe_owner", 0)
+			buyer := createInviteCommissionTestUser(t, "stripe_buyer", owner.Id)
+			order := TopUp{UserId: buyer.Id, Amount: 100, Money: 120, TradeNo: tc.trade,
+				PaymentMethod: PaymentMethodStripe, Status: common.TopUpStatusPending}
+			require.NoError(t, DB.Create(&order).Error)
+			details := TopUpPaymentDetails{PaidMoney: tc.paid, PaidCurrency: tc.paidCurrency,
+				PresentmentMoney: tc.displayed, PresentmentCurrency: tc.displayCurrency}
+			require.NoError(t, RechargeWithPaymentDetails(order.TradeNo, "", "", details))
+			require.NoError(t, RechargeWithPaymentDetails(order.TradeNo, "", "", details))
+			setting.StripeUnitPrice = 0 // a versioned snapshot must still pay out
+			settled, skipped, processed, err := SettleInviteCommissionByBizDate("2099-01-01", 10)
+			require.NoError(t, err)
+			require.Equal(t, 1, processed)
+			require.Equal(t, 1, settled)
+			require.Zero(t, skipped)
+			var ledger InviteCommissionLedger
+			require.NoError(t, DB.Where("topup_trade_no = ?", tc.trade).First(&ledger).Error)
+			require.Equal(t, tc.wantBase, ledger.BaseQuota)
+			require.Equal(t, tc.wantBase/10, ledger.SettledQuota)
+			require.NoError(t, DB.First(owner, owner.Id).Error)
+			require.Equal(t, ledger.SettledQuota, owner.AffQuota)
+		})
+	}
+}
+
+func TestInviteCommissionStripeWalletAutoTopup(t *testing.T) {
 	setupInviteCommissionTopUpTest(t)
-
-	inviter := createInviteCommissionTestUser(t, "inviter_topup_stripe", 0)
-	invitee := createInviteCommissionTestUser(t, "invitee_topup_stripe", inviter.Id)
-	topUp := createInviteCommissionTopUp(t, invitee.Id, "topup_stripe_001", 100, 100, 80, common.TopUpStatusSuccess)
-	topUp.PaymentMethod = PaymentMethodStripe
-	topUp.PaymentProvider = PaymentProviderStripe
-	topUp.PaidCurrency = "USD"
-	topUp.PresentmentMoney = 80
-	topUp.PresentmentCurrency = "CNY"
-	require.NoError(t, DB.Save(topUp).Error)
-
-	require.NoError(t, EnqueueInviteCommissionFromTopUp(topUp))
-
+	setInviteCommissionTestPrices(t, 0.2, 0.03, 500_000)
+	require.NoError(t, DB.AutoMigrate(&WalletAutoTopup{}))
+	owner := createInviteCommissionTestUser(t, "auto_owner", 0)
+	buyer := createInviteCommissionTestUser(t, "auto_buyer", owner.Id)
+	rule := WalletAutoTopup{UserID: buyer.Id, State: AutoTopupArmed, PriceID: "test-price", Threshold: 1,
+		Quantity: 100, GrantMoney: 100, UnitMinor: 3, Currency: "USD"}
+	require.NoError(t, DB.Create(&rule).Error)
+	claimed, err := ClaimWalletAutoTopup(buyer.Id, rule.PriceID, 1)
+	require.NoError(t, err)
+	require.Regexp(t, "^auto_", claimed.Trade)
+	require.NoError(t, RechargeWithPaymentDetails(claimed.Trade, "", "", TopUpPaymentDetails{PaidMoney: 3, PaidCurrency: "USD"}))
 	var ledger InviteCommissionLedger
-	require.NoError(t, DB.Where("topup_trade_no = ?", topUp.TradeNo).First(&ledger).Error)
-	assert.Equal(t, int64(80000), ledger.BaseQuota)
-	assert.Equal(t, int64(8000), ledger.CommissionQuota)
+	require.NoError(t, DB.Where("topup_trade_no = ?", claimed.Trade).First(&ledger).Error)
+	require.Equal(t, int64(50_000_000), ledger.BaseQuota)
+	require.Equal(t, int64(5_000_000), ledger.CommissionQuota)
+}
+
+func TestInviteCommissionStripeSubscriptionMirrorKeepsCNYFallback(t *testing.T) {
+	setupInviteCommissionTopUpTest(t)
+	setInviteCommissionTestPrices(t, 0.2, 0.03, 500_000)
+	owner := createInviteCommissionTestUser(t, "stripe_sub_owner", 0)
+	buyer := createInviteCommissionTestUser(t, "stripe_sub_buyer", owner.Id)
+	order := TopUp{UserId: buyer.Id, Amount: 0, Money: 3, PaidMoney: 3, PaidCurrency: "CNY",
+		PresentmentMoney: 3, PresentmentCurrency: "CNY", PaymentProvider: PaymentProviderStripe,
+		PaymentMethod: PaymentMethodStripe, TradeNo: "sub_ref_invite_mirror", Status: common.TopUpStatusSuccess}
+	require.NoError(t, DB.Create(&order).Error)
+	require.NoError(t, EnqueueInviteCommissionFromTopUp(&order))
+	var ledger InviteCommissionLedger
+	require.NoError(t, DB.First(&ledger, "topup_trade_no = ?", order.TradeNo).Error)
+	require.Equal(t, int64(7_500_000), ledger.BaseQuota)
+	require.Equal(t, int64(750_000), ledger.CommissionQuota)
 }
 
 func TestEnqueueInviteCommissionFromTopUp_RejectsUnsuccessfulOrders(t *testing.T) {
@@ -346,61 +407,103 @@ func TestSettleInviteCommission_ReconcilesLegacyPendingTopUpLedger(t *testing.T)
 	assert.Equal(t, int64(8000), refreshedInviter.AffHistoryQuota)
 }
 
-func TestSettleInviteCommission_SkipsLegacyStripeWithoutPaidMoney(t *testing.T) {
-	setupInviteCommissionTopUpTest(t)
-
-	originDailyCap := common.InviterCommissionDailyCap
-	common.InviterCommissionDailyCap = 0
-	t.Cleanup(func() {
-		common.InviterCommissionDailyCap = originDailyCap
-	})
-
-	inviter := createInviteCommissionTestUser(t, "inviter_stripe_missing_paid", 0)
-	invitee := createInviteCommissionTestUser(t, "invitee_stripe_missing_paid", inviter.Id)
-	topUp := createInviteCommissionTopUp(t, invitee.Id, "stripe_missing_paid_001", 100, 100, 0, common.TopUpStatusSuccess)
-	topUp.PaymentMethod = PaymentMethodStripe
-	topUp.PaymentProvider = PaymentProviderStripe
-	require.NoError(t, DB.Save(topUp).Error)
-	ledger := &InviteCommissionLedger{
-		InviteeUserId:   invitee.Id,
-		InviterUserId:   inviter.Id,
-		TopupTradeNo:    topUp.TradeNo,
-		BizDate:         "2026-01-01",
-		BaseQuota:       100000,
-		CommissionRate:  0.1,
-		CommissionQuota: 10000,
-		Status:          InviteCommissionStatusPending,
-		CreatedAt:       common.GetTimestamp(),
+func TestInviteCommissionStripeLegacyPending(t *testing.T) {
+	for _, tc := range []struct {
+		trade    string
+		amount   int64
+		paid     float64
+		currency string
+		wantBase int64
+	}{
+		{"ref_old", 100, 3, "USD", 50_000_000},
+		{"sub_wallet_old", 100, 3, "USD", 50_000_000},
+		{"sub_ref_old", 0, 3, "CNY", 7_500_000}, // subscription mirror keeps the real CNY basis
+		{"ref_missing_paid", 100, 0, "USD", 0},  // even a CNY presentment cannot replace settlement
+	} {
+		t.Run(tc.trade, func(t *testing.T) {
+			setupInviteCommissionTopUpTest(t)
+			setInviteCommissionTestPrices(t, 0.2, 0.03, 500_000)
+			inviter := createInviteCommissionTestUser(t, "legacy_owner", 0)
+			invitee := createInviteCommissionTestUser(t, "legacy_buyer", inviter.Id)
+			order := TopUp{UserId: invitee.Id, Amount: tc.amount, Money: 100, PaidMoney: tc.paid,
+				PaidCurrency: tc.currency, PaymentMethod: PaymentMethodStripe, TradeNo: tc.trade, Status: common.TopUpStatusSuccess}
+			if tc.paid == 0 {
+				order.PresentmentCurrency, order.PresentmentMoney = "CNY", 20.8
+			}
+			require.NoError(t, DB.Create(&order).Error)
+			ledger := InviteCommissionLedger{InviteeUserId: invitee.Id, InviterUserId: inviter.Id, TopupTradeNo: tc.trade,
+				BizDate: "2026-01-01", BaseQuota: 100000, CommissionRate: 0.1, CommissionQuota: 10000,
+				Status: InviteCommissionStatusPending, CreatedAt: common.GetTimestamp()}
+			require.NoError(t, DB.Create(&ledger).Error)
+			if tc.trade == "ref_old" {
+				// A settings error is recoverable. The source and its old pending award stay intact.
+				setting.StripeUnitPrice = 0
+				settled, skipped, attempted, err := SettleInviteCommissionByBizDate("2026-01-02", 10)
+				require.NoError(t, err)
+				require.Equal(t, 1, attempted)
+				require.Zero(t, settled+skipped)
+				require.NoError(t, DB.First(&ledger, ledger.Id).Error)
+				require.Equal(t, InviteCommissionStatusPending, ledger.Status)
+				require.Equal(t, 1, ledger.RetryCount)
+				setting.StripeUnitPrice = 0.03
+				require.NoError(t, DB.Model(&ledger).Update("next_retry_at", 0).Error)
+			}
+			settled, skipped, processed, err := SettleInviteCommissionByBizDate("2026-01-02", 10)
+			require.NoError(t, err)
+			require.Equal(t, 1, processed)
+			require.NoError(t, DB.First(&ledger, ledger.Id).Error)
+			if tc.wantBase == 0 {
+				require.Equal(t, 1, skipped)
+				require.Equal(t, InviteCommissionStatusSkipped, ledger.Status)
+				require.Equal(t, InviteCommissionRiskReasonPaidMoneyMissing, ledger.RiskReason)
+			} else {
+				require.Equal(t, 1, settled)
+				require.Equal(t, tc.wantBase, ledger.BaseQuota)
+			}
+			require.Equal(t, tc.wantBase/10, ledger.SettledQuota)
+		})
 	}
-	require.NoError(t, DB.Create(ledger).Error)
-
-	settled, skipped, processed, err := SettleInviteCommissionByBizDate("2026-01-02", 10)
-	require.NoError(t, err)
-	assert.Equal(t, 0, settled)
-	assert.Equal(t, 1, skipped)
-	assert.Equal(t, 1, processed)
-
-	var refreshedLedger InviteCommissionLedger
-	require.NoError(t, DB.First(&refreshedLedger, ledger.Id).Error)
-	assert.Equal(t, InviteCommissionStatusSkipped, refreshedLedger.Status)
-	assert.Equal(t, InviteCommissionRiskReasonPaidMoneyMissing, refreshedLedger.RiskReason)
-	assert.Equal(t, int64(0), refreshedLedger.SettledQuota)
 }
 
-func TestEnqueueInviteCommissionFromTopUp_StripeUSDWithoutCNYPresentmentIsSkipped(t *testing.T) {
+func TestInviteCommissionStripeSkipsInvalidPaymentOrPricing(t *testing.T) {
 	setupInviteCommissionTopUpTest(t)
-
-	inviter := createInviteCommissionTestUser(t, "inviter_stripe_usd", 0)
-	invitee := createInviteCommissionTestUser(t, "invitee_stripe_usd", inviter.Id)
-	topUp := createInviteCommissionTopUp(t, invitee.Id, "topup_stripe_usd_001", 100, 100, 3, common.TopUpStatusSuccess)
-	topUp.PaymentMethod = PaymentMethodStripe
-	topUp.PaymentProvider = PaymentProviderStripe
-	topUp.PaidCurrency = "USD"
-	require.NoError(t, DB.Save(topUp).Error)
-
-	require.NoError(t, EnqueueInviteCommissionFromTopUp(topUp))
-
-	var count int64
-	require.NoError(t, DB.Model(&InviteCommissionLedger{}).Where("topup_trade_no = ?", topUp.TradeNo).Count(&count).Error)
-	require.Zero(t, count)
+	owner := createInviteCommissionTestUser(t, "invalid_owner", 0)
+	buyer := createInviteCommissionTestUser(t, "invalid_buyer", owner.Id)
+	for _, tc := range []struct {
+		name, currency                     string
+		paid, stripeUnit, price, quotaUnit float64
+	}{
+		{"no_paid", "USD", 0, 0.03, 0.2, 500000},
+		{"no_currency", "", 3, 0.03, 0.2, 500000},
+		{"bad_currency", "US$", 3, 0.03, 0.2, 500000},
+		{"zero_unit", "USD", 3, 0, 0.2, 500000},
+		{"negative_unit", "USD", 3, -1, 0.2, 500000},
+		{"nan_unit", "USD", 3, math.NaN(), 0.2, 500000},
+		{"inf_unit", "USD", 3, math.Inf(1), 0.2, 500000},
+		{"zero_price", "USD", 3, 0.03, 0, 500000},
+		{"nan_price", "USD", 3, 0.03, math.NaN(), 500000},
+		{"zero_quota_unit", "USD", 3, 0.03, 0.2, 0},
+		{"negative_quota_unit", "USD", 3, 0.03, 0.2, -1},
+		{"nan_quota_unit", "USD", 3, 0.03, 0.2, math.NaN()},
+		{"inf_quota_unit", "USD", 3, 0.03, 0.2, math.Inf(1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setInviteCommissionTestPrices(t, tc.price, tc.stripeUnit, tc.quotaUnit)
+			order := TopUp{UserId: buyer.Id, Amount: 100, Money: 100, PaymentProvider: PaymentProviderStripe,
+				Status: common.TopUpStatusSuccess, TradeNo: tc.name, PaidMoney: tc.paid, PaidCurrency: tc.currency,
+				PresentmentMoney: 20.80, PresentmentCurrency: "CNY"}
+			require.NoError(t, DB.Create(&order).Error)
+			_, ok, err := order.inviteCommissionAmounts(currentInviteCommissionPricing())
+			require.False(t, ok)
+			if tc.name == "no_paid" || tc.name == "no_currency" || tc.name == "bad_currency" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, errStripeCommissionPricing)
+			}
+			require.NoError(t, EnqueueInviteCommissionFromTopUp(&order))
+			var count int64
+			require.NoError(t, DB.Model(&InviteCommissionLedger{}).Where("topup_trade_no = ?", tc.name).Count(&count).Error)
+			require.Zero(t, count)
+		})
+	}
 }

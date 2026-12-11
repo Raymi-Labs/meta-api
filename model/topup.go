@@ -10,6 +10,8 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -158,9 +160,10 @@ const (
 )
 
 var (
-	ErrPaymentMethodMismatch = errors.New("payment method mismatch")
-	ErrTopUpNotFound         = errors.New("top-up not found")
-	ErrTopUpStatusInvalid    = errors.New("top-up status invalid")
+	ErrPaymentMethodMismatch   = errors.New("payment method mismatch")
+	ErrTopUpNotFound           = errors.New("top-up not found")
+	ErrTopUpStatusInvalid      = errors.New("top-up status invalid")
+	errStripeCommissionPricing = errors.New("invalid Stripe wallet commission pricing")
 )
 
 type TopUpSearchParams struct {
@@ -276,7 +279,7 @@ func (topUp *TopUp) EffectivePaymentAmount() (float64, string, bool) {
 	return topUp.SettlementPaymentAmount()
 }
 
-// CNYPaymentAmount only returns amounts that are safe to use for invoices and CNY-denominated commissions.
+// CNYPaymentAmount returns the CNY amount used for invoices and non-Stripe or subscription-mirror commissions, including the legacy fallback.
 func (topUp *TopUp) CNYPaymentAmount() (float64, bool) {
 	if topUp == nil {
 		return 0, false
@@ -301,6 +304,104 @@ func (topUp *TopUp) CNYPaymentAmount() (float64, bool) {
 		return topUp.Money, true
 	}
 	return 0, false
+}
+
+// Read once per calculation or history scan so an option update cannot split a valuation.
+type inviteCommissionPricing struct {
+	price, stripeUnitPrice, quotaPerUnit float64
+}
+
+func currentInviteCommissionPricing() inviteCommissionPricing {
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
+	return inviteCommissionPricing{price: operation_setting.Price, stripeUnitPrice: setting.StripeUnitPrice, quotaPerUnit: common.QuotaPerUnit}
+}
+
+type inviteCommissionBasis struct {
+	baseQuota int64
+	// Keep the ratio exact until paidCNY truncates it for allocation.
+	cnyNumerator decimal.Decimal
+	cnyDivisor   decimal.Decimal
+}
+
+func (b inviteCommissionBasis) paidCNY() decimal.Decimal {
+	if b.cnyDivisor.Equal(decimal.NewFromInt(1)) {
+		return b.cnyNumerator
+	}
+	// The allocator floors to cents. A value just below a cent must stay below it.
+	paid, _ := b.cnyNumerator.QuoRem(b.cnyDivisor, int32(decimal.DivisionPrecision))
+	return paid
+}
+
+func isStripeWalletCommissionTopUp(topUp *TopUp) bool {
+	return topUp != nil &&
+		InferPaymentProvider(topUp.PaymentProvider, topUp.PaymentMethod) == PaymentProviderStripe &&
+		resolveTopUpPaymentOrderType(topUp) != PaymentOrderTypeSubscription
+}
+
+// inviteCommissionPaidCNY returns only the amount needed for qualification; it deliberately does not calculate quota.
+func (topUp *TopUp) inviteCommissionPaidCNY(pricing inviteCommissionPricing) (decimal.Decimal, decimal.Decimal, bool, error) {
+	if topUp == nil {
+		return decimal.Zero, decimal.Zero, false, nil
+	}
+	if !isStripeWalletCommissionTopUp(topUp) {
+		money, ok := topUp.CNYPaymentAmount()
+		if !ok {
+			return decimal.Zero, decimal.Zero, false, nil
+		}
+		return decimal.NewFromFloat(money), decimal.NewFromInt(1), true, nil
+	}
+
+	if !validPaymentMoney(topUp.PaidMoney) || NormalizePaymentCurrency(topUp.PaidCurrency) == "" {
+		return decimal.Zero, decimal.Zero, false, nil
+	}
+	if !validPaymentMoney(pricing.stripeUnitPrice) || !validPaymentMoney(pricing.price) {
+		common.SysError(fmt.Sprintf("Stripe top-up %d: %v (StripeUnitPrice=%g, Price=%g, QuotaPerUnit=%g)", topUp.Id, errStripeCommissionPricing, pricing.stripeUnitPrice, pricing.price, pricing.quotaPerUnit))
+		return decimal.Zero, decimal.Zero, false, errStripeCommissionPricing
+	}
+
+	return decimal.NewFromFloat(topUp.PaidMoney).Mul(decimal.NewFromFloat(pricing.price)),
+		decimal.NewFromFloat(pricing.stripeUnitPrice), true, nil
+}
+
+// inviteCommissionAmounts prices Stripe wallet payments in settlement currency.
+// Missing payment evidence makes the order ineligible; invalid pricing is reported so callers can skip safely.
+func (topUp *TopUp) inviteCommissionAmounts(pricing inviteCommissionPricing) (inviteCommissionBasis, bool, error) {
+	if topUp == nil {
+		return inviteCommissionBasis{}, false, nil
+	}
+	if !isStripeWalletCommissionTopUp(topUp) {
+		money, ok := topUp.CNYPaymentAmount()
+		if !ok {
+			return inviteCommissionBasis{}, false, nil
+		}
+		quota, err := pricing.inviteBaseQuota(money)
+		if err != nil {
+			return inviteCommissionBasis{}, false, err
+		}
+		return inviteCommissionBasis{
+			baseQuota: quota, cnyNumerator: decimal.NewFromFloat(money), cnyDivisor: decimal.NewFromInt(1),
+		}, true, nil
+	}
+
+	if !validPaymentMoney(topUp.PaidMoney) || NormalizePaymentCurrency(topUp.PaidCurrency) == "" {
+		return inviteCommissionBasis{}, false, nil
+	}
+	if !validPaymentMoney(pricing.stripeUnitPrice) || !validPaymentMoney(pricing.price) || !validPaymentMoney(pricing.quotaPerUnit) {
+		common.SysError(fmt.Sprintf("Stripe top-up %d: %v (StripeUnitPrice=%g, Price=%g, QuotaPerUnit=%g)", topUp.Id, errStripeCommissionPricing, pricing.stripeUnitPrice, pricing.price, pricing.quotaPerUnit))
+		return inviteCommissionBasis{}, false, errStripeCommissionPricing
+	}
+
+	paid := decimal.NewFromFloat(topUp.PaidMoney)
+	unit := decimal.NewFromFloat(pricing.stripeUnitPrice)
+	// Divide at integer precision to get the exact floor without a float conversion.
+	quota, _ := paid.Mul(decimal.NewFromFloat(pricing.quotaPerUnit)).QuoRem(unit, 0)
+	if quota.GreaterThan(decimal.NewFromInt(math.MaxInt64)) {
+		return inviteCommissionBasis{}, false, errors.New("commission amount overflow")
+	}
+	return inviteCommissionBasis{
+		baseQuota: quota.IntPart(), cnyNumerator: paid.Mul(decimal.NewFromFloat(pricing.price)), cnyDivisor: unit,
+	}, true, nil
 }
 
 func applyTopUpPaymentDetails(topUp *TopUp, details TopUpPaymentDetails) {

@@ -1,12 +1,15 @@
 package model
 
 import (
+	"errors"
 	"fmt"
+	"math/big"
+	"time"
+
 	"github.com/QuantumNous/new-api/common"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
-	"time"
 )
 
 func tryMarkInviteeQualified(tx *gorm.DB, inviteeUserId int, sourceTopupTradeNo string) error {
@@ -31,14 +34,25 @@ func tryMarkInviteeQualified(tx *gorm.DB, inviteeUserId int, sourceTopupTradeNo 
 	if err := tx.Where("user_id = ? AND status = ?", inviteeUserId, common.TopUpStatusSuccess).Find(&orders).Error; err != nil {
 		return err
 	}
-	total := decimal.Zero
+	pricing := currentInviteCommissionPricing()
+	total, threshold := new(big.Rat), big.NewRat(1, 1)
 	for _, order := range orders {
-		if money, ok := order.CNYPaymentAmount(); ok {
-			total = total.Add(decimal.NewFromFloat(money))
+		numerator, divisor, ok, err := order.inviteCommissionPaidCNY(pricing)
+		if errors.Is(err, errStripeCommissionPricing) {
+			continue // Other providers can still qualify this invitee.
+		}
+		if err != nil {
+			return err
+		}
+		if ok {
+			total.Add(total, new(big.Rat).Quo(numerator.Rat(), divisor.Rat()))
+			if total.Cmp(threshold) >= 0 {
+				break
+			}
 		}
 	}
 	now := common.GetTimestamp()
-	if total.LessThan(decimal.NewFromInt(1)) && !(user.CreatedAt > 0 && now >= user.CreatedAt+7*86400 && user.UsedQuota > 0) {
+	if total.Cmp(threshold) < 0 && !(user.CreatedAt > 0 && now >= user.CreatedAt+7*86400 && user.UsedQuota > 0) {
 		return nil
 	}
 	qualification := InviteeQualification{InviteeId: inviteeUserId, InviterId: user.InviterId, SourceTopupTradeNo: sourceTopupTradeNo, QualifiedAt: now, QualifiedMonth: time.Unix(now, 0).In(inviteBusinessLocation).Format("2006-01"), Status: 1}

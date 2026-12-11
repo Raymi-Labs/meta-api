@@ -217,6 +217,52 @@ func TestInviteTierPoolAdjustmentIdempotent(t *testing.T) {
 	require.NoError(t, DB.Model(&InviteCommissionLedger{}).Where("topup_trade_no LIKE ?", "invite-carry:%").Count(&n).Error)
 	require.Equal(t, int64(1), n)
 }
+
+func TestInviteTierPoolUsesStripeSettlementForPureUSDAndPresentmentOrders(t *testing.T) {
+	setupTierTest(t)
+	setInviteCommissionTestPrices(t, 0.2, 0.03, 500_000)
+	owner := createInviteCommissionTestUser(t, "stripe_pool_owner", 0)
+	buyer := createInviteCommissionTestUser(t, "stripe_pool_buyer", owner.Id)
+	when := time.Date(2026, 1, 10, 0, 0, 0, 0, inviteBusinessLocation).Unix()
+	for _, tc := range []struct {
+		trade, displayCurrency string
+		presentment            float64
+	}{
+		{"stripe_pool_usd", "", 0},
+		{"stripe_pool_usd_cny", "CNY", 20.8},
+	} {
+		order := &TopUp{UserId: buyer.Id, Amount: 100, Money: 120, PaidMoney: 3, PaidCurrency: "USD",
+			PresentmentMoney: tc.presentment, PresentmentCurrency: tc.displayCurrency, TradeNo: tc.trade,
+			PaymentMethod: PaymentMethodStripe, PaymentProvider: PaymentProviderStripe,
+			CompleteTime: when, Status: common.TopUpStatusSuccess}
+		require.NoError(t, DB.Create(order).Error)
+		ledger := InviteCommissionLedger{TopupTradeNo: tc.trade, SourceTradeNo: tc.trade, InviterUserId: owner.Id,
+			InviteeUserId: buyer.Id, CommissionLevel: 1, AmountVersion: 2, CommissionQuota: 10_000_000,
+			BaseQuota: 50_000_000, Status: InviteCommissionStatusPending, BizDate: "2026-01-10", ValidityState: "valid"}
+		scheduleInviteLedger(&ledger, when)
+		require.NoError(t, DB.Create(&ledger).Error)
+	}
+
+	now := time.Date(2026, 2, 1, 0, 0, 0, 0, inviteBusinessLocation).Unix()
+	t.Run("unpriced month stays open for retry", func(t *testing.T) {
+		setInviteCommissionTestPrices(t, 0.2, 0, 500_000)
+		require.ErrorIs(t, AdjustInvitePoolMonth("2026-01", now), errStripeCommissionPricing)
+		var closed int64
+		require.NoError(t, DB.Model(&InvitePoolMonth{}).Where("month = ? AND adjusted_at > 0", "2026-01").Count(&closed).Error)
+		require.Zero(t, closed)
+	})
+	require.NoError(t, AdjustInvitePoolMonth("2026-01", now))
+	for _, trade := range []string{"stripe_pool_usd", "stripe_pool_usd_cny"} {
+		var ledger InviteCommissionLedger
+		require.NoError(t, DB.First(&ledger, "topup_trade_no = ?", trade).Error)
+		require.Equal(t, int64(8_000_000), ledger.CommissionQuota)
+		require.Equal(t, int64(2_000_000), ledger.PoolDeduction)
+	}
+	var mark InvitePoolMonth
+	require.NoError(t, DB.First(&mark, "month = ?", "2026-01").Error)
+	require.Equal(t, "0.8", mark.Coefficient)
+}
+
 func TestInviteTierEarlyPayoutAndAdminUndo(t *testing.T) {
 	setupTierTest(t)
 	owner := createInviteCommissionTestUser(t, "early_owner", 0)

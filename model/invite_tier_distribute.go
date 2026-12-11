@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -33,17 +32,21 @@ func calculateTopUpBaseQuota(topUp *TopUp) (int64, error) {
 	if topUp == nil || topUp.Status != common.TopUpStatusSuccess {
 		return 0, errors.New("topup not paid")
 	}
-	money, ok := topUp.CNYPaymentAmount()
-	if !ok {
-		return 0, errors.New("missing paid CNY amount")
+	basis, ok, err := topUp.inviteCommissionAmounts(currentInviteCommissionPricing())
+	if err != nil {
+		return 0, err
 	}
-	return inviteBaseQuota(money)
+	if !ok {
+		return 0, errors.New("missing commissionable payment amount")
+	}
+	return basis.baseQuota, nil
 }
-func inviteBaseQuota(money float64) (int64, error) {
-	if money <= 0 || math.IsNaN(money) || math.IsInf(money, 0) || operation_setting.Price <= 0 || math.IsNaN(operation_setting.Price) || math.IsInf(operation_setting.Price, 0) || common.QuotaPerUnit <= 0 || math.IsNaN(common.QuotaPerUnit) || math.IsInf(common.QuotaPerUnit, 0) {
+
+func (pricing inviteCommissionPricing) inviteBaseQuota(money float64) (int64, error) {
+	if !validPaymentMoney(money) || !validPaymentMoney(pricing.price) || !validPaymentMoney(pricing.quotaPerUnit) {
 		return 0, errors.New("invalid commission amount settings")
 	}
-	q := decimal.NewFromFloat(money).Mul(decimal.NewFromFloat(common.QuotaPerUnit)).Div(decimal.NewFromFloat(operation_setting.Price)).Floor()
+	q := decimal.NewFromFloat(money).Mul(decimal.NewFromFloat(pricing.quotaPerUnit)).Div(decimal.NewFromFloat(pricing.price)).Floor()
 	if q.GreaterThan(decimal.NewFromInt(math.MaxInt64)) {
 		return 0, errors.New("commission amount overflow")
 	}

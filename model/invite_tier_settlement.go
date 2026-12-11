@@ -291,14 +291,15 @@ func AdjustInvitePoolMonth(month string, now int64) error {
 		if e := tx.Where("status = ? AND complete_time >= ? AND complete_time < ?", common.TopUpStatusSuccess, start.Unix(), end.Unix()).Find(&orders).Error; e != nil {
 			return e
 		}
+		pricing := currentInviteCommissionPricing()
 		base := decimal.Zero
 		for _, o := range orders {
-			if m, ok := o.CNYPaymentAmount(); ok {
-				q, e := inviteBaseQuota(m)
-				if e != nil {
-					return e
-				}
-				base = base.Add(decimal.NewFromInt(q))
+			basis, ok, e := o.inviteCommissionAmounts(pricing)
+			if e != nil {
+				return e
+			}
+			if ok {
+				base = base.Add(decimal.NewFromInt(basis.baseQuota))
 			}
 		}
 		var rows []InviteCommissionLedger

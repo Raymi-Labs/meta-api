@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-用户确认触发阈值、每笔实际扣款和到账额度，经 Stripe Checkout setup 授权。后台扫描已授权账户，核对已结算余额后建立充值订单，先持久化未确认的 PaymentIntent，再离线确认同一笔付款。支付成功复用钱包入账、支付记录和返佣。关闭设置使未完成的绑卡链接失效。
+用户确认触发阈值、每笔实际扣款和到账额度，经 Stripe Checkout setup 授权。后台扫描已授权账户，核对已结算余额后建立充值订单，先持久化未确认的 PaymentIntent，再离线确认同一笔付款。支付成功复用钱包入账、支付记录和返佣。`auto_*` 订单与手动充值使用同一[Stripe 返佣金额口径](../bug-fix/2026-12-11-stripe-invite-commission-settlement-basis.md)。关闭设置使未完成的绑卡链接失效。
 
 ## Alternatives considered
 

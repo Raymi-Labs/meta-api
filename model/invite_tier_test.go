@@ -155,8 +155,169 @@ func TestInviteTierCurrencyAndOverflow(t *testing.T) {
 	require.Equal(t, int64(50000), q)
 	_, err = calculateTopUpBaseQuota(&TopUp{Status: common.TopUpStatusSuccess, PaidCurrency: "USD", PaidMoney: 50})
 	require.Error(t, err)
-	_, err = inviteBaseQuota(1e30)
+	_, err = currentInviteCommissionPricing().inviteBaseQuota(1e30)
 	require.Error(t, err)
+}
+
+func TestInviteTierStripeSettlementAndExactDecimalBasis(t *testing.T) {
+	setupTierTest(t)
+	setInviteCommissionTestPrices(t, 0.2, 0.03, 500_000)
+	for _, tc := range []struct {
+		paid               float64
+		wantCNY, wantQuota int64
+	}{
+		{3, 20, 50_000_000},
+		{150, 1000, 2_500_000_000},
+	} {
+		order := &TopUp{Amount: 100, TradeNo: "exact_stripe_basis", Status: common.TopUpStatusSuccess,
+			PaidMoney: tc.paid, PaidCurrency: "USD", PaymentProvider: PaymentProviderStripe}
+		basis, ok, err := order.inviteCommissionAmounts(currentInviteCommissionPricing())
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, tc.wantQuota, basis.baseQuota)
+		require.Equal(t, decimal.NewFromInt(tc.wantCNY).String(), basis.paidCNY().String())
+		quota, err := calculateTopUpBaseQuota(order)
+		require.NoError(t, err)
+		require.Equal(t, tc.wantQuota, quota)
+	}
+
+	overflow := &TopUp{Amount: 100, TradeNo: "exact_stripe_overflow", Status: common.TopUpStatusSuccess,
+		PaidMoney: 1e20, PaidCurrency: "USD", PaymentProvider: PaymentProviderStripe}
+	_, ok, err := overflow.inviteCommissionAmounts(currentInviteCommissionPricing())
+	require.Error(t, err)
+	require.False(t, ok)
+}
+
+func TestInviteTierStripeTopUpAllocationAndQualification(t *testing.T) {
+	setupTierTest(t)
+	setInviteCommissionTestPrices(t, 0.2, 0.03, 500_000)
+	for _, tc := range []struct {
+		trade, displayCurrency string
+		presentment            float64
+	}{
+		{"tier_pure_usd", "", 0},
+		{"tier_usd_cny", "CNY", 20.8},
+	} {
+		owner := createInviteCommissionTestUser(t, tc.trade+"_owner", 0)
+		buyer := createInviteCommissionTestUser(t, tc.trade+"_buyer", owner.Id)
+		order := &TopUp{UserId: buyer.Id, Amount: 100, Money: 120, PaidMoney: 3, PaidCurrency: "USD",
+			PresentmentCurrency: tc.displayCurrency, PresentmentMoney: tc.presentment, PaymentProvider: PaymentProviderStripe,
+			TradeNo: tc.trade, CreateTime: common.GetTimestamp(), CompleteTime: common.GetTimestamp(), Status: common.TopUpStatusSuccess}
+		require.NoError(t, DB.Create(order).Error)
+		require.NoError(t, EnqueueInviteCommissionFromTopUp(order))
+
+		var allocation InviteCommissionAllocation
+		require.NoError(t, DB.First(&allocation, "trade_no = ?", tc.trade).Error)
+		require.Equal(t, int64(2000), allocation.PaidCents)
+		var ledger InviteCommissionLedger
+		require.NoError(t, DB.First(&ledger, "topup_trade_no = ? AND commission_level = ?", tc.trade, InviteCommissionLevelDirect).Error)
+		require.Equal(t, int64(50_000_000), ledger.BaseQuota)
+		require.Equal(t, int64(2000), ledger.PaidCents)
+		var qualification InviteeQualification
+		require.NoError(t, DB.First(&qualification, "invitee_id = ? AND status = ?", buyer.Id, 1).Error)
+	}
+}
+
+func TestInviteTierStripeQualifiesAtOneYuanAcrossPayments(t *testing.T) {
+	setupTierTest(t)
+	setInviteCommissionTestPrices(t, 0.2, 0.03, 500_000)
+	owner := createInviteCommissionTestUser(t, "third_owner", 0)
+	buyer := createInviteCommissionTestUser(t, "third_buyer", owner.Id)
+	for n := 1; n <= 3; n++ {
+		// 0.05 * 0.2 / 0.03 = 1/3 yuan. Rounding each payment before adding misses the threshold.
+		order := TopUp{UserId: buyer.Id, Amount: 1, PaidMoney: 0.05, PaidCurrency: "USD",
+			TradeNo: fmt.Sprintf("third_%d", n), PaymentProvider: PaymentProviderStripe, Status: common.TopUpStatusSuccess}
+		if n == 1 {
+			order.PresentmentMoney, order.PresentmentCurrency = 1.04, "CNY"
+		}
+		require.NoError(t, DB.Create(&order).Error)
+		require.NoError(t, EnqueueInviteCommissionFromTopUp(&order))
+		qualified, err := checkInviteeQualified(DB, buyer.Id)
+		require.NoError(t, err)
+		require.Equal(t, n == 3, qualified)
+	}
+}
+
+func TestInviteTierQualificationSkipsBadStripePricingAndIgnoresNonStripeQuotaPricing(t *testing.T) {
+	for _, tc := range []struct {
+		name                          string
+		price, stripeUnitPrice, quota float64
+		includeStripe                 bool
+	}{
+		{name: "stripe_price_invalid", price: 0, stripeUnitPrice: 0.03, quota: 500_000, includeStripe: true},
+		{name: "stripe_unit_price_invalid", price: 0.2, stripeUnitPrice: 0, quota: 500_000, includeStripe: true},
+		{name: "non_stripe_price_invalid", price: 0, stripeUnitPrice: 0.03, quota: 500_000},
+		{name: "non_stripe_quota_invalid", price: 0.2, stripeUnitPrice: 0.03, quota: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupTierTest(t)
+			settings := common.GetInviteTierSettings()
+			settings.ActivatedAt = 0
+			require.NoError(t, common.SetInviteTierSettings(settings))
+			setInviteCommissionTestPrices(t, tc.price, tc.stripeUnitPrice, tc.quota)
+			inviter := createInviteCommissionTestUser(t, "qualification_owner_"+tc.name, 0)
+			buyer := createInviteCommissionTestUser(t, "qualification_buyer_"+tc.name, inviter.Id)
+			if tc.includeStripe {
+				stripeOrder := TopUp{UserId: buyer.Id, Amount: 100, Money: 100, PaidMoney: 0.2,
+					PaidCurrency: "USD", PaymentMethod: PaymentMethodStripe, PaymentProvider: PaymentProviderStripe,
+					TradeNo: "qualification_stripe_" + tc.name, Status: common.TopUpStatusSuccess}
+				require.NoError(t, DB.Create(&stripeOrder).Error)
+				_, _, ok, err := stripeOrder.inviteCommissionPaidCNY(currentInviteCommissionPricing())
+				require.ErrorIs(t, err, errStripeCommissionPricing)
+				require.False(t, ok)
+			}
+			epayOrder := TopUp{UserId: buyer.Id, Amount: 100, Money: 1, PaidMoney: 1,
+				PaidCurrency: "CNY", PaymentMethod: "epay", PaymentProvider: PaymentProviderEpay,
+				TradeNo: "qualification_epay_" + tc.name, Status: common.TopUpStatusSuccess}
+			require.NoError(t, DB.Create(&epayOrder).Error)
+
+			require.NoError(t, DB.Transaction(func(tx *gorm.DB) error {
+				return tryMarkInviteeQualified(tx, buyer.Id, epayOrder.TradeNo)
+			}))
+			qualified, err := checkInviteeQualified(DB, buyer.Id)
+			require.NoError(t, err)
+			require.True(t, qualified, "the EPay CNY payment must qualify despite Stripe or quota pricing errors")
+
+			batchBuyer := createInviteCommissionTestUser(t, "qualification_batch_buyer_"+tc.name, inviter.Id)
+			require.NoError(t, DB.Model(batchBuyer).Updates(map[string]any{
+				"created_at": common.GetTimestamp() - 8*86400,
+				"used_quota": 1,
+			}).Error)
+			batchOrder := TopUp{UserId: batchBuyer.Id, Amount: 100, Money: 1, PaidMoney: 1,
+				PaidCurrency: "CNY", PaymentMethod: "epay", PaymentProvider: PaymentProviderEpay,
+				TradeNo: "qualification_batch_epay_" + tc.name, Status: common.TopUpStatusSuccess}
+			require.NoError(t, DB.Create(&batchOrder).Error)
+			require.NoError(t, RefreshInviteQualifications(common.GetTimestamp()))
+			qualified, err = checkInviteeQualified(DB, batchBuyer.Id)
+			require.NoError(t, err)
+			require.True(t, qualified, "batch refresh must continue across non-Stripe pricing errors")
+		})
+	}
+}
+
+func TestInviteTierStripeSubscriptionMirrorUSDExcludedFromCommissionAndQualification(t *testing.T) {
+	setupTierTest(t)
+	settings := common.GetInviteTierSettings()
+	settings.ActivatedAt = 0
+	require.NoError(t, common.SetInviteTierSettings(settings))
+	setInviteCommissionTestPrices(t, 0.2, 0.03, 500_000)
+	inviter := createInviteCommissionTestUser(t, "qualification_sub_owner", 0)
+	buyer := createInviteCommissionTestUser(t, "qualification_sub_buyer", inviter.Id)
+	order := TopUp{UserId: buyer.Id, Amount: 0, Money: 1, PaidMoney: 0.2, PaidCurrency: "USD",
+		PaymentMethod: PaymentMethodStripe, PaymentProvider: PaymentProviderStripe, TradeNo: "sub_qualification_usd",
+		Status: common.TopUpStatusSuccess}
+	require.NoError(t, DB.Create(&order).Error)
+
+	require.NoError(t, EnqueueInviteCommissionFromTopUp(&order))
+	var ledgerCount int64
+	require.NoError(t, DB.Model(&InviteCommissionLedger{}).Where("topup_trade_no = ?", order.TradeNo).Count(&ledgerCount).Error)
+	require.Zero(t, ledgerCount)
+	require.NoError(t, DB.Transaction(func(tx *gorm.DB) error {
+		return tryMarkInviteeQualified(tx, buyer.Id, order.TradeNo)
+	}))
+	qualified, err := checkInviteeQualified(DB, buyer.Id)
+	require.NoError(t, err)
+	require.False(t, qualified)
 }
 
 func TestInviteTierCrossDatabase(t *testing.T) {
