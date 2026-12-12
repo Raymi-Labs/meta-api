@@ -1,5 +1,10 @@
 {
   "translation": {
+    "渠道推理档位上限": "Schlussfolgerungsstufen des Kanals",
+    "请按模型名称填写不重复的档位数组": "Für jedes Modell unterschiedliche Stufen angeben",
+    "缺少推理档位": "Stufen fehlen",
+    "档位声明无效": "Ungültiges Profil",
+    "有未适配档位": "Nicht unterstützte Stufen",
     "计费问题": "Abrechnungsfragen",
     "接口问题": "API-Probleme",
     "账号问题": "Kontoprobleme",

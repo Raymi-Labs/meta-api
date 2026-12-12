@@ -1,5 +1,10 @@
 {
   "translation": {
+    "渠道推理档位上限": "Kanal akıl yürütme sınırları",
+    "请按模型名称填写不重复的档位数组": "Her model için benzersiz düzeyler girin",
+    "缺少推理档位": "Düzeyler eksik",
+    "档位声明无效": "Geçersiz profil",
+    "有未适配档位": "Desteklenmeyen düzeyler",
     "计费问题": "Ücretlendirme sorunları",
     "接口问题": "API sorunları",
     "账号问题": "Hesap sorunları",

@@ -24,6 +24,7 @@ type BoundChannel struct {
 }
 
 type Model struct {
+	ReasoningCatalogIssue   string                          `json:"reasoning_catalog_issue,omitempty" gorm:"-"`
 	ReasoningProfile        *ReasoningProfile               `json:"reasoning_profile,omitempty" gorm:"type:text;serializer:json"`
 	FunctionOverrides       ModelFunctionOverrides          `json:"function_overrides" gorm:"type:text"`
 	DescriptionAutomatic    ModelDescriptions               `json:"description_automatic,omitempty" gorm:"-"`

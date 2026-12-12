@@ -1,5 +1,10 @@
 {
   "translation": {
+    "渠道推理档位上限": "Channel reasoning limits",
+    "请按模型名称填写不重复的档位数组": "Enter a list of unique levels for each model name",
+    "缺少推理档位": "Missing reasoning levels",
+    "档位声明无效": "Invalid reasoning profile",
+    "有未适配档位": "Unadapted levels",
     "计费问题": "Billing issues",
     "接口问题": "API issues",
     "账号问题": "Account issues",

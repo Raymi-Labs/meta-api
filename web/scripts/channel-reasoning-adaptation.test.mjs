@@ -65,3 +65,25 @@ test('same model can have separate Chat and Responses rules', () => {
     buildReasoningAdaptation('inherit', JSON.stringify([...rules, rules[1]])),
   );
 });
+
+test('route evidence is optional, round trips separately from mappings, and expands without a new model enum', async () => {
+  const { parseCatalogLimits } = await import(
+    '../src/helpers/channelReasoningAdaptation.js'
+  );
+  for (const levels of [[], ['low', 'max'], ['low', 'max', 'future']]) {
+    const limits = { 'future-model': levels };
+    const form = readReasoningAdaptation({ reasoning_catalog_limits: limits });
+    assert.deepEqual(
+      parseCatalogLimits(form.reasoning_catalog_limits_text),
+      limits,
+    );
+  }
+  for (const raw of [
+    'null',
+    '[]',
+    '{"alias*":[]}',
+    '{"foo":["low","low"]}',
+    '{"foo":"low"}',
+  ])
+    assert.throws(() => parseCatalogLimits(raw));
+});

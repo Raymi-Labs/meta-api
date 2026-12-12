@@ -14,6 +14,7 @@ const item = {
   name_rule: 0,
   status: 1,
   sync_official: 0,
+  reasoning_catalog_issue: 'unadapted',
   reasoning_profile: { supportedLevels: ['low', 'ultra'], defaultLevel: 'low' },
 };
 const browser = await puppeteer.launch({
@@ -92,6 +93,9 @@ try {
     );
     await el.asElement().click();
   }
+  await page.waitForFunction(() =>
+    document.body.textContent.includes('有未适配档位'),
+  );
   await clickText('button', '编辑');
   const defaultSelector = '[id="reasoning_profile.defaultLevel"]';
   await page.waitForSelector(defaultSelector);

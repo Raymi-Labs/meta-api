@@ -1059,10 +1059,10 @@ func GetUserModels(c *gin.Context) {
 		}
 	}
 	models = model.FilterModelsByVisibility(models, user.Role)
-	writeUserModels(c, models, routeGroups)
+	writeUserModels(c, models, routeGroups, user.Group)
 }
 
-func writeUserModels(c *gin.Context, visible []string, routeGroups []string) {
+func writeUserModels(c *gin.Context, visible []string, routeGroups []string, userGroup ...string) {
 	response := gin.H{"success": true, "message": "", "data": visible}
 	includes := map[string]bool{}
 	for _, value := range c.QueryArray("include") {
@@ -1071,7 +1071,11 @@ func writeUserModels(c *gin.Context, visible []string, routeGroups []string) {
 		}
 	}
 	if includes["reasoning_profiles"] {
-		if profiles, err := model.VisibleReasoningProfiles(visible); err == nil {
+		reasoningGroups := routeGroups
+		if len(userGroup) > 0 && common.StringsContains(routeGroups, "auto") {
+			reasoningGroups = append(append([]string{}, routeGroups...), service.GetUserAutoGroup(userGroup[0])...)
+		}
+		if profiles, err := model.RouteReasoningProfiles(reasoningGroups, visible); err == nil {
 			response["reasoningProfiles"] = profiles
 			response["reasoningCatalogVersion"] = 2 // Includes official defaults as well as manual declarations.
 		} else {

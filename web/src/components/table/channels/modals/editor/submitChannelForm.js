@@ -17,6 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
+import { parseCatalogLimits } from '../../../../../helpers/channelReasoningAdaptation.js';
+
 export const submitChannelForm = async ({
   API,
   areChannelGroupsEqual,
@@ -368,6 +370,20 @@ export const submitChannelForm = async ({
       ),
     },
   };
+  if (localInputs.reasoning_catalog_limits_text !== undefined) {
+    try {
+      const limits = parseCatalogLimits(
+        localInputs.reasoning_catalog_limits_text,
+      );
+      if (Object.keys(limits).length)
+        channelExtraSettings.reasoning_catalog_limits = limits;
+      else delete channelExtraSettings.reasoning_catalog_limits;
+    } catch {
+      showError(t('请按模型名称填写不重复的档位数组'));
+      return;
+    }
+    delete localInputs.reasoning_catalog_limits_text;
+  }
   localInputs.setting = JSON.stringify(channelExtraSettings);
 
   // 处理 settings 字段（包括企业账户设置和字段透传控制）

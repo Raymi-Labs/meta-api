@@ -146,3 +146,55 @@ func TestOfficialReasoningClaudeLinkLossIsNotAWithdrawal(t *testing.T) {
 	require.NoError(t, apply(second))
 	require.Empty(t, read())
 }
+
+func TestAccountReasoningCatalogTracksRouteExpansion(t *testing.T) {
+	setupTokenModelHelperDB(t)
+	seedTokenModelHelperData(t)
+	const id = "gpt-future-fixture"
+	require.NoError(t, model.ReplaceOfficialReasoningCatalog(model.CodexCatalog, []byte(`{"models":[{"slug":"gpt-future-fixture","default_reasoning_level":"low","supported_reasoning_levels":[{"effort":"low"},{"effort":"xhigh"},{"effort":"ultra"},{"effort":"future"}]}]}`)))
+	require.NoError(t, model.DB.Create(&[]model.Ability{{Group: "default", Model: id, ChannelId: 1, Enabled: true}, {Group: "vip", Model: id, ChannelId: 2, Enabled: true}}).Error)
+	set := func(levels string) {
+		require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 1).Update("setting", `{"reasoning_catalog_limits":{"gpt-future-fixture":`+levels+`}}`).Error)
+	}
+	read := func(group string) *model.ReasoningProfile {
+		res := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(res)
+		ctx.Request = httptest.NewRequest("GET", "/api/user/models?include=reasoning_profiles&group="+group, nil)
+		ctx.Set("id", 1)
+		GetUserModels(ctx)
+		var out struct {
+			Profiles map[string]*model.ReasoningProfile `json:"reasoningProfiles"`
+		}
+		require.NoError(t, common.Unmarshal(res.Body.Bytes(), &out))
+		return out.Profiles[id]
+	}
+	set(`["low","xhigh"]`)
+	require.Equal(t, []string{"low", "xhigh"}, read("default").SupportedLevels)
+	require.Equal(t, []string{"low", "xhigh", "ultra"}, read("vip").SupportedLevels)
+	require.Nil(t, read("not-authorized"))
+	require.Equal(t, read("default"), read(""))
+	set(`["low","xhigh","ultra"]`)
+	require.Equal(t, read("vip"), read("default"))
+	set(`[]`)
+	require.Empty(t, read("default").SupportedLevels)
+	require.Empty(t, read("default").DefaultLevel)
+}
+
+func TestReasoningUpgradeAddsMissingSeedButNeverRestoresTombstone(t *testing.T) {
+	setupTokenModelHelperDB(t)
+	const id = "gpt-6.3-astra"
+	prior := model.OfficialReasoningSnapshot{Source: model.CodexCatalog, Payload: `{"older":{"supportedLevels":["low"]}}`}
+	require.NoError(t, model.DB.Create(&prior).Error)
+	read := func() *model.ReasoningProfile {
+		got, e := model.VisibleReasoningProfiles([]string{id})
+		require.NoError(t, e)
+		return got[id]
+	}
+	require.Equal(t, "low", read().DefaultLevel)
+	require.Equal(t, []string{"persistent"}, read().UnadaptedLevels)
+	require.NotContains(t, read().SupportedLevels, "persistent")
+	require.NoError(t, model.ReplaceOfficialReasoningCatalog(model.CodexCatalog, []byte(`{"models":[{"slug":"older","supported_reasoning_levels":[{"effort":"low"}]}]}`)))
+	require.Empty(t, read().SupportedLevels)
+	require.Error(t, model.ReplaceOfficialReasoningCatalog(model.CodexCatalog, []byte(`{}`)))
+	require.Empty(t, read().SupportedLevels)
+}

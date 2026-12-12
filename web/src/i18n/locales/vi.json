@@ -1,5 +1,10 @@
 {
   "translation": {
+    "渠道推理档位上限": "Giới hạn suy luận của kênh",
+    "请按模型名称填写不重复的档位数组": "Nhập danh sách mức không trùng lặp cho từng mô hình",
+    "缺少推理档位": "Thiếu mức suy luận",
+    "档位声明无效": "Khai báo không hợp lệ",
+    "有未适配档位": "Có mức chưa hỗ trợ",
     "计费问题": "Vấn đề tính phí",
     "接口问题": "Vấn đề API",
     "账号问题": "Vấn đề tài khoản",

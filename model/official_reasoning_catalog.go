@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/dto"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -62,7 +63,16 @@ func validOfficialProfile(p *ReasoningProfile) bool {
 		}
 		seen[l] = true
 	}
-	return p.DefaultLevel == "" || seen[p.DefaultLevel]
+	if len(p.UnadaptedLevels) > 32 {
+		return false
+	}
+	for _, l := range p.UnadaptedLevels {
+		if !dto.ValidReasoningCatalogToken(l) || seen[l] {
+			return false
+		}
+		seen[l] = true
+	}
+	return (p.DefaultLevel == "" || (knownReasoningLevel(p.DefaultLevel) && seen[p.DefaultLevel])) && (p.UnadaptedDefault == "" || (p.DefaultLevel == "" && slices.Contains(p.UnadaptedLevels, p.UnadaptedDefault)))
 }
 
 func ProjectOfficialReasoningSource(source string, data []byte) (map[string]*ReasoningProfile, error) {
@@ -152,6 +162,9 @@ func ReplaceOfficialReasoningCatalog(source string, data []byte) error {
 			}
 			identityLabels = string(encoded)
 		}
+		if err := retainWithdrawals(seeds[source], rows); err != nil {
+			return err
+		}
 		if err := retainWithdrawals(prior, rows); err != nil {
 			return err
 		}
@@ -227,6 +240,8 @@ func parseCodexEfforts(data []byte) (officialProfiles, error) {
 			seen[l.Effort] = true
 			if knownReasoningLevel(l.Effort) {
 				p.SupportedLevels = append(p.SupportedLevels, l.Effort)
+			} else {
+				p.UnadaptedLevels = append(p.UnadaptedLevels, l.Effort)
 			}
 		}
 		if r.Default != "" && !seen[r.Default] {
@@ -234,6 +249,8 @@ func parseCodexEfforts(data []byte) (officialProfiles, error) {
 		}
 		if knownReasoningLevel(r.Default) {
 			p.DefaultLevel = r.Default
+		} else {
+			p.UnadaptedDefault = r.Default
 		}
 		rows[r.ID] = p
 	}
@@ -258,15 +275,17 @@ func officialForVisible(names []string) (officialProfiles, error) {
 		snapshots[row.Source] = data
 	}
 	for source, snap := range seeds {
-		if saved, ok := snapshots[source]; ok {
-			snap = saved
-		}
+		saved := snapshots[source]
 		for _, id := range names {
 			if sourceForID(id) != source {
 				continue
 			}
-			if p := snap[id]; p != nil {
-				result[id] = &ReasoningProfile{SupportedLevels: slices.Clone(p.SupportedLevels), DefaultLevel: p.DefaultLevel}
+			p := saved[id]
+			if p == nil {
+				p = snap[id]
+			}
+			if p != nil {
+				result[id] = &ReasoningProfile{SupportedLevels: slices.Clone(p.SupportedLevels), DefaultLevel: p.DefaultLevel, UnadaptedLevels: slices.Clone(p.UnadaptedLevels), UnadaptedDefault: p.UnadaptedDefault}
 			}
 		}
 	}

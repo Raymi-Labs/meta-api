@@ -301,10 +301,23 @@ export const getModelsColumns = ({
     {
       title: t('模型名称'),
       dataIndex: 'model_name',
-      render: (text) => (
-        <Text copyable onClick={(e) => e.stopPropagation()}>
-          {text}
-        </Text>
+      render: (text, record) => (
+        <>
+          <Text copyable onClick={(e) => e.stopPropagation()}>
+            {text}
+          </Text>
+          {record.reasoning_catalog_issue && (
+            <Tag size='small' color='orange'>
+              {
+                {
+                  missing: t('缺少推理档位'),
+                  invalid: t('档位声明无效'),
+                  unadapted: t('有未适配档位'),
+                }[record.reasoning_catalog_issue]
+              }
+            </Tag>
+          )}
+        </>
       ),
     },
     {

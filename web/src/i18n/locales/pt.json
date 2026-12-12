@@ -1,5 +1,10 @@
 {
   "translation": {
+    "渠道推理档位上限": "Limites de raciocínio do canal",
+    "请按模型名称填写不重复的档位数组": "Insira níveis distintos para cada modelo",
+    "缺少推理档位": "Faltam níveis",
+    "档位声明无效": "Perfil inválido",
+    "有未适配档位": "Níveis não adaptados",
     "计费问题": "Problemas de cobrança",
     "接口问题": "Problemas com a API",
     "账号问题": "Problemas de conta",

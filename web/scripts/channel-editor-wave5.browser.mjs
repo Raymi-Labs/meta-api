@@ -49,6 +49,7 @@ const channel = {
       quota_limit: 2000000,
       count_limit: 20,
     },
+    reasoning_catalog_limits: { 'gpt-4.1': ['low', 'high'] },
     future_extension: { keep: true, revision: 7 },
   }),
   settings: '{}',
@@ -456,6 +457,19 @@ createRoot(document.getElementById('root')).render(params.get('view')==='tag'?<E
   await assertViewport(390, 844, false, 'channel-edit-mobile-light.png');
   await assertViewport(390, 844, true, 'channel-edit-mobile-dark.png');
   await setTheme(false);
+  await openDisclosure('渠道推理档位上限');
+  const limitsField = 'textarea[aria-label="渠道推理档位上限"]';
+  await page.waitForSelector(limitsField, { visible: true });
+  assert.deepEqual(JSON.parse(await page.$eval(limitsField, (e) => e.value)), {
+    'gpt-4.1': ['low', 'high'],
+  });
+  await page.$eval(limitsField, (el) => {
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value',
+    ).set.call(el, JSON.stringify({ 'gpt-4.1': ['low', 'high', 'ultra'] }));
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
   await clickButton('提交');
   await page.waitForFunction(() =>
     window.calls.some(
@@ -469,6 +483,9 @@ createRoot(document.getElementById('root')).render(params.get('view')==='tag'?<E
   );
   assert.equal(edited.body.id, 901);
   const editSetting = JSON.parse(edited.body.setting);
+  assert.deepEqual(editSetting.reasoning_catalog_limits, {
+    'gpt-4.1': ['low', 'high', 'ultra'],
+  });
   assert.equal(editSetting.stream_response_header_timeout_sec, 180);
   assert.equal(editSetting.nonstream_response_header_timeout_sec, 120);
   assert.deepEqual(editSetting.future_extension, { keep: true, revision: 7 });

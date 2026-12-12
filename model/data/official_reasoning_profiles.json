@@ -1,6 +1,6 @@
 {
-  "revision": "6c0cee502d215e5df2dd9a303cf2e252229c9e12",
-  "sourceSha256": {"claude":"73bba57c1bcd79dc7703e46af4fcdb0c33e21d4338297c97babe0f5589c88937","codex":"d50b6749506d97e5f334dbabcb666eb1689f423cf3e88cfabdcf3c536b873068","gemini":"a964d5cf09c78e857929495388c4b425bfe1901f83f415b2c6239fd8130d2588"},
+  "revision": "219674a394f68f29af6b2a10225c5bd176c9b74c",
+  "sourceSha256": {"claude":"73bba57c1bcd79dc7703e46af4fcdb0c33e21d4338297c97babe0f5589c88937","codex":"46a084eb29fd60c0c70794695f30cf0a427f02622e5c5888001bd010de64d8cb","gemini":"a964d5cf09c78e857929495388c4b425bfe1901f83f415b2c6239fd8130d2588"},
   "claudeAvailabilityIds": {"Claude Fable 5":"claude-fable-5","Claude Fable 5.1":"claude-fable-5-1","Claude Fable 5.2":"claude-fable-5-2","Claude Haiku 5.5":"claude-haiku-5-5","Claude Mythos 5":"claude-mythos-5","Claude Mythos 5.1":"claude-mythos-5-1","Claude Mythos 5.2":"claude-mythos-5-2","Claude Mythos Preview":"","Claude Opus 4.5":"claude-opus-4-5","Claude Opus 4.6":"claude-opus-4-6","Claude Opus 4.7":"claude-opus-4-7","Claude Opus 4.8":"claude-opus-4-8","Claude Opus 5":"claude-opus-5","Claude Opus 5.5":"claude-opus-5-5","Claude Sonnet 4.6":"claude-sonnet-4-6","Claude Sonnet 5":"claude-sonnet-5","Claude Sonnet 5.5":"claude-sonnet-5-5"},
   "profiles": {
     "claude-fable-5": {"supportedLevels":["low","medium","high","xhigh","max"],"defaultLevel":"high"},
@@ -47,6 +47,7 @@
     "gpt-6.1-terra": {"supportedLevels":["low","medium","high","xhigh","max","ultra"],"defaultLevel":"low"},
     "gpt-6.2-astra": {"supportedLevels":["low","medium","high","xhigh","max","ultra"],"defaultLevel":"low"},
     "gpt-6.2-sol": {"supportedLevels":["low","medium","high","xhigh","max","ultra"],"defaultLevel":"low"},
+    "gpt-6.3-astra": {"supportedLevels":["low","medium","high","xhigh","max","ultra"],"defaultLevel":"low","unadaptedLevels":["persistent"]},
     "gpt-daybreak-blue-latest": {"supportedLevels":["low","medium","high","xhigh","max","ultra"],"defaultLevel":"low"},
     "gpt-daybreak-red-latest": {"supportedLevels":["low","medium","high","xhigh","max","ultra"],"defaultLevel":"medium"}
   }

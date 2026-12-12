@@ -142,6 +142,10 @@ export default function ChannelBasicSection({
       />
 
       <ReasoningAdaptationEditor
+        catalogLimits={inputs.reasoning_catalog_limits_text ?? '{}'}
+        onCatalogLimitsChange={(v) =>
+          handleInputChange('reasoning_catalog_limits_text', v)
+        }
         mode={inputs.reasoning_adaptation_mode || 'inherit'}
         rules={inputs.reasoning_adaptation_rules || '[]'}
         onModeChange={(value) =>

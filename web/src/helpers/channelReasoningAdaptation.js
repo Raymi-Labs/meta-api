@@ -30,6 +30,11 @@ export function readReasoningAdaptation(setting) {
   }
   const policy = parsed.reasoning_adaptation || {};
   return {
+    reasoning_catalog_limits_text: JSON.stringify(
+      parsed.reasoning_catalog_limits || {},
+      null,
+      2,
+    ),
     reasoning_adaptation_mode: policy.mode || 'inherit',
     reasoning_adaptation_rules: JSON.stringify(policy.rules || [], null, 2),
   };
@@ -71,4 +76,31 @@ export function buildReasoningAdaptation(mode, rawRules) {
       throw new Error('Invalid effort mapping');
   }
   return { mode, rules };
+}
+
+export function parseCatalogLimits(text) {
+  const limits = JSON.parse(text?.trim() || '{}');
+  if (
+    !limits ||
+    typeof limits !== 'object' ||
+    Array.isArray(limits) ||
+    Object.keys(limits).length > 256
+  )
+    throw new Error('Invalid model limits');
+  for (const [id, levels] of Object.entries(limits)) {
+    if (
+      !id ||
+      id.trim() !== id ||
+      /[*?\r\n\t]/.test(id) ||
+      new TextEncoder().encode(id).length > 255 ||
+      !Array.isArray(levels) ||
+      levels.length > 32 ||
+      new Set(levels).size !== levels.length ||
+      levels.some(
+        (v) => typeof v !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(v),
+      )
+    )
+      throw new Error('Invalid model limits');
+  }
+  return limits;
 }
