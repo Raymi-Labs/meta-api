@@ -34,6 +34,7 @@ Fetch 的 `url` 最长 8192 字符，要求带 host 的 HTTP/HTTPS 地址且不�
 1. 在渠道管理编辑 DeepSeek 类型渠道。基址使用 `https://api.deepseek.com`，按现有渠道方式配置 DeepSeek API Key，在可用分组启用 `deepseek-web-search` 和 `deepseek-web-fetch`。列表没有这两个名字时添加为自定义模型。
 2. 在「系统设置 → 分组与模型定价设置 → 模型定价设置」为两项选择按次计费，或手动编辑「模型固定价格」中的 `ModelPrice`。以官方美元成本为例，分组与时段倍率均为 1 时，每项为 `0.00075` 美元/次。
 3. 如果令牌启用了模型白名单，加入所需工具模型。若用 `DEEPSEEK_WEB_SEARCH_MODEL` 或 `DEEPSEEK_WEB_FETCH_MODEL` 环境变量自定义名称，渠道、定价和令牌使用相同名称。ChatShare3 请求 JSON 不需要 `model`。
+4. 在渠道的模型列表中单独点击「测试」，确认后针对该渠道发送一次固定样本，上游可能收费。批量及自动测试不执行网页工具。见[单项测试边界](../bug-fix/2026-12-12-deepseek-tool-channel-test.md)。
 
 ## Consequences
 

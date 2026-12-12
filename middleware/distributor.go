@@ -408,11 +408,8 @@ func getModelFromRequest(c *gin.Context) (*ModelRequest, error) {
 
 func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 	if c.Request.Method == http.MethodPost {
-		switch c.Request.URL.Path {
-		case constant.DeepSeekSearchPath:
-			return &ModelRequest{Model: common.GetEnvOrDefaultString("DEEPSEEK_WEB_SEARCH_MODEL", "deepseek-web-search")}, true, nil
-		case constant.DeepSeekFetchPath:
-			return &ModelRequest{Model: common.GetEnvOrDefaultString("DEEPSEEK_WEB_FETCH_MODEL", "deepseek-web-fetch")}, true, nil
+		if name := common.DeepSeekToolModel(c.Request.URL.Path); name != "" {
+			return &ModelRequest{Model: name}, true, nil
 		}
 	}
 	if value, ok := c.Get(service.AudioVoiceModelContext); ok {

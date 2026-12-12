@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -280,4 +281,50 @@ func TestDeepSeekWebToolsRelayAndBilling(t *testing.T) {
 		require.NoError(t, err)
 		require.Zero(t, active)
 	})
+}
+
+func TestDeepSeekToolChannelTestPermissions(t *testing.T) {
+	t.Setenv("DEEPSEEK_WEB_SEARCH_MODEL", "")
+	t.Setenv("DEEPSEEK_WEB_FETCH_MODEL", "")
+	api := setupEnterpriseAPI(t, false)
+	calls := api.relayTo(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPost, r.Method)
+		assert.Equal(t, constant.DeepSeekSearchPath, r.URL.Path)
+		assert.Equal(t, "Bearer local-test-upstream-key", r.Header.Get("Authorization"))
+		_, _ = io.WriteString(w, `{"results":[{"url":"https://example.com"}]}`)
+	})
+	const name = "deepseek-web-search"
+	const path = "/api/channel/test/1?model=" + name
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 1).Updates(map[string]any{"type": constant.ChannelTypeDeepSeek, "models": name}).Error)
+	require.NoError(t, model.DB.Create(&model.Ability{Group: "default", Model: name, ChannelId: 1, Enabled: true}).Error)
+	user := api.user("tool-user")
+	admin := api.user("tool-root")
+	api.denied(0, 0, http.MethodPost, path, nil, nil)
+	api.denied(user.Id, common.RoleCommonUser, http.MethodPost, path, nil, nil)
+	check := api.call(admin.Id, common.RoleRootUser, http.MethodGet, path, nil)
+	require.False(t, check.Success)
+	require.Contains(t, check.Message, "单独测试")
+	token := api.token(user, "owned", model.TokenPayerPersonal, nil)
+	owned := api.call(user.Id, common.RoleCommonUser, http.MethodPost, "/api/token/test/"+strconv.Itoa(token.Id), map[string]string{"model": name})
+	require.False(t, owned.Success)
+	require.Contains(t, owned.Message, constant.DeepSeekSearchPath)
+	require.Zero(t, calls.Load())
+
+	settings := operation_setting.GetChannelConcurrencySetting()
+	old := *settings
+	t.Cleanup(func() { *settings = old })
+	settings.Enabled, settings.WaitTimeoutMs, settings.DefaultMaxConcurrency = true, 15, 1
+	channel, err := model.GetChannelById(1, true)
+	require.NoError(t, err)
+	held := middleware.AcquireChannelCapacityForChannel(channel, "probe-held")
+	require.True(t, held.Acquired)
+	defer held.Release()
+	api.denied(admin.Id, common.RoleRootUser, http.MethodPost, path, nil, nil)
+	require.Zero(t, calls.Load())
+	held.Release()
+	api.ok(admin.Id, common.RoleRootUser, http.MethodPost, path, nil)
+	require.EqualValues(t, 1, calls.Load())
+	active, err := middleware.QueryChannelConcurrency(channel.Id)
+	require.NoError(t, err)
+	require.Zero(t, active)
 }

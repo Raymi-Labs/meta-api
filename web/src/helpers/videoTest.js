@@ -57,15 +57,21 @@ export const isVideoTestModel = (name = '', channelType = 0, endpoint = '') => {
 };
 
 export const isLiveTestSuccess = (result) =>
-  Boolean(result?.success && result.testKind !== 'video_preflight');
+  Boolean(
+    result?.success &&
+      result.testKind !== 'video_preflight' &&
+      result.testKind !== 'deepseek_tool_confirmation',
+  );
 
 export const summarizeModelTests = (results) =>
   results.reduce(
     (counts, result) => {
       if (result?.testKind === 'video_preflight') counts.preflight++;
+      else if (result?.testKind === 'deepseek_tool_confirmation')
+        counts.skipped++;
       else if (result?.success) counts.success++;
       else counts.failed++;
       return counts;
     },
-    { success: 0, failed: 0, preflight: 0 },
+    { success: 0, failed: 0, preflight: 0, skipped: 0 },
   );
