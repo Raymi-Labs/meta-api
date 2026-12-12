@@ -471,6 +471,11 @@ func selectTokenTestChannelByAbility(c *gin.Context, modelName string) (*model.C
 }
 
 func runTokenRelayTest(parent *gin.Context, token *model.Token, modelName string, endpointType string) (float64, string, error) {
+	// An owned-token smoke test must not use the unbilled administrator probe.
+	if path := common.DeepSeekToolPath(modelName); path != "" {
+		err := fmt.Errorf("网页工具请使用此令牌直接调用 POST %s 测试", path)
+		return 0, err.Error(), err
+	}
 	selectCtx, selectRecorder := createInternalJSONContext(parent, http.MethodPost, "/v1/chat/completions", nil, "application/json")
 	defer common.CleanupBodyStorage(selectCtx)
 	if err := prepareOwnedTokenContext(selectCtx, token); err != nil {

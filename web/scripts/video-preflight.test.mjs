@@ -32,14 +32,20 @@ const incomplete = { success: false, testKind: 'video_preflight' };
 assert.equal(isLiveTestSuccess(passed), false);
 assert.equal(isLiveTestSuccess(incomplete), false);
 assert.equal(isLiveTestSuccess({ success: true }), true);
+const unconfirmed = { success: false, testKind: 'deepseek_tool_confirmation' };
+const testedTool = { success: true, testKind: 'deepseek_tool' };
+assert.equal(isLiveTestSuccess(unconfirmed), false);
+assert.equal(isLiveTestSuccess(testedTool), true);
 assert.deepEqual(
   summarizeModelTests([
     passed,
     incomplete,
+    unconfirmed,
+    testedTool,
     { success: true },
     { success: false },
     undefined,
   ]),
-  { success: 1, failed: 2, preflight: 2 },
+  { success: 2, failed: 2, preflight: 2, skipped: 1 },
 );
 console.log('video preflight UI semantics passed');

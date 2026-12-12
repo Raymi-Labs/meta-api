@@ -40,6 +40,7 @@ import (
 )
 
 type testResult struct {
+	manualTool   bool
 	preflight    *videoPreflight
 	context      *gin.Context
 	localErr     error
@@ -48,6 +49,11 @@ type testResult struct {
 	usage        *dto.Usage
 	priceData    types.PriceData
 	responseBody []byte
+}
+
+// Neither a local preflight nor an unconfirmed tool call is channel health evidence.
+func (r testResult) skipHealthCheck() bool {
+	return r.preflight != nil || r.manualTool
 }
 
 type testExecutionOptions struct {
@@ -698,6 +704,9 @@ func executeChannelStyleTest(
 func testChannel(channel *model.Channel, testUserID int, testModel string, endpointType string, streamOverride *bool, forcedKeyIndex *int) testResult {
 	tik := time.Now()
 	testModel = channelTestModel(channel, testModel)
+	if common.DeepSeekToolPath(testModel) != "" {
+		return testResult{manualTool: true}
+	}
 	if channelVideoTest(channel, testModel, endpointType) {
 		return testResult{preflight: inspectVideoConfiguration(channel, testModel)}
 	}
@@ -1192,12 +1201,11 @@ func TestChannel(c *gin.Context) {
 			return
 		}
 	}
-	//defer func() {
-	//	if channel.ChannelInfo.IsMultiKey {
-	//		go func() { _ = channel.SaveChannelInfo() }()
-	//	}
-	//}()
-	testModel := c.Query("model")
+	testModel := strings.TrimSpace(c.Query("model"))
+	if c.Request.Method == http.MethodPost {
+		testDeepSeekChannelTool(c, channel, testModel)
+		return
+	}
 	endpointType := c.Query("endpoint_type")
 	var streamOverride *bool
 	if streamValue, ok := c.GetQuery("stream"); ok {
@@ -1211,6 +1219,15 @@ func TestChannel(c *gin.Context) {
 	}
 	tik := time.Now()
 	result := testChannel(channel, testUserID, testModel, endpointType, streamOverride, nil)
+	if result.manualTool {
+		c.JSON(http.StatusOK, gin.H{
+			"success":           false,
+			"test_kind":         "deepseek_tool_confirmation",
+			"upstream_requests": 0,
+			"message":           "网页工具可能产生上游费用，请在模型列表中单独测试。",
+		})
+		return
+	}
 	if result.preflight != nil {
 		c.JSON(http.StatusOK, videoPreflightResponse(result.preflight))
 		return
@@ -1282,7 +1299,7 @@ func testAllChannels(notify bool) error {
 				streamOverride = common.GetPointer(true)
 			}
 			result := testChannel(channel, testUserID, "", "", streamOverride, nil)
-			if result.preflight != nil {
+			if result.skipHealthCheck() {
 				continue
 			} // Local checks are not channel health probes.
 			tok := time.Now()
@@ -1369,7 +1386,7 @@ func confirmSingleChannelPendingDisable(channel *model.Channel) {
 	}
 	endpointType, streamOverride := pendingDisableConfirmationTestOptions(channel.GetPendingDisableReason())
 	result := testChannel(channel, testUserID, "", endpointType, streamOverride, nil)
-	if result.preflight != nil {
+	if result.skipHealthCheck() {
 		return
 	} // No evidence to change pending-disable state.
 	if result.newAPIError == nil && result.localErr == nil {
@@ -1394,7 +1411,7 @@ func confirmMultiKeyPendingDisable(channel *model.Channel, keyIndex int) {
 	}
 	endpointType, streamOverride := pendingDisableConfirmationTestOptions(channel.GetPendingDisableKeyReason(keyIndex))
 	result := testChannel(channel, testUserID, "", endpointType, streamOverride, common.GetPointer(keyIndex))
-	if result.preflight != nil {
+	if result.skipHealthCheck() {
 		return
 	} // No evidence to change pending-disable state.
 	if result.newAPIError == nil && result.localErr == nil {

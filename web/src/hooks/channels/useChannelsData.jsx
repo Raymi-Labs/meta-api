@@ -187,7 +187,10 @@ export const useChannelsData = () => {
       for (const item of data.channels || []) {
         const channelId = Number(item?.channel_id);
         if (!Number.isInteger(channelId) || channelId <= 0) continue;
-        byChannelId[channelId] = readChannelCapacityUsage(item, defaultMaxConcurrency);
+        byChannelId[channelId] = readChannelCapacityUsage(
+          item,
+          defaultMaxConcurrency,
+        );
       }
       setChannelConcurrencySnapshot({
         loaded: true,
@@ -1287,6 +1290,20 @@ export const useChannelsData = () => {
     }
   };
 
+  const confirmToolTest = (record, model) =>
+    new Promise((resolve) => {
+      Modal.confirm({
+        title: `${record.name} · ${model}`,
+        style: { maxWidth: 'calc(100vw - 32px)', overflowWrap: 'anywhere' },
+        content: t('将调用一次网页工具，供应商可能按次收费。'),
+        okText: t('测试'),
+        cancelText: t('取消'),
+        centered: true,
+        onOk: () => resolve(true),
+        onCancel: () => resolve(false),
+      });
+    });
+
   const performChannelTest = async (
     record,
     model,
@@ -1297,6 +1314,7 @@ export const useChannelsData = () => {
     const {
       silent = false,
       trackModelState = true,
+      confirmTool = false,
       promptEnableOnSuccess = false,
     } = options;
     const normalizedModel = model || '';
@@ -1322,7 +1340,15 @@ export const useChannelsData = () => {
       if (stream) {
         url += `&stream=true`;
       }
-      const res = await API.get(url);
+      let res = await API.get(url);
+      // Only the individual model button can opt into a potentially billed POST.
+      // The server identifies configured aliases; batch and tag checks stay GET-only.
+      if (res.data.test_kind === 'deepseek_tool_confirmation' && confirmTool) {
+        if (!(await confirmToolTest(record, normalizedModel))) {
+          return { success: false, skipped: true, channel: record };
+        }
+        res = await API.post(url);
+      }
 
       if (shouldStopBatchTestingRef.current && isBatchTesting) {
         return Promise.resolve({
@@ -1368,16 +1394,20 @@ export const useChannelsData = () => {
         }));
       }
 
-      if (test_kind === 'video_preflight') {
+      if (test_kind === 'deepseek_tool_confirmation') {
+        if (!silent && !normalizedModel) showInfo(message);
+      } else if (test_kind === 'video_preflight') {
         if (!silent)
           showInfo(
             t('视频仅进行配置预检，未生成视频，也不会改变渠道健康状态。'),
           );
       } else if (success) {
-        updateChannelProperty(record.id, (channel) => {
-          channel.response_time = time * 1000;
-          channel.test_time = Date.now() / 1000;
-        });
+        if (test_kind !== 'deepseek_tool') {
+          updateChannelProperty(record.id, (channel) => {
+            channel.response_time = time * 1000;
+            channel.test_time = Date.now() / 1000;
+          });
+        }
 
         if (!silent) {
           if (!normalizedModel) {
@@ -1495,15 +1525,14 @@ export const useChannelsData = () => {
       const successChannels = results
         .filter(isLiveTestSuccess)
         .map((result) => result.channel);
-      const preflightCount = results.filter(
-        (result) => result.testKind === 'video_preflight',
-      ).length;
+      const { preflight: preflightCount, skipped } =
+        summarizeModelTests(results);
       const summary = buildTagTestSummary(
         currentTagTestGroup?.tag ||
           currentTagTestGroup?.key ||
           currentTagTestGroup?.name,
         successChannels.length,
-        targets.length - preflightCount,
+        targets.length - preflightCount - skipped,
       );
 
       if (preflightCount > 0)
@@ -1512,7 +1541,8 @@ export const useChannelsData = () => {
             count: preflightCount,
           }),
         );
-      if (preflightCount === targets.length) {
+      if (skipped) showInfo(`${t('已跳过')}: ${skipped}`);
+      if (preflightCount + skipped === targets.length) {
         closeTagTestModal();
         return;
       }
@@ -1633,11 +1663,14 @@ export const useChannelsData = () => {
             ),
           );
           setTimeout(() => {
+            const message = t(
+              '批量检查完成：真实测试成功 {{success}}，失败 {{failed}}，视频配置预检 {{preflight}}。',
+              counts,
+            );
             showInfo(
-              t(
-                '批量检查完成：真实测试成功 {{success}}，失败 {{failed}}，视频配置预检 {{preflight}}。',
-                counts,
-              ),
+              counts.skipped
+                ? `${message} ${t('已跳过')}: ${counts.skipped}`
+                : message,
             );
           }, 100);
 

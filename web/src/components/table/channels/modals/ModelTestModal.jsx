@@ -180,6 +180,10 @@ const ModelTestModal = ({
           );
         }
 
+        if (testResult.testKind === 'deepseek_tool_confirmation') {
+          return <Tag color='grey'>{t('已跳过')}</Tag>;
+        }
+
         if (testResult.testKind === 'video_preflight') {
           return (
             <div className='flex flex-col gap-1'>
@@ -262,6 +266,7 @@ const ModelTestModal = ({
                     record.model,
                     selectedEndpointType,
                     isStreamTest,
+                    { confirmTool: true },
                   )
             }
             loading={isTesting}
@@ -391,7 +396,7 @@ const ModelTestModal = ({
               icon={<IconInfoCircle />}
               className='!rounded-lg mb-2'
               description={t(
-                '视频模型只做配置预检，不产生生成费用；批量预检不代表视频已生成成功。其他模型仍按所选接口实际请求。',
+                '视频仅检查配置，DeepSeek 网页工具需单独确认。其他模型会发送真实请求。',
               )}
             />
 

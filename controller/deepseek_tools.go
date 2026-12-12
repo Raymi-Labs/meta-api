@@ -50,25 +50,11 @@ func RelayDeepSeekTool(c *gin.Context) {
 		return
 	}
 
-	base := info.ChannelBaseUrl
-	if base == "" {
-		base = constant.ChannelBaseURLs[constant.ChannelTypeDeepSeek]
-	}
-	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, strings.TrimSuffix(strings.TrimRight(base, "/"), "/v1")+path, bytes.NewReader(payload))
-	if err != nil {
-		respondError(types.NewErrorWithStatusCode(errors.New("invalid DeepSeek channel base URL"), types.ErrorCodeDoRequestFailed, http.StatusBadGateway))
+	req, upstream, apiErr := prepareDeepSeekToolRequest(c, info, payload)
+	if apiErr != nil {
+		respondError(apiErr)
 		return
 	}
-	req.Header.Set("Authorization", "Bearer "+info.ApiKey)
-	req.Header.Set("Content-Type", c.GetHeader("Content-Type"))
-	client, err := service.NewProxyHttpClient(info.ChannelSetting.Proxy)
-	if err != nil {
-		respondError(types.NewErrorWithStatusCode(errors.New("invalid DeepSeek channel proxy"), types.ErrorCodeDoRequestFailed, http.StatusBadGateway))
-		return
-	}
-	// Keep the original status and prevent a redirect from submitting another request.
-	upstream := *client
-	upstream.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 	price, err := helper.ModelPriceHelperPerCall(c, info)
 	if err != nil {
@@ -90,27 +76,11 @@ func RelayDeepSeekTool(c *gin.Context) {
 		respondError(types.NewErrorWithStatusCode(errors.New("selected DeepSeek channel unavailable"), types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable))
 		return
 	}
-	release, capacityErr := acquireFixedChannelCapacityWithWait(c, channel)
-	if capacityErr != nil {
-		respondError(capacityErr)
+	resp, data, apiErr := sendDeepSeekToolRequest(c, channel, info, req, upstream)
+	if apiErr != nil {
+		respondError(apiErr)
 		return
 	}
-	if release != nil {
-		defer release()
-	}
-	resp, err := upstream.Do(req)
-	if err != nil {
-		respondError(types.NewErrorWithStatusCode(errors.New("DeepSeek web tool request failed"), types.ErrorCodeDoRequestFailed, http.StatusBadGateway))
-		return
-	}
-	defer resp.Body.Close()
-	info.SetFirstResponseTime()
-	data, err := readDeepSeekToolResponse(resp, maxDeepSeekToolResponseBytes)
-	if err != nil {
-		respondError(types.NewErrorWithStatusCode(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway))
-		return
-	}
-
 	if retryAfter := resp.Header.Get("Retry-After"); retryAfter != "" {
 		c.Header("Retry-After", retryAfter)
 	}
@@ -133,6 +103,53 @@ func RelayDeepSeekTool(c *gin.Context) {
 		service.MarkRequestFailure(c, upstreamErr)
 	}
 	c.Data(resp.StatusCode, resp.Header.Get("Content-Type"), data)
+}
+
+// Admin probes share the exact wire protocol, not the relay's customer billing session.
+func prepareDeepSeekToolRequest(c *gin.Context, info *relaycommon.RelayInfo, payload []byte) (*http.Request, *http.Client, *types.NewAPIError) {
+	path := c.Request.URL.Path
+	base := info.ChannelBaseUrl
+	if base == "" {
+		base = constant.ChannelBaseURLs[constant.ChannelTypeDeepSeek]
+	}
+	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, strings.TrimSuffix(strings.TrimRight(base, "/"), "/v1")+path, bytes.NewReader(payload))
+	if err != nil {
+		return nil, nil, types.NewErrorWithStatusCode(errors.New("invalid DeepSeek channel base URL"), types.ErrorCodeDoRequestFailed, http.StatusBadGateway)
+	}
+	req.Header.Set("Authorization", "Bearer "+info.ApiKey)
+	req.Header.Set("Content-Type", c.GetHeader("Content-Type"))
+	client, err := service.NewProxyHttpClient(info.ChannelSetting.Proxy)
+	if err != nil {
+		return nil, nil, types.NewErrorWithStatusCode(errors.New("invalid DeepSeek channel proxy"), types.ErrorCodeDoRequestFailed, http.StatusBadGateway)
+	}
+	// Keep the original status and prevent a redirect from submitting another request.
+	upstream := *client
+	upstream.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+	return req, &upstream, nil
+}
+
+// The caller owns the buffered result only; capacity covers the entire upstream read.
+func sendDeepSeekToolRequest(c *gin.Context, channel *model.Channel, info *relaycommon.RelayInfo, req *http.Request, upstream *http.Client) (*http.Response, []byte, *types.NewAPIError) {
+	release, capacityErr := acquireFixedChannelCapacityWithWait(c, channel)
+	if capacityErr != nil {
+		return nil, nil, capacityErr
+	}
+	if release != nil {
+		defer release()
+	}
+	resp, err := upstream.Do(req)
+	if err != nil {
+		return nil, nil, types.NewErrorWithStatusCode(errors.New("DeepSeek web tool request failed"), types.ErrorCodeDoRequestFailed, http.StatusBadGateway)
+	}
+	defer resp.Body.Close()
+	info.SetFirstResponseTime()
+	data, err := readDeepSeekToolResponse(resp, maxDeepSeekToolResponseBytes)
+	if err != nil {
+		return nil, nil, types.NewErrorWithStatusCode(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+	}
+
+	return resp, data, nil
 }
 
 func readDeepSeekToolResponse(resp *http.Response, limit int64) ([]byte, error) {
