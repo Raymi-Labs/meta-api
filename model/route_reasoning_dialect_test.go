@@ -41,7 +41,9 @@ func TestReasoningRouteLimitsAcrossDialects(t *testing.T) {
 			require.NoError(t, err)
 			defer sqlDB.Close()
 			err = db.Connection(func(tx *gorm.DB) error {
-				DB = tx
+				// Connection returns a mutable statement handle. Keep its pinned SQL connection,
+				// but give nested GORM builders the fresh sessions used by the production root.
+				DB = tx.Session(&gorm.Session{NewDB: true})
 				require.NoError(t, tx.Exec("CREATE TEMPORARY TABLE abilities ("+commonGroupCol+" VARCHAR(64), model VARCHAR(64), channel_id INTEGER, enabled BOOLEAN)").Error)
 				require.NoError(t, tx.Exec("CREATE TEMPORARY TABLE channels (id INTEGER, type INTEGER, model_mapping TEXT, setting TEXT, status INTEGER)").Error)
 				raw := `{"reasoning_catalog_limits":{"future":["low","high"]}}`
