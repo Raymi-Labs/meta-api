@@ -38,5 +38,10 @@ func ParseReasoningCatalogLimits(data []byte) (ReasoningCatalogLimits, error) {
 	if err := common.Unmarshal(data, &limits); err != nil {
 		return nil, err
 	}
+	// The field is optional, but an explicit JSON null is not an object.
+	// Keep absent legacy settings distinct from a deliberate {} reset.
+	if limits == nil {
+		return nil, errors.New("reasoning_catalog_limits must be an object")
+	}
 	return limits, limits.Validate()
 }

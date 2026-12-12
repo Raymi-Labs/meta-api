@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -197,4 +198,36 @@ func TestReasoningUpgradeAddsMissingSeedButNeverRestoresTombstone(t *testing.T) 
 	require.Empty(t, read().SupportedLevels)
 	require.Error(t, model.ReplaceOfficialReasoningCatalog(model.CodexCatalog, []byte(`{}`)))
 	require.Empty(t, read().SupportedLevels)
+}
+
+func TestReasoningGroupCeilingsDoNotLeakAcrossExplicitScopes(t *testing.T) {
+	setupTokenModelHelperDB(t)
+	seedTokenModelHelperData(t)
+	previous := setting.GetUserUsableGroupsCopy()
+	t.Cleanup(func() {
+		b, err := common.Marshal(previous)
+		require.NoError(t, err)
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(string(b)))
+	})
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"普通","vip":"优质","auto":"自动"}`))
+	const id = "gpt-6.3-astra"
+	require.NoError(t, model.DB.Create(&[]model.Ability{{Group: "default", Model: id, ChannelId: 1, Enabled: true}, {Group: "vip", Model: id, ChannelId: 2, Enabled: true}}).Error)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 1).Update("setting", `{"reasoning_catalog_limits":{"gpt-6.3-astra":[]}}`).Error)
+	read := func(group string) *model.ReasoningProfile {
+		res := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(res)
+		ctx.Request = httptest.NewRequest("GET", "/api/user/models?include=reasoning_profiles&group="+group, nil)
+		ctx.Set("id", 1)
+		GetUserModels(ctx)
+		var out struct {
+			Profiles map[string]*model.ReasoningProfile `json:"reasoningProfiles"`
+		}
+		require.NoError(t, common.Unmarshal(res.Body.Bytes(), &out))
+		return out.Profiles[id]
+	}
+	require.Empty(t, read("").SupportedLevels)
+	require.Empty(t, read("auto").SupportedLevels)
+	require.Empty(t, read("default").SupportedLevels)
+	require.Contains(t, read("vip").SupportedLevels, "ultra")
+	require.Nil(t, read("not-authorized"))
 }
