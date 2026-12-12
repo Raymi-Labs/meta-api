@@ -1,6 +1,7 @@
 package dto
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -110,8 +111,10 @@ func (p QuotaPolicy) Validate() error {
 }
 
 type ChannelSettings struct {
-	UpstreamCapacity    UpstreamCapacitySetting `json:"upstream_capacity,omitempty"`
-	ReasoningAdaptation ReasoningAdaptation     `json:"reasoning_adaptation,omitempty"`
+	// Optional catalog-only ceilings keyed by the exact public model ID on this channel.
+	ReasoningCatalogLimits json.RawMessage         `json:"reasoning_catalog_limits,omitempty"`
+	UpstreamCapacity       UpstreamCapacitySetting `json:"upstream_capacity,omitempty"`
+	ReasoningAdaptation    ReasoningAdaptation     `json:"reasoning_adaptation,omitempty"`
 
 	// 0 inherits the default; only non-streaming text relay requests use this override.
 	NonStreamResponseHeaderTimeoutSec int `json:"nonstream_response_header_timeout_sec,omitempty"`
@@ -145,6 +148,11 @@ type ChannelSettings struct {
 }
 
 func (s ChannelSettings) Validate() error {
+	if len(s.ReasoningCatalogLimits) > 0 {
+		if _, err := ParseReasoningCatalogLimits(s.ReasoningCatalogLimits); err != nil {
+			return err
+		}
+	}
 	if err := s.UpstreamCapacity.Validate(); err != nil {
 		return err
 	}

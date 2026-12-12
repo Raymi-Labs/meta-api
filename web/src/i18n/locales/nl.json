@@ -1,5 +1,10 @@
 {
   "translation": {
+    "渠道推理档位上限": "Redeneerlimieten per kanaal",
+    "请按模型名称填写不重复的档位数组": "Vul voor elk model unieke niveaus in",
+    "缺少推理档位": "Niveaus ontbreken",
+    "档位声明无效": "Ongeldig profiel",
+    "有未适配档位": "Niet-ondersteunde niveaus",
     "计费问题": "Problemen met kosten",
     "接口问题": "API-problemen",
     "账号问题": "Accountproblemen",

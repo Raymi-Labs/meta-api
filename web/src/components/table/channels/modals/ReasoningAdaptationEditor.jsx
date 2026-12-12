@@ -22,6 +22,8 @@ import { Select, TextArea, Typography } from '@douyinfe/semi-ui';
 import { useTranslation } from 'react-i18next';
 
 export default function ReasoningAdaptationEditor({
+  catalogLimits,
+  onCatalogLimitsChange,
   mode,
   rules,
   onModeChange,
@@ -75,6 +77,16 @@ export default function ReasoningAdaptationEditor({
       <Typography.Text type='tertiary'>
         {t('精确匹配上游模型，优先于模板；参数覆盖最后执行。')}
       </Typography.Text>
+      <details>
+        <summary>{t('渠道推理档位上限')}</summary>
+        <TextArea
+          aria-label={t('渠道推理档位上限')}
+          value={catalogLimits}
+          onChange={onCatalogLimitsChange}
+          autosize={{ minRows: 2, maxRows: 10 }}
+          placeholder='{"model-id":["low","high"]}'
+        />
+      </details>
     </div>
   );
 }

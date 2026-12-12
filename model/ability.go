@@ -78,6 +78,10 @@ func HasConfiguredModelInGroups(groups []string, modelName string, allowedChanne
 
 // EnabledModelChannels returns the candidate routes for the account catalog.
 func EnabledModelChannels(groups, names []string) (map[string][]*Channel, error) {
+	return enabledModelChannels(groups, names, false)
+}
+
+func enabledModelChannels(groups, names []string, withSettings bool) (map[string][]*Channel, error) {
 	result := make(map[string][]*Channel, len(names))
 	if len(groups) == 0 || len(names) == 0 {
 		return result, nil
@@ -114,10 +118,15 @@ func EnabledModelChannels(groups, names []string) (map[string][]*Channel, error)
 			Id           int
 			Type         int
 			ModelMapping *string
+			Setting      *string
 		}
 		lookup := DB.Raw(strings.Join(lookups, " UNION ALL "), args...)
+		cols := "DISTINCT lookup.catalog_index, channels.id, channels.type, channels.model_mapping"
+		if withSettings {
+			cols += ", channels.setting"
+		}
 		err := DB.Table("(?) AS lookup", lookup).
-			Select("DISTINCT lookup.catalog_index, channels.id, channels.type, channels.model_mapping").
+			Select(cols).
 			Joins("JOIN abilities ON abilities.model = lookup.model_name").
 			Joins("JOIN channels ON channels.id = abilities.channel_id").
 			Where("abilities."+commonGroupCol+" IN ? AND abilities.enabled = ? AND channels.status = ?", groups, true, common.ChannelStatusEnabled).
@@ -127,7 +136,7 @@ func EnabledModelChannels(groups, names []string) (map[string][]*Channel, error)
 		}
 		for _, row := range rows {
 			name := batch[row.CatalogIndex]
-			result[name] = append(result[name], &Channel{Id: row.Id, Type: row.Type, ModelMapping: row.ModelMapping})
+			result[name] = append(result[name], &Channel{Id: row.Id, Type: row.Type, ModelMapping: row.ModelMapping, Setting: row.Setting})
 		}
 	}
 	return result, nil

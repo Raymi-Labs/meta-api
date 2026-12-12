@@ -359,6 +359,23 @@ func enrichModels(models []*model.Model) {
 		}
 	}
 
+	if profiles, err := model.VisibleReasoningProfiles(exactNames); err == nil {
+		for name, indices := range exactIdx {
+			for _, i := range indices {
+				m := models[i]
+				p := profiles[name]
+				switch {
+				case m.ReasoningProfile != nil && m.ReasoningProfile.Validate() != nil:
+					m.ReasoningCatalogIssue = "invalid"
+				case p != nil && len(p.UnadaptedLevels) > 0:
+					m.ReasoningCatalogIssue = "unadapted"
+				case p == nil && m.Capabilities["reasoning"]:
+					m.ReasoningCatalogIssue = "missing"
+				}
+			}
+		}
+	}
+
 	// 2) 批量查询精确模型的绑定渠道
 	channelsByModel, _ := model.GetBoundChannelsByModelsMap(exactNames)
 

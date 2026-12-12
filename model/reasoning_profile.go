@@ -9,6 +9,9 @@ import (
 type ReasoningProfile struct {
 	SupportedLevels []string `json:"supportedLevels"`
 	DefaultLevel    string   `json:"defaultLevel,omitempty"`
+	// Source evidence only; these values are never offered as wire choices.
+	UnadaptedLevels  []string `json:"unadaptedLevels,omitempty"`
+	UnadaptedDefault string   `json:"unadaptedDefault,omitempty"`
 }
 
 func knownReasoningLevel(level string) bool {
@@ -22,6 +25,9 @@ func knownReasoningLevel(level string) bool {
 func (p *ReasoningProfile) Validate() error {
 	if p == nil {
 		return nil
+	}
+	if len(p.UnadaptedLevels) > 0 || p.UnadaptedDefault != "" {
+		return errors.New("未适配档位只能由官方目录同步")
 	}
 	seen := make(map[string]bool)
 	for _, level := range p.SupportedLevels {
