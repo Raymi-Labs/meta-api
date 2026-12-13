@@ -25,7 +25,6 @@ const MobileMenuButton = ({
   isConsoleRoute,
   isMobile,
   drawerOpen,
-  collapsed,
   onToggle,
   t,
 }) => {
@@ -36,15 +35,14 @@ const MobileMenuButton = ({
   return (
     <Button
       icon={
-        (isMobile ? drawerOpen : collapsed) ? (
+        drawerOpen ? (
           <IconClose className='text-lg' />
         ) : (
           <IconMenu className='text-lg' />
         )
       }
-      aria-label={
-        (isMobile ? drawerOpen : collapsed) ? t('关闭侧边栏') : t('打开侧边栏')
-      }
+      aria-expanded={drawerOpen}
+      aria-label={drawerOpen ? t('关闭侧边栏') : t('打开侧边栏')}
       onClick={onToggle}
       theme='borderless'
       type='tertiary'

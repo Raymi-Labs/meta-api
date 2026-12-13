@@ -340,6 +340,19 @@ code {
 }
 
 @media (max-width: 767px) {
+  /* 菜单内部仍可滚动；不写 body 的内联样式，以免覆盖 Semi 的弹窗锁。 */
+  html:has(.app-sider-backdrop) {
+    overflow: hidden;
+  }
+
+  .app-sider-backdrop {
+    position: fixed;
+    inset: 64px 0 0;
+    z-index: 98;
+    background: var(--semi-color-overlay-bg);
+    touch-action: none;
+  }
+
   .sidebar-container {
     background: var(--semi-color-bg-1);
     border-right: 1px solid var(--semi-color-border);
@@ -2031,6 +2044,78 @@ body[theme-mode='dark'] .pricing-page {
   border-radius: 10px !important;
 }
 
+/* Semi 把普通弹窗挂到 body 下，页面自身的宽度约束对它不起作用。 */
+@media (max-width: 767px) {
+  .semi-modal-wrap:not(.semi-modal-wrap-center) > .semi-modal {
+    max-width: calc(100% - 16px);
+    margin-block: 16px;
+  }
+
+  .semi-modal-wrap:not(.semi-modal-wrap-center) .semi-modal-content {
+    padding-inline: 16px;
+  }
+}
+
+/* 只读触发器不能靠光标横移读到末尾的秒数。 */
+@media (max-width: 439px) {
+  .log-date-range .semi-datepicker-range-input {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: 36px 36px;
+    height: auto;
+  }
+
+  .log-date-range .semi-datepicker-range-input-wrapper {
+    grid-column: 2;
+  }
+
+  .log-date-range .semi-datepicker-range-input-separator {
+    grid-area: 1 / 1 / 3 / 2;
+    padding-inline-start: 12px;
+  }
+
+  .log-date-range
+    :is(
+      .semi-datepicker-range-input-clearbtn,
+      .semi-datepicker-range-input-suffix
+    ) {
+    grid-area: 1 / 3 / 3 / 4;
+  }
+}
+
+/* 保留两个日历和起止时间，快捷项及确认操作不跟着月份滚走。 */
+@media (max-width: 599px), (max-height: 510px) {
+  .semi-datepicker-month-grid[x-type='dateTimeRange'] {
+    max-height: min(428px, calc(100dvh - 180px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  /* 年月和时间滚轮绝对定位，滚动区内要留出完整的单月高度。 */
+  .semi-datepicker-month-grid[x-type='dateTimeRange'] > [x-open-type] {
+    flex-shrink: 0;
+    min-height: 378px;
+  }
+}
+
+@media (max-width: 599px) {
+  .semi-datepicker-month-grid[x-type='dateTimeRange'] {
+    flex-direction: column;
+  }
+
+  .semi-datepicker-quick-control-dateTimeRange
+    .semi-datepicker-quick-control-bottom-range-content {
+    width: 284px;
+    padding: 8px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .semi-datepicker-quick-control-dateTimeRange button {
+    max-width: 100%;
+    height: 32px;
+  }
+}
+
 /* Select popups are portaled outside the usage-log filter form. */
 .usage-log-group-private,
 .usage-log-group-private input,
@@ -2177,7 +2262,11 @@ body[theme-mode='dark'] .pricing-page {
   background: var(--semi-color-fill-0);
 }
 :is(.task-logs-page, .mj-logs-page)
-  :is(.semi-input-wrapper, .semi-datepicker-range-input, .semi-select) {
+  :is(
+    .semi-input-wrapper:not(.log-date-range *),
+    .semi-datepicker-range-input,
+    .semi-select
+  ) {
   border-radius: 8px !important;
   border: 1px solid var(--semi-color-border);
   background: var(--semi-color-bg-0);

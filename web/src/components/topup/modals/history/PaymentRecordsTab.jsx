@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React, { useMemo } from 'react';
+import BillingRecords from './BillingRecords';
 import {
   Avatar,
   Button,
@@ -25,7 +26,6 @@ import {
   Input,
   Select,
   Space,
-  Table,
   Tag,
   Typography,
 } from '@douyinfe/semi-ui';
@@ -43,12 +43,15 @@ import {
 } from '../../../../helpers/paymentRecordView';
 import { STATUS_OPTIONS, PAYMENT_OPTIONS } from './historyConfig';
 
+const recordKey = (record) => `${record.record_type || 'topup'}-${record.id}`;
+
 export default function PaymentRecordsTab({
   t,
+  isMobile,
+  list,
   renderRecordNo,
   renderRecordType,
   userIsAdmin,
-  filterByUsername,
   renderPaymentMethod,
   isSellableTokenPurchase,
   isSubscriptionTopup,
@@ -60,25 +63,23 @@ export default function PaymentRecordsTab({
   resolveRiskRecordType,
   canCreateRiskCase,
   confirmCreateRiskCase,
-  filters,
-  riskFilters,
   invoiceStatusMap,
-  handleFilterChange,
-  applyFilters,
   showFilters,
   activeFilterTags,
   setShowFilters,
-  resetFilters,
-  removeFilterTag,
-  topups,
-  loading,
-  page,
-  pageSize,
-  total,
-  setPage,
-  setPageSize,
   buildTableEmpty,
 }) {
+  const {
+    filters,
+    applyFilters,
+    handleFilterChange,
+    filterByUsername,
+    removeFilter: removeFilterTag,
+  } = list;
+  const resetFilters = () => {
+    list.resetFilters();
+    setShowFilters(false);
+  };
   const { Text } = Typography;
   const recordColumns = useMemo(() => {
     const columns = [
@@ -304,12 +305,12 @@ export default function PaymentRecordsTab({
     }
 
     return columns;
-  }, [userIsAdmin, filters, riskFilters, invoiceStatusMap, t]);
+  }, [userIsAdmin, filters, isMobile, invoiceStatusMap, t]);
 
   return (
     <>
       <div className='mb-3'>
-        <div className='flex items-center gap-2'>
+        <div className='payment-records-search flex flex-wrap items-center gap-2'>
           <Input
             prefix={<IconSearch />}
             placeholder={t('订单号 / 商品名')}
@@ -317,7 +318,6 @@ export default function PaymentRecordsTab({
             onChange={(value) => handleFilterChange('keyword', value)}
             onEnterPress={() => applyFilters()}
             showClear
-            style={{ flex: 1 }}
           />
           <Button
             icon={<IconFilter />}
@@ -420,28 +420,15 @@ export default function PaymentRecordsTab({
           </div>
         </Collapsible>
       </div>
-      <Table
+      <BillingRecords
+        list={list}
+        t={t}
+        isMobile={isMobile}
         columns={recordColumns}
-        dataSource={topups}
-        loading={loading}
-        rowKey={(record) =>
-          `${record?.record_type || 'topup'}-${record?.id || '0'}`
-        }
-        size='small'
-        pagination={{
-          currentPage: page,
-          pageSize,
-          total,
-          showSizeChanger: true,
-          pageSizeOpts: [10, 20, 50, 100],
-          onPageChange: (currentPage) => setPage(currentPage),
-          onPageSizeChange: (currentPageSize) => {
-            setPageSize(currentPageSize);
-            setPage(1);
-          },
-        }}
-        scroll={{ x: '100%' }}
+        recordKey={recordKey}
+        summaryKeys={['record_type', 'money', 'create_time', 'status']}
         empty={buildTableEmpty(t, '暂无支付记录')}
+        errorMessage={t('加载支付记录失败')}
       />
     </>
   );

@@ -22,7 +22,7 @@ import { Button, Form } from '@douyinfe/semi-ui';
 import { IconSearch } from '@douyinfe/semi-icons';
 
 import MjLogsActions from './MjLogsActions';
-import { DATE_RANGE_PRESETS } from '../../../constants/console.constants';
+import LogDateRange from '../../common/ui/LogDateRange';
 
 const MjLogsFilters = ({
   formInitValues,
@@ -51,19 +51,7 @@ const MjLogsFilters = ({
         <div className='grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2'>
           {/* 时间选择器 */}
           <div className='col-span-1 lg:col-span-2'>
-            <Form.DatePicker
-              field='dateRange'
-              className='w-full'
-              type='dateTimeRange'
-              placeholder={[t('开始时间'), t('结束时间')]}
-              showClear
-              pure
-              presets={DATE_RANGE_PRESETS.map((preset) => ({
-                text: t(preset.text),
-                start: preset.start(),
-                end: preset.end(),
-              }))}
-            />
+            <LogDateRange t={t} />
           </div>
 
           {/* 任务 ID */}

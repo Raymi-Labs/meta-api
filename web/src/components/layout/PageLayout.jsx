@@ -32,7 +32,6 @@ import React, {
 } from 'react';
 import { useIsMobile } from '../../hooks/common/useIsMobile';
 import { useNotifications } from '../../hooks/common/useNotifications';
-import { useSidebarCollapsed } from '../../hooks/common/useSidebarCollapsed';
 import { useTranslation } from 'react-i18next';
 import { API } from '../../helpers/apiCore';
 import { setStatusData, setUserData } from '../../helpers/data';
@@ -53,7 +52,6 @@ const PageLayout = () => {
   const [userState, userDispatch] = useContext(UserContext);
   const [statusState, statusDispatch] = useContext(StatusContext);
   const isMobile = useIsMobile();
-  const [collapsed, , setCollapsed] = useSidebarCollapsed();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const { i18n } = useTranslation();
   const location = useLocation();
@@ -69,6 +67,7 @@ const PageLayout = () => {
     /^\/(usage|appeal)\/?$/.test(location.pathname) ||
     /^\/enterprise\/console(?:\/|$)/i.test(location.pathname);
   const showSider = isConsoleRoute && (!isMobile || drawerOpen);
+  const mobileDrawerOpen = isMobile && showSider;
 
   useLayoutEffect(() => {
     // 桌面端滚动右侧容器，手机端滚动窗口；切页都从顶部开始。
@@ -88,11 +87,19 @@ const PageLayout = () => {
     }
   }, [location.pathname]);
 
+  // 顶栏跳转、浏览器后退和横竖屏切换也可能绕过侧栏链接。
+  useLayoutEffect(() => {
+    setDrawerOpen(false);
+  }, [location.key, isMobile]);
+
   useEffect(() => {
-    if (isMobile && drawerOpen && collapsed) {
-      setCollapsed(false);
-    }
-  }, [isMobile, drawerOpen, collapsed, setCollapsed]);
+    if (!mobileDrawerOpen) return;
+    const dismiss = (event) => {
+      if (event.key === 'Escape') setDrawerOpen(false);
+    };
+    document.addEventListener('keydown', dismiss);
+    return () => document.removeEventListener('keydown', dismiss);
+  }, [mobileDrawerOpen]);
 
   const notifications = useNotifications(
     statusState,
@@ -195,7 +202,7 @@ const PageLayout = () => {
           <HeaderBar
             notifications={notifications}
             onMobileMenuToggle={() => setDrawerOpen((prev) => !prev)}
-            drawerOpen={drawerOpen}
+            drawerOpen={mobileDrawerOpen}
           />
         </Header>
       )}
@@ -209,6 +216,13 @@ const PageLayout = () => {
           minHeight: 0,
         }}
       >
+        {mobileDrawerOpen && (
+          <div
+            className='app-sider-backdrop'
+            aria-hidden='true'
+            onClick={() => setDrawerOpen(false)}
+          />
+        )}
         {showSider && (
           <Sider
             className='app-sider'
@@ -227,6 +241,7 @@ const PageLayout = () => {
           >
             <Suspense fallback={null}>
               <SiderBar
+                isMobile={isMobile}
                 hasPendingStaffTickets={notifications.hasPendingStaffTickets}
                 onNavigate={() => {
                   if (isMobile) setDrawerOpen(false);
@@ -237,6 +252,7 @@ const PageLayout = () => {
         )}
         <Layout
           className='app-workspace'
+          inert={mobileDrawerOpen ? '' : undefined}
           style={{
             flex: '1 1 auto',
             display: 'flex',

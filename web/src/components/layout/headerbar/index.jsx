@@ -31,7 +31,6 @@ const HeaderBar = ({ onMobileMenuToggle, drawerOpen, notifications }) => {
   const {
     userState,
     isMobile,
-    collapsed,
     logoLoaded,
     currentLang,
     isLoading,
@@ -48,10 +47,9 @@ const HeaderBar = ({ onMobileMenuToggle, drawerOpen, notifications }) => {
     logout,
     handleLanguageChange,
     handleThemeToggle,
-    handleMobileMenuToggle,
     navigate,
     t,
-  } = useHeaderBar({ onMobileMenuToggle, drawerOpen });
+  } = useHeaderBar();
 
   const {
     noticeVisible,
@@ -119,8 +117,7 @@ const HeaderBar = ({ onMobileMenuToggle, drawerOpen, notifications }) => {
               isConsoleRoute={isConsoleRoute}
               isMobile={isMobile}
               drawerOpen={drawerOpen}
-              collapsed={collapsed}
-              onToggle={handleMobileMenuToggle}
+              onToggle={onMobileMenuToggle}
               t={t}
             />
 

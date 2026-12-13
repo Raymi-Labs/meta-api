@@ -42,6 +42,7 @@ type PaymentRecord struct {
 	ProductId           int     `json:"product_id,omitempty"`
 	ProductName         string  `json:"product_name,omitempty"`
 	OrderType           string  `json:"order_type,omitempty"`
+	InvoiceStatus       *string `json:"invoice_status,omitempty"`
 	RiskCaseId          int     `json:"risk_case_id,omitempty"`
 	RiskStatus          string  `json:"risk_status,omitempty"`
 	RiskReason          string  `json:"risk_reason,omitempty"`

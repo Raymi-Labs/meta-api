@@ -18,13 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React, { useMemo } from 'react';
+import BillingRecords from './BillingRecords';
 import {
   Avatar,
   Button,
   Input,
   Select,
   Space,
-  Table,
   Tag,
   Typography,
 } from '@douyinfe/semi-ui';
@@ -42,28 +42,26 @@ export default function RiskCasesTab({
   t,
   RECORD_TYPE_MAP,
   renderRiskStatusTag,
-  filterByUsername,
   renderRiskReason,
   openRiskCaseDetail,
-  riskFilters,
-  handleRiskFilterChange,
-  applyRiskFilters,
-  resetRiskFilters,
-  riskCases,
-  riskLoading,
-  riskPage,
-  riskPageSize,
-  riskTotal,
-  setRiskPage,
-  setRiskPageSize,
+  list,
+  isMobile,
   buildTableEmpty,
 }) {
+  const {
+    filters: riskFilters,
+    filterByUsername,
+    handleFilterChange: handleRiskFilterChange,
+    applyFilters: applyRiskFilters,
+    resetFilters: resetRiskFilters,
+  } = list;
   const { Text } = Typography;
   const riskCaseColumns = useMemo(() => {
     return [
       {
         title: t('异常单'),
         key: 'trade',
+        renderSummary: (record) => renderRiskStatusTag(record.status),
         width: 260,
         render: (_, record) => (
           <div className='flex flex-col gap-1'>
@@ -279,26 +277,14 @@ export default function RiskCasesTab({
           </Space>
         </div>
       </div>
-      <Table
+      <BillingRecords
+        list={list}
+        t={t}
+        isMobile={isMobile}
         columns={riskCaseColumns}
-        dataSource={riskCases}
-        loading={riskLoading}
-        rowKey={(record) => String(record?.id || 0)}
-        size='small'
-        pagination={{
-          currentPage: riskPage,
-          pageSize: riskPageSize,
-          total: riskTotal,
-          showSizeChanger: true,
-          pageSizeOpts: [10, 20, 50, 100],
-          onPageChange: (currentPage) => setRiskPage(currentPage),
-          onPageSizeChange: (currentPageSize) => {
-            setRiskPageSize(currentPageSize);
-            setRiskPage(1);
-          },
-        }}
-        scroll={{ x: '100%' }}
+        summaryKeys={['reason', 'money', 'created_at', 'trade']}
         empty={buildTableEmpty(t, '暂无异常单')}
+        errorMessage={t('加载异常单失败')}
       />
     </>
   );

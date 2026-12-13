@@ -296,40 +296,6 @@ export const useLogsData = (admin = isAdmin()) => {
   const [topUsersRequestOrder, setTopUsersRequestOrder] = useState('desc');
   const [topUsersLimit, setTopUsersLimit] = useState(10);
 
-  // Initialize default column visibility
-  const initDefaultColumns = () => {
-    const defaults = getDefaultColumnVisibility();
-    setVisibleColumns(defaults);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults));
-  };
-
-  // Handle column visibility change
-  const handleColumnVisibilityChange = (columnKey, checked) => {
-    const updatedColumns = { ...visibleColumns, [columnKey]: checked };
-    setVisibleColumns(updatedColumns);
-  };
-
-  // Handle "Select All" checkbox
-  const handleSelectAll = (checked) => {
-    const allKeys = Object.keys(COLUMN_KEYS).map((key) => COLUMN_KEYS[key]);
-    const updatedColumns = {};
-
-    allKeys.forEach((key) => {
-      if (
-        (key === COLUMN_KEYS.CHANNEL ||
-          key === COLUMN_KEYS.USERNAME ||
-          key === COLUMN_KEYS.RETRY) &&
-        !isAdminUser
-      ) {
-        updatedColumns[key] = false;
-      } else {
-        updatedColumns[key] = checked;
-      }
-    });
-
-    setVisibleColumns(updatedColumns);
-  };
-
   // Persist column settings to the role-specific STORAGE_KEY
   useEffect(() => {
     if (Object.keys(visibleColumns).length > 0) {
@@ -1252,9 +1218,8 @@ export const useLogsData = (admin = isAdmin()) => {
     openColumnSelector,
     billingDisplayMode,
     setBillingDisplayMode,
-    handleColumnVisibilityChange,
-    handleSelectAll,
-    initDefaultColumns,
+    setVisibleColumns,
+    getDefaultColumnVisibility,
     COLUMN_KEYS,
 
     // Compact mode

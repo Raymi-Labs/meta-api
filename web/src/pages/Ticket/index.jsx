@@ -31,6 +31,7 @@ import {
   Empty,
 } from '@douyinfe/semi-ui';
 import { API } from '../../helpers/apiCore';
+import { useIsMobile } from '../../hooks/common/useIsMobile';
 import { showError, showSuccess } from '../../helpers/toast';
 import { IconPlus, IconRefresh } from '@douyinfe/semi-icons';
 import './ticket-message.css';
@@ -244,6 +245,7 @@ function CreateTicketModal({
 }) {
   const { t } = useTranslation();
   const form = useRef(null);
+  const isMobile = useIsMobile();
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -286,8 +288,8 @@ function CreateTicketModal({
         getFormApi={(api) => {
           form.current = api;
         }}
-        labelPosition='left'
-        labelWidth={100}
+        labelPosition={isMobile ? 'top' : 'left'}
+        labelWidth={isMobile ? undefined : 100}
       >
         <Form.Input
           field='subject'
@@ -298,6 +300,7 @@ function CreateTicketModal({
         />
         <Form.Select
           field='category'
+          style={{ width: '100%' }}
           label={t('分类')}
           rules={[{ required: true, message: t('请选择分类') }]}
           optionList={TICKET_CATEGORIES.map((o) => ({

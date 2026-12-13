@@ -17,7 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, { useMemo } from 'react';
+import React from 'react';
+import { BillingListState } from './BillingRecords';
 import {
   Button,
   Card,
@@ -58,56 +59,77 @@ export default function InvoiceApplyModal({
   userWalletQuota,
   eligibleInvoiceOrders,
   eligibleInvoiceLoading,
+  eligibleInvoiceError,
+  retryEligibleOrders,
   getInvoiceOrderKey,
   selectedInvoiceOrderKeys,
   setSelectedInvoiceOrderKeys,
   buildTableEmpty,
 }) {
   const { Text } = Typography;
-  const invoiceOrderColumns = useMemo(
-    () => [
-      {
-        title: t('订单号'),
-        dataIndex: 'trade_no',
-        key: 'trade_no',
-        width: 220,
-        render: (_, record) => renderRecordNo(record),
-      },
-      {
-        title: t('类型 / 商品'),
-        key: 'record_type',
-        render: (_, record) => renderRecordType(record),
-      },
-      {
-        title: t('支付金额'),
-        key: 'money',
-        width: 140,
-        render: (_, record) =>
-          isSellableTokenPurchase(record) ? (
-            <Text type='danger'>{renderQuota(record?.amount || 0)}</Text>
-          ) : (
-            <Text type='danger'>{formatMoney(record?.money)}</Text>
-          ),
-      },
-      {
-        title: t('支付时间'),
-        dataIndex: 'complete_time',
-        key: 'complete_time',
-        width: 160,
-        render: (value) => (value ? timestamp2string(value) : '-'),
-      },
-    ],
-    [t],
+  const renderOrderAmount = (record) => (
+    <Text type='danger'>
+      {isSellableTokenPurchase(record)
+        ? renderQuota(record?.amount || 0)
+        : formatMoney(record?.money)}
+    </Text>
   );
+  const invoiceOrderColumns = [
+    {
+      title: t('订单号'),
+      dataIndex: 'trade_no',
+      key: 'trade_no',
+      width: 220,
+      render: (_, record) => renderRecordNo(record),
+    },
+    {
+      title: t('类型 / 商品'),
+      key: 'record_type',
+      render: (_, record) => renderRecordType(record),
+    },
+    {
+      title: t('支付金额'),
+      key: 'money',
+      width: 140,
+      render: (_, record) => renderOrderAmount(record),
+    },
+    {
+      title: t('支付时间'),
+      dataIndex: 'complete_time',
+      key: 'complete_time',
+      width: 160,
+      render: (value) => (value ? timestamp2string(value) : '-'),
+    },
+  ];
+  // 保留 Semi 的单选、全选与键盘支持，手机把同笔订单折进一列。
+  const mobileOrderColumn = {
+    key: 'order',
+    title: t('订单'),
+    render: (_, record) => (
+      <div className='invoice-order-mobile'>
+        <div>
+          {renderRecordType(record)}
+          {renderOrderAmount(record)}
+        </div>
+        {renderRecordNo(record)}
+        {record.complete_time ? (
+          <Text type='tertiary' size='small'>
+            {timestamp2string(record.complete_time)}
+          </Text>
+        ) : null}
+      </div>
+    ),
+  };
 
   return (
     <Modal
-      className='topup-history-modal'
+      className='topup-history-modal wallet-bill-apply'
       title={t('申请发票')}
       visible={invoiceApplyVisible}
       onOk={submitInvoiceRequest}
       onCancel={closeInvoiceApplyModal}
       confirmLoading={invoiceSubmitting}
+      cancelButtonProps={{ autoFocus: !isMobile }}
       okButtonProps={{ disabled: invoiceAmountBelowMinimum }}
       maskClosable={false}
       size={isMobile ? 'full-width' : 'large'}
@@ -546,20 +568,28 @@ export default function InvoiceApplyModal({
         </Card>
 
         {invoiceForm.sourceType === 'system_order' ? (
-          <Table
-            columns={invoiceOrderColumns}
-            dataSource={eligibleInvoiceOrders}
-            loading={eligibleInvoiceLoading}
-            rowKey={(record) => getInvoiceOrderKey(record)}
-            size='small'
-            pagination={false}
-            scroll={{ x: '100%' }}
-            rowSelection={{
-              selectedRowKeys: selectedInvoiceOrderKeys,
-              onChange: (keys) => setSelectedInvoiceOrderKeys(keys),
-            }}
-            empty={buildTableEmpty(t, '暂无可开票订单')}
-          />
+          eligibleInvoiceLoading || eligibleInvoiceError ? (
+            <BillingListState
+              t={t}
+              failed={eligibleInvoiceError}
+              errorMessage={t('加载可开票订单失败')}
+              onRetry={retryEligibleOrders}
+            />
+          ) : (
+            <Table
+              columns={isMobile ? [mobileOrderColumn] : invoiceOrderColumns}
+              dataSource={eligibleInvoiceOrders}
+              rowKey={(record) => getInvoiceOrderKey(record)}
+              size='small'
+              pagination={false}
+              scroll={isMobile ? undefined : { x: '100%' }}
+              rowSelection={{
+                selectedRowKeys: selectedInvoiceOrderKeys,
+                onChange: (keys) => setSelectedInvoiceOrderKeys(keys),
+              }}
+              empty={buildTableEmpty(t, '暂无可开票订单')}
+            />
+          )
         ) : null}
       </div>
     </Modal>
