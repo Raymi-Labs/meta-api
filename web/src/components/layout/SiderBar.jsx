@@ -63,9 +63,14 @@ const routerMap = {
   ticketAdmin: '/console/ticket-admin',
 };
 
-const SiderBar = ({ onNavigate = () => {}, hasPendingStaffTickets }) => {
+const SiderBar = ({
+  isMobile = false,
+  onNavigate = () => {},
+  hasPendingStaffTickets,
+}) => {
   const { t } = useTranslation();
-  const [collapsed, toggleCollapsed] = useSidebarCollapsed();
+  const [desktopCollapsed, toggleCollapsed] = useSidebarCollapsed();
+  const collapsed = !isMobile && desktopCollapsed;
   const {
     isModuleVisible,
     hasSectionVisibleModules,
@@ -331,11 +336,8 @@ const SiderBar = ({ onNavigate = () => {}, hasPendingStaffTickets }) => {
 
   // 监控折叠状态变化以更新 body class
   useEffect(() => {
-    if (collapsed) {
-      document.body.classList.add('sidebar-collapsed');
-    } else {
-      document.body.classList.remove('sidebar-collapsed');
-    }
+    document.body.classList.toggle('sidebar-collapsed', collapsed);
+    return () => document.body.classList.remove('sidebar-collapsed');
   }, [collapsed]);
 
   // 选中高亮颜色（统一）
@@ -426,7 +428,7 @@ const SiderBar = ({ onNavigate = () => {}, hasPendingStaffTickets }) => {
           }}
           defaultIsCollapsed={collapsed}
           isCollapsed={collapsed}
-          onCollapseChange={toggleCollapsed}
+          onCollapseChange={isMobile ? undefined : toggleCollapsed}
           selectedKeys={selectedKeys}
           itemStyle='sidebar-nav-item'
           hoverStyle='sidebar-nav-item:hover'
@@ -560,7 +562,7 @@ const SiderBar = ({ onNavigate = () => {}, hasPendingStaffTickets }) => {
                 }}
               />
             }
-            onClick={toggleCollapsed}
+            onClick={isMobile ? onNavigate : toggleCollapsed}
             icononly={collapsed}
             style={
               collapsed

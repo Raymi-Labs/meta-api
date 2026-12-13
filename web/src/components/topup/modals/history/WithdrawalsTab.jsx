@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React, { useMemo } from 'react';
+import BillingRecords from './BillingRecords';
 import {
   Avatar,
   Button,
@@ -25,7 +26,6 @@ import {
   Modal,
   Select,
   Space,
-  Table,
   Typography,
 } from '@douyinfe/semi-ui';
 import {
@@ -37,30 +37,26 @@ import { WITHDRAWAL_STATUS_OPTIONS, maskAlipayAccount } from './historyConfig';
 
 export default function WithdrawalsTab({
   userIsAdmin,
-  activeTab,
+  review = false,
   t,
   renderWithdrawalStatusTag,
-  filterByUsername,
   formatAmountCents,
   confirmApproveWithdrawal,
   confirmRejectWithdrawal,
-  withdrawalFilters,
-  withdrawalPage,
-  withdrawalPageSize,
-  withdrawalAppliedFilters,
-  handleWithdrawalFilterChange,
-  applyWithdrawalFilters,
-  resetWithdrawalFilters,
-  withdrawals,
-  withdrawalLoading,
-  withdrawalTotal,
-  setWithdrawalPage,
-  setWithdrawalPageSize,
+  list,
+  isMobile,
   buildTableEmpty,
 }) {
+  const {
+    filters: withdrawalFilters,
+    filterByUsername,
+    handleFilterChange: handleWithdrawalFilterChange,
+    applyFilters: applyWithdrawalFilters,
+    resetFilters: resetWithdrawalFilters,
+  } = list;
+  const isReviewMode = userIsAdmin && review;
   const { Text } = Typography;
   const withdrawalColumns = useMemo(() => {
-    const isReviewMode = userIsAdmin && activeTab === 'withdrawals';
     const columns = [
       {
         title: t('状态'),
@@ -112,6 +108,7 @@ export default function WithdrawalsTab({
         title: t('提现额度'),
         dataIndex: 'quota',
         key: 'quota',
+        showSummaryLabel: true,
         width: 130,
         render: (quota) => <Text strong>{renderQuota(quota || 0)}</Text>,
       },
@@ -119,6 +116,7 @@ export default function WithdrawalsTab({
         title: t('预计到账'),
         dataIndex: 'amount_cents',
         key: 'amount_cents',
+        showSummaryLabel: true,
         width: 120,
         render: (amountCents) => (
           <Text type='danger'>{formatAmountCents(amountCents)}</Text>
@@ -197,15 +195,7 @@ export default function WithdrawalsTab({
     }
 
     return columns;
-  }, [
-    userIsAdmin,
-    activeTab,
-    withdrawalFilters,
-    withdrawalPage,
-    withdrawalPageSize,
-    withdrawalAppliedFilters,
-    t,
-  ]);
+  }, [userIsAdmin, isReviewMode, withdrawalFilters, t]);
 
   return (
     <>
@@ -217,7 +207,7 @@ export default function WithdrawalsTab({
             border: '1px solid var(--semi-color-border)',
           }}
         >
-          {userIsAdmin && activeTab === 'withdrawals' ? (
+          {isReviewMode ? (
             <div style={{ minWidth: 180, flex: 1 }}>
               <div
                 className='text-xs mb-1'
@@ -271,29 +261,17 @@ export default function WithdrawalsTab({
           </Space>
         </div>
       </div>
-      <Table
+      <BillingRecords
+        list={list}
+        t={t}
+        isMobile={isMobile}
         columns={withdrawalColumns}
-        dataSource={withdrawals}
-        loading={withdrawalLoading}
-        rowKey={(record) => String(record?.id || 0)}
-        size='small'
-        pagination={{
-          currentPage: withdrawalPage,
-          pageSize: withdrawalPageSize,
-          total: withdrawalTotal,
-          showSizeChanger: true,
-          pageSizeOpts: [10, 20, 50, 100],
-          onPageChange: (currentPage) => setWithdrawalPage(currentPage),
-          onPageSizeChange: (currentPageSize) => {
-            setWithdrawalPageSize(currentPageSize);
-            setWithdrawalPage(1);
-          },
-        }}
-        scroll={{ x: '100%' }}
+        summaryKeys={['quota', 'amount_cents', 'created_at', 'status']}
         empty={buildTableEmpty(
           t,
-          activeTab === 'withdrawals' ? '暂无提现审核记录' : '暂无提现订单',
+          isReviewMode ? '暂无提现审核记录' : '暂无提现订单',
         )}
+        errorMessage={t('加载提现记录失败')}
       />
     </>
   );

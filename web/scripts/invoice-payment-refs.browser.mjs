@@ -262,7 +262,7 @@ createRoot(document.getElementById('root')).render(
       `${base}/${basename(fixtureDir)}/index.html?role=${role}&lang=${lang}`,
     );
     await page.waitForFunction(() =>
-      document.querySelector('.semi-table-tbody tr[data-row-key="999"]'),
+      document.querySelector('.wallet-bills-dialog [data-row-key="999"]'),
     );
     return page;
   };
@@ -273,8 +273,10 @@ createRoot(document.getElementById('root')).render(
     await page.evaluate(
       ({ id, detailLabel }) => {
         const row = document.querySelector(
-          `.semi-table-tbody tr[data-row-key="${id}"]`,
+          `.wallet-bills-dialog [data-row-key="${id}"]`,
         );
+        if (row.matches('details:not([open])'))
+          row.querySelector('summary').click();
         const button = [...row.querySelectorAll('button')].find(
           (item) => item.textContent.trim() === detailLabel,
         );

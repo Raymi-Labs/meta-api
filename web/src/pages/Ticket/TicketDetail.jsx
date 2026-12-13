@@ -126,7 +126,7 @@ function TicketDetail({ ticketId, onClose, onUpdate }) {
         visible={true}
         onCancel={onClose}
         footer={null}
-        width={800}
+        width='min(800px, calc(100vw - 16px))'
       >
         <div style={{ textAlign: 'center', padding: 40 }}>
           <Spin size='large' />
@@ -147,12 +147,12 @@ function TicketDetail({ ticketId, onClose, onUpdate }) {
       visible={true}
       onCancel={onClose}
       footer={null}
-      width={800}
+      width='min(800px, calc(100vw - 16px))'
       bodyStyle={{ maxHeight: '70vh', overflow: 'auto' }}
     >
       <div>
         {/* 工单头部信息 */}
-        <div style={{ marginBottom: 20 }}>
+        <div style={{ marginBottom: 20, overflowWrap: 'anywhere' }}>
           <div
             style={{
               display: 'flex',
@@ -168,7 +168,7 @@ function TicketDetail({ ticketId, onClose, onUpdate }) {
               {t(STATUS_LABELS[ticket.status] || ticket.status)}
             </Tag>
           </div>
-          <Space>
+          <Space wrap>
             <Text type='tertiary'>
               {t('工单号')}: #{ticket.id}
             </Text>

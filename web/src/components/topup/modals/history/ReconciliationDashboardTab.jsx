@@ -223,7 +223,7 @@ export default function ReconciliationDashboardTab({
           border: '1px solid var(--semi-color-border)',
         }}
       >
-        <div style={{ minWidth: 260, flex: 2 }}>
+        <div style={{ minWidth: 'min(260px, 100%)', flex: 2 }}>
           <div
             className='text-xs mb-1'
             style={{ color: 'var(--semi-color-text-2)' }}
@@ -244,7 +244,7 @@ export default function ReconciliationDashboardTab({
             ))}
           </Space>
         </div>
-        <div style={{ minWidth: 280, flex: 2 }}>
+        <div style={{ minWidth: 'min(280px, 100%)', flex: 2 }}>
           <div
             className='text-xs mb-1'
             style={{ color: 'var(--semi-color-text-2)' }}
@@ -252,6 +252,7 @@ export default function ReconciliationDashboardTab({
             {t('自定义时间')}
           </div>
           <DatePicker
+            className='log-date-range'
             type='dateTimeRange'
             value={dashboardDateRange}
             onChange={handleDashboardDateRangeChange}

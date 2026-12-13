@@ -35,9 +35,7 @@ func GetUserPaymentRecords(c *gin.Context) {
 		return
 	}
 
-	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(records)
-	common.ApiSuccess(c, pageInfo)
+	writePaymentRecordPage(c, pageInfo, records, total)
 }
 
 func GetAllPaymentRecords(c *gin.Context) {
@@ -50,6 +48,16 @@ func GetAllPaymentRecords(c *gin.Context) {
 		return
 	}
 
+	writePaymentRecordPage(c, pageInfo, records, total)
+}
+
+func writePaymentRecordPage(c *gin.Context, pageInfo *common.PageInfo, records []*model.PaymentRecord, total int64) {
+	if c.Query("include_invoice_status") == "1" {
+		// 发票查询失败仍返回支付记录。缺少字段时旧版查询路径可独立恢复。
+		if err := model.FillPaymentInvoiceStatuses(records); err != nil {
+			common.SysError("查询支付记录的发票状态失败: " + err.Error())
+		}
+	}
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(records)
 	common.ApiSuccess(c, pageInfo)

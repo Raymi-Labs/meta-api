@@ -377,6 +377,15 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+@media (max-width: 767px) {
+  /* 自动充值按配置异步出现，不能把已经显示的账单入口挤到下一行。 */
+  .wallet-page-toolbar > .wallet-actions {
+    flex-basis: 100%;
+  }
+  .wallet-page-toolbar .semi-button {
+    min-height: 40px;
+  }
+}
 @media (max-width: 639px) {
   .wallet-rewards > div {
     padding-inline: 8px;

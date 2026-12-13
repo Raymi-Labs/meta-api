@@ -21,7 +21,7 @@ import React, { useState } from 'react';
 import { Button, Form, Switch } from '@douyinfe/semi-ui';
 import { IconSearch } from '@douyinfe/semi-icons';
 
-import { DATE_RANGE_PRESETS } from '../../../constants/console.constants';
+import LogDateRange from '../../common/ui/LogDateRange';
 import {
   buildTokenGroupVendorOptions,
   filterTokenGroupsByVendor,
@@ -72,20 +72,7 @@ const LogsFilters = ({
         <div className='usage-logs-filter-fields grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2'>
           {/* 时间选择器 */}
           <div className='usage-logs-filter-date col-span-1 lg:col-span-2'>
-            <Form.DatePicker
-              field='dateRange'
-              className='w-full'
-              type='dateTimeRange'
-              placeholder={[t('开始时间'), t('结束时间')]}
-              showClear
-              pure
-              size={filterSize}
-              presets={DATE_RANGE_PRESETS.map((preset) => ({
-                text: t(preset.text),
-                start: preset.start(),
-                end: preset.end(),
-              }))}
-            />
+            <LogDateRange t={t} size={filterSize} />
           </div>
 
           {/* 其他搜索字段 */}

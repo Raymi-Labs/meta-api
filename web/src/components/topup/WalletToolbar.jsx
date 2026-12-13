@@ -33,7 +33,6 @@ export default function WalletToolbar({
     <header className='wallet-page-toolbar'>
       <h1>{t('钱包管理')}</h1>
       <div className='wallet-actions'>
-        <WalletAutoTopup t={t} enabled={enableStripeTopUp} />
         <Button onClick={() => openHistoryTab('invoices')}>
           {t('申请发票')}
         </Button>
@@ -51,6 +50,7 @@ export default function WalletToolbar({
           aria-label={t('刷新')}
           title={t('刷新')}
         />
+        <WalletAutoTopup t={t} enabled={enableStripeTopUp} />
       </div>
     </header>
   );

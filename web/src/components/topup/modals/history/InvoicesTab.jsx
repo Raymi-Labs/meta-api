@@ -18,13 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React, { useMemo } from 'react';
+import BillingRecords from './BillingRecords';
 import {
   Avatar,
   Button,
   Input,
   Select,
   Space,
-  Table,
   Tag,
   Typography,
 } from '@douyinfe/semi-ui';
@@ -41,7 +41,6 @@ export default function InvoicesTab({
   activeTab,
   t,
   renderInvoiceStatusTag,
-  filterByUsername,
   getInvoiceTypeLabel,
   buildInvoiceTitleCopyText,
   getInvoiceFileUrl,
@@ -52,20 +51,18 @@ export default function InvoicesTab({
   openInvoiceDetail,
   openInvoiceReviewModal,
   openResendInvoiceEmailModal,
-  invoiceFilters,
-  handleInvoiceFilterChange,
-  applyInvoiceFilters,
-  resetInvoiceFilters,
+  list,
+  isMobile,
   openInvoiceApplyModal,
-  invoices,
-  invoiceLoading,
-  invoicePage,
-  invoicePageSize,
-  invoiceTotal,
-  setInvoicePage,
-  setInvoicePageSize,
   buildTableEmpty,
 }) {
+  const {
+    filters: invoiceFilters,
+    filterByUsername,
+    handleFilterChange: handleInvoiceFilterChange,
+    applyFilters: applyInvoiceFilters,
+    resetFilters: resetInvoiceFilters,
+  } = list;
   const { Text } = Typography;
   const invoiceColumns = useMemo(() => {
     const isReviewMode = userIsAdmin && activeTab === 'invoices';
@@ -119,6 +116,7 @@ export default function InvoicesTab({
       {
         title: t('发票抬头'),
         key: 'title',
+        renderSummary: (record) => <Text strong>{record.title || '-'}</Text>,
         width: 240,
         render: (_, record) => (
           <div className='flex flex-col gap-1'>
@@ -200,7 +198,12 @@ export default function InvoicesTab({
               {(record?.items || []).length} {t('笔订单')}
             </Text>
             {(record?.items || []).slice(0, 2).map((item) => (
-              <Text key={item.id} copyable ellipsis style={{ maxWidth: 220 }}>
+              <Text
+                key={item.id}
+                copyable
+                ellipsis={!isMobile}
+                style={{ maxWidth: isMobile ? '100%' : 220 }}
+              >
                 {item.trade_no || `${item.order_type}-${item.order_id}`}
               </Text>
             ))}
@@ -363,6 +366,7 @@ export default function InvoicesTab({
     return columns;
   }, [
     userIsAdmin,
+    isMobile,
     activeTab,
     t,
     openInvoiceDetail,
@@ -411,7 +415,7 @@ export default function InvoicesTab({
             style={{ width: '100%' }}
           />
         </div>
-        <Space>
+        <Space wrap>
           <Button type='primary' onClick={() => applyInvoiceFilters()}>
             {t('搜索')}
           </Button>
@@ -433,26 +437,14 @@ export default function InvoicesTab({
           ) : null}
         </Space>
       </div>
-      <Table
+      <BillingRecords
+        list={list}
+        t={t}
+        isMobile={isMobile}
         columns={invoiceColumns}
-        dataSource={invoices}
-        loading={invoiceLoading}
-        rowKey={(record) => String(record?.id || 0)}
-        size='small'
-        pagination={{
-          currentPage: invoicePage,
-          pageSize: invoicePageSize,
-          total: invoiceTotal,
-          showSizeChanger: true,
-          pageSizeOpts: [10, 20, 50, 100],
-          onPageChange: (currentPage) => setInvoicePage(currentPage),
-          onPageSizeChange: (currentPageSize) => {
-            setInvoicePageSize(currentPageSize);
-            setInvoicePage(1);
-          },
-        }}
-        scroll={{ x: '100%' }}
+        summaryKeys={['title', 'total', 'created_at', 'status']}
         empty={buildTableEmpty(t, '暂无发票申请')}
+        errorMessage={t('加载发票申请失败')}
       />
     </>
   );

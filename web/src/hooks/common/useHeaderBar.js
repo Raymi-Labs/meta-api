@@ -28,18 +28,16 @@ import { API } from '../../helpers/apiCore';
 import { getLogo, getSystemName } from '../../helpers/storage';
 import { showSuccess } from '../../helpers/toast';
 import { useIsMobile } from './useIsMobile';
-import { useSidebarCollapsed } from './useSidebarCollapsed';
 import { useMinimumLoadingTime } from './useMinimumLoadingTime';
 import { useSiteLanguage } from './useSiteLanguage';
 
-export const useHeaderBar = ({ onMobileMenuToggle, drawerOpen }) => {
+export const useHeaderBar = () => {
   const { t } = useTranslation();
   const { language: currentLang, changeLanguage: handleLanguageChange } =
     useSiteLanguage();
   const [userState, userDispatch] = useContext(UserContext);
   const [statusState] = useContext(StatusContext);
   const isMobile = useIsMobile();
-  const [collapsed, toggleCollapsed] = useSidebarCollapsed();
   const [logoLoaded, setLogoLoaded] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
@@ -155,20 +153,11 @@ export const useHeaderBar = ({ onMobileMenuToggle, drawerOpen }) => {
     [setTheme],
   );
 
-  const handleMobileMenuToggle = useCallback(() => {
-    if (isMobile) {
-      onMobileMenuToggle();
-    } else {
-      toggleCollapsed();
-    }
-  }, [isMobile, onMobileMenuToggle, toggleCollapsed]);
-
   return {
     // State
     userState,
     statusState,
     isMobile,
-    collapsed,
     logoLoaded,
     currentLang,
     location,
@@ -181,7 +170,6 @@ export const useHeaderBar = ({ onMobileMenuToggle, drawerOpen }) => {
     isDemoSiteMode,
     isConsoleRoute,
     theme,
-    drawerOpen,
     headerNavModules,
     pricingRequireAuth,
 
@@ -189,7 +177,6 @@ export const useHeaderBar = ({ onMobileMenuToggle, drawerOpen }) => {
     logout,
     handleLanguageChange,
     handleThemeToggle,
-    handleMobileMenuToggle,
     navigate,
     t,
   };

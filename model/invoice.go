@@ -210,6 +210,10 @@ type InvoiceReviewInput struct {
 }
 
 func GetEligibleInvoiceOrders(userID int, pageInfo *common.PageInfo) ([]*PaymentRecord, int64, error) {
+	return GetEligibleInvoiceOrdersWithPreference(userID, pageInfo, InvoiceOrderRef{})
+}
+
+func GetEligibleInvoiceOrdersWithPreference(userID int, pageInfo *common.PageInfo, preferred InvoiceOrderRef) ([]*PaymentRecord, int64, error) {
 	if userID <= 0 {
 		return nil, 0, errors.New("用户不存在")
 	}
@@ -226,6 +230,16 @@ func GetEligibleInvoiceOrders(userID int, pageInfo *common.PageInfo) ([]*Payment
 		return nil, 0, err
 	}
 	records := mergePaymentRecordPage(nil, topups, walletPurchases)
+	// 只调整本人已通过开票资格检查的订单顺序，分页前置顶，其他记录的相对顺序保持不变。
+	if preferred.Id > 0 && preferred.OrderType != "" {
+		for i, record := range records {
+			if record.Id == preferred.Id && record.OrderType == preferred.OrderType {
+				copy(records[1:i+1], records[:i])
+				records[0] = record
+				break
+			}
+		}
+	}
 	total := int64(len(records))
 	start := pageInfo.GetStartIdx()
 	if start >= len(records) {

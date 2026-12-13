@@ -71,6 +71,8 @@ import {
   toTimestampSeconds,
   normalizeDashboardStats,
 } from './history/historyConfig';
+import useBillingList from './history/useBillingList';
+import { useLatestRequestGuard } from '../../../hooks/common/useLatestRequestGuard';
 import PaymentRecordsTab from './history/PaymentRecordsTab';
 import InvoicesTab from './history/InvoicesTab';
 import ReconciliationDashboardTab from './history/ReconciliationDashboardTab';
@@ -872,15 +874,11 @@ const TopupHistoryModal = ({
   initialTab = 'records',
 }) => {
   const [userState] = useContext(UserContext);
-  const [loading, setLoading] = useState(false);
-  const [topups, setTopups] = useState([]);
-  const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
-  const [filters, setFilters] = useState(EMPTY_FILTERS);
-  const [appliedFilters, setAppliedFilters] = useState(EMPTY_FILTERS);
+  const eligibleRequest = useLatestRequestGuard();
+  const preferredInvoiceOrder = useRef(null);
+  const dashboardRequest = useLatestRequestGuard();
   const [showFilters, setShowFilters] = useState(false);
-  const [activeTab, setActiveTab] = useState('records');
+  const [selectedTab, setActiveTab] = useState(null);
 
   const [dashboardLoading, setDashboardLoading] = useState(false);
   const [dashboardStats, setDashboardStats] = useState(null);
@@ -891,29 +889,10 @@ const TopupHistoryModal = ({
   );
   const [dashboardRankLimit, setDashboardRankLimit] = useState(10);
 
-  const [riskLoading, setRiskLoading] = useState(false);
-  const [riskCases, setRiskCases] = useState([]);
-  const [riskTotal, setRiskTotal] = useState(0);
-  const [riskPage, setRiskPage] = useState(1);
-  const [riskPageSize, setRiskPageSize] = useState(10);
-  const [riskFilters, setRiskFilters] = useState(EMPTY_RISK_FILTERS);
-  const [riskAppliedFilters, setRiskAppliedFilters] =
-    useState(EMPTY_RISK_FILTERS);
   const [riskDetailVisible, setRiskDetailVisible] = useState(false);
   const [selectedRiskCaseId, setSelectedRiskCaseId] = useState(0);
   const [selectedRiskCaseSeed, setSelectedRiskCaseSeed] = useState(null);
 
-  const [withdrawalLoading, setWithdrawalLoading] = useState(false);
-  const [withdrawals, setWithdrawals] = useState([]);
-  const [withdrawalTotal, setWithdrawalTotal] = useState(0);
-  const [withdrawalPage, setWithdrawalPage] = useState(1);
-  const [withdrawalPageSize, setWithdrawalPageSize] = useState(10);
-  const [withdrawalFilters, setWithdrawalFilters] = useState(
-    EMPTY_WITHDRAWAL_FILTERS,
-  );
-  const [withdrawalAppliedFilters, setWithdrawalAppliedFilters] = useState(
-    EMPTY_WITHDRAWAL_FILTERS,
-  );
   const [reviewState, setReviewState] = useState({
     visible: false,
     action: null,
@@ -922,19 +901,11 @@ const TopupHistoryModal = ({
   const [reviewRemark, setReviewRemark] = useState('');
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
 
-  const [invoiceLoading, setInvoiceLoading] = useState(false);
-  const [invoices, setInvoices] = useState([]);
-  const [invoiceTotal, setInvoiceTotal] = useState(0);
-  const [invoicePage, setInvoicePage] = useState(1);
-  const [invoicePageSize, setInvoicePageSize] = useState(10);
-  const [invoiceFilters, setInvoiceFilters] = useState(EMPTY_INVOICE_FILTERS);
-  const [invoiceAppliedFilters, setInvoiceAppliedFilters] = useState(
-    EMPTY_INVOICE_FILTERS,
-  );
-  const [invoiceStatusMap, setInvoiceStatusMap] = useState({});
+  const [invoiceStatusMap, setInvoiceStatusMap] = useState(null);
   const [invoiceApplyVisible, setInvoiceApplyVisible] = useState(false);
   const [eligibleInvoiceOrders, setEligibleInvoiceOrders] = useState([]);
   const [eligibleInvoiceLoading, setEligibleInvoiceLoading] = useState(false);
+  const [eligibleInvoiceError, setEligibleInvoiceError] = useState(false);
   const [selectedInvoiceOrderKeys, setSelectedInvoiceOrderKeys] = useState([]);
   const [invoiceForm, setInvoiceForm] = useState(createEmptyInvoiceForm);
   const [invoiceSubmitting, setInvoiceSubmitting] = useState(false);
@@ -982,219 +953,121 @@ const TopupHistoryModal = ({
 
   const isMobile = useIsMobile();
   const userIsAdmin = useMemo(() => isAdmin(), []);
+  const activeTab =
+    selectedTab ??
+    (!userIsAdmin && initialTab === 'withdrawals'
+      ? 'my-withdrawals'
+      : initialTab);
 
-  const loadTopups = async (currentPage, currentPageSize, currentFilters) => {
-    setLoading(true);
-    try {
-      const base = userIsAdmin
-        ? '/api/user/payment-records'
-        : '/api/user/payment-records/self';
-      const searchParams = new URLSearchParams({
-        p: String(currentPage),
-        page_size: String(currentPageSize),
-      });
+  const records = useBillingList({
+    active: visible && activeTab === 'records',
+    path: userIsAdmin
+      ? '/api/user/payment-records'
+      : '/api/user/payment-records/self',
+    initialFilters: EMPTY_FILTERS,
+    includeInvoiceStatus: true,
+    admin: userIsAdmin,
+  });
+  const invoices = useBillingList({
+    active: visible && activeTab === 'invoices',
+    path: userIsAdmin ? '/api/user/invoices' : '/api/user/invoices/self',
+    initialFilters: EMPTY_INVOICE_FILTERS,
+    admin: userIsAdmin,
+  });
+  const myWithdrawals = useBillingList({
+    active: visible && activeTab === 'my-withdrawals',
+    path: '/api/user/aff-withdrawals/self',
+    initialFilters: EMPTY_WITHDRAWAL_FILTERS,
+  });
+  const withdrawalReviews = useBillingList({
+    active: visible && userIsAdmin && activeTab === 'withdrawals',
+    path: '/api/user/aff-withdrawals',
+    initialFilters: EMPTY_WITHDRAWAL_FILTERS,
+    admin: userIsAdmin,
+  });
+  const riskCases = useBillingList({
+    active: visible && userIsAdmin && activeTab === 'risk',
+    path: '/api/user/payment-risk-cases',
+    initialFilters: EMPTY_RISK_FILTERS,
+    admin: userIsAdmin,
+  });
+  const { appliedFilters } = records;
 
-      if (currentFilters.keyword) {
-        searchParams.set('keyword', currentFilters.keyword.trim());
-      }
-      if (currentFilters.status) {
-        searchParams.set('status', currentFilters.status);
-      }
-      if (currentFilters.paymentMethod) {
-        searchParams.set('payment_method', currentFilters.paymentMethod);
-      }
-      if (userIsAdmin && currentFilters.username) {
-        searchParams.set('username', currentFilters.username.trim());
-      }
-
-      const res = await API.get(`${base}?${searchParams.toString()}`);
-      const { success, message, data } = res.data || {};
-      if (!success) {
-        Toast.error({ content: t(message || '加载支付记录失败') });
-        return;
-      }
-
-      setTopups(data?.items || []);
-      setTotal(data?.total || 0);
-    } catch (error) {
-      Toast.error({ content: t('加载支付记录失败') });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const loadRiskCases = async (
-    currentPage,
-    currentPageSize,
-    currentFilters,
-  ) => {
-    if (!userIsAdmin) {
+  // 旧服务没有 invoice_status 时才查最近一页发票。明细主键 item.id 只在详情中标识行。
+  useEffect(() => {
+    if (
+      !visible ||
+      activeTab !== 'records' ||
+      !records.items.some(
+        (record) =>
+          record.status === 'success' && record.invoice_status == null,
+      )
+    )
       return;
-    }
-    setRiskLoading(true);
-    try {
-      const searchParams = new URLSearchParams({
-        p: String(currentPage),
-        page_size: String(currentPageSize),
+    let cancelled = false;
+    const base = userIsAdmin ? '/api/user/invoices' : '/api/user/invoices/self';
+    API.get(`${base}?p=1&page_size=100`, {
+      disableDuplicate: true,
+      skipErrorHandler: true,
+    })
+      .then(({ data }) => {
+        if (cancelled || !data?.success) return;
+        const nextMap = {};
+        for (const request of data.data?.items || []) {
+          for (const item of request.items || []) {
+            if (
+              !item.order_id ||
+              !item.order_type ||
+              item.source_type === 'manual_transfer'
+            )
+              continue;
+            const key = `${item.order_type}-${item.order_id}`;
+            nextMap[key] = pickInvoiceStatus(nextMap[key], request.status);
+          }
+        }
+        setInvoiceStatusMap(nextMap);
+      })
+      .catch(() => {
+        /* 状态查询失败不阻塞支付记录。 */
       });
+    return () => {
+      cancelled = true;
+      setInvoiceStatusMap(null);
+    };
+  }, [visible, activeTab, records.items, userIsAdmin]);
 
-      if (currentFilters.keyword) {
-        searchParams.set('keyword', currentFilters.keyword.trim());
+  const loadEligibleInvoiceOrders = async () => {
+    const id = eligibleRequest.createRequestId();
+    setEligibleInvoiceLoading(true);
+    setEligibleInvoiceError(false);
+    try {
+      const params = new URLSearchParams({ p: '1', page_size: '100' });
+      const preferred = preferredInvoiceOrder.current;
+      if (preferred?.id) {
+        params.set('preferred_order_type', resolveOrderType(preferred));
+        params.set('preferred_order_id', String(preferred.id));
       }
-      if (currentFilters.username) {
-        searchParams.set('username', currentFilters.username.trim());
-      }
-      if (currentFilters.status) {
-        searchParams.set('status', currentFilters.status);
-      }
-      if (currentFilters.recordType) {
-        searchParams.set('record_type', currentFilters.recordType);
-      }
-      if (currentFilters.reason) {
-        searchParams.set('reason', currentFilters.reason);
-      }
-
       const res = await API.get(
-        `/api/user/payment-risk-cases?${searchParams.toString()}`,
+        `/api/user/invoices/eligible-orders?${params}`,
+        { disableDuplicate: true, skipErrorHandler: true },
       );
-      const { success, message, data } = res.data || {};
-      if (!success) {
-        Toast.error({ content: t(message || '加载异常单失败') });
-        return;
-      }
-
-      setRiskCases(data?.items || []);
-      setRiskTotal(data?.total || 0);
-    } catch (error) {
-      Toast.error({ content: t('加载异常单失败') });
-    } finally {
-      setRiskLoading(false);
-    }
-  };
-
-  const loadWithdrawals = async (
-    currentPage,
-    currentPageSize,
-    currentFilters,
-    viewMode = 'self',
-  ) => {
-    setWithdrawalLoading(true);
-    try {
-      const isAdminView = viewMode === 'admin' && userIsAdmin;
-      const base = isAdminView
-        ? '/api/user/aff-withdrawals'
-        : '/api/user/aff-withdrawals/self';
-      const searchParams = new URLSearchParams({
-        p: String(currentPage),
-        page_size: String(currentPageSize),
-      });
-      if (currentFilters.status) {
-        searchParams.set('status', currentFilters.status);
-      }
-      if (isAdminView && currentFilters.username) {
-        searchParams.set('username', currentFilters.username.trim());
-      }
-
-      const res = await API.get(`${base}?${searchParams.toString()}`);
-      const { success, message, data } = res.data || {};
-      if (!success) {
-        Toast.error({ content: t(message || '加载提现记录失败') });
-        return;
-      }
-      setWithdrawals(data?.items || []);
-      setWithdrawalTotal(data?.total || 0);
-    } catch (error) {
-      Toast.error({ content: t('加载提现记录失败') });
-    } finally {
-      setWithdrawalLoading(false);
-    }
-  };
-
-  const loadInvoices = async (
-    currentPage,
-    currentPageSize,
-    currentFilters,
-    viewMode = 'self',
-  ) => {
-    setInvoiceLoading(true);
-    try {
-      const isAdminView = viewMode === 'admin' && userIsAdmin;
-      const base = isAdminView
-        ? '/api/user/invoices'
-        : '/api/user/invoices/self';
-      const searchParams = new URLSearchParams({
-        p: String(currentPage),
-        page_size: String(currentPageSize),
-      });
-      if (currentFilters.status) {
-        searchParams.set('status', currentFilters.status);
-      }
-      if (isAdminView && currentFilters.username) {
-        searchParams.set('username', currentFilters.username.trim());
-      }
-
-      const res = await API.get(`${base}?${searchParams.toString()}`);
-      const { success, message, data } = res.data || {};
-      if (!success) {
-        Toast.error({ content: t(message || '加载发票申请失败') });
-        return;
-      }
-      setInvoices(data?.items || []);
-      setInvoiceTotal(data?.total || 0);
-    } catch (error) {
-      Toast.error({ content: t('加载发票申请失败') });
-    } finally {
-      setInvoiceLoading(false);
-    }
-  };
-
-  const loadInvoiceStatusMap = async () => {
-    try {
-      const base = userIsAdmin
-        ? '/api/user/invoices'
-        : '/api/user/invoices/self';
-      const res = await API.get(`${base}?p=1&page_size=100`);
+      if (!eligibleRequest.isLatestRequest(id)) return;
       const { success, data } = res.data || {};
       if (!success) {
-        return;
-      }
-      const nextMap = {};
-      (data?.items || []).forEach((request) => {
-        (request?.items || []).forEach((item) => {
-          const key = getInvoiceItemKey(item);
-          if (!key) return;
-          nextMap[key] = pickInvoiceStatus(nextMap[key], request.status);
-        });
-      });
-      setInvoiceStatusMap(nextMap);
-    } catch (error) {
-      // 状态展示失败不阻塞支付记录。
-    }
-  };
-
-  const loadEligibleInvoiceOrders = async (prefillRecord = null) => {
-    setEligibleInvoiceLoading(true);
-    try {
-      const res = await API.get(
-        '/api/user/invoices/eligible-orders?p=1&page_size=100',
-      );
-      const { success, message, data } = res.data || {};
-      if (!success) {
-        Toast.error({ content: t(message || '加载可开票订单失败') });
+        setEligibleInvoiceError(true);
         return;
       }
       const items = data?.items || [];
       setEligibleInvoiceOrders(items);
-      if (prefillRecord) {
-        const key = getInvoiceOrderKey(prefillRecord);
-        setSelectedInvoiceOrderKeys(
-          items.some((item) => getInvoiceOrderKey(item) === key) ? [key] : [],
-        );
-      }
-    } catch (error) {
-      Toast.error({ content: t('加载可开票订单失败') });
+      setSelectedInvoiceOrderKeys((keys) =>
+        keys.filter((key) =>
+          items.some((item) => getInvoiceOrderKey(item) === key),
+        ),
+      );
+    } catch {
+      if (eligibleRequest.isLatestRequest(id)) setEligibleInvoiceError(true);
     } finally {
-      setEligibleInvoiceLoading(false);
+      if (eligibleRequest.isLatestRequest(id)) setEligibleInvoiceLoading(false);
     }
   };
 
@@ -1206,6 +1079,7 @@ const TopupHistoryModal = ({
       return;
     }
 
+    const requestId = dashboardRequest.createRequestId();
     setDashboardLoading(true);
     try {
       const [start, end] = dateRange || [];
@@ -1215,8 +1089,14 @@ const TopupHistoryModal = ({
       };
 
       const [statsRes, rankingsRes] = await Promise.all([
-        API.get('/api/user/payment-records/stats', { params }),
+        API.get('/api/user/payment-records/stats', {
+          params,
+          disableDuplicate: true,
+          skipErrorHandler: true,
+        }),
         API.get('/api/user/payment-records/rankings', {
+          disableDuplicate: true,
+          skipErrorHandler: true,
           params: {
             ...params,
             limit,
@@ -1224,6 +1104,7 @@ const TopupHistoryModal = ({
         }),
       ]);
 
+      if (!dashboardRequest.isLatestRequest(requestId)) return;
       const statsPayload = statsRes?.data || {};
       const rankingsPayload = rankingsRes?.data || {};
 
@@ -1241,217 +1122,26 @@ const TopupHistoryModal = ({
       setDashboardStats(normalizeDashboardStats(statsPayload.data));
       setDashboardRankings(rankingsPayload.data?.items || []);
     } catch (error) {
-      Toast.error({ content: t('加载对账看板失败') });
+      if (dashboardRequest.isLatestRequest(requestId))
+        Toast.error({ content: t('加载对账看板失败') });
     } finally {
-      setDashboardLoading(false);
+      if (dashboardRequest.isLatestRequest(requestId))
+        setDashboardLoading(false);
     }
   };
 
-  const refreshRecords = async () => {
-    await loadTopups(page, pageSize, appliedFilters);
-  };
-
-  const refreshDashboard = async () => {
-    await loadDashboard(dashboardDateRange, dashboardRankLimit);
-  };
-
-  const refreshRiskCases = async () => {
-    if (!userIsAdmin) {
-      return;
-    }
-    await loadRiskCases(riskPage, riskPageSize, riskAppliedFilters);
-  };
-
-  const refreshWithdrawals = async () => {
-    const mode = activeTab === 'withdrawals' ? 'admin' : 'self';
-    await loadWithdrawals(
-      withdrawalPage,
-      withdrawalPageSize,
-      withdrawalAppliedFilters,
-      mode,
-    );
-  };
-
-  const refreshInvoices = async () => {
-    const mode = activeTab === 'invoices' && userIsAdmin ? 'admin' : 'self';
-    await loadInvoices(
-      invoicePage,
-      invoicePageSize,
-      invoiceAppliedFilters,
-      mode,
-    );
-    await loadInvoiceStatusMap();
-  };
+  // 新会话首帧直接采用入口指定的页签，不先请求上次停留的页签。
+  useEffect(() => {
+    if (!visible) setActiveTab(null);
+  }, [visible]);
 
   useEffect(() => {
-    if (visible && initialTab) {
-      const safeTab =
-        !userIsAdmin && initialTab === 'withdrawals'
-          ? 'my-withdrawals'
-          : initialTab;
-      setActiveTab(safeTab);
-    }
-  }, [visible, initialTab, userIsAdmin]);
-
-  useEffect(() => {
-    if (!visible) {
-      return;
-    }
-    if (activeTab === 'records') {
-      loadTopups(page, pageSize, appliedFilters);
-      loadInvoiceStatusMap();
-    }
-  }, [visible, activeTab, page, pageSize, appliedFilters, userIsAdmin]);
-
-  useEffect(() => {
-    if (!visible || !userIsAdmin) {
-      return;
-    }
-    if (activeTab === 'dashboard') {
-      loadDashboard(dashboardDateRange, dashboardRankLimit);
-    }
+    if (!visible || !userIsAdmin || activeTab !== 'dashboard') return;
+    loadDashboard(dashboardDateRange, dashboardRankLimit);
+    return () => {
+      dashboardRequest.createRequestId();
+    };
   }, [visible, activeTab, userIsAdmin, dashboardDateRange, dashboardRankLimit]);
-
-  useEffect(() => {
-    if (!visible || !userIsAdmin) {
-      return;
-    }
-    if (activeTab === 'risk') {
-      loadRiskCases(riskPage, riskPageSize, riskAppliedFilters);
-    }
-  }, [
-    visible,
-    activeTab,
-    riskPage,
-    riskPageSize,
-    riskAppliedFilters,
-    userIsAdmin,
-  ]);
-
-  useEffect(() => {
-    if (!visible) {
-      return;
-    }
-    if (activeTab !== 'withdrawals' && activeTab !== 'my-withdrawals') {
-      return;
-    }
-    const mode = activeTab === 'withdrawals' ? 'admin' : 'self';
-    loadWithdrawals(
-      withdrawalPage,
-      withdrawalPageSize,
-      withdrawalAppliedFilters,
-      mode,
-    );
-  }, [
-    visible,
-    activeTab,
-    withdrawalPage,
-    withdrawalPageSize,
-    withdrawalAppliedFilters,
-    userIsAdmin,
-  ]);
-
-  useEffect(() => {
-    if (!visible || activeTab !== 'invoices') {
-      return;
-    }
-    const mode = userIsAdmin ? 'admin' : 'self';
-    loadInvoices(invoicePage, invoicePageSize, invoiceAppliedFilters, mode);
-  }, [
-    visible,
-    activeTab,
-    invoicePage,
-    invoicePageSize,
-    invoiceAppliedFilters,
-    userIsAdmin,
-  ]);
-
-  const handleFilterChange = (key, value) => {
-    setFilters((prev) => ({
-      ...prev,
-      [key]: value || '',
-    }));
-  };
-
-  const applyFilters = (nextFilters = filters) => {
-    setPage(1);
-    setAppliedFilters({
-      ...nextFilters,
-      keyword: nextFilters.keyword.trim(),
-      username: nextFilters.username.trim(),
-    });
-  };
-
-  const resetFilters = () => {
-    setPage(1);
-    setFilters(EMPTY_FILTERS);
-    setAppliedFilters(EMPTY_FILTERS);
-    setShowFilters(false);
-  };
-
-  const handleRiskFilterChange = (key, value) => {
-    setRiskFilters((prev) => ({
-      ...prev,
-      [key]: value || '',
-    }));
-  };
-
-  const applyRiskFilters = (nextFilters = riskFilters) => {
-    setRiskPage(1);
-    setRiskAppliedFilters({
-      ...nextFilters,
-      keyword: nextFilters.keyword.trim(),
-      username: nextFilters.username.trim(),
-    });
-  };
-
-  const resetRiskFilters = () => {
-    setRiskPage(1);
-    setRiskFilters(EMPTY_RISK_FILTERS);
-    setRiskAppliedFilters(EMPTY_RISK_FILTERS);
-  };
-
-  const handleWithdrawalFilterChange = (key, value) => {
-    setWithdrawalFilters((prev) => ({
-      ...prev,
-      [key]: value || '',
-    }));
-  };
-
-  const applyWithdrawalFilters = (nextFilters = withdrawalFilters) => {
-    setWithdrawalPage(1);
-    setWithdrawalAppliedFilters({
-      ...nextFilters,
-      username: nextFilters.username.trim(),
-    });
-  };
-
-  const resetWithdrawalFilters = () => {
-    setWithdrawalPage(1);
-    setWithdrawalFilters(EMPTY_WITHDRAWAL_FILTERS);
-    setWithdrawalAppliedFilters(EMPTY_WITHDRAWAL_FILTERS);
-  };
-
-  const handleInvoiceFilterChange = (key, value) => {
-    setInvoiceFilters((prev) => ({
-      ...prev,
-      [key]: value || '',
-    }));
-  };
-
-  const applyInvoiceFilters = (nextFilters = invoiceFilters) => {
-    setInvoicePage(1);
-    setInvoiceAppliedFilters({
-      ...nextFilters,
-      username: nextFilters.username.trim(),
-    });
-  };
-
-  const resetInvoiceFilters = () => {
-    setInvoicePage(1);
-    setInvoiceFilters(EMPTY_INVOICE_FILTERS);
-    setInvoiceAppliedFilters(EMPTY_INVOICE_FILTERS);
-  };
 
   const activeFilterTags = useMemo(() => {
     const tags = [];
@@ -1482,46 +1172,9 @@ const TopupHistoryModal = ({
     return tags;
   }, [appliedFilters]);
 
-  const removeFilterTag = (key) => {
-    const nextFilters = { ...filters, [key]: '' };
-    setFilters(nextFilters);
-    applyFilters(nextFilters);
-  };
-
-  const filterByUsername = (username) => {
-    if (!username) {
-      return;
-    }
-    if (activeTab === 'risk') {
-      const nextFilters = { ...riskFilters, username };
-      setRiskFilters(nextFilters);
-      applyRiskFilters(nextFilters);
-      return;
-    }
-    if (activeTab === 'withdrawals') {
-      const nextFilters = { ...withdrawalFilters, username };
-      setWithdrawalFilters(nextFilters);
-      applyWithdrawalFilters(nextFilters);
-      return;
-    }
-    if (activeTab === 'invoices') {
-      const nextFilters = { ...invoiceFilters, username };
-      setInvoiceFilters(nextFilters);
-      applyInvoiceFilters(nextFilters);
-      return;
-    }
-    const nextFilters = { ...filters, username };
-    setFilters(nextFilters);
-    applyFilters(nextFilters);
-  };
-
   const openRecordTabForUsername = (username) => {
-    if (!username) {
-      return;
-    }
-    const nextFilters = { ...filters, username };
-    setFilters(nextFilters);
-    applyFilters(nextFilters);
+    if (!username) return;
+    records.filterByUsername(username);
     setActiveTab('records');
   };
 
@@ -1549,7 +1202,7 @@ const TopupHistoryModal = ({
         return;
       }
       Toast.success({ content: t('补单成功') });
-      await refreshRecords();
+      await records.refresh();
     } catch (error) {
       Toast.error({ content: t('补单失败') });
     }
@@ -1604,7 +1257,7 @@ const TopupHistoryModal = ({
         return;
       }
       Toast.success({ content: t('已加入异常审核队列') });
-      await Promise.all([refreshRecords(), refreshRiskCases()]);
+      await Promise.all([records.refresh(), riskCases.refresh()]);
       openRiskCaseDetail(data?.risk_case?.id, data?.risk_case || null);
     } catch (error) {
       Toast.error({ content: t('标记异常失败') });
@@ -1623,7 +1276,7 @@ const TopupHistoryModal = ({
     if (updatedRiskCase?.id) {
       setSelectedRiskCaseSeed(updatedRiskCase);
     }
-    await Promise.all([refreshRecords(), refreshRiskCases()]);
+    await Promise.all([records.refresh(), riskCases.refresh()]);
   };
 
   const handleReviewWithdrawal = async (record, action, remark = '') => {
@@ -1641,7 +1294,7 @@ const TopupHistoryModal = ({
       Toast.success({
         content: t(action === 'approve' ? '提现已通过' : '提现已驳回'),
       });
-      await refreshWithdrawals();
+      await withdrawalReviews.refresh();
       return true;
     } catch (error) {
       const msg =
@@ -1683,13 +1336,16 @@ const TopupHistoryModal = ({
   };
 
   const openInvoiceApplyModal = async (record = null) => {
+    preferredInvoiceOrder.current = record;
     setInvoiceForm(createEmptyInvoiceForm());
     setSelectedInvoiceOrderKeys(record ? [getInvoiceOrderKey(record)] : []);
     setInvoiceApplyVisible(true);
-    await loadEligibleInvoiceOrders(record);
+    await loadEligibleInvoiceOrders();
   };
 
   const closeInvoiceApplyModal = () => {
+    eligibleRequest.createRequestId();
+    preferredInvoiceOrder.current = null;
     setInvoiceApplyVisible(false);
     setSelectedInvoiceOrderKeys([]);
     setEligibleInvoiceOrders([]);
@@ -1948,7 +1604,7 @@ const TopupHistoryModal = ({
           setInvoiceDetail(data);
           setInvoiceDetailVisible(true);
         }
-        await Promise.all([refreshInvoices(), refreshRecords()]);
+        await Promise.all([invoices.refresh(), records.refresh()]);
       } catch (error) {
         Toast.error({
           content: t(
@@ -2173,7 +1829,7 @@ const TopupHistoryModal = ({
           content: t(action === 'approve' ? '发票已通过' : '发票已驳回'),
         });
       }
-      await refreshInvoices();
+      await invoices.refresh();
       invoiceReviewBusy.current = false;
       closeInvoiceReviewModal();
     } catch (error) {
@@ -2296,7 +1952,7 @@ const TopupHistoryModal = ({
       } else {
         Toast.success({ content: t('邮件已发送') });
       }
-      await refreshInvoices();
+      await invoices.refresh();
       invoiceEmailBusy.current = false;
       closeResendInvoiceEmailModal();
     } catch (error) {
@@ -2498,7 +2154,7 @@ const TopupHistoryModal = ({
       if (syncedCount === 0 && warnings.length === 0) {
         Toast.info({ content: t('发票支付单号已是最新') });
       }
-      await refreshInvoices();
+      await invoices.refresh();
     } catch (error) {
       const serverMessage = error?.response?.data?.message;
       Toast.error({
@@ -2664,7 +2320,10 @@ const TopupHistoryModal = ({
     if (record?.status !== 'success') {
       return <Text type='tertiary'>-</Text>;
     }
-    const status = invoiceStatusMap[getInvoiceOrderKey(record)];
+    if (record.invoice_status == null && !invoiceStatusMap)
+      return <Text type='tertiary'>-</Text>;
+    const status =
+      record.invoice_status ?? invoiceStatusMap[getInvoiceOrderKey(record)];
     if (!status) {
       if (userIsAdmin) {
         return <Text type='tertiary'>-</Text>;
@@ -2738,6 +2397,7 @@ const TopupHistoryModal = ({
 
   const renderRecordNo = (record) => {
     const text = record?.trade_no || '-';
+    if (isMobile) return <Text copyable={text !== '-'}>{text}</Text>;
     return (
       <Text
         copyable={text !== '-'}
@@ -2765,11 +2425,20 @@ const TopupHistoryModal = ({
     );
   };
 
+  // Semi 在 document 上为每个弹窗监听 Esc，只让最上层响应。
+  const childOpen =
+    invoiceApplyVisible ||
+    invoiceDetailVisible ||
+    invoiceReviewState.visible ||
+    invoiceEmailState.visible ||
+    reviewState.visible ||
+    riskDetailVisible;
   return (
     <>
       <Modal
-        className='topup-history-modal'
-        title={t('支付记录')}
+        closeOnEsc={!childOpen}
+        className='topup-history-modal wallet-bills-dialog'
+        title={isMobile ? t('账单') : t('支付记录')}
         visible={visible}
         onCancel={onCancel}
         footer={null}
@@ -2780,10 +2449,11 @@ const TopupHistoryModal = ({
           <Tabs.TabPane tab={t('支付记录')} itemKey='records'>
             <PaymentRecordsTab
               t={t}
+              isMobile={isMobile}
+              list={records}
               renderRecordNo={renderRecordNo}
               renderRecordType={renderRecordType}
               userIsAdmin={userIsAdmin}
-              filterByUsername={filterByUsername}
               renderPaymentMethod={renderPaymentMethod}
               isSellableTokenPurchase={isSellableTokenPurchase}
               isSubscriptionTopup={isSubscriptionTopup}
@@ -2795,23 +2465,10 @@ const TopupHistoryModal = ({
               resolveRiskRecordType={resolveRiskRecordType}
               canCreateRiskCase={canCreateRiskCase}
               confirmCreateRiskCase={confirmCreateRiskCase}
-              filters={filters}
-              riskFilters={riskFilters}
               invoiceStatusMap={invoiceStatusMap}
-              handleFilterChange={handleFilterChange}
-              applyFilters={applyFilters}
               showFilters={showFilters}
               activeFilterTags={activeFilterTags}
               setShowFilters={setShowFilters}
-              resetFilters={resetFilters}
-              removeFilterTag={removeFilterTag}
-              topups={topups}
-              loading={loading}
-              page={page}
-              pageSize={pageSize}
-              total={total}
-              setPage={setPage}
-              setPageSize={setPageSize}
               buildTableEmpty={buildTableEmpty}
             />
           </Tabs.TabPane>
@@ -2821,7 +2478,6 @@ const TopupHistoryModal = ({
               activeTab={activeTab}
               t={t}
               renderInvoiceStatusTag={renderInvoiceStatusTag}
-              filterByUsername={filterByUsername}
               getInvoiceTypeLabel={getInvoiceTypeLabel}
               buildInvoiceTitleCopyText={buildInvoiceTitleCopyText}
               getInvoiceFileUrl={getInvoiceFileUrl}
@@ -2832,18 +2488,9 @@ const TopupHistoryModal = ({
               openInvoiceDetail={openInvoiceDetail}
               openInvoiceReviewModal={openInvoiceReviewModal}
               openResendInvoiceEmailModal={openResendInvoiceEmailModal}
-              invoiceFilters={invoiceFilters}
-              handleInvoiceFilterChange={handleInvoiceFilterChange}
-              applyInvoiceFilters={applyInvoiceFilters}
-              resetInvoiceFilters={resetInvoiceFilters}
               openInvoiceApplyModal={openInvoiceApplyModal}
-              invoices={invoices}
-              invoiceLoading={invoiceLoading}
-              invoicePage={invoicePage}
-              invoicePageSize={invoicePageSize}
-              invoiceTotal={invoiceTotal}
-              setInvoicePage={setInvoicePage}
-              setInvoicePageSize={setInvoicePageSize}
+              list={invoices}
+              isMobile={isMobile}
               buildTableEmpty={buildTableEmpty}
             />
           </Tabs.TabPane>
@@ -2853,25 +2500,11 @@ const TopupHistoryModal = ({
           >
             <WithdrawalsTab
               userIsAdmin={userIsAdmin}
-              activeTab={activeTab}
+              isMobile={isMobile}
               t={t}
               renderWithdrawalStatusTag={renderWithdrawalStatusTag}
-              filterByUsername={filterByUsername}
               formatAmountCents={formatAmountCents}
-              confirmApproveWithdrawal={confirmApproveWithdrawal}
-              confirmRejectWithdrawal={confirmRejectWithdrawal}
-              withdrawalFilters={withdrawalFilters}
-              withdrawalPage={withdrawalPage}
-              withdrawalPageSize={withdrawalPageSize}
-              withdrawalAppliedFilters={withdrawalAppliedFilters}
-              handleWithdrawalFilterChange={handleWithdrawalFilterChange}
-              applyWithdrawalFilters={applyWithdrawalFilters}
-              resetWithdrawalFilters={resetWithdrawalFilters}
-              withdrawals={withdrawals}
-              withdrawalLoading={withdrawalLoading}
-              withdrawalTotal={withdrawalTotal}
-              setWithdrawalPage={setWithdrawalPage}
-              setWithdrawalPageSize={setWithdrawalPageSize}
+              list={myWithdrawals}
               buildTableEmpty={buildTableEmpty}
             />
           </Tabs.TabPane>
@@ -2879,25 +2512,14 @@ const TopupHistoryModal = ({
             <Tabs.TabPane tab={t('提现审核')} itemKey='withdrawals'>
               <WithdrawalsTab
                 userIsAdmin={userIsAdmin}
-                activeTab={activeTab}
+                review
+                isMobile={isMobile}
                 t={t}
                 renderWithdrawalStatusTag={renderWithdrawalStatusTag}
-                filterByUsername={filterByUsername}
                 formatAmountCents={formatAmountCents}
                 confirmApproveWithdrawal={confirmApproveWithdrawal}
                 confirmRejectWithdrawal={confirmRejectWithdrawal}
-                withdrawalFilters={withdrawalFilters}
-                withdrawalPage={withdrawalPage}
-                withdrawalPageSize={withdrawalPageSize}
-                withdrawalAppliedFilters={withdrawalAppliedFilters}
-                handleWithdrawalFilterChange={handleWithdrawalFilterChange}
-                applyWithdrawalFilters={applyWithdrawalFilters}
-                resetWithdrawalFilters={resetWithdrawalFilters}
-                withdrawals={withdrawals}
-                withdrawalLoading={withdrawalLoading}
-                withdrawalTotal={withdrawalTotal}
-                setWithdrawalPage={setWithdrawalPage}
-                setWithdrawalPageSize={setWithdrawalPageSize}
+                list={withdrawalReviews}
                 buildTableEmpty={buildTableEmpty}
               />
             </Tabs.TabPane>
@@ -2916,7 +2538,7 @@ const TopupHistoryModal = ({
                 dashboardRankLimit={dashboardRankLimit}
                 setDashboardRankLimit={setDashboardRankLimit}
                 dashboardLoading={dashboardLoading}
-                refreshDashboard={refreshDashboard}
+                refreshDashboard={() => loadDashboard()}
                 isMobile={isMobile}
                 dashboardRankings={dashboardRankings}
                 buildTableEmpty={buildTableEmpty}
@@ -2930,20 +2552,10 @@ const TopupHistoryModal = ({
                 t={t}
                 RECORD_TYPE_MAP={RECORD_TYPE_MAP}
                 renderRiskStatusTag={renderRiskStatusTag}
-                filterByUsername={filterByUsername}
                 renderRiskReason={renderRiskReason}
                 openRiskCaseDetail={openRiskCaseDetail}
-                riskFilters={riskFilters}
-                handleRiskFilterChange={handleRiskFilterChange}
-                applyRiskFilters={applyRiskFilters}
-                resetRiskFilters={resetRiskFilters}
-                riskCases={riskCases}
-                riskLoading={riskLoading}
-                riskPage={riskPage}
-                riskPageSize={riskPageSize}
-                riskTotal={riskTotal}
-                setRiskPage={setRiskPage}
-                setRiskPageSize={setRiskPageSize}
+                list={riskCases}
+                isMobile={isMobile}
                 buildTableEmpty={buildTableEmpty}
               />
             </Tabs.TabPane>
@@ -3017,6 +2629,8 @@ const TopupHistoryModal = ({
         userWalletQuota={userWalletQuota}
         eligibleInvoiceOrders={eligibleInvoiceOrders}
         eligibleInvoiceLoading={eligibleInvoiceLoading}
+        eligibleInvoiceError={eligibleInvoiceError}
+        retryEligibleOrders={loadEligibleInvoiceOrders}
         getInvoiceOrderKey={getInvoiceOrderKey}
         selectedInvoiceOrderKeys={selectedInvoiceOrderKeys}
         setSelectedInvoiceOrderKeys={setSelectedInvoiceOrderKeys}

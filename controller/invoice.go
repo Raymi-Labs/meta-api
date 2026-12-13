@@ -73,7 +73,10 @@ type invoiceEmailPayload struct {
 
 func GetEligibleInvoiceOrders(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
-	records, total, err := model.GetEligibleInvoiceOrders(c.GetInt("id"), pageInfo)
+	preferredID, _ := strconv.Atoi(c.Query("preferred_order_id"))
+	records, total, err := model.GetEligibleInvoiceOrdersWithPreference(c.GetInt("id"), pageInfo, model.InvoiceOrderRef{
+		Id: preferredID, OrderType: c.Query("preferred_order_type"),
+	})
 	if err != nil {
 		common.ApiError(c, err)
 		return
