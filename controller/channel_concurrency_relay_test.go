@@ -94,17 +94,17 @@ func TestMidjourneyModeUsesUpstream(t *testing.T) {
 	}
 }
 
-func TestRankChannelsByCapacityPressurePrefersLowerNormalizedLoad(t *testing.T) {
+func TestRankChannelsByCapacityAndWeightSkipsFullConcurrency(t *testing.T) {
 	originalRedisEnabled := common.RedisEnabled
 	common.RedisEnabled = false
 	t.Cleanup(func() { common.RedisEnabled = originalRedisEnabled })
 
-	settingA := `{"max_concurrency":2}`
+	settingA := `{"max_concurrency":1}`
 	settingB := `{"max_concurrency":10}`
-	channelA := &model.Channel{Id: 991001, Setting: &settingA}
-	channelB := &model.Channel{Id: 991002, Setting: &settingB}
+	channelA := &model.Channel{Id: 991001, Setting: &settingA, Weight: common.GetPointer(uint(100))}
+	channelB := &model.Channel{Id: 991002, Setting: &settingB, Weight: common.GetPointer(uint(1))}
 
-	releaseA, ok := middleware.TryAcquireChannelSlot(channelA.Id, 2)
+	releaseA, ok := middleware.TryAcquireChannelSlot(channelA.Id, 1)
 	assert.True(t, ok)
 	releaseB1, ok := middleware.TryAcquireChannelSlot(channelB.Id, 10)
 	assert.True(t, ok)
@@ -116,13 +116,13 @@ func TestRankChannelsByCapacityPressurePrefersLowerNormalizedLoad(t *testing.T) 
 		releaseB2()
 	})
 
-	ranked := middleware.RankChannelsByCapacityPressure([]*model.Channel{channelA, channelB})
+	ranked := middleware.RankChannelsByCapacityAndWeight([]*model.Channel{channelA, channelB})
 	if assert.Len(t, ranked, 2) {
-		assert.Equal(t, channelB.Id, ranked[0].Id, "20% 负载渠道应优先于 50% 负载渠道")
+		assert.Equal(t, channelB.Id, ranked[0].Id, "未满渠道应优先于已满渠道")
 	}
 }
 
-func TestRankChannelsByCapacityPressureIncludesRpm(t *testing.T) {
+func TestRankChannelsByCapacityAndWeightSkipsFullRpm(t *testing.T) {
 	originalRedisEnabled := common.RedisEnabled
 	common.RedisEnabled = false
 	t.Cleanup(func() { common.RedisEnabled = originalRedisEnabled })
@@ -135,10 +135,10 @@ func TestRankChannelsByCapacityPressureIncludesRpm(t *testing.T) {
 
 	settingA := `{"max_concurrency":10,"rpm_limit":10}`
 	settingB := `{"max_concurrency":10,"rpm_limit":10}`
-	channelA := &model.Channel{Id: 991011, Setting: &settingA}
-	channelB := &model.Channel{Id: 991012, Setting: &settingB}
+	channelA := &model.Channel{Id: 991011, Setting: &settingA, Weight: common.GetPointer(uint(100))}
+	channelB := &model.Channel{Id: 991012, Setting: &settingB, Weight: common.GetPointer(uint(1))}
 
-	for i := 0; i < 8; i++ {
+	for i := 0; i < 10; i++ {
 		admission := middleware.TryAcquireChannelCapacity(channelA.Id, 10, 10, time.Minute, "rpm-a")
 		assert.True(t, admission.Acquired)
 		admission.Release()
@@ -149,9 +149,9 @@ func TestRankChannelsByCapacityPressureIncludesRpm(t *testing.T) {
 		admission.Release()
 	}
 
-	ranked := middleware.RankChannelsByCapacityPressure([]*model.Channel{channelA, channelB})
+	ranked := middleware.RankChannelsByCapacityAndWeight([]*model.Channel{channelA, channelB})
 	if assert.Len(t, ranked, 2) {
-		assert.Equal(t, channelB.Id, ranked[0].Id, "20% RPM 压力渠道应优先于 80% RPM 压力渠道")
+		assert.Equal(t, channelB.Id, ranked[0].Id, "RPM仍有容量的渠道应优先于已满渠道")
 	}
 }
 

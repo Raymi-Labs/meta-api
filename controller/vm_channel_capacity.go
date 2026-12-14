@@ -81,7 +81,7 @@ func rankRelayChannels(c *gin.Context, channels []*model.Channel, modelName stri
 		}
 		ready = append(ready, ch)
 	}
-	return append(middleware.RankChannelsByCapacityPressureWithLimits(ready, limits), blocked...)
+	return append(middleware.RankChannelsByCapacityAndWeightWithLimits(ready, limits), blocked...)
 }
 
 // Wait only in the caller goroutine, without holding a lease or resetting the request deadline.

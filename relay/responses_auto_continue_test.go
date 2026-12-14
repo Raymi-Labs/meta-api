@@ -12,6 +12,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
@@ -109,5 +110,38 @@ func TestSelectResponsesAutoContinueChannelSkipsFullCandidate(t *testing.T) {
 	}
 	if !ok || channel == nil || channel.Id != 992013 {
 		t.Fatalf("expected available channel 992013, got %#v", channel)
+	}
+}
+
+func TestSelectResponsesAutoContinueChannelPrefersPositiveWeightOverZero(t *testing.T) {
+	db := useRelayCapacityTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Ability{}))
+
+	zeroWeight := uint(0)
+	positiveWeight := uint(5)
+	channels := []model.Channel{
+		{Id: 992101, Name: "zero-weight", Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Weight: &zeroWeight},
+		{Id: 992102, Name: "positive-weight", Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Weight: &positiveWeight},
+	}
+	require.NoError(t, db.Create(&channels).Error)
+	abilities := []model.Ability{
+		{Group: "vip", Model: "gpt-5.6-sol", ChannelId: 992101, Enabled: true, Weight: zeroWeight},
+		{Group: "vip", Model: "gpt-5.6-sol", ChannelId: 992102, Enabled: true, Weight: positiveWeight},
+	}
+	require.NoError(t, db.Create(&abilities).Error)
+
+	for range 32 {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		channel, releaseSlot, ok := selectResponsesAutoContinueChannel(ctx, &relaycommon.RelayInfo{
+			TokenGroup:      "vip",
+			OriginModelName: "gpt-5.6-sol",
+		}, 999999)
+		if releaseSlot != nil {
+			releaseSlot()
+		}
+		require.True(t, ok)
+		require.NotNil(t, channel)
+		require.Equal(t, 992102, channel.Id)
 	}
 }

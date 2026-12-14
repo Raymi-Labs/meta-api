@@ -40,6 +40,9 @@ func useRelayCapacityTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
 	originalDB := model.DB
 	originalLogDB := model.LOG_DB
 	originalMemoryCacheEnabled := common.MemoryCacheEnabled
