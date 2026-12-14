@@ -26,9 +26,13 @@ func TestRequestBodyKeepsFirstFailure(t *testing.T) {
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 		body := &failingRequestBody{cause: cause}
 		c.Request.Body = body
+		require.NoError(t, GetCachedRequestBodyReadError(c))
+		require.Zero(t, body.reads)
+		require.Zero(t, body.closes)
 		_, first := GetRequestBody(c)
 		require.Error(t, first)
 		reads := body.reads
+		require.Same(t, first, GetCachedRequestBodyReadError(c))
 		for i := 0; i < 3; i++ {
 			_, err := GetRequestBody(c)
 			require.Same(t, first, err)
@@ -50,6 +54,7 @@ func TestRequestBodySuccessfulReadsRemainReusable(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		body, err := GetBodyStorage(c)
 		require.NoError(t, err)
+		require.NoError(t, GetCachedRequestBodyReadError(c))
 		got, err := io.ReadAll(body)
 		require.NoError(t, err)
 		require.Equal(t, `{"model":"test"}`, string(got))

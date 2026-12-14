@@ -13,6 +13,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const (
+	serverOverloadCode       = "server_is_overloaded"
+	serversOverloadedMessage = "servers are currently overloaded"
+	cpuOverloadedMessage     = "system cpu overloaded"
+)
+
 // IsRetryableUpstreamQuotaError returns true only for upstream quota failures.
 // Local quota failures use skipRetry and must not trigger failover.
 func IsRetryableUpstreamQuotaError(err *types.NewAPIError) bool {
@@ -128,9 +134,9 @@ func IsRetryableUpstreamOverloadError(err *types.NewAPIError) bool {
 		strings.TrimSpace(err.Error()),
 	}, " "))
 	return strings.Contains(signal, "service_unavailable_error") ||
-		strings.Contains(signal, "server_is_overloaded") ||
-		strings.Contains(signal, "servers are currently overloaded") ||
-		strings.Contains(signal, "system cpu overloaded")
+		strings.Contains(signal, serverOverloadCode) ||
+		strings.Contains(signal, serversOverloadedMessage) ||
+		strings.Contains(signal, cpuOverloadedMessage)
 }
 
 // An unset URL selects a provider default, not an explicitly shared proxy.

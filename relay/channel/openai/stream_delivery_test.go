@@ -14,6 +14,8 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -140,4 +142,46 @@ func TestChatStreamErrorDoesNotReplayDeliveredOutput(t *testing.T) {
 	require.Equal(t, 1, strings.Count(recorder.Body.String(), `"content":"partial"`))
 	require.Equal(t, 1, strings.Count(recorder.Body.String(), `"code":"upstream_error"`))
 	require.NotContains(t, recorder.Body.String(), "[DONE]")
+}
+
+func TestChatStreamOverloadRetryBoundary(t *testing.T) {
+	const overload = `data: {"error":{"message":"Our servers are currently overloaded. Please try again later.","type":"server_error","code":null}}` + "\n\n"
+	const content = `data: {"choices":[{"index":0,"delta":{"content":"first"}}]}` + "\n\n"
+	for _, scenario := range []struct {
+		name      string
+		ping      bool
+		prefix    string
+		wantRetry bool
+	}{
+		{name: "before first write", wantRetry: true},
+		{name: "heartbeat only", ping: true},
+		{name: "partial output", prefix: content},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			ctx, recorder := newResponsesStreamTestContext()
+			ctx.Request.URL.Path = "/v1/chat/completions"
+			info := chatDeliveryInfo()
+			info.UpstreamModelName = "gpt-6.3-astra"
+			if scenario.ping {
+				require.NoError(t, helper.PingData(ctx))
+			}
+			_, apiErr := OaiStreamHandler(ctx, info, newResponsesStreamHTTPResponse(scenario.prefix+overload))
+			require.NotNil(t, apiErr)
+			require.Equal(t, http.StatusServiceUnavailable, apiErr.StatusCode)
+			require.Equal(t, types.ErrorCode("unknown_error"), apiErr.GetErrorCode())
+			require.Equal(t, !scenario.wantRetry, types.IsSkipRetryError(apiErr))
+			require.Equal(t, scenario.wantRetry, service.ShouldRetryChannelError(ctx, apiErr, 5))
+			output := recorder.Body.String()
+			if scenario.wantRetry {
+				require.False(t, ctx.Writer.Written())
+				require.Empty(t, output)
+				return
+			}
+			require.Equal(t, http.StatusOK, recorder.Code)
+			require.Equal(t, scenario.ping, strings.HasPrefix(output, ": PING\n\n"))
+			require.Equal(t, strings.Count(scenario.prefix, `"content":"first"`), strings.Count(output, `"content":"first"`))
+			require.Equal(t, 1, strings.Count(output, `"error":`))
+			require.NotContains(t, output, "[DONE]")
+		})
+	}
 }

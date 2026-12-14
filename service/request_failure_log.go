@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -208,6 +209,8 @@ func describeRequestFailure(err *types.NewAPIError, upstream bool) (category, re
 		return "authentication", "API 密钥无效、过期或已停用", "请检查所用令牌的状态、有效期和额度。"
 	case err.StatusCode == 403:
 		return "permission", "当前请求没有访问权限", "请检查令牌的模型、分组和 IP 限制。"
+	case upstream && isExplicitUpstreamOverload(err, upstreamError):
+		return "unavailable", "模型服务暂时过载", "请稍后重试。如果已经收到部分内容，请先检查结果，避免重复提交。"
 	case err.StatusCode == 503 || code == string(types.ErrorCodeGetChannelFailed) || code == string(types.ErrorCodeChannelNoAvailableKey):
 		return "unavailable", "当前模型服务暂不可用", "请稍后重试或选择其他可用模型、分组。"
 	case code == string(types.ErrorCodeInvalidRequest) || code == string(types.ErrorCodeBadRequestBody) || err.StatusCode == 400 || err.StatusCode == 404 || err.StatusCode == 422:
@@ -215,6 +218,34 @@ func describeRequestFailure(err *types.NewAPIError, upstream bool) (category, re
 	default:
 		return "upstream_error", "请求处理失败", "请稍后重试；仍失败时复制排查信息并联系管理员。"
 	}
+}
+
+func isExplicitUpstreamOverload(failure *types.NewAPIError, providerError types.OpenAIError) bool {
+	if failure.StatusCode != http.StatusServiceUnavailable || failure.GetErrorType() != types.ErrorTypeOpenAIError || RelayErrorSource(failure) != "upstream" {
+		return false
+	}
+	switch failure.UpstreamStatusCode {
+	case 0, http.StatusOK, http.StatusServiceUnavailable:
+	default:
+		return false
+	}
+	providerCode, _ := providerError.Code.(string)
+	if strings.EqualFold(strings.TrimSpace(providerCode), serverOverloadCode) || strings.EqualFold(strings.TrimSpace(providerError.Type), serverOverloadCode) {
+		return true
+	}
+	message := strings.ToLower(strings.TrimSpace(providerError.Message))
+	firstSentence, _, _ := strings.Cut(message, ".")
+	return strings.TrimPrefix(firstSentence, "our ") == serversOverloadedMessage ||
+		firstSentence == cpuOverloadedMessage || strings.HasPrefix(message, cpuOverloadedMessage+" (")
+}
+
+func isInterruptedResponsesUpload(ctx *gin.Context, failure *types.NewAPIError) bool {
+	if ctx.Request == nil || ctx.Request.URL == nil || ctx.Request.Method != http.MethodPost || ctx.Request.URL.Path != "/v1/responses" {
+		return false
+	}
+	code := failure.GetErrorCode()
+	return failure.StatusCode == http.StatusBadRequest && (code == "" || code == types.ErrorCodeInvalidRequest) &&
+		RelayErrorSource(failure) == "local" && errors.Is(common.GetCachedRequestBodyReadError(ctx), io.ErrUnexpectedEOF)
 }
 
 // This is diagnostic-only: some providers report a concurrency rejection as
@@ -260,6 +291,9 @@ func RecordFinalRequestFailure(c *gin.Context, elapsed time.Duration) {
 	attempts, _ := c.Get(requestFailureAttemptsKey)
 	upstream := apiErr.UpstreamStatusCode > 0 || apiErr.GetErrorType() == types.ErrorTypeOpenAIError || apiErr.GetErrorType() == types.ErrorTypeClaudeError || attempts != nil
 	category, reason, hint := describeRequestFailure(apiErr, upstream)
+	if category == "invalid_request" && !upstream && httpStatus == http.StatusBadRequest && isInterruptedResponsesUpload(c, apiErr) {
+		reason, hint = "请求传输中断，服务器未收到完整请求", "请检查网络连接和代理设置，确认请求未被取消后重试。"
+	}
 	if rejection, exists := c.Get("token_quota_auth_rejection"); exists && !upstream && httpStatus == http.StatusUnauthorized {
 		if _, ok := rejection.(*types.QuotaRejection); ok {
 			category, reason, hint = "quota", "账户或令牌额度不足", "请检查账户余额、令牌额度及套餐限制。"

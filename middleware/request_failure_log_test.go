@@ -1,12 +1,16 @@
 package middleware
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -14,9 +18,13 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestRequestFailureMiddlewareRecordsAuthenticatedEarlyRejections(t *testing.T) {
+func setupRequestFailureLogDB(t *testing.T) *gorm.DB {
+	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
 	previousDB, previousLogDB := model.DB, model.LOG_DB
 	previousEnabled, previousRedis := constant.ErrorLogEnabled, common.RedisEnabled
 	model.DB, model.LOG_DB = db, db
@@ -26,8 +34,58 @@ func TestRequestFailureMiddlewareRecordsAuthenticatedEarlyRejections(t *testing.
 		model.DB, model.LOG_DB = previousDB, previousLogDB
 		constant.ErrorLogEnabled = previousEnabled
 		common.RedisEnabled = previousRedis
+		sqlDB.Close()
 	})
 	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.User{}))
+	return db
+}
+
+func TestRequestFailureMiddlewareDistinguishesInterruptedUpload(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	router := gin.New()
+	router.Use(RequestFailureLog(), BodyStorageCleanup(), RouteTag("relay"))
+	router.POST("/v1/responses", func(ctx *gin.Context) {
+		ctx.Set("id", 42)
+	}, Distribute(), func(ctx *gin.Context) {
+		t.Error("invalid request reached relay")
+	})
+	const incomplete = `{"model":"private-model"`
+	for _, scenario := range []struct {
+		name   string
+		reader io.Reader
+		reason string
+	}{
+		{"interrupted upload", io.MultiReader(strings.NewReader(incomplete), iotest.ErrReader(io.ErrUnexpectedEOF)), "请求传输中断，服务器未收到完整请求"},
+		{"malformed JSON", strings.NewReader(incomplete), "请求参数或模型不受支持"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			db := setupRequestFailureLogDB(t)
+			request := httptest.NewRequest(http.MethodPost, "/v1/responses", scenario.reader)
+			request.Header.Set("Content-Type", "application/json")
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, request)
+			require.Equal(t, http.StatusBadRequest, recorder.Code)
+			var rows []model.Log
+			require.NoError(t, db.Find(&rows).Error)
+			require.Len(t, rows, 1)
+			row := rows[0]
+			require.Empty(t, row.ModelName)
+			require.Zero(t, row.ChannelId)
+			require.Equal(t, scenario.reason, row.Content)
+			var fields map[string]any
+			require.NoError(t, common.UnmarshalJsonStr(row.Other, &fields))
+			require.Equal(t, scenario.reason, fields["failure_reason"])
+			require.Equal(t, "invalid_request", fields["error_code"])
+			require.Equal(t, "invalid_request", fields["failure_category"])
+			require.EqualValues(t, http.StatusBadRequest, fields["http_status"])
+			require.EqualValues(t, http.StatusBadRequest, fields["status_code"])
+			require.NotContains(t, row.Other, "private-model")
+		})
+	}
+}
+
+func TestRequestFailureMiddlewareRecordsAuthenticatedEarlyRejections(t *testing.T) {
+	db := setupRequestFailureLogDB(t)
 	for _, tc := range []struct {
 		name, tag      string
 		userID, status int

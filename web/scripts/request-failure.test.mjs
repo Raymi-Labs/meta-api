@@ -6,6 +6,7 @@ import {
   buildRequestFailureReport,
   getChatBudgetDetails,
 } from '../src/helpers/requestFailure.js';
+import { SUPPORTED_LOCALES } from '../src/helpers/localeNormalize.js';
 const t = (text) => text;
 test('HTTP 200 stream failure includes diagnosis without private diagnostics', () => {
   const log = {
@@ -45,7 +46,7 @@ test('legacy errors are readable and successful usage has no failure panel', () 
   assert.deepEqual(getRequestFailureDetails({ type: 2 }, t), []);
 });
 
-test('model, sampling and thinking diagnoses translate without exposing adjustment attempts', () => {
+test('failure diagnoses translate in every supported locale without exposing adjustment attempts', () => {
   const diagnoses = [
     [
       '上游拒绝了 max_tokens 参数',
@@ -63,8 +64,18 @@ test('model, sampling and thinking diagnoses translate without exposing adjustme
       '上游模型不支持当前采样参数',
       `请关闭客户端自定义 ${parameter} 参数后重试；若仍失败，请携带请求 ID 联系管理员。`,
     ]),
+    ['当前模型服务暂不可用', '请稍后重试或选择其他可用模型、分组。'],
+    [
+      '请求传输中断，服务器未收到完整请求',
+      '请检查网络连接和代理设置，确认请求未被取消后重试。',
+    ],
+    [
+      '模型服务暂时过载',
+      '请稍后重试。如果已经收到部分内容，请先检查结果，避免重复提交。',
+    ],
   ];
-  for (const locale of ['zh-CN', 'zh-TW', 'en', 'ja', 'fr', 'ru', 'vi']) {
+  assert.ok(SUPPORTED_LOCALES.length > 0);
+  for (const locale of SUPPORTED_LOCALES) {
     const { translation } = JSON.parse(
       readFileSync(
         new URL(`../src/i18n/locales/${locale}.json`, import.meta.url),

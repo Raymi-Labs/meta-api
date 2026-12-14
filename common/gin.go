@@ -34,6 +34,11 @@ func IsRequestBodyTooLargeError(err error) bool {
 	return errors.As(err, &mbe)
 }
 
+func GetCachedRequestBodyReadError(ctx *gin.Context) error {
+	readErr, _ := GetContextKeyType[error](ctx, keyBodyReadError)
+	return readErr
+}
+
 func GetRequestBody(c *gin.Context) (io.Seeker, error) {
 	maxMB := GetRequestBodyLimitMB(c)
 	maxBytes := GetRequestBodyLimitBytes(c)
@@ -68,8 +73,8 @@ func GetRequestBody(c *gin.Context) (io.Seeker, error) {
 	}
 
 	// Failed reads consume and close the body; later readers need the first cause.
-	if readErr, failed := c.Get(keyBodyReadError); failed {
-		return nil, readErr.(error)
+	if readErr := GetCachedRequestBodyReadError(c); readErr != nil {
+		return nil, readErr
 	}
 	contentLength := c.Request.ContentLength
 
