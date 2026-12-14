@@ -26,6 +26,13 @@ func TestChatCapabilitiesPreserveLocalCompatibility(t *testing.T) {
 		{"gpt-6-luna", "none", true, true, true},
 		{"gpt-6-luna", "medium", true, false, true},
 		{"gpt-6-luna-2026-09-30", "", true, true, true},
+		{"gpt-6.3-astra", "", true, false, true},
+		{"gpt-6.3-astra", "none", true, false, true},
+		{"gpt-6.3-astra-2026-12-14", "high", true, false, true},
+		{"gpt-6.3-astra-xhigh", "", true, false, true},
+		{"gpt-6.3-astra-2026-02-30", "", false, true, false},
+		{"gpt-6.3-astra-custom", "", false, true, false},
+		{"gpt-6.3-sol", "", false, true, false},
 		{"gpt-6.2-astra", "none", true, false, true},
 		{"gpt-6.2-sol", "", true, false, true},
 		{"gpt-6.2-astra-2026-11-20", "high", true, false, true},
@@ -78,11 +85,13 @@ func TestChatCapabilitiesPreserveLocalCompatibility(t *testing.T) {
 	}
 }
 
-func TestGPT61CapabilitiesUseMappedModelAndPreserveExplicitBudget(t *testing.T) {
+func TestGPT6CapabilitiesUseMappedModelAndPreserveExplicitBudget(t *testing.T) {
 	for _, tc := range []struct {
 		requested, upstream string
 		compatible          bool
 	}{
+		{"customer-alias", "gpt-6.3-astra", true},
+		{"gpt-6.3-astra", "custom-model", false},
 		{"customer-alias", "gpt-6.1-sol", true},
 		{"customer-alias", "gpt-6.1-terra", true},
 		{"gpt-6.1-sol", "custom-model", false},
