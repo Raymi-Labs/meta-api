@@ -11,7 +11,7 @@ H3 下游系统快速受理（2026-12-03）：[联调手册](handbook/api/h3-dow
 
 [模型广场](../web/src/components/table/model-pricing/layout/PricingPage.jsx)标题区可直接打开[社区模型榜](https://metarhub.com/models)；评分由社区维护，本站不采集或重算。[入口取舍](../.agents/notes/implemented/simplification/2026-11-23-community-model-ranking.md)。
 
-模型广场按当前账号角色和可用分组裁剪模型、厂商、协议和价格。公共性能接口在聚合前筛选数据库与内存样本，管理仪表盘通过独立鉴权入口读取全站汇总。Gemini 文本分片、推理档位、GPT-6.2 参数、任务终态、渠道错误和密钥撤销的入口与适配取舍见[上游修复记录](../.agents/notes/implemented/bug-fix/2026-11-21-upstream-relay-corrections.md)。
+模型广场按当前账号角色和可用分组裁剪模型、厂商、协议和价格。公共性能接口在聚合前筛选数据库与内存样本，管理仪表盘通过独立鉴权入口读取全站汇总。Gemini 文本分片、推理档位、GPT-6.2 与 GPT-6.3 Astra 的 Chat 参数、任务终态、渠道错误和密钥撤销的入口与适配取舍见[上游修复记录](../.agents/notes/implemented/bug-fix/2026-11-21-upstream-relay-corrections.md)。
 
 会话故障恢复（2026-12-09）：上游 502/503/504 或响应头超时触发组内异源优先。Chat/Messages 的 HTTP 504 经正文交付检查后才可有界换渠。已开流的 Claude、Chat、Responses 及桥接按有效增量计时，超时进入退款、路由健康统计和当前会话亲和释放。管理员从 `/api/route_insight/channels` 读取生效秒数，Root 经 `/api/option/` 修改。[组内选路](../service/channel_select.go) · [安全重试](../controller/relay_header_timeout.go) · [共用流扫描器](../relay/helper/stream_scanner.go) · [会话亲和](../service/channel_affinity.go) · [配置与日志](REQUEST_FAILURE_LOGS.md) · [决策与验证](../.agents/notes/implemented/feature/2026-12-09-resilient-retry-stream-stall-routing.md)
 
