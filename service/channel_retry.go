@@ -139,6 +139,11 @@ func IsRetryableUpstreamOverloadError(err *types.NewAPIError) bool {
 		strings.Contains(signal, cpuOverloadedMessage)
 }
 
+func IsRetryableChatStreamOverload(err *types.NewAPIError) bool {
+	return err != nil && !types.IsSkipRetryError(err) && err.PrivateAvailabilityMessage() == "" &&
+		isExplicitUpstreamOverload(err, err.ToOpenAIError())
+}
+
 // An unset URL selects a provider default, not an explicitly shared proxy.
 func channelRetryOrigin(channel *model.Channel) string {
 	if channel.BaseURL == nil || strings.TrimSpace(*channel.BaseURL) == "" {

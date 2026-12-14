@@ -77,9 +77,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	//originalModel := common.GetContextKeyString(c, constant.ContextKeyOriginalModel)
 
 	var (
-		newAPIError *types.NewAPIError
-		relayInfo   *relaycommon.RelayInfo
-		ws          *websocket.Conn
+		newAPIError  *types.NewAPIError
+		relayInfo    *relaycommon.RelayInfo
+		ws           *websocket.Conn
+		omitChatDone bool
 	)
 
 	if relayFormat.IsWebSocket() {
@@ -113,7 +114,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			if !relayFormat.IsWebSocket() && c.Writer.Written() &&
 				strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
 				stalled := relayInfo != nil && relayInfo.StreamStatus != nil && relayInfo.StreamStatus.EndReason == relaycommon.StreamEndReasonTimeout
-				writeRelayStreamError(c, relayFormat, clientError, stalled)
+				writeRelayStreamError(c, relayFormat, clientError, stalled || omitChatDone)
 				return
 			}
 			if !relayFormat.IsWebSocket() {
@@ -448,11 +449,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			break
 		}
 
+		chatErrorAfterWrite := relayInfo.StreamStatus != nil && relayInfo.StreamStatus.ChatErrorAfterWrite
+		omitChatDone = omitChatDone || chatErrorAfterWrite
 		if capacityRejected {
 			service.AppendRequestFailureAttempt(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, false, "", channel.GetAutoBan()), newAPIError)
 			service.HoldVMChannelCapacity(channel, newAPIError.RetryAfter)
 			lastRelayError = newAPIError
-			if !vmCapacityRetrySafe(c, newAPIError) || vmCapacityRetries >= common.RetryTimes {
+			if chatErrorAfterWrite || !vmCapacityRetrySafe(c, newAPIError) || vmCapacityRetries >= common.RetryTimes {
 				break
 			}
 			vmCapacityRetries++
@@ -466,7 +469,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 
 		// Claude refusal retry: switch to another channel with the same model
-		if newAPIError.GetErrorCode() == types.ErrorCodeClaudeRefusal {
+		if !chatErrorAfterWrite && newAPIError.GetErrorCode() == types.ErrorCodeClaudeRefusal {
 			service.AppendClaudeRefusalAttempt(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, "", channel.GetAutoBan()), newAPIError, relayInfo.ClaudeMessageID, relayInfo.ClaudeRefusalCategory)
 			common.SetContextKey(c, constant.ContextKeyAdminRejectReason, "")
 			relayInfo.ResetFirstResponseTime()
@@ -526,7 +529,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		// A provider may remap a 504 or attach a quota/overload/model error. Only
 		// the bounded pre-output gate below may replay a gateway timeout.
 		gatewayTimeout := newAPIError.StatusCode == http.StatusGatewayTimeout || newAPIError.UpstreamStatusCode == http.StatusGatewayTimeout
-		if !gatewayTimeout && service.IsChannelModelMismatchError(newAPIError) {
+		if !gatewayTimeout && !chatErrorAfterWrite && service.IsChannelModelMismatchError(newAPIError) {
 			if _, ok := c.Get("specific_channel_id"); ok {
 				break
 			}
@@ -545,6 +548,18 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		service.RecordChannelModelCircuitFailure(channel, relayInfo.OriginModelName, newAPIError)
 		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError)
 		service.RecordUserScopedCircuitFailure(c, channel, newAPIError)
+
+		if chatErrorAfterWrite {
+			if !service.IsRetryableChatStreamOverload(newAPIError) || !canReplayConversationBeforeOutput(c, relayInfo) ||
+				!shouldRetry(c, newAPIError, common.RetryTimes-retryParam.GetRetry()) {
+				break
+			}
+			safeFailureRetry = true
+			relayInfo.ReceivedResponseCount = 0
+			relayInfo.ResetFirstResponseTime()
+			service.ApplyChannelFailureRetryExclusion(retryParam, channel, newAPIError)
+			continue
+		}
 
 		// 同渠道多 Key 快速切换：配额耗尽时先在当前渠道内换一个 Key 重试。
 		// 此处故意不调用 ApplyChannelFailureRetryExclusion，因为目的是换 Key 而非换渠道，
@@ -590,7 +605,7 @@ func shouldWriteRelayErrorResponse(c *gin.Context) bool {
 	return !common.GetContextKeyBool(c, constant.ContextKeyResponsesStreamErrorWritten)
 }
 
-func writeRelayStreamError(c *gin.Context, format types.RelayFormat, apiError *types.NewAPIError, stalled bool) {
+func writeRelayStreamError(c *gin.Context, format types.RelayFormat, apiError *types.NewAPIError, omitDone bool) {
 	// HTTP headers may have been committed by a preparation heartbeat. The
 	// failure remains a failure; return it within the protocol already opened.
 	if format == types.RelayFormatClaude {
@@ -606,7 +621,7 @@ func writeRelayStreamError(c *gin.Context, format types.RelayFormat, apiError *t
 		return
 	}
 	_ = helper.ObjectData(c, gin.H{"error": apiError.ToOpenAIError()})
-	if !stalled {
+	if !omitDone {
 		helper.Done(c)
 	}
 }

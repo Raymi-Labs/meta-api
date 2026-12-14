@@ -154,7 +154,7 @@ func TestChatStreamOverloadRetryBoundary(t *testing.T) {
 		wantRetry bool
 	}{
 		{name: "before first write", wantRetry: true},
-		{name: "heartbeat only", ping: true},
+		{name: "untracked heartbeat", ping: true},
 		{name: "partial output", prefix: content},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
@@ -182,6 +182,109 @@ func TestChatStreamOverloadRetryBoundary(t *testing.T) {
 			require.Equal(t, strings.Count(scenario.prefix, `"content":"first"`), strings.Count(output, `"content":"first"`))
 			require.Equal(t, 1, strings.Count(output, `"error":`))
 			require.NotContains(t, output, "[DONE]")
+		})
+	}
+}
+
+func TestChatStreamOverloadAfterTrackedPing(t *testing.T) {
+	const overload = `data: {"error":{"message":"Our servers are currently overloaded. Please try again later.","type":"server_error","code":null}}` + "\n\n"
+	const ping = ": PING\n\n"
+	for _, tc := range []struct {
+		name, prefix, failure string
+		deferError            bool
+	}{
+		{name: "overload", deferError: true},
+		{name: "explicit code", failure: `{"code":"server_is_overloaded","type":"server_error","message":"Busy"}`, deferError: true},
+		{name: "generic unavailable", failure: `{"type":"service_unavailable_error","message":"Maintenance"}`},
+		{name: "ordinary failure", failure: `{"type":"server_error","message":"Unavailable"}`},
+		{name: "quoted overload", failure: `{"type":"server_error","message":"Expected field: servers are currently overloaded"}`},
+		{name: "role", prefix: `{"choices":[{"delta":{"role":"assistant"}}]}`},
+		{name: "empty", prefix: `{"choices":[{"delta":{}}]}`},
+		{name: "usage", prefix: `{"choices":[],"usage":{"prompt_tokens":1,"total_tokens":1}}`},
+		{name: "text", prefix: `{"choices":[{"delta":{"content":"hello"}}]}`},
+		{name: "tool", prefix: `{"choices":[{"delta":{"tool_calls":[{"index":0}]}}]}`},
+		{name: "untracked write"},
+		{name: "other endpoint"},
+		{name: "converted request"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, recorder := newResponsesStreamTestContext()
+			c.Request.URL.Path = "/v1/chat/completions"
+			info := chatDeliveryInfo()
+			info.Request = &dto.GeneralOpenAIRequest{Stream: true}
+			stop := helper.StartStreamKeepAlive(c, time.Hour, info.RelayFormat)
+			stop()
+			require.NoError(t, helper.StreamPing(c, info.RelayFormat))
+			switch tc.name {
+			case "untracked write":
+				require.NoError(t, helper.PingData(c))
+			case "other endpoint":
+				c.Request.URL.Path = "/pg/chat/completions"
+			case "converted request":
+				info.FinalRequestRelayFormat = types.RelayFormatOpenAIResponses
+			}
+			body := overload
+			if tc.failure != "" {
+				body = `data: {"error":` + tc.failure + "}\n\n"
+			}
+			if tc.prefix != "" {
+				body = "data: " + tc.prefix + "\n\n" + body
+			}
+			usage, err := OaiStreamHandler(c, info, newResponsesStreamHTTPResponse(body))
+			require.Nil(t, usage)
+			require.NotNil(t, err)
+			require.False(t, info.StreamStatus.IsSuccessful())
+			require.Equal(t, !tc.deferError, types.IsSkipRetryError(err))
+			require.Equal(t, !tc.deferError, common.GetContextKeyBool(c, constant.ContextKeyResponsesStreamErrorWritten))
+			if tc.deferError {
+				require.True(t, info.StreamStatus.ChatErrorAfterWrite)
+				require.Equal(t, http.StatusServiceUnavailable, err.StatusCode)
+				require.True(t, service.ShouldRetryChannelError(c, err, 1))
+				require.Equal(t, ping, recorder.Body.String())
+			} else {
+				require.Equal(t, 1, strings.Count(recorder.Body.String(), `"error":`))
+				require.NotContains(t, recorder.Body.String(), "[DONE]")
+			}
+		})
+	}
+}
+
+type failedChatPingWriter struct {
+	gin.ResponseWriter
+	failure string
+}
+
+func (writer failedChatPingWriter) Write(data []byte) (int, error) {
+	switch writer.failure {
+	case "write":
+		return 0, io.ErrClosedPipe
+	case "short":
+		return len(data) - 1, nil
+	}
+	return writer.ResponseWriter.Write(data)
+}
+
+func (failedChatPingWriter) FlushError() error { return io.ErrClosedPipe }
+
+func TestChatStreamOverloadAfterFailedPing(t *testing.T) {
+	const overload = `data: {"error":{"code":"server_is_overloaded","type":"server_error","message":"Busy"}}` + "\n\n"
+	for _, failure := range []string{"write", "short", "flush"} {
+		t.Run(failure, func(t *testing.T) {
+			c, _ := newResponsesStreamTestContext()
+			c.Request.URL.Path = "/v1/chat/completions"
+			info := chatDeliveryInfo()
+			c.Writer = failedChatPingWriter{c.Writer, failure}
+			stop := helper.StartStreamKeepAlive(c, time.Hour, info.RelayFormat)
+			stop()
+			require.Error(t, helper.StreamPing(c, info.RelayFormat))
+			require.Equal(t, failure == "flush", c.Writer.Written())
+			stop = helper.StartStreamKeepAlive(c, time.Hour, info.RelayFormat)
+			defer stop()
+			_, err := OaiStreamHandler(c, info, newResponsesStreamHTTPResponse(overload))
+			require.NotNil(t, err)
+			require.Equal(t, http.StatusServiceUnavailable, err.StatusCode)
+			require.True(t, types.IsSkipRetryError(err))
+			require.False(t, service.ShouldRetryChannelError(c, err, 1))
 		})
 	}
 }

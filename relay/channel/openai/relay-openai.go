@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/relay/channel/openrouter"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
 
@@ -276,6 +277,16 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	})
 	if terminalError != nil {
 		info.StreamStatus.MarkOutcome(relaycommon.ResponseOutcomeFailed)
+		if info.IsStream && info.RelayFormat == types.RelayFormatOpenAI && info.GetFinalRequestRelayFormat() == types.RelayFormatOpenAI &&
+			info.RelayMode == relayconstant.RelayModeChatCompletions && c.Request.URL.Path == "/v1/chat/completions" {
+			safe := helper.CanRetryHeaderTimeoutBeforeOutput(c, info.RelayFormat)
+			info.StreamStatus.ChatErrorAfterWrite = c.Writer.Written() || !safe
+			if !safe {
+				types.ErrOptionWithSkipRetry()(terminalError)
+			} else if info.StreamStatus.ChatErrorAfterWrite && info.SendResponseCount == 0 && service.IsRetryableChatStreamOverload(terminalError) {
+				return nil, terminalError
+			}
+		}
 		return nil, FinishChatStreamError(c, info, terminalError)
 	}
 	if info.StreamStatus.EndReason == relaycommon.StreamEndReasonTimeout && !completed {

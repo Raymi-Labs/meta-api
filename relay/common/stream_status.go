@@ -42,6 +42,8 @@ type StreamStatus struct {
 	EndError  error
 	endOnce   sync.Once
 
+	ChatErrorAfterWrite bool `json:"-"`
+
 	mu                  sync.Mutex
 	Errors              []StreamErrorEntry
 	ErrorCount          int
