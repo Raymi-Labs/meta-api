@@ -2,6 +2,8 @@
 
 Status: implemented
 
+容量候选的同优先级排序规则见[正权重优先与零权重容量回退](../bug-fix/2026-12-14-capacity-routing-positive-weight-fallback.md)；保留本篇动态容量、原子准入与等待契约。
+
 ## Problem
 
 VM2API 的 Claude 池容量随账号健康和额度变化。中转目前只读取渠道静态 max_concurrency，无法据此变化调整派发；瞬时超额可能变成用户最终失败。目标是复用现有渠道准入、亲和与有界等待，减少可避免的容量拒绝，不承诺任意并发都成功或任意会话零等待。

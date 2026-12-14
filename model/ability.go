@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"math/rand"
 	"sort"
 	"strings"
 	"sync"
@@ -212,6 +213,10 @@ func getChannelQuery(group string, model string, retry int, allowedChannels []in
 }
 
 func GetChannel(group string, modelName string, retry int, allowedChannels []int, excludeChannels []int, filters ...ChannelFilter) (*Channel, error) {
+	return getChannelWithDraw(group, modelName, retry, allowedChannels, excludeChannels, rand.ExpFloat64, filters...)
+}
+
+func getChannelWithDraw(group string, modelName string, retry int, allowedChannels []int, excludeChannels []int, draw func() float64, filters ...ChannelFilter) (*Channel, error) {
 	abilities, err := getFilteredAbilities(group, modelName, allowedChannels, excludeChannels, filters...)
 	normalizedModel := ratio_setting.FormatMatchingModelName(modelName)
 	if (err != nil || len(abilities) == 0) && normalizedModel != "" && normalizedModel != modelName {
@@ -242,22 +247,15 @@ func GetChannel(group string, modelName string, retry int, allowedChannels []int
 		}
 	}
 
-	weightSum := 0
-	for _, ability := range targetAbilities {
-		weightSum += int(ability.Weight) + 10
+	weights := make([]uint, len(targetAbilities))
+	for index, ability := range targetAbilities {
+		weights[index] = ability.Weight
 	}
-	weight := common.GetRandomInt(weightSum)
-	channelID := 0
-	for _, ability := range targetAbilities {
-		weight -= int(ability.Weight) + 10
-		if weight <= 0 {
-			channelID = ability.ChannelId
-			break
-		}
-	}
-	if channelID == 0 {
+	selected := PickWeightedIndex(weights, draw)
+	if selected < 0 {
 		return nil, errors.New("channel not found")
 	}
+	channelID := targetAbilities[selected].ChannelId
 	channel := &Channel{}
 	if err := DB.First(channel, "id = ?", channelID).Error; err != nil {
 		return nil, err

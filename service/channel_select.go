@@ -282,7 +282,7 @@ func cacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 }
 
 // CacheGetSatisfiedChannelCandidates 返回当前分组与重试优先级下的全部候选渠道，
-// 不在这里随机选中单个渠道，供 controller 按实时容量压力排序后执行原子准入。
+// 不在这里随机选中单个渠道，供 controller 按同优先级权重顺序执行原子准入。
 func CacheGetSatisfiedChannelCandidates(param *RetryParam) ([]*model.Channel, string, error) {
 	if param == nil {
 		return nil, "", errors.New("retry param is nil")

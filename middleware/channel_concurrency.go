@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -379,83 +378,86 @@ type ChannelCapacityUsage struct {
 	RpmUsed  int64
 }
 
-type channelCapacityCandidate struct {
-	channel        *model.Channel
-	inflight       int64
-	maxConcurrency int
-	rpmUsed        int64
-	rpmLimit       int
+// RankChannelsByCapacityAndWeight orders eligible channels by configured weight,
+// placing channels whose capacity snapshot is full last. Atomic admission remains
+// authoritative; neither a stale snapshot nor a failed read can bypass limits.
+func RankChannelsByCapacityAndWeight(channels []*model.Channel) []*model.Channel {
+	return RankChannelsByCapacityAndWeightWithLimits(channels, nil)
 }
 
-// RankChannelsByCapacityPressure 按 max(并发使用率, RPM 使用率) 升序排列渠道。
-// 查询失败时退化为随机顺序，最终仍由原子准入保证不会超发。
-func RankChannelsByCapacityPressure(channels []*model.Channel) []*model.Channel {
-	return RankChannelsByCapacityPressureWithLimits(channels, nil)
-}
-
-// Limits are advisory for ordering; the caller must recheck before atomic admission.
-func RankChannelsByCapacityPressureWithLimits(channels []*model.Channel, limits map[int]int) []*model.Channel {
+// Limits are advisory dynamic ceilings; an explicit zero means unavailable.
+// The caller must recheck capacity before atomic admission.
+func RankChannelsByCapacityAndWeightWithLimits(channels []*model.Channel, limits map[int]int) []*model.Channel {
 	if len(channels) <= 1 {
+		if len(channels) == 1 && channels[0] == nil {
+			return nil
+		}
 		return channels
 	}
-
-	ranked := append([]*model.Channel(nil), channels...)
-	rand.Shuffle(len(ranked), func(i, j int) {
-		ranked[i], ranked[j] = ranked[j], ranked[i]
-	})
-
-	channelIDs := make([]int, 0, len(ranked))
-	for _, channel := range ranked {
-		channelIDs = append(channelIDs, channel.Id)
+	channelIDs := make([]int, 0, len(channels))
+	for _, channel := range channels {
+		if channel != nil {
+			channelIDs = append(channelIDs, channel.Id)
+		}
 	}
 	rpmWindow := time.Duration(operation_setting.GetChannelConcurrencySetting().NormalizedRpmWindowSeconds()) * time.Second
 	usageByChannel, err := QueryChannelCapacityUsages(channelIDs, rpmWindow)
 	if err != nil {
-		return ranked
+		usageByChannel = nil
 	}
+	return rankChannelsByCapacityAndWeight(channels, limits, usageByChannel, rand.ExpFloat64)
+}
 
-	candidates := make([]channelCapacityCandidate, 0, len(ranked))
-	for _, channel := range ranked {
+func rankChannelsByCapacityAndWeight(channels []*model.Channel, limits map[int]int, usageByChannel map[int]ChannelCapacityUsage, draw func() float64) []*model.Channel {
+	seen := make(map[int]struct{}, len(channels))
+	var available, full []*model.Channel
+	for _, channel := range channels {
+		if channel == nil {
+			continue
+		}
+		if _, exists := seen[channel.Id]; exists {
+			continue
+		}
+		seen[channel.Id] = struct{}{}
+
 		usage := usageByChannel[channel.Id]
 		limit := ResolveChannelMaxConcurrency(channel)
+		capacityFull := false
 		if dynamic, ok := limits[channel.Id]; ok {
-			limit = dynamic
+			capacityFull = dynamic <= 0
+			if limit <= 0 || dynamic < limit {
+				limit = dynamic
+			}
 		}
-		candidates = append(candidates, channelCapacityCandidate{
-			channel:        channel,
-			inflight:       usage.Inflight,
-			maxConcurrency: limit,
-			rpmUsed:        usage.RpmUsed,
-			rpmLimit:       ResolveChannelRpmLimit(channel),
-		})
+		rpmLimit := ResolveChannelRpmLimit(channel)
+		capacityFull = capacityFull || limit > 0 && usage.Inflight >= int64(limit) || rpmLimit > 0 && usage.RpmUsed >= int64(rpmLimit)
+		if capacityFull {
+			full = append(full, channel)
+		} else {
+			available = append(available, channel)
+		}
 	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		return capacityPressureLess(candidates[i], candidates[j])
-	})
-	for i, candidate := range candidates {
-		ranked[i] = candidate.channel
+
+	// Capacity availability wins first. Within each availability tier, positive
+	// weights keep their configured proportions and zero-weight channels remain
+	// as fallbacks for stale snapshots or failed atomic admission.
+	ranked := make([]*model.Channel, 0, len(seen))
+	for _, tier := range [][]*model.Channel{available, full} {
+		if len(tier) <= 1 {
+			ranked = append(ranked, tier...)
+			continue
+		}
+		weights := make([]uint, len(tier))
+		for i, channel := range tier {
+			if channel.Weight != nil {
+				weights[i] = *channel.Weight
+			}
+		}
+		for _, i := range model.RankWeightedIndices(weights, draw) {
+			ranked = append(ranked, tier[i])
+		}
 	}
 	return ranked
-}
-
-func capacityPressureLess(left, right channelCapacityCandidate) bool {
-	leftNumerator, leftDenominator := dominantCapacityPressure(left)
-	rightNumerator, rightDenominator := dominantCapacityPressure(right)
-	return leftNumerator*rightDenominator < rightNumerator*leftDenominator
-}
-
-func dominantCapacityPressure(candidate channelCapacityCandidate) (int64, int64) {
-	numerator := int64(0)
-	denominator := int64(1)
-	if candidate.maxConcurrency > 0 {
-		numerator = candidate.inflight
-		denominator = int64(candidate.maxConcurrency)
-	}
-	if candidate.rpmLimit > 0 && candidate.rpmUsed*denominator > numerator*int64(candidate.rpmLimit) {
-		numerator = candidate.rpmUsed
-		denominator = int64(candidate.rpmLimit)
-	}
-	return numerator, denominator
 }
 
 // TryAcquireChannelCapacity 原子申请渠道容量。RPM 名额在成功准入时消费，Release 只释放
