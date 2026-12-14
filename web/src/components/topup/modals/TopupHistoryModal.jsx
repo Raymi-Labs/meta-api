@@ -109,6 +109,73 @@ const RECORD_TYPE_MAP = {
   manual_transfer: '转账',
 };
 
+const INVOICE_SEND_STATUS_VIEW = {
+  ...INVOICE_SEND_STATUS_CONFIG,
+  pending: { color: 'grey', label: '未发送' },
+  queued: { color: 'blue', label: '排队中' },
+  sending: { color: 'light-blue', label: '发送中' },
+  unknown: { color: 'amber', label: '发送结果未知' },
+};
+const INVOICE_PATCH_FIELDS = [
+  'status',
+  'invoice_no',
+  'invoice_url',
+  'invoice_file_name',
+  'invoice_sent_to',
+  'invoice_sent_at',
+  'invoice_send_status',
+  'invoice_send_error',
+  'detail_bill_file_name',
+  'service_confirmation_file_name',
+  'admin_remark',
+  'reviewer_user_id',
+  'reviewer_username',
+  'reviewer_display_name',
+  'reviewed_at',
+];
+const INVOICE_SEND_POLL_DELAYS = [1000, 1500, 2000, 3000, 5000];
+const INVOICE_SEND_POLL_LIMIT_MS = 10 * 60 * 1000;
+const BACKGROUND_REQUEST = {
+  skipGlobalLoading: true,
+  skipErrorHandler: true,
+  disableDuplicate: true,
+};
+const backgroundInvoiceApi = {
+  post: (url, body, options) =>
+    API.post(url, body, { ...options, skipGlobalLoading: true }),
+};
+
+function isInvoiceEmailActive(record) {
+  const status = record?.invoice_send_status;
+  return status === 'queued' || status === 'sending';
+}
+
+function pickInvoicePatch(invoice) {
+  const patch = {};
+  for (const field of INVOICE_PATCH_FIELDS) {
+    if (invoice?.[field] !== undefined) patch[field] = invoice[field];
+  }
+  return patch;
+}
+
+function retryableOnce(factory) {
+  let pending = null;
+  return () => {
+    if (!pending) {
+      const current = factory();
+      pending = current;
+      current.catch(() => {
+        if (pending === current) pending = null;
+      });
+    }
+    return pending;
+  };
+}
+
+function getRequestErrorMessage(error, fallback) {
+  return error?.response?.data?.message || error?.message || fallback;
+}
+
 let invoiceRowSequence = 0;
 
 function createInvoiceRowKey(prefix) {
@@ -950,6 +1017,17 @@ const TopupHistoryModal = ({
   const invoiceDetailGeneration = useRef(0);
   const invoiceDetailIdRef = useRef(0);
   const syncPaymentRefsBusy = useRef(false);
+  const [invoicePatches, setInvoicePatches] = useState({});
+  const [invoiceSnapshot, setInvoiceSnapshot] = useState(null);
+  const invoiceRefreshSequence = useRef(0);
+  const invoiceQueryRef = useRef('');
+  const invoiceBaseItemsRef = useRef(null);
+  const invoicePollers = useRef(new Map());
+  const invoicePrepareSession = useRef(null);
+  const invoiceMounted = useRef(true);
+  const invoiceNotices = useRef(new Map());
+  const invoiceReceipts = useRef(new Map());
+  const invoiceReceiptSeq = useRef(0);
 
   const isMobile = useIsMobile();
   const userIsAdmin = useMemo(() => isAdmin(), []);
@@ -968,12 +1046,42 @@ const TopupHistoryModal = ({
     includeInvoiceStatus: true,
     admin: userIsAdmin,
   });
+  const invoicePath = userIsAdmin
+    ? '/api/user/invoices'
+    : '/api/user/invoices/self';
   const invoices = useBillingList({
     active: visible && activeTab === 'invoices',
-    path: userIsAdmin ? '/api/user/invoices' : '/api/user/invoices/self',
+    path: invoicePath,
     initialFilters: EMPTY_INVOICE_FILTERS,
     admin: userIsAdmin,
   });
+  const invoiceQueryKey = JSON.stringify([
+    invoicePath,
+    invoices.pagination.currentPage,
+    invoices.pagination.pageSize,
+    invoices.appliedFilters,
+  ]);
+  invoiceQueryRef.current = invoiceQueryKey;
+  invoiceBaseItemsRef.current = invoices.items;
+  const invoiceSnapshotActive =
+    invoiceSnapshot?.key === invoiceQueryKey &&
+    invoiceSnapshot?.base === invoices.items;
+  const baseInvoiceItems = invoiceSnapshotActive
+    ? invoiceSnapshot.items
+    : invoices.items;
+  const invoiceItems = useMemo(() => {
+    if (Object.keys(invoicePatches).length === 0) return baseInvoiceItems;
+    return baseInvoiceItems.map((item) =>
+      invoicePatches[item.id] ? { ...item, ...invoicePatches[item.id] } : item,
+    );
+  }, [baseInvoiceItems, invoicePatches]);
+  const invoiceList = {
+    ...invoices,
+    items: invoiceItems,
+    pagination: invoiceSnapshotActive
+      ? { ...invoices.pagination, total: invoiceSnapshot.total }
+      : invoices.pagination,
+  };
   const myWithdrawals = useBillingList({
     active: visible && activeTab === 'my-withdrawals',
     path: '/api/user/aff-withdrawals/self',
@@ -992,6 +1100,53 @@ const TopupHistoryModal = ({
     admin: userIsAdmin,
   });
   const { appliedFilters } = records;
+
+  useEffect(() => {
+    const pollers = invoicePollers.current;
+    const notices = invoiceNotices.current;
+    invoiceMounted.current = true;
+    return () => {
+      invoiceMounted.current = false;
+      for (const poller of pollers.values()) window.clearTimeout(poller.timer);
+      pollers.clear();
+      const toastIds = [...notices.values()].map((notice) => notice.toastId);
+      notices.clear();
+      for (const toastId of toastIds) Toast.close(toastId);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (userIsAdmin) {
+      for (const item of baseInvoiceItems) {
+        const id = Number(item.id);
+        const notice = invoiceNotices.current.get(id);
+        if (!notice || invoicePollers.current.has(id)) continue;
+        const status = item.invoice_send_status;
+        if (status !== 'failed' && status !== 'unknown') {
+          closeInvoiceNotice(id);
+        } else if (
+          status !== notice.status ||
+          item.invoice_send_error !== notice.error
+        ) {
+          notifyInvoiceEmailResult(item);
+        }
+      }
+      const waiting = baseInvoiceItems.filter(
+        (item) =>
+          isInvoiceEmailActive(item) &&
+          !invoicePollers.current.has(Number(item.id)),
+      );
+      for (const item of waiting.slice(0, 10)) {
+        startInvoiceEmailPoll(Number(item.id), { notify: false });
+      }
+    }
+    setInvoicePatches((prev) => {
+      const ids = Object.keys(prev);
+      const kept = ids.filter((id) => invoicePollers.current.has(Number(id)));
+      if (kept.length === ids.length) return prev;
+      return Object.fromEntries(kept.map((id) => [id, prev[id]]));
+    });
+  }, [baseInvoiceItems, userIsAdmin]);
 
   // 旧服务没有 invoice_status 时才查最近一页发票。明细主键 item.id 只在详情中标识行。
   useEffect(() => {
@@ -1645,13 +1800,22 @@ const TopupHistoryModal = ({
 
   const openInvoiceReviewModal = (record, action) => {
     if (invoiceReviewBusy.current) return;
+    const sendDetailBill = record?.need_detail_bill !== false;
+    const sendServiceConfirmation = Boolean(record?.need_service_confirmation);
+    const session =
+      action === 'approve' ? createInvoicePrepareSession(record) : null;
+    invoicePrepareSession.current = session;
+    if (session && sendDetailBill) session.prepare('detail_bill');
+    if (session && sendServiceConfirmation) {
+      session.prepare('service_confirmation');
+    }
     setInvoiceReviewState({ visible: true, action, record });
     setInvoiceReviewForm({
       invoiceUrl: record?.invoice_url || '',
       invoiceSentTo: record?.invoice_sent_to || record?.email || '',
       sendEmail: true,
-      sendDetailBill: record?.need_detail_bill !== false,
-      sendServiceConfirmation: Boolean(record?.need_service_confirmation),
+      sendDetailBill,
+      sendServiceConfirmation,
       adminRemark: '',
     });
     setInvoiceReviewFile(null);
@@ -1661,6 +1825,7 @@ const TopupHistoryModal = ({
 
   const closeInvoiceReviewModal = () => {
     if (invoiceReviewBusy.current) return;
+    invoicePrepareSession.current = null;
     setInvoiceReviewState({ visible: false, action: null, record: null });
     setInvoiceReviewForm({
       invoiceUrl: '',
@@ -1713,28 +1878,296 @@ const TopupHistoryModal = ({
     }
   };
 
+  const buildInvoiceAttachmentHtml = (kind, detail, stamp) =>
+    kind === 'detail_bill'
+      ? buildInvoicePrintHtml(detail, stamp, { official: true })
+      : buildInvoiceServiceConfirmationHtml(detail, stamp, {
+          official: true,
+        });
+
+  const renderInvoiceAttachmentPdf = (record, kind, html) =>
+    renderInvoicePdf(
+      backgroundInvoiceApi,
+      record.id,
+      kind,
+      html,
+      t('自动生成 PDF 失败，请重试或手动上传 PDF'),
+    );
+
   const prepareInvoiceFiles = (record, selected, files, saved = {}) =>
     prepareInvoiceAttachmentFiles({
       selected,
       files,
       saved,
-      loadDetail: () => loadInvoiceDetailData(record),
+      loadDetail: () => loadInvoiceDetailData(record, BACKGROUND_REQUEST),
       loadStamp: () => loadInvoiceStampDataUrl({ required: true }),
-      buildHtml: (kind, detail, stamp) =>
-        kind === 'detail_bill'
-          ? buildInvoicePrintHtml(detail, stamp, { official: true })
-          : buildInvoiceServiceConfirmationHtml(detail, stamp, {
-              official: true,
-            }),
-      renderPdf: (kind, html) =>
-        renderInvoicePdf(
-          API,
-          record.id,
-          kind,
-          html,
-          t('自动生成 PDF 失败，请重试或手动上传 PDF'),
-        ),
+      buildHtml: buildInvoiceAttachmentHtml,
+      renderPdf: (kind, html) => renderInvoiceAttachmentPdf(record, kind, html),
     });
+
+  const createInvoicePrepareSession = (record) => {
+    const loadDetail = retryableOnce(async () => {
+      const snapshot = await loadInvoiceDetailData(record, BACKGROUND_REQUEST);
+      return {
+        ...snapshot,
+        reviewed_at: snapshot.reviewed_at || Math.floor(Date.now() / 1000),
+      };
+    });
+    const loadStamp = retryableOnce(() =>
+      loadInvoiceStampDataUrl({ required: true }),
+    );
+    const prepared = {};
+    let queue = Promise.resolve();
+    const prepare = (kind) => {
+      if (!prepared[kind]) {
+        const current = queue
+          .catch(() => null)
+          .then(() =>
+            prepareInvoiceAttachmentFiles({
+              selected: { [kind]: true },
+              files: {},
+              loadDetail,
+              loadStamp,
+              buildHtml: buildInvoiceAttachmentHtml,
+              renderPdf: (pdfKind, html) =>
+                renderInvoiceAttachmentPdf(record, pdfKind, html),
+            }),
+          )
+          .then((result) => result[kind]);
+        queue = current;
+        prepared[kind] = current;
+        current.catch(() => {
+          if (prepared[kind] === current) delete prepared[kind];
+        });
+      }
+      return prepared[kind];
+    };
+    return { id: Number(record?.id || 0), prepare };
+  };
+
+  const refreshInvoicesSilently = async () => {
+    const key = invoiceQueryKey;
+    const base = invoices.items;
+    const { currentPage, pageSize, onPageChange } = invoices.pagination;
+    const { status, username } = invoices.appliedFilters;
+    const params = new URLSearchParams({
+      p: String(currentPage),
+      page_size: String(pageSize),
+    });
+    if (status) params.set('status', status);
+    if (userIsAdmin && username) params.set('username', username);
+    const sequence = ++invoiceRefreshSequence.current;
+    const receiptSeq = invoiceReceiptSeq.current;
+    const isCurrent = () =>
+      invoiceMounted.current &&
+      sequence === invoiceRefreshSequence.current &&
+      invoiceQueryRef.current === key &&
+      invoiceBaseItemsRef.current === base;
+    try {
+      const res = await API.get(`${invoicePath}?${params}`, BACKGROUND_REQUEST);
+      if (!isCurrent() || !res?.data?.success) return;
+      const items = (res.data.data?.items || []).map((item) => {
+        const receipt = invoiceReceipts.current.get(Number(item.id));
+        return receipt && receipt.seq > receiptSeq
+          ? { ...item, ...pickInvoicePatch(receipt.invoice) }
+          : item;
+      });
+      const total = Number(res.data.data?.total || 0);
+      const lastPage = Math.max(1, Math.ceil(total / pageSize));
+      if (items.length === 0 && currentPage > lastPage) {
+        onPageChange(lastPage);
+        return;
+      }
+      setInvoiceSnapshot({ key, base, items, total });
+    } catch {
+      return;
+    }
+  };
+
+  const applyInvoicePatch = (invoice) => {
+    const id = Number(invoice?.id || 0);
+    if (!id) return;
+    const patch = pickInvoicePatch(invoice);
+    invoiceReceipts.current.set(id, {
+      seq: ++invoiceReceiptSeq.current,
+      invoice: { ...invoiceReceipts.current.get(id)?.invoice, ...invoice },
+    });
+    const notice = invoiceNotices.current.get(id);
+    if (
+      notice &&
+      (isInvoiceEmailActive(invoice) ||
+        (invoice.invoice_send_status !== undefined &&
+          invoice.invoice_send_status !== notice.status))
+    ) {
+      closeInvoiceNotice(id);
+    }
+    setInvoicePatches((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }));
+    if (invoiceDetailIdRef.current === id) {
+      setInvoiceDetail((prev) =>
+        prev && Number(prev.id) === id ? { ...prev, ...patch } : prev,
+      );
+    }
+  };
+
+  const stopInvoiceEmailPoll = (id) => {
+    const poller = invoicePollers.current.get(id);
+    if (!poller) return;
+    window.clearTimeout(poller.timer);
+    invoicePollers.current.delete(id);
+  };
+
+  const closeInvoiceNotice = (id) => {
+    const notice = invoiceNotices.current.get(id);
+    if (!notice) return;
+    invoiceNotices.current.delete(id);
+    Toast.close(notice.toastId);
+  };
+
+  const resendFromInvoiceNotice = async (id, notice) => {
+    if (invoiceNotices.current.get(id) !== notice) {
+      Toast.close(notice.toastId);
+      return;
+    }
+    if (notice.checking || invoiceEmailBusy.current) return;
+    notice.checking = true;
+    let latest;
+    try {
+      latest = await loadInvoiceDetailData({ id }, BACKGROUND_REQUEST);
+    } catch (error) {
+      if (invoiceNotices.current.get(id) === notice) {
+        Toast.error({
+          content: t(getRequestErrorMessage(error, '加载发票详情失败')),
+        });
+      }
+      return;
+    } finally {
+      notice.checking = false;
+    }
+    if (invoiceNotices.current.get(id) !== notice) return;
+    closeInvoiceNotice(id);
+    applyInvoicePatch(latest);
+    if (isInvoiceEmailActive(latest)) {
+      startInvoiceEmailPoll(id);
+      Toast.info({ content: t('邮件正在后台发送，请等待结果后再操作') });
+      return;
+    }
+    if (['failed', 'unknown'].includes(latest.invoice_send_status)) {
+      requestResendInvoiceEmail(latest);
+    } else if (latest.invoice_send_status === 'sent') {
+      notifyInvoiceEmailResult(latest);
+    }
+  };
+
+  const startInvoiceEmailPoll = (id, { notify = true } = {}) => {
+    if (notify) closeInvoiceNotice(id);
+    stopInvoiceEmailPoll(id);
+    const poller = { timer: 0, round: 0, startedAt: Date.now(), notify };
+    invoicePollers.current.set(id, poller);
+    const isCurrent = () =>
+      invoiceMounted.current && invoicePollers.current.get(id) === poller;
+    let schedule;
+    const tick = async () => {
+      if (!isCurrent()) return;
+      let latest = null;
+      try {
+        latest = await loadInvoiceDetailData({ id }, BACKGROUND_REQUEST);
+      } catch {
+        latest = null;
+      }
+      if (!isCurrent()) return;
+      if (latest) {
+        applyInvoicePatch(latest);
+        if (!isInvoiceEmailActive(latest)) {
+          invoicePollers.current.delete(id);
+          if (poller.notify) notifyInvoiceEmailResult(latest);
+          return;
+        }
+      }
+      schedule();
+    };
+    schedule = () => {
+      if (Date.now() - poller.startedAt > INVOICE_SEND_POLL_LIMIT_MS) {
+        invoicePollers.current.delete(id);
+        return;
+      }
+      const delay =
+        INVOICE_SEND_POLL_DELAYS[
+          Math.min(poller.round, INVOICE_SEND_POLL_DELAYS.length - 1)
+        ];
+      poller.round += 1;
+      poller.timer = window.setTimeout(tick, delay);
+    };
+    schedule();
+  };
+
+  const describeInvoice = (invoice) =>
+    invoice?.title ? `#${invoice.id} ${invoice.title}` : `#${invoice?.id}`;
+
+  const notifyInvoiceEmailResult = (invoice, { approved = false } = {}) => {
+    const status = invoice?.invoice_send_status;
+    const name = describeInvoice(invoice);
+    const id = Number(invoice?.id || 0);
+    closeInvoiceNotice(id);
+    if (isInvoiceEmailActive(invoice)) {
+      Toast.success({
+        content: approved
+          ? t('发票 {{name}} 已通过，邮件已转入后台发送', { name })
+          : t('发票 {{name}} 邮件已转入后台发送', { name }),
+      });
+      return;
+    }
+    if (status === 'sent') {
+      Toast.success({
+        content: approved
+          ? t('发票 {{name}} 已通过，邮件已发送', { name })
+          : t('发票 {{name}} 邮件已发送', { name }),
+      });
+      return;
+    }
+    if (status === 'failed' || status === 'unknown') {
+      const notice = {
+        status,
+        error: invoice.invoice_send_error,
+        toastId: null,
+      };
+      const message =
+        status === 'failed'
+          ? t('发票 {{name}} 邮件发送失败：{{error}}', {
+              name,
+              error: invoice?.invoice_send_error || '-',
+            })
+          : t(
+              '发票 {{name}} 邮件结果不明，请核实用户是否已收到后再决定是否重发',
+              {
+                name,
+              },
+            );
+      notice.toastId = Toast.warning({
+        duration: 0,
+        onClose: () => {
+          if (invoiceNotices.current.get(id) === notice) {
+            invoiceNotices.current.delete(id);
+          }
+        },
+        content: (
+          <div className='flex flex-col items-start gap-2'>
+            <span>{message}</span>
+            <Button
+              size='small'
+              type='warning'
+              theme='solid'
+              onClick={() => resendFromInvoiceNotice(id, notice)}
+            >
+              {t('重新发送')}
+            </Button>
+          </div>
+        ),
+      });
+      if (id) invoiceNotices.current.set(id, notice);
+      return;
+    }
+    if (approved) Toast.success({ content: t('发票已通过') });
+  };
 
   const submitInvoiceReview = async () => {
     const { record, action } = invoiceReviewState;
@@ -1752,25 +2185,29 @@ const TopupHistoryModal = ({
       Toast.error({ content: t('发票接收邮箱不能为空') });
       return;
     }
+    const sendDetailBill =
+      invoiceReviewForm.sendEmail && invoiceReviewForm.sendDetailBill;
+    const sendServiceConfirmation =
+      invoiceReviewForm.sendEmail && invoiceReviewForm.sendServiceConfirmation;
+    let session = invoicePrepareSession.current;
+    if (action === 'approve' && session?.id !== id) {
+      session = createInvoicePrepareSession(record);
+      invoicePrepareSession.current = session;
+    }
     invoiceReviewBusy.current = true;
     setInvoiceReviewSubmitting(true);
     try {
       let payload;
       if (action === 'approve') {
-        const files = await prepareInvoiceFiles(
-          record,
-          {
-            detail_bill:
-              invoiceReviewForm.sendEmail && invoiceReviewForm.sendDetailBill,
-            service_confirmation:
-              invoiceReviewForm.sendEmail &&
-              invoiceReviewForm.sendServiceConfirmation,
-          },
-          {
-            detail_bill: invoiceReviewDetailBillFile,
-            service_confirmation: invoiceReviewServiceConfirmationFile,
-          },
-        );
+        const [detailBillFile, serviceConfirmationFile] = await Promise.all([
+          sendDetailBill
+            ? invoiceReviewDetailBillFile || session.prepare('detail_bill')
+            : null,
+          sendServiceConfirmation
+            ? invoiceReviewServiceConfirmationFile ||
+              session.prepare('service_confirmation')
+            : null,
+        ]);
         payload = new FormData();
         payload.append('invoice_url', invoiceReviewForm.invoiceUrl.trim());
         payload.append(
@@ -1778,62 +2215,59 @@ const TopupHistoryModal = ({
           invoiceReviewForm.invoiceSentTo.trim(),
         );
         payload.append('send_email', String(invoiceReviewForm.sendEmail));
-        payload.append(
-          'send_detail_bill',
-          String(
-            invoiceReviewForm.sendEmail && invoiceReviewForm.sendDetailBill,
-          ),
-        );
+        payload.append('send_detail_bill', String(sendDetailBill));
         payload.append(
           'send_service_confirmation',
-          String(
-            invoiceReviewForm.sendEmail &&
-              invoiceReviewForm.sendServiceConfirmation,
-          ),
+          String(sendServiceConfirmation),
         );
+        payload.append('async_email', 'true');
         payload.append('admin_remark', invoiceReviewForm.adminRemark.trim());
         payload.append('invoice_file', invoiceReviewFile);
-        if (invoiceReviewForm.sendEmail && invoiceReviewForm.sendDetailBill) {
-          payload.append('detail_bill_file', files.detail_bill);
+        if (sendDetailBill) {
+          payload.append('detail_bill_file', detailBillFile);
         }
-        if (
-          invoiceReviewForm.sendEmail &&
-          invoiceReviewForm.sendServiceConfirmation
-        ) {
-          payload.append(
-            'service_confirmation_file',
-            files.service_confirmation,
-          );
+        if (sendServiceConfirmation) {
+          payload.append('service_confirmation_file', serviceConfirmationFile);
         }
       } else {
         payload = {
           admin_remark: invoiceReviewForm.adminRemark.trim(),
         };
       }
-      const res = await API.post(`/api/user/invoices/${id}/${action}`, payload);
+      const res = await API.post(
+        `/api/user/invoices/${id}/${action}`,
+        payload,
+        {
+          skipErrorHandler: true,
+          skipGlobalLoading: true,
+        },
+      );
       const { success, message, data } = res.data || {};
       if (!success) {
         Toast.error({ content: t(message || '审核发票失败') });
         return;
       }
-      if (
-        action === 'approve' &&
-        data?.invoice_send_status === 'failed' &&
-        data?.invoice_send_error
-      ) {
-        Toast.warning({
-          content: t(`发票已通过，但邮件发送失败：${data.invoice_send_error}`),
-        });
+      const reviewed =
+        data && Number(data.id) === id
+          ? data
+          : {
+              ...record,
+              status: action === 'approve' ? 'invoiced' : 'rejected',
+            };
+      applyInvoicePatch(reviewed);
+      if (action === 'approve') {
+        if (isInvoiceEmailActive(reviewed)) startInvoiceEmailPoll(id);
+        notifyInvoiceEmailResult(reviewed, { approved: true });
       } else {
-        Toast.success({
-          content: t(action === 'approve' ? '发票已通过' : '发票已驳回'),
-        });
+        Toast.success({ content: t('发票已驳回') });
       }
-      await invoices.refresh();
       invoiceReviewBusy.current = false;
       closeInvoiceReviewModal();
+      refreshInvoicesSilently();
     } catch (error) {
-      Toast.error({ content: t(error?.message || '审核发票失败') });
+      Toast.error({
+        content: t(getRequestErrorMessage(error, '审核发票失败')),
+      });
     } finally {
       invoiceReviewBusy.current = false;
       setInvoiceReviewSubmitting(false);
@@ -1894,9 +2328,36 @@ const TopupHistoryModal = ({
     });
   };
 
+  const requestResendInvoiceEmail = (record) => {
+    const id = Number(record?.id || 0);
+    if (!id) return;
+    if (isInvoiceEmailActive(record)) {
+      Toast.info({ content: t('邮件正在后台发送，请等待结果后再操作') });
+      return;
+    }
+    if (record?.invoice_send_status === 'unknown') {
+      Modal.confirm({
+        title: t('发送结果未知'),
+        content: t(
+          '上次发送结果不明，请先核实用户是否已收到；确认未收到后再重发，避免重复投递。',
+        ),
+        okText: t('继续重发'),
+        cancelText: t('取消'),
+        onOk: () => openResendInvoiceEmailModal(record),
+      });
+      return;
+    }
+    openResendInvoiceEmailModal(record);
+  };
+
   const submitResendInvoiceEmail = async () => {
-    const id = Number(invoiceEmailState.record?.id || 0);
+    const record = invoiceEmailState.record;
+    const id = Number(record?.id || 0);
     if (!id || invoiceEmailBusy.current) return;
+    if (isInvoiceEmailActive({ ...record, ...invoicePatches[id] })) {
+      Toast.info({ content: t('邮件正在后台发送，请等待结果后再操作') });
+      return;
+    }
     if (!invoiceEmailState.invoiceSentTo.trim()) {
       Toast.error({ content: t('发票接收邮箱不能为空') });
       return;
@@ -1905,7 +2366,7 @@ const TopupHistoryModal = ({
     setInvoiceEmailState((prev) => ({ ...prev, submitting: true }));
     try {
       const files = await prepareInvoiceFiles(
-        invoiceEmailState.record,
+        record,
         {
           detail_bill: invoiceEmailState.sendDetailBill,
           service_confirmation: invoiceEmailState.sendServiceConfirmation,
@@ -1915,9 +2376,8 @@ const TopupHistoryModal = ({
           service_confirmation: invoiceEmailState.serviceConfirmationFile,
         },
         {
-          detail_bill: invoiceEmailState.record?.detail_bill_file_name,
-          service_confirmation:
-            invoiceEmailState.record?.service_confirmation_file_name,
+          detail_bill: record?.detail_bill_file_name,
+          service_confirmation: record?.service_confirmation_file_name,
         },
       );
       const payload = new FormData();
@@ -1930,33 +2390,40 @@ const TopupHistoryModal = ({
         'send_service_confirmation',
         String(invoiceEmailState.sendServiceConfirmation),
       );
+      payload.append('async_email', 'true');
       if (files.detail_bill) {
         payload.append('detail_bill_file', files.detail_bill);
       }
       if (files.service_confirmation) {
         payload.append('service_confirmation_file', files.service_confirmation);
       }
+      stopInvoiceEmailPoll(id);
       const res = await API.post(
         `/api/user/invoices/${id}/resend-email`,
         payload,
+        { skipErrorHandler: true, skipGlobalLoading: true },
       );
       const { success, message, data } = res.data || {};
       if (!success) {
         Toast.error({ content: t(message || '重发邮件失败') });
+        startInvoiceEmailPoll(id, { notify: false });
         return;
       }
-      if (data?.invoice_send_status === 'failed') {
-        Toast.warning({
-          content: t(`邮件发送失败：${data?.invoice_send_error || '-'}`),
-        });
+      closeInvoiceNotice(id);
+      if (data && Number(data.id) === id) {
+        applyInvoicePatch(data);
+        if (isInvoiceEmailActive(data)) startInvoiceEmailPoll(id);
+        if (data.invoice_send_status) notifyInvoiceEmailResult(data);
+        else Toast.success({ content: t('邮件已发送') });
       } else {
         Toast.success({ content: t('邮件已发送') });
       }
-      await invoices.refresh();
       invoiceEmailBusy.current = false;
       closeResendInvoiceEmailModal();
     } catch (error) {
-      Toast.error({ content: t(error?.message || '重发邮件失败') });
+      Toast.error({
+        content: t(getRequestErrorMessage(error, '重发邮件失败')),
+      });
     } finally {
       invoiceEmailBusy.current = false;
       setInvoiceEmailState((prev) => ({ ...prev, submitting: false }));
@@ -2280,7 +2747,7 @@ const TopupHistoryModal = ({
   };
 
   const renderInvoiceSendStatusTag = (status) => {
-    const config = INVOICE_SEND_STATUS_CONFIG[status] || {
+    const config = INVOICE_SEND_STATUS_VIEW[status] || {
       color: 'grey',
       label: status || '-',
     };
@@ -2487,9 +2954,9 @@ const TopupHistoryModal = ({
               viewInvoiceServiceConfirmation={viewInvoiceServiceConfirmation}
               openInvoiceDetail={openInvoiceDetail}
               openInvoiceReviewModal={openInvoiceReviewModal}
-              openResendInvoiceEmailModal={openResendInvoiceEmailModal}
+              openResendInvoiceEmailModal={requestResendInvoiceEmail}
               openInvoiceApplyModal={openInvoiceApplyModal}
-              list={invoices}
+              list={invoiceList}
               isMobile={isMobile}
               buildTableEmpty={buildTableEmpty}
             />

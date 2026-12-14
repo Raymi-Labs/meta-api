@@ -7940,6 +7940,19 @@
     "若通过第三方收单渠道付款，上表已同步列示对应支付机构的交易单号及平台订单号，便于与支付账单核对。": "Ödeme üçüncü taraf bir ödeme kuruluşu aracılığıyla yapıldıysa, ödeme ekstrenizle mutabakatı kolaylaştırmak için yukarıdaki tabloda ilgili ödeme kuruluşunun işlem numarası ve platform sipariş numarası da yer almaktadır.",
     "同步支付单号失败": "Ödeme numaraları senkronize edilemedi",
     "{{method}}（Stripe）": "{{method}} (Stripe)",
-    "加载发票详情失败": "Fatura ayrıntıları yüklenemedi"
+    "加载发票详情失败": "Fatura ayrıntıları yüklenemedi",
+    "其他信息": "Diğer bilgiler",
+    "结果不明，请核实后再重发": "Sonuç belirsiz. Yeniden göndermeden önce doğrulayın",
+    "未发送": "Gönderilmedi",
+    "发票 {{name}} 已通过，邮件已转入后台发送": "Fatura {{name}} onaylandı. E-posta arka planda gönderiliyor",
+    "发票 {{name}} 邮件已转入后台发送": "Fatura {{name}} e-postası arka planda gönderiliyor",
+    "发票 {{name}} 已通过，邮件已发送": "Fatura {{name}} onaylandı ve e-posta gönderildi",
+    "发票 {{name}} 邮件已发送": "Fatura {{name}} e-postası gönderildi",
+    "发票 {{name}} 邮件发送失败：{{error}}": "Fatura {{name}} e-postası gönderilemedi: {{error}}",
+    "发票 {{name}} 邮件结果不明，请核实用户是否已收到后再决定是否重发": "Fatura {{name}} e-postasının sonucu belirsiz. Yeniden göndermeden önce kullanıcının alıp almadığını kontrol edin",
+    "邮件正在后台发送，请等待结果后再操作": "E-posta arka planda gönderiliyor. Tekrar denemeden önce sonucu bekleyin",
+    "上次发送结果不明，请先核实用户是否已收到；确认未收到后再重发，避免重复投递。": "Son gönderimin sonucu belirsiz. Önce kullanıcının alıp almadığını kontrol edin ve yinelenen gönderimi önlemek için yalnızca almadıysa yeniden gönderin.",
+    "继续重发": "Yine de yeniden gönder",
+    "重发邮件失败": "E-posta yeniden gönderilemedi"
   }
 }

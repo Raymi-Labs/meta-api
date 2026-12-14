@@ -7940,6 +7940,19 @@
     "若通过第三方收单渠道付款，上表已同步列示对应支付机构的交易单号及平台订单号，便于与支付账单核对。": "Bei Zahlung über einen externen Zahlungsdienstleister sind in der obigen Tabelle zusätzlich die Transaktionsnummer des jeweiligen Zahlungsinstituts sowie die Plattform-Bestellnummer aufgeführt, um den Abgleich mit Ihrem Zahlungsbeleg zu erleichtern.",
     "同步支付单号失败": "Zahlungsreferenzen konnten nicht synchronisiert werden",
     "{{method}}（Stripe）": "{{method}} (Stripe)",
-    "加载发票详情失败": "Rechnungsdetails konnten nicht geladen werden"
+    "加载发票详情失败": "Rechnungsdetails konnten nicht geladen werden",
+    "其他信息": "Weitere Informationen",
+    "结果不明，请核实后再重发": "Ergebnis unklar. Vor dem erneuten Senden prüfen",
+    "未发送": "Nicht gesendet",
+    "发票 {{name}} 已通过，邮件已转入后台发送": "Rechnung {{name}} genehmigt. E-Mail wird im Hintergrund gesendet",
+    "发票 {{name}} 邮件已转入后台发送": "E-Mail zur Rechnung {{name}} wird im Hintergrund gesendet",
+    "发票 {{name}} 已通过，邮件已发送": "Rechnung {{name}} genehmigt und E-Mail gesendet",
+    "发票 {{name}} 邮件已发送": "E-Mail zur Rechnung {{name}} gesendet",
+    "发票 {{name}} 邮件发送失败：{{error}}": "E-Mail zur Rechnung {{name}} fehlgeschlagen: {{error}}",
+    "发票 {{name}} 邮件结果不明，请核实用户是否已收到后再决定是否重发": "Ergebnis der E-Mail zur Rechnung {{name}} ist unklar. Prüfen Sie vor dem erneuten Senden, ob der Nutzer sie erhalten hat",
+    "邮件正在后台发送，请等待结果后再操作": "Die E-Mail wird im Hintergrund gesendet. Warten Sie auf das Ergebnis, bevor Sie es erneut versuchen",
+    "上次发送结果不明，请先核实用户是否已收到；确认未收到后再重发，避免重复投递。": "Das Ergebnis des letzten Versands ist unklar. Prüfen Sie zuerst, ob der Nutzer die E-Mail erhalten hat, und senden Sie sie nur erneut, wenn nicht, um Duplikate zu vermeiden.",
+    "继续重发": "Trotzdem erneut senden",
+    "重发邮件失败": "Erneutes Senden der E-Mail fehlgeschlagen"
   }
 }

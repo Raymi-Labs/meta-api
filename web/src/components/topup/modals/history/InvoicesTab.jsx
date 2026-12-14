@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import BillingRecords from './BillingRecords';
 import {
   Avatar,
@@ -35,6 +35,34 @@ import {
 } from '../../../../helpers';
 import { formatPaymentRecordMoney as formatMoney } from '../../../../helpers/paymentRecordView';
 import { INVOICE_STATUS_OPTIONS } from './historyConfig';
+
+const COMPACT_REVIEW_WIDTHS = [88, 148, 204, 112, 240];
+const WIDE_REVIEW_WIDTHS = [100, 170, 238, 135, 252];
+const COMPACT_REVIEW_QUERY = '(max-width: 1100px)';
+const ACTIVE_SEND_STATUSES = ['queued', 'sending'];
+const wrapStyle = {
+  minWidth: 0,
+  overflowWrap: 'anywhere',
+  wordBreak: 'break-word',
+};
+
+function matchesCompactReview() {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia(COMPACT_REVIEW_QUERY).matches;
+}
+
+function useCompactReviewLayout() {
+  const [compact, setCompact] = useState(matchesCompactReview);
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const media = window.matchMedia(COMPACT_REVIEW_QUERY);
+    const update = () => setCompact(media.matches);
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  return compact;
+}
 
 export default function InvoicesTab({
   userIsAdmin,
@@ -64,236 +92,265 @@ export default function InvoicesTab({
     resetFilters: resetInvoiceFilters,
   } = list;
   const { Text } = Typography;
+  const compactReview = useCompactReviewLayout();
   const invoiceColumns = useMemo(() => {
     const isReviewMode = userIsAdmin && activeTab === 'invoices';
-    const columns = [
-      {
-        title: t('状态'),
-        dataIndex: 'status',
-        key: 'status',
-        width: 100,
-        render: renderInvoiceStatusTag,
-      },
-    ];
+    const reviewWidths = compactReview
+      ? COMPACT_REVIEW_WIDTHS
+      : WIDE_REVIEW_WIDTHS;
 
-    if (isReviewMode) {
-      columns.push({
-        title: t('用户'),
-        key: 'username',
-        width: 180,
-        render: (_, record) => {
-          if (!record?.username) {
-            return <Text type='tertiary'>-</Text>;
-          }
-          return (
-            <Space spacing={8} align='center'>
-              <Avatar size='extra-small' color={stringToColor(record.username)}>
-                {record.username.slice(0, 1).toUpperCase()}
-              </Avatar>
-              <div className='flex flex-col leading-5'>
-                <Text type='tertiary' size='small'>
-                  ID: {record.user_id}
-                </Text>
-                <Text
-                  link
-                  size='small'
-                  style={{ cursor: 'pointer' }}
-                  onClick={() => filterByUsername(record.username)}
-                >
-                  {record.username}
-                </Text>
-                {record.display_name ? (
-                  <Text type='tertiary'>{record.display_name}</Text>
-                ) : null}
-              </div>
-            </Space>
-          );
-        },
-      });
-    }
+    const statusColumn = (width) => ({
+      title: t('状态'),
+      dataIndex: 'status',
+      key: 'status',
+      width,
+      render: renderInvoiceStatusTag,
+    });
 
-    columns.push(
-      {
-        title: t('发票抬头'),
-        key: 'title',
-        renderSummary: (record) => <Text strong>{record.title || '-'}</Text>,
-        width: 240,
-        render: (_, record) => (
-          <div className='flex flex-col gap-1'>
-            <Space wrap>
-              <Tag
-                shape='circle'
-                size='small'
-                color={record?.invoice_type === 'special' ? 'red' : 'green'}
-              >
-                {t(getInvoiceTypeLabel(record?.invoice_type))}
-              </Tag>
-              <Tag shape='circle' size='small' color='blue'>
-                {t(record?.title_type === 'company' ? '企业' : '个人')}
-              </Tag>
-              <Tag
-                shape='circle'
-                size='small'
-                color={
-                  record?.source_type === 'manual_transfer' ? 'orange' : 'grey'
-                }
-              >
-                {t(
-                  record?.source_type === 'manual_transfer'
-                    ? '转账'
-                    : '平台订单',
-                )}
-              </Tag>
-              <Text
-                strong
-                copyable={{ content: buildInvoiceTitleCopyText(record) }}
-              >
-                {record?.title || '-'}
-              </Text>
-            </Space>
-            {record?.need_detail_bill !== false ? (
-              <Tag shape='circle' size='small' color='cyan'>
-                {t('已申请明细账单')}
-              </Tag>
-            ) : null}
-            {record?.need_service_confirmation ? (
-              <Tag shape='circle' size='small' color='purple'>
-                {t('已申请产品明细清单')}
-              </Tag>
-            ) : null}
-            {record?.tax_number ? (
-              <Text
-                type='tertiary'
-                size='small'
-                copyable={{ content: buildInvoiceTitleCopyText(record) }}
-              >
-                {record.tax_number}
-              </Text>
-            ) : null}
-          </div>
-        ),
-      },
-      {
-        title: t('申请金额'),
-        key: 'total',
-        width: 140,
-        render: (_, record) => (
-          <div className='flex flex-col gap-1'>
-            <Text type='danger'>{formatMoney(record?.total_money)}</Text>
-            {Number(record?.total_quota || 0) > 0 ? (
+    const userColumn = (width) => ({
+      title: t('用户'),
+      key: 'username',
+      width,
+      render: (_, record) => {
+        if (!record?.username) {
+          return <Text type='tertiary'>-</Text>;
+        }
+        return (
+          <div className='flex items-start gap-2' style={wrapStyle}>
+            <Avatar
+              size='extra-small'
+              color={stringToColor(record.username)}
+              style={{ flex: 'none' }}
+            >
+              {record.username.slice(0, 1).toUpperCase()}
+            </Avatar>
+            <div className='flex flex-col leading-5' style={wrapStyle}>
               <Text type='tertiary' size='small'>
-                {renderQuota(record.total_quota)}
+                ID: {record.user_id}
               </Text>
-            ) : null}
-          </div>
-        ),
-      },
-      {
-        title: t('订单'),
-        key: 'items',
-        width: 260,
-        render: (_, record) => (
-          <div className='flex flex-col gap-1'>
-            <Text type='tertiary' size='small'>
-              {(record?.items || []).length} {t('笔订单')}
-            </Text>
-            {(record?.items || []).slice(0, 2).map((item) => (
               <Text
-                key={item.id}
-                copyable
-                ellipsis={!isMobile}
-                style={{ maxWidth: isMobile ? '100%' : 220 }}
+                link
+                size='small'
+                style={{ ...wrapStyle, cursor: 'pointer' }}
+                onClick={() => filterByUsername(record.username)}
               >
-                {item.trade_no || `${item.order_type}-${item.order_id}`}
+                {record.username}
               </Text>
-            ))}
-          </div>
-        ),
-      },
-      {
-        title: t('接收方式'),
-        key: 'contact',
-        width: 180,
-        render: (_, record) => (
-          <div className='flex flex-col gap-1'>
-            <Text copyable>{record?.email || '-'}</Text>
-            {record?.phone ? (
-              <Text type='tertiary' size='small'>
-                {record.phone}
-              </Text>
-            ) : null}
-          </div>
-        ),
-      },
-      {
-        title: t('发票信息'),
-        key: 'invoice_info',
-        width: 240,
-        render: (_, record) => {
-          const fileUrl = getInvoiceFileUrl(record);
-          const hasInvoiceInfo =
-            fileUrl ||
-            record?.invoice_url ||
-            record?.invoice_send_status ||
-            record?.invoice_send_error;
-          return (
-            <div className='flex flex-col gap-1'>
-              {!hasInvoiceInfo ? <Text type='tertiary'>-</Text> : null}
-              <Space wrap spacing={4}>
-                {fileUrl ? (
-                  <Button
-                    size='small'
-                    theme='borderless'
-                    style={{ padding: 0 }}
-                    onClick={() => viewInvoicePdf(record)}
-                  >
-                    {t('查看 PDF')}
-                  </Button>
-                ) : null}
-                {record?.invoice_url ? (
-                  <a href={record.invoice_url} target='_blank' rel='noreferrer'>
-                    {t('查看链接')}
-                  </a>
-                ) : null}
-              </Space>
-              {record?.invoice_send_status ? (
-                <Space wrap spacing={4}>
-                  {renderInvoiceSendStatusTag(record.invoice_send_status)}
-                  {record?.invoice_sent_to ? (
-                    <Text type='tertiary' size='small' copyable>
-                      {record.invoice_sent_to}
-                    </Text>
-                  ) : null}
-                </Space>
-              ) : null}
-              {record?.invoice_send_status === 'failed' &&
-              record?.invoice_send_error ? (
-                <Text
-                  type='danger'
-                  size='small'
-                  ellipsis={{ showTooltip: true }}
-                  style={{ maxWidth: 200 }}
-                >
-                  {record.invoice_send_error}
+              {record.display_name ? (
+                <Text type='tertiary' style={wrapStyle}>
+                  {record.display_name}
                 </Text>
               ) : null}
             </div>
-          );
-        },
+          </div>
+        );
       },
-      {
-        title: t('提交时间'),
-        dataIndex: 'created_at',
-        key: 'created_at',
-        width: 150,
-        render: (value) => (value ? timestamp2string(value) : '-'),
+    });
+
+    const titleColumn = (width) => ({
+      title: t('发票抬头'),
+      key: 'title',
+      renderSummary: (record) => <Text strong>{record.title || '-'}</Text>,
+      width,
+      render: (_, record) => (
+        <div className='flex flex-col gap-1' style={wrapStyle}>
+          <Space wrap spacing={4}>
+            <Tag
+              shape='circle'
+              size='small'
+              color={record?.invoice_type === 'special' ? 'red' : 'green'}
+            >
+              {t(getInvoiceTypeLabel(record?.invoice_type))}
+            </Tag>
+            <Tag shape='circle' size='small' color='blue'>
+              {t(record?.title_type === 'company' ? '企业' : '个人')}
+            </Tag>
+            <Tag
+              shape='circle'
+              size='small'
+              color={
+                record?.source_type === 'manual_transfer' ? 'orange' : 'grey'
+              }
+            >
+              {t(
+                record?.source_type === 'manual_transfer' ? '转账' : '平台订单',
+              )}
+            </Tag>
+          </Space>
+          <Text
+            strong
+            style={wrapStyle}
+            copyable={{ content: buildInvoiceTitleCopyText(record) }}
+          >
+            {record?.title || '-'}
+          </Text>
+          {record?.need_detail_bill !== false ? (
+            <Tag shape='circle' size='small' color='cyan'>
+              {t('已申请明细账单')}
+            </Tag>
+          ) : null}
+          {record?.need_service_confirmation ? (
+            <Tag shape='circle' size='small' color='purple'>
+              {t('已申请产品明细清单')}
+            </Tag>
+          ) : null}
+          {record?.tax_number ? (
+            <Text
+              type='tertiary'
+              size='small'
+              style={wrapStyle}
+              copyable={{ content: buildInvoiceTitleCopyText(record) }}
+            >
+              {record.tax_number}
+            </Text>
+          ) : null}
+        </div>
+      ),
+    });
+
+    const totalColumn = (width) => ({
+      title: t('申请金额'),
+      key: 'total',
+      width,
+      render: (_, record) => (
+        <div className='flex flex-col gap-1' style={wrapStyle}>
+          <Text type='danger'>{formatMoney(record?.total_money)}</Text>
+          {Number(record?.total_quota || 0) > 0 ? (
+            <Text type='tertiary' size='small'>
+              {renderQuota(record.total_quota)}
+            </Text>
+          ) : null}
+        </div>
+      ),
+    });
+
+    const itemsColumn = (width) => ({
+      title: t('订单'),
+      key: 'items',
+      width,
+      render: (_, record) => (
+        <div className='flex flex-col gap-1' style={wrapStyle}>
+          <Text type='tertiary' size='small'>
+            {(record?.items || []).length} {t('笔订单')}
+          </Text>
+          {(record?.items || []).slice(0, 2).map((item) => (
+            <Text key={item.id} copyable style={wrapStyle}>
+              {item.trade_no || `${item.order_type}-${item.order_id}`}
+            </Text>
+          ))}
+        </div>
+      ),
+    });
+
+    const contactColumn = (width) => ({
+      title: t('接收方式'),
+      key: 'contact',
+      width,
+      render: (_, record) => (
+        <div className='flex flex-col gap-1' style={wrapStyle}>
+          <Text copyable style={wrapStyle}>
+            {record?.email || '-'}
+          </Text>
+          {record?.phone ? (
+            <Text type='tertiary' size='small' style={wrapStyle}>
+              {record.phone}
+            </Text>
+          ) : null}
+        </div>
+      ),
+    });
+
+    const renderInvoiceLinks = (record) => {
+      const fileUrl = getInvoiceFileUrl(record);
+      if (!fileUrl && !record?.invoice_url) return null;
+      return (
+        <Space wrap spacing={8}>
+          {fileUrl ? (
+            <Button
+              size='small'
+              theme='borderless'
+              style={{ padding: 0 }}
+              onClick={() => viewInvoicePdf(record)}
+            >
+              {t('查看 PDF')}
+            </Button>
+          ) : null}
+          {record?.invoice_url ? (
+            <a href={record.invoice_url} target='_blank' rel='noreferrer'>
+              {t('查看链接')}
+            </a>
+          ) : null}
+        </Space>
+      );
+    };
+
+    const renderSendReceipt = (record) => {
+      const status = record?.invoice_send_status;
+      if (!status) return null;
+      const message =
+        record?.invoice_send_error ||
+        (status === 'unknown' ? t('结果不明，请核实后再重发') : '');
+      return (
+        <>
+          <Space wrap spacing={4}>
+            {renderInvoiceSendStatusTag(status)}
+            {record?.invoice_sent_to ? (
+              <Text type='tertiary' size='small' copyable style={wrapStyle}>
+                {record.invoice_sent_to}
+              </Text>
+            ) : null}
+          </Space>
+          {(status === 'failed' || status === 'unknown') && message ? (
+            <Text
+              type={status === 'failed' ? 'danger' : 'warning'}
+              size='small'
+              style={wrapStyle}
+            >
+              {message}
+            </Text>
+          ) : null}
+        </>
+      );
+    };
+
+    const otherInfoColumn = (width, showTime) => ({
+      title: t('其他信息'),
+      key: 'other_info',
+      width,
+      render: (_, record) => {
+        const links = renderInvoiceLinks(record);
+        const receipt = renderSendReceipt(record);
+        const remark = record?.admin_remark || record?.remark;
+        const time = showTime && record?.created_at;
+        if (!links && !receipt && !remark && !time) {
+          return <Text type='tertiary'>-</Text>;
+        }
+        return (
+          <div className='flex flex-col gap-1' style={wrapStyle}>
+            {links}
+            {receipt}
+            {time ? (
+              <Text type='tertiary' size='small'>
+                {t('提交时间')}：{timestamp2string(record.created_at)}
+              </Text>
+            ) : null}
+            {remark ? (
+              <Text type='tertiary' size='small' style={wrapStyle}>
+                {t('备注')}：{remark}
+              </Text>
+            ) : null}
+          </div>
+        );
       },
-      {
-        title: t('备注'),
-        key: 'remark',
-        render: (_, record) => record?.admin_remark || record?.remark || '-',
-      },
-    );
+    });
+
+    const createdAtColumn = (width) => ({
+      title: t('提交时间'),
+      dataIndex: 'created_at',
+      key: 'created_at',
+      width,
+      render: (value) => (value ? timestamp2string(value) : '-'),
+    });
 
     const detailButton = (record) => (
       <Button
@@ -305,70 +362,136 @@ export default function InvoicesTab({
       </Button>
     );
 
-    columns.push({
+    const reviewActionColumn = (width) => ({
       title: t('操作'),
       key: 'action',
-      width: isReviewMode ? 320 : 100,
-      render: (_, record) =>
-        isReviewMode ? (
-          <Space wrap>
-            {detailButton(record)}
-            <Button
-              size='small'
-              theme='outline'
-              onClick={() => viewInvoiceDetailBill(record)}
-            >
-              {t('明细账单')}
-            </Button>
-            <Button
-              size='small'
-              theme='outline'
-              onClick={() => viewInvoiceServiceConfirmation(record)}
-            >
-              {t('产品明细清单')}
-            </Button>
-            {record?.status === 'pending' ? (
-              <>
+      width,
+      render: (_, record) => {
+        const sendActive = ACTIVE_SEND_STATUSES.includes(
+          record?.invoice_send_status,
+        );
+        return (
+          <div className='flex flex-col gap-2' style={wrapStyle}>
+            <Space wrap spacing={6}>
+              {record?.status === 'pending' ? (
+                <>
+                  <Button
+                    size='small'
+                    type='primary'
+                    theme='outline'
+                    onClick={() => openInvoiceReviewModal(record, 'approve')}
+                  >
+                    {t('通过')}
+                  </Button>
+                  <Button
+                    size='small'
+                    type='danger'
+                    theme='outline'
+                    onClick={() => openInvoiceReviewModal(record, 'reject')}
+                  >
+                    {t('驳回')}
+                  </Button>
+                </>
+              ) : null}
+              {detailButton(record)}
+              {record?.status === 'invoiced' && record?.invoice_file_name ? (
                 <Button
                   size='small'
-                  type='primary'
+                  type='warning'
                   theme='outline'
-                  onClick={() => openInvoiceReviewModal(record, 'approve')}
+                  disabled={sendActive}
+                  onClick={() => openResendInvoiceEmailModal(record)}
                 >
-                  {t('通过')}
+                  {t('重新发送')}
                 </Button>
-                <Button
-                  size='small'
-                  type='danger'
-                  theme='outline'
-                  onClick={() => openInvoiceReviewModal(record, 'reject')}
-                >
-                  {t('驳回')}
-                </Button>
-              </>
-            ) : null}
-            {record?.status === 'invoiced' && record?.invoice_file_name ? (
+              ) : null}
+            </Space>
+            <Space wrap spacing={6}>
               <Button
                 size='small'
-                type='warning'
                 theme='outline'
-                onClick={() => openResendInvoiceEmailModal(record)}
+                onClick={() => viewInvoiceDetailBill(record)}
               >
-                {t('重新发送')}
+                {t('明细账单')}
               </Button>
-            ) : null}
-          </Space>
-        ) : (
-          detailButton(record)
-        ),
+              <Button
+                size='small'
+                theme='outline'
+                onClick={() => viewInvoiceServiceConfirmation(record)}
+              >
+                {t('产品明细清单')}
+              </Button>
+            </Space>
+          </div>
+        );
+      },
     });
 
-    return columns;
+    if (isReviewMode) {
+      const [statusWidth, userWidth, titleWidth, totalWidth, actionWidth] =
+        reviewWidths;
+      const actionColumn = reviewActionColumn(actionWidth);
+      const leading = [
+        statusColumn(statusWidth),
+        userColumn(userWidth),
+        titleColumn(titleWidth),
+        totalColumn(totalWidth),
+      ];
+      const trailing = [
+        otherInfoColumn(compactReview ? 220 : 240, !isMobile),
+        contactColumn(compactReview ? 180 : 200),
+        itemsColumn(compactReview ? 220 : 240),
+      ];
+      return isMobile
+        ? [actionColumn, ...leading, ...trailing, createdAtColumn(150)]
+        : [...leading, actionColumn, ...trailing];
+    }
+
+    return [
+      statusColumn(100),
+      titleColumn(240),
+      totalColumn(140),
+      itemsColumn(260),
+      contactColumn(180),
+      {
+        title: t('发票信息'),
+        key: 'invoice_info',
+        width: 240,
+        render: (_, record) => {
+          const links = renderInvoiceLinks(record);
+          const receipt = renderSendReceipt(record);
+          if (!links && !receipt) return <Text type='tertiary'>-</Text>;
+          return (
+            <div className='flex flex-col gap-1' style={wrapStyle}>
+              {links}
+              {receipt}
+            </div>
+          );
+        },
+      },
+      createdAtColumn(150),
+      {
+        title: t('备注'),
+        key: 'remark',
+        render: (_, record) => record?.admin_remark || record?.remark || '-',
+      },
+      {
+        title: t('操作'),
+        key: 'action',
+        width: 100,
+        render: (_, record) => detailButton(record),
+      },
+    ];
   }, [
     userIsAdmin,
     isMobile,
     activeTab,
+    compactReview,
     t,
+    renderInvoiceStatusTag,
+    renderInvoiceSendStatusTag,
+    getInvoiceFileUrl,
+    viewInvoicePdf,
     openInvoiceDetail,
     viewInvoiceDetailBill,
     viewInvoiceServiceConfirmation,

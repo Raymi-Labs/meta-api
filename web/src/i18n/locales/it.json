@@ -7940,6 +7940,19 @@
     "若通过第三方收单渠道付款，上表已同步列示对应支付机构的交易单号及平台订单号，便于与支付账单核对。": "In caso di pagamento tramite un circuito di acquiring di terze parti, la tabella sopra riporta anche il numero di transazione dell'istituto di pagamento interessato e il numero d'ordine della piattaforma, per agevolare la riconciliazione con l'estratto dei pagamenti.",
     "同步支付单号失败": "Impossibile sincronizzare i riferimenti di pagamento",
     "{{method}}（Stripe）": "{{method}} (Stripe)",
-    "加载发票详情失败": "Impossibile caricare i dettagli della fattura"
+    "加载发票详情失败": "Impossibile caricare i dettagli della fattura",
+    "其他信息": "Altre informazioni",
+    "结果不明，请核实后再重发": "Esito incerto. Verifica prima di reinviare",
+    "未发送": "Non inviato",
+    "发票 {{name}} 已通过，邮件已转入后台发送": "Fattura {{name}} approvata. L’e-mail viene inviata in background",
+    "发票 {{name}} 邮件已转入后台发送": "L’e-mail della fattura {{name}} viene inviata in background",
+    "发票 {{name}} 已通过，邮件已发送": "Fattura {{name}} approvata ed e-mail inviata",
+    "发票 {{name}} 邮件已发送": "E-mail della fattura {{name}} inviata",
+    "发票 {{name}} 邮件发送失败：{{error}}": "Invio e-mail della fattura {{name}} non riuscito: {{error}}",
+    "发票 {{name}} 邮件结果不明，请核实用户是否已收到后再决定是否重发": "Esito dell’e-mail della fattura {{name}} incerto. Verifica se l’utente l’ha ricevuta prima di reinviare",
+    "邮件正在后台发送，请等待结果后再操作": "L’e-mail è in invio in background. Attendi l’esito prima di riprovare",
+    "上次发送结果不明，请先核实用户是否已收到；确认未收到后再重发，避免重复投递。": "L’esito dell’ultimo invio è incerto. Verifica prima se l’utente l’ha ricevuta e reinvia solo in caso contrario, per evitare duplicati.",
+    "继续重发": "Reinvia comunque",
+    "重发邮件失败": "Reinvio dell’e-mail non riuscito"
   }
 }

@@ -12,6 +12,8 @@ Status: implemented
 
 [支付记录](../../../../web/src/components/topup/modals/history/PaymentRecordsTab.jsx)区分加载、错误重试与成功空表。[手机列表](../../../../web/src/components/topup/modals/history/BillingRecords.jsx)复用桌面列的交易类型、币种、额度、状态和操作，保留翻页与每页数量切换；按行展开完整可复制单号、发票和管理员操作。仅账单主窗固定标题和标签，在活动标签内滚动；发票、提现和异常单沿用同一手机列表。申请发票保留独立滚动并避免自动聚焦底部取消按钮，订单的复选框与金额同屏。发票子窗或提现审核窗打开时主窗不响应 Esc。资金状态见[原订单与开票状态](2026-12-13-payment-invoice-status.md)。
 
+后续[连续审核与邮件回执](../feature/2026-12-14-invoice-review-email.md)将操作放在管理员发票卡片展开区首位，审核后按当前筛选条件刷新页码和总数。
+
 ## Alternatives considered
 
 - 继续横向滚动桌面表格可减少视图差异，但看到金额时会丢失对应订单。[通用卡片](../../../../web/src/components/common/ui/CardTable.jsx)逐行铺开全部字段和管理操作，难以比较多笔交易，也没有保护误触的展开步骤。

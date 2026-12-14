@@ -8272,6 +8272,19 @@
     "若通过第三方收单渠道付款，上表已同步列示对应支付机构的交易单号及平台订单号，便于与支付账单核对。": "En cas de paiement via un prestataire d'encaissement tiers, le tableau ci-dessus indique également le numéro de transaction de l'établissement de paiement concerné et le numéro de commande de la plateforme, afin de faciliter le rapprochement avec votre relevé de paiement.",
     "同步支付单号失败": "Échec de la synchronisation des références de paiement",
     "{{method}}（Stripe）": "{{method}} (Stripe)",
-    "加载发票详情失败": "Échec du chargement des détails de la facture"
+    "加载发票详情失败": "Échec du chargement des détails de la facture",
+    "其他信息": "Autres informations",
+    "结果不明，请核实后再重发": "Résultat incertain. Vérifiez avant de renvoyer",
+    "未发送": "Non envoyé",
+    "发票 {{name}} 已通过，邮件已转入后台发送": "Facture {{name}} approuvée. L’e-mail est envoyé en arrière-plan",
+    "发票 {{name}} 邮件已转入后台发送": "L’e-mail de la facture {{name}} est envoyé en arrière-plan",
+    "发票 {{name}} 已通过，邮件已发送": "Facture {{name}} approuvée et e-mail envoyé",
+    "发票 {{name}} 邮件已发送": "E-mail de la facture {{name}} envoyé",
+    "发票 {{name}} 邮件发送失败：{{error}}": "Échec de l’e-mail de la facture {{name}} : {{error}}",
+    "发票 {{name}} 邮件结果不明，请核实用户是否已收到后再决定是否重发": "Résultat incertain pour l’e-mail de la facture {{name}}. Vérifiez que l’utilisateur l’a reçu avant de renvoyer",
+    "邮件正在后台发送，请等待结果后再操作": "L’e-mail est en cours d’envoi en arrière-plan. Attendez le résultat avant de réessayer",
+    "上次发送结果不明，请先核实用户是否已收到；确认未收到后再重发，避免重复投递。": "Le résultat du dernier envoi est incertain. Vérifiez d’abord si l’utilisateur l’a reçu et renvoyez uniquement s’il ne l’a pas reçu, afin d’éviter les doublons.",
+    "继续重发": "Renvoyer quand même",
+    "重发邮件失败": "Échec du renvoi de l’e-mail"
   }
 }
