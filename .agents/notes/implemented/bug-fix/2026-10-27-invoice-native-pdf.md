@@ -20,6 +20,8 @@ Status: implemented
 
 横版交易明细的机构、网关和平台单号共用详情格式，混合长单号与签章新增单页回归。见[支付单号与横版排版](2026-12-09-invoice-payment-trade-refs.md)。
 
+后续[连续审核与邮件回执](../feature/2026-12-14-invoice-review-email.md)将附件准备提前到打开通过窗口时，仍保留手动文件优先和生成失败后原地重试。
+
 ## Alternatives considered
 
 - 恢复 canvas 截图：仅前端即可执行，但不能保留原生打印分页、可选文本和样式，已由历史失败证实不适合。

@@ -7944,6 +7944,19 @@
     "若通过第三方收单渠道付款，上表已同步列示对应支付机构的交易单号及平台订单号，便于与支付账单核对。": "W przypadku płatności za pośrednictwem zewnętrznego agenta rozliczeniowego powyższa tabela zawiera również numer transakcji danej instytucji płatniczej oraz numer zamówienia platformy, co ułatwia uzgodnienie z wyciągiem płatności.",
     "同步支付单号失败": "Nie udało się zsynchronizować numerów płatności",
     "{{method}}（Stripe）": "{{method}} (Stripe)",
-    "加载发票详情失败": "Nie udało się wczytać szczegółów faktury"
+    "加载发票详情失败": "Nie udało się wczytać szczegółów faktury",
+    "其他信息": "Inne informacje",
+    "结果不明，请核实后再重发": "Wynik niejasny. Sprawdź przed ponownym wysłaniem",
+    "未发送": "Nie wysłano",
+    "发票 {{name}} 已通过，邮件已转入后台发送": "Faktura {{name}} zatwierdzona. E-mail jest wysyłany w tle",
+    "发票 {{name}} 邮件已转入后台发送": "E-mail z fakturą {{name}} jest wysyłany w tle",
+    "发票 {{name}} 已通过，邮件已发送": "Faktura {{name}} zatwierdzona, e-mail wysłany",
+    "发票 {{name}} 邮件已发送": "E-mail z fakturą {{name}} wysłany",
+    "发票 {{name}} 邮件发送失败：{{error}}": "Nie udało się wysłać e-maila z fakturą {{name}}: {{error}}",
+    "发票 {{name}} 邮件结果不明，请核实用户是否已收到后再决定是否重发": "Wynik wysyłki e-maila z fakturą {{name}} jest niejasny. Sprawdź, czy użytkownik go otrzymał, zanim wyślesz ponownie",
+    "邮件正在后台发送，请等待结果后再操作": "E-mail jest wysyłany w tle. Poczekaj na wynik, zanim spróbujesz ponownie",
+    "上次发送结果不明，请先核实用户是否已收到；确认未收到后再重发，避免重复投递。": "Wynik ostatniej wysyłki jest niejasny. Najpierw sprawdź, czy użytkownik otrzymał wiadomość, i wyślij ponownie tylko wtedy, gdy jej nie otrzymał, aby uniknąć duplikatów.",
+    "继续重发": "Wyślij mimo to",
+    "重发邮件失败": "Nie udało się ponownie wysłać e-maila"
   }
 }

@@ -7944,6 +7944,19 @@
     "若通过第三方收单渠道付款，上表已同步列示对应支付机构的交易单号及平台订单号，便于与支付账单核对。": "Bij betaling via een externe betaaldienstverlener vermeldt de bovenstaande tabel ook het transactienummer van de betreffende betaalinstelling en het ordernummer van het platform, zodat u deze eenvoudig kunt afstemmen met uw betalingsoverzicht.",
     "同步支付单号失败": "Synchroniseren van betalingsreferenties mislukt",
     "{{method}}（Stripe）": "{{method}} (Stripe)",
-    "加载发票详情失败": "Factuurgegevens laden mislukt"
+    "加载发票详情失败": "Factuurgegevens laden mislukt",
+    "其他信息": "Overige informatie",
+    "结果不明，请核实后再重发": "Resultaat onduidelijk. Controleer voordat u opnieuw verzendt",
+    "未发送": "Niet verzonden",
+    "发票 {{name}} 已通过，邮件已转入后台发送": "Factuur {{name}} goedgekeurd. E-mail wordt op de achtergrond verzonden",
+    "发票 {{name}} 邮件已转入后台发送": "E-mail voor factuur {{name}} wordt op de achtergrond verzonden",
+    "发票 {{name}} 已通过，邮件已发送": "Factuur {{name}} goedgekeurd en e-mail verzonden",
+    "发票 {{name}} 邮件已发送": "E-mail voor factuur {{name}} verzonden",
+    "发票 {{name}} 邮件发送失败：{{error}}": "E-mail voor factuur {{name}} mislukt: {{error}}",
+    "发票 {{name}} 邮件结果不明，请核实用户是否已收到后再决定是否重发": "Resultaat van de e-mail voor factuur {{name}} is onduidelijk. Controleer of de gebruiker deze heeft ontvangen voordat u opnieuw verzendt",
+    "邮件正在后台发送，请等待结果后再操作": "De e-mail wordt op de achtergrond verzonden. Wacht op het resultaat voordat u het opnieuw probeert",
+    "上次发送结果不明，请先核实用户是否已收到；确认未收到后再重发，避免重复投递。": "Het resultaat van de laatste verzending is onduidelijk. Controleer eerst of de gebruiker de e-mail heeft ontvangen en verzend alleen opnieuw als dat niet zo is, om dubbele e-mails te voorkomen.",
+    "继续重发": "Toch opnieuw verzenden",
+    "重发邮件失败": "Opnieuw verzenden van e-mail mislukt"
   }
 }

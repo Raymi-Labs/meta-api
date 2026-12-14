@@ -23,8 +23,14 @@ const (
 	InvoiceStatusRejected = "rejected"
 
 	InvoiceSendStatusPending = "pending"
+	InvoiceSendStatusQueued  = "queued"
+	InvoiceSendStatusSending = "sending"
 	InvoiceSendStatusSent    = "sent"
 	InvoiceSendStatusFailed  = "failed"
+	InvoiceSendStatusUnknown = "unknown"
+
+	InvoiceSendUnknownMessage = "邮件发送结果未知，请核实收件情况后再重发"
+	invoiceSendLeaseSeconds   = 120
 
 	InvoiceTypeNormal  = "normal"
 	InvoiceTypeSpecial = "special"
@@ -48,6 +54,8 @@ const (
 var (
 	ErrInvoiceRequestNotFound         = errors.New("发票申请不存在")
 	ErrInvoiceRequestAlreadyReviewed  = errors.New("发票申请已审核")
+	ErrInvoiceEmailBusy               = errors.New("发票邮件已排队或正在发送，请勿重复提交")
+	ErrInvoiceEmailChanged            = errors.New("发票邮件状态已变更，请刷新后重试")
 	ErrInvoiceOrderUnavailable        = errors.New("订单不可申请发票")
 	ErrInvoiceAmountBelowMinimum      = errors.New("每次发票申请金额合计最低为人民币 20 元")
 	ErrInvoiceManualTransferOccupied  = errors.New("该银行转账已存在待审核或已开票申请")
@@ -63,8 +71,14 @@ type InvoiceEmailAttachments struct {
 	ServiceConfirmationFilePath string `json:"-" gorm:"type:text"`
 }
 
+type InvoiceEmailSelection struct {
+	SendDetailBill          bool `json:"-" gorm:"column:invoice_send_detail_bill;not null;default:false"`
+	SendServiceConfirmation bool `json:"-" gorm:"column:invoice_send_service_confirmation;not null;default:false"`
+}
+
 type InvoiceRequest struct {
 	InvoiceEmailAttachments `gorm:"embedded"`
+	InvoiceEmailSelection   `gorm:"embedded"`
 	Id                      int     `json:"id"`
 	UserId                  int     `json:"user_id" gorm:"index;not null"`
 	InvoiceType             string  `json:"invoice_type" gorm:"type:varchar(16);not null;default:'normal'"`
@@ -94,6 +108,8 @@ type InvoiceRequest struct {
 	InvoiceSentAt           int64   `json:"invoice_sent_at" gorm:"index;not null;default:0"`
 	InvoiceSendStatus       string  `json:"invoice_send_status" gorm:"type:varchar(16);index;not null;default:''"`
 	InvoiceSendError        string  `json:"invoice_send_error" gorm:"type:text"`
+	InvoiceSendAttempt      int64   `json:"-" gorm:"not null;default:0"`
+	InvoiceSendStartedAt    int64   `json:"-" gorm:"not null;default:0"`
 	AdminRemark             string  `json:"admin_remark" gorm:"type:text"`
 	ReviewerUserId          int     `json:"reviewer_user_id" gorm:"index;not null;default:0"`
 	CreatedAt               int64   `json:"created_at" gorm:"index"`
@@ -200,6 +216,7 @@ type InvoiceRequestSearchParams struct {
 
 type InvoiceReviewInput struct {
 	InvoiceEmailAttachments
+	InvoiceEmailSelection
 	InvoiceNo         string
 	InvoiceUrl        string
 	InvoiceFileName   string
@@ -528,9 +545,11 @@ func GetInvoiceRequestDetailContext(ctx context.Context, id int) (*InvoiceReques
 	if id <= 0 {
 		return nil, ErrInvoiceRequestNotFound
 	}
+	return getInvoiceRequestDetail(DB.WithContext(ctx), id)
+}
 
+func getInvoiceRequestDetail(db *gorm.DB, id int) (*InvoiceRequest, error) {
 	var request InvoiceRequest
-	db := DB.WithContext(ctx)
 	err := invoiceRequestDetailWithUser(db).
 		Preload("Items").
 		Preload("ProductItems").
@@ -1227,7 +1246,7 @@ func reviewInvoiceRequest(id int, reviewerUserID int, targetStatus string, input
 			return nil, errors.New("发票接收邮箱格式不正确")
 		}
 	}
-	if input.InvoiceSendStatus != "" && !isValidInvoiceSendStatus(input.InvoiceSendStatus) {
+	if input.InvoiceSendStatus != "" && !isValidInvoiceSendStatus(input.InvoiceSendStatus) && !invoiceEmailActive(input.InvoiceSendStatus) {
 		return nil, errors.New("邮件发送状态不合法")
 	}
 	if len([]rune(input.AdminRemark)) > 1000 {
@@ -1240,7 +1259,11 @@ func reviewInvoiceRequest(id int, reviewerUserID int, targetStatus string, input
 	var request InvoiceRequest
 	now := common.GetTimestamp()
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Set("gorm:query_option", "FOR UPDATE").Preload("Items").Preload("ProductItems").First(&request, "id = ?", id).Error; err != nil {
+		query := tx.Set("gorm:query_option", "FOR UPDATE")
+		if targetStatus == InvoiceStatusRejected {
+			query = query.Preload("Items").Preload("ProductItems")
+		}
+		if err := query.First(&request, "id = ?", id).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrInvoiceRequestNotFound
 			}
@@ -1271,33 +1294,24 @@ func reviewInvoiceRequest(id int, reviewerUserID int, targetStatus string, input
 			updates["invoice_url"] = input.InvoiceUrl
 			updates["invoice_file_name"] = input.InvoiceFileName
 			updates["invoice_file_path"] = input.InvoiceFilePath
-			for key, value := range invoiceEmailAttachmentUpdates(input.InvoiceEmailAttachments) {
+			for key, value := range invoiceEmailUpdates(input.InvoiceSentTo, input.InvoiceSendStatus, input.InvoiceEmailAttachments, input.InvoiceEmailSelection, request.InvoiceSendAttempt) {
 				updates[key] = value
 			}
-			updates["invoice_sent_to"] = input.InvoiceSentTo
-			updates["invoice_send_status"] = input.InvoiceSendStatus
-			updates["invoice_send_error"] = ""
 		}
-		result := tx.Model(&InvoiceRequest{}).Where("id = ? AND status = ?", id, InvoiceStatusPending).Updates(updates)
+		result := tx.Model(&request).Omit(clause.Associations).Where("status = ?", InvoiceStatusPending).Updates(updates)
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
 			return ErrInvoiceRequestAlreadyReviewed
 		}
-		request.Status = targetStatus
-		request.ReviewerUserId = reviewerUserID
-		request.AdminRemark = input.AdminRemark
-		request.ReviewedAt = now
 		if targetStatus == InvoiceStatusInvoiced {
-			request.InvoiceNo = input.InvoiceNo
-			request.InvoiceUrl = input.InvoiceUrl
-			request.InvoiceFileName = input.InvoiceFileName
-			request.InvoiceFilePath = input.InvoiceFilePath
-			request.InvoiceEmailAttachments = input.InvoiceEmailAttachments
-			request.InvoiceSentTo = input.InvoiceSentTo
-			request.InvoiceSendStatus = input.InvoiceSendStatus
-			request.InvoiceSendError = ""
+			detail, err := getInvoiceRequestDetail(tx, id)
+			if err != nil {
+				return err
+			}
+			request = *detail
+			return nil
 		}
 		// 驳回时退还此前申请扣除的手续费（仅 pending→rejected 触发，RowsAffected 检查保证幂等）
 		if targetStatus == InvoiceStatusRejected && request.ServiceFeeQuota > 0 {
@@ -1345,6 +1359,98 @@ func invoiceEmailAttachmentUpdates(files InvoiceEmailAttachments) map[string]int
 	return updates
 }
 
+func invoiceEmailActive(status string) bool {
+	return status == InvoiceSendStatusQueued || status == InvoiceSendStatusSending
+}
+
+func (request *InvoiceRequest) InvoiceEmailActive() bool {
+	return invoiceEmailActive(request.InvoiceSendStatus)
+}
+
+func invoiceEmailUpdates(recipient, status string, files InvoiceEmailAttachments, selection InvoiceEmailSelection, attempt int64) map[string]interface{} {
+	updates := invoiceEmailAttachmentUpdates(files)
+	updates["invoice_sent_to"] = recipient
+	updates["invoice_sent_at"] = int64(0)
+	updates["invoice_send_status"] = status
+	updates["invoice_send_error"] = ""
+	if invoiceEmailActive(status) {
+		updates["invoice_send_attempt"] = attempt + 1
+		updates["invoice_send_started_at"] = common.GetTimestamp()
+		updates["invoice_send_detail_bill"] = selection.SendDetailBill
+		updates["invoice_send_service_confirmation"] = selection.SendServiceConfirmation
+	}
+	return updates
+}
+
+func BeginInvoiceEmailResend(request *InvoiceRequest, recipient, status string, files InvoiceEmailAttachments, selection InvoiceEmailSelection) error {
+	if request == nil || request.Id <= 0 || request.Status != InvoiceStatusInvoiced {
+		return ErrInvoiceRequestNotFound
+	}
+	if request.InvoiceEmailActive() {
+		return ErrInvoiceEmailBusy
+	}
+	if !invoiceEmailActive(status) {
+		return errors.New("邮件发送状态不合法")
+	}
+	recipient = common.NormalizeEmailAddress(recipient)
+	if len([]rune(recipient)) > 128 || common.ValidateEmailAddress(recipient) != nil {
+		return errors.New("发票接收邮箱格式不正确")
+	}
+	updates := invoiceEmailUpdates(recipient, status, files, selection, request.InvoiceSendAttempt)
+	return transitionInvoiceEmail(request, request.InvoiceSendStatus, updates)
+}
+
+func transitionInvoiceEmail(request *InvoiceRequest, expected string, updates map[string]interface{}) error {
+	updated := *request
+	result := DB.Model(&updated).Omit(clause.Associations).
+		Where("status = ? AND invoice_send_status = ? AND invoice_send_attempt = ?", InvoiceStatusInvoiced, expected, request.InvoiceSendAttempt).
+		Updates(updates)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrInvoiceEmailChanged
+	}
+	*request = updated
+	return nil
+}
+
+func ClaimInvoiceEmail(now int64) (*InvoiceRequest, error) {
+	if err := DB.Model(&InvoiceRequest{}).
+		Where("status = ? AND invoice_send_status = ? AND invoice_send_started_at <= ?", InvoiceStatusInvoiced, InvoiceSendStatusSending, now-invoiceSendLeaseSeconds).
+		Updates(map[string]interface{}{"invoice_send_status": InvoiceSendStatusUnknown, "invoice_send_error": InvoiceSendUnknownMessage}).Error; err != nil {
+		return nil, err
+	}
+	for {
+		var request InvoiceRequest
+		candidate := DB.Where("status = ? AND invoice_send_status = ? AND invoice_send_attempt > 0", InvoiceStatusInvoiced, InvoiceSendStatusQueued).
+			Order("invoice_send_started_at, id").Limit(1).Find(&request)
+		if candidate.Error != nil || candidate.RowsAffected == 0 {
+			return nil, candidate.Error
+		}
+		err := transitionInvoiceEmail(&request, InvoiceSendStatusQueued, map[string]interface{}{
+			"invoice_send_status": InvoiceSendStatusSending, "invoice_send_started_at": now,
+		})
+		if errors.Is(err, ErrInvoiceEmailChanged) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		return &request, nil
+	}
+}
+
+func FinishInvoiceEmail(request *InvoiceRequest, status, message string) error {
+	if status != InvoiceSendStatusSent && status != InvoiceSendStatusFailed && status != InvoiceSendStatusUnknown {
+		return errors.New("邮件发送状态不合法")
+	}
+	if request == nil || request.Id <= 0 || request.InvoiceSendAttempt <= 0 {
+		return ErrInvoiceEmailChanged
+	}
+	return transitionInvoiceEmail(request, InvoiceSendStatusSending, invoiceSendResult(status, message))
+}
+
 // UpdateInvoiceEmailAttachments stores uploads before sending, so an SMTP failure
 // can be retried without uploading again. Unselected attachments are preserved.
 func UpdateInvoiceEmailAttachments(id int, files InvoiceEmailAttachments) error {
@@ -1352,18 +1458,26 @@ func UpdateInvoiceEmailAttachments(id int, files InvoiceEmailAttachments) error 
 	if len(updates) == 0 {
 		return nil
 	}
+	return updateLegacyInvoiceEmail(id, updates)
+}
+
+func updateLegacyInvoiceEmail(id int, updates map[string]interface{}) error {
 	result := DB.Model(&InvoiceRequest{}).
-		Where("id = ? AND status = ?", id, InvoiceStatusInvoiced).Updates(updates)
+		Where("id = ? AND status = ? AND invoice_send_attempt = 0", id, InvoiceStatusInvoiced).Updates(updates)
 	if result.Error != nil {
 		return result.Error
 	}
 	if result.RowsAffected == 0 {
-		var matched int64
-		if err := DB.Model(&InvoiceRequest{}).Where("id = ? AND status = ?", id, InvoiceStatusInvoiced).Count(&matched).Error; err != nil {
-			return err
+		var current InvoiceRequest
+		lookup := DB.Select("invoice_send_attempt").Where("id = ? AND status = ?", id, InvoiceStatusInvoiced).Find(&current)
+		if lookup.Error != nil {
+			return lookup.Error
 		}
-		if matched == 0 {
+		if lookup.RowsAffected == 0 {
 			return ErrInvoiceRequestNotFound
+		}
+		if current.InvoiceSendAttempt != 0 {
+			return ErrInvoiceEmailChanged
 		}
 	}
 	return nil
@@ -1397,6 +1511,17 @@ func updateInvoiceSendStatus(id int, recipient string, status string, errorMessa
 			return nil, errors.New("发票接收邮箱格式不正确")
 		}
 	}
+	updates := invoiceSendResult(status, errorMessage)
+	if recipient != "" {
+		updates["invoice_sent_to"] = recipient
+	}
+	if err := updateLegacyInvoiceEmail(id, updates); err != nil {
+		return nil, err
+	}
+	return GetInvoiceRequestDetail(id)
+}
+
+func invoiceSendResult(status, errorMessage string) map[string]interface{} {
 	if len([]rune(errorMessage)) > 1000 {
 		errorMessage = string([]rune(errorMessage)[:1000])
 	}
@@ -1404,33 +1529,12 @@ func updateInvoiceSendStatus(id int, recipient string, status string, errorMessa
 		"invoice_send_status": status,
 		"invoice_send_error":  errorMessage,
 	}
-	if recipient != "" {
-		updates["invoice_sent_to"] = recipient
-	}
 	if status == InvoiceSendStatusSent {
 		updates["invoice_sent_at"] = common.GetTimestamp()
 	} else {
 		updates["invoice_sent_at"] = int64(0)
 	}
-	result := DB.Model(&InvoiceRequest{}).
-		Where("id = ? AND status = ?", id, InvoiceStatusInvoiced).
-		Updates(updates)
-	if result.Error != nil {
-		return nil, result.Error
-	}
-	if result.RowsAffected == 0 {
-		// MySQL 在提交值未变化时可能返回零影响行，需要区分幂等更新与记录不存在。
-		var matched int64
-		if err := DB.Model(&InvoiceRequest{}).
-			Where("id = ? AND status = ?", id, InvoiceStatusInvoiced).
-			Count(&matched).Error; err != nil {
-			return nil, err
-		}
-		if matched == 0 {
-			return nil, ErrInvoiceRequestNotFound
-		}
-	}
-	return GetInvoiceRequestDetail(id)
+	return updates
 }
 
 func isValidInvoiceSendStatus(status string) bool {

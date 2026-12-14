@@ -203,10 +203,11 @@ func isRetryableSMTPError(err error) bool {
 }
 
 func sendSMTPMessageOnce(network string, receiver string, message []byte) error {
-	return sendSMTPMessageAttempt(network, receiver, message, false)
+	return sendSMTPMessageAttempt(network, receiver, message, 0)
 }
 
-func sendSMTPMessageAttempt(network string, receiver string, message []byte, tracked bool) error {
+func sendSMTPMessageAttempt(network string, receiver string, message []byte, trackedTimeout time.Duration) error {
+	tracked := trackedTimeout > 0
 	auth := getSMTPAuth()
 	addr := net.JoinHostPort(SMTPServer, strconv.Itoa(SMTPPort))
 	dialer := &net.Dialer{Timeout: smtpDialTimeout}
@@ -222,7 +223,7 @@ func sendSMTPMessageAttempt(network string, receiver string, message []byte, tra
 			return err
 		}
 		if tracked {
-			_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+			_ = conn.SetDeadline(time.Now().Add(trackedTimeout))
 		}
 		client, err = smtp.NewClient(conn, SMTPServer)
 		if err != nil {
@@ -235,7 +236,7 @@ func sendSMTPMessageAttempt(network string, receiver string, message []byte, tra
 			return err
 		}
 		if tracked {
-			_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+			_ = conn.SetDeadline(time.Now().Add(trackedTimeout))
 		}
 		client, err = smtp.NewClient(conn, SMTPServer)
 		if err != nil {
@@ -307,5 +308,19 @@ func SendEmailTrackedWithSenderName(subject, receiver, content, senderName strin
 	if err != nil {
 		return err
 	}
-	return sendSMTPMessageAttempt("tcp4", receiver, message, true)
+	return sendSMTPMessageAttempt("tcp4", receiver, message, 30*time.Second)
+}
+
+func smtpAttachmentTimeout(messageBytes int) time.Duration {
+	const bytesPerSecond = 1024 * 1024
+	transferSeconds := min(60, (messageBytes+bytesPerSecond-1)/bytesPerSecond)
+	return 30*time.Second + time.Duration(transferSeconds)*time.Second
+}
+
+func SendEmailTrackedWithAttachments(subject, receiver, content string, attachments []EmailAttachment) error {
+	message, err := buildEmailMessage(subject, receiver, content, attachments)
+	if err != nil {
+		return err
+	}
+	return sendSMTPMessageAttempt("tcp", receiver, message, smtpAttachmentTimeout(len(message)))
 }

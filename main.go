@@ -107,6 +107,7 @@ func main() {
 	service.StartInviteCommissionSettlementTask()
 	service.StartQuotaNoticeTask()
 	service.StartAnnouncementEmailTask()
+	controller.StartInvoiceEmailTask()
 	service.StartRouteOutageTask()
 
 	var channelUpdateFrequency int

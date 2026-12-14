@@ -8,11 +8,13 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -51,24 +53,30 @@ type reviewInvoiceRequestPayload struct {
 }
 
 type invoiceApprovePayload struct {
-	InvoiceNo                     string
-	InvoiceUrl                    string
-	AdminRemark                   string
+	invoiceEmailPayload
+	InvoiceNo   string
+	InvoiceUrl  string
+	AdminRemark string
+	FileHeader  *multipart.FileHeader
+}
+
+type invoiceEmailPayload struct {
+	model.InvoiceEmailSelection
 	InvoiceSentTo                 string
 	SendEmail                     bool
-	SendDetailBill                bool
-	SendServiceConfirmation       bool
-	FileHeader                    *multipart.FileHeader
+	AsyncEmail                    bool
 	DetailBillFileHeader          *multipart.FileHeader
 	ServiceConfirmationFileHeader *multipart.FileHeader
 }
 
-type invoiceEmailPayload struct {
-	InvoiceSentTo                 string
-	SendDetailBill                bool
-	SendServiceConfirmation       bool
-	DetailBillFileHeader          *multipart.FileHeader
-	ServiceConfirmationFileHeader *multipart.FileHeader
+func (payload invoiceEmailPayload) sendStatus() string {
+	if !payload.SendEmail {
+		return ""
+	}
+	if payload.AsyncEmail {
+		return model.InvoiceSendStatusQueued
+	}
+	return model.InvoiceSendStatusSending
 }
 
 func GetEligibleInvoiceOrders(c *gin.Context) {
@@ -202,52 +210,39 @@ func reviewInvoiceRequest(c *gin.Context, action string) {
 	if action == "approve" {
 		req, parseErr := parseInvoiceApprovePayload(c, id)
 		if parseErr != nil {
-			common.ApiError(c, parseErr)
+			common.ApiError(c, invoiceFileError(parseErr))
 			return
 		}
-		attachments, prepareErr := prepareInvoiceEmailAttachments(&model.InvoiceRequest{Id: id}, invoiceEmailPayload{
-			SendDetailBill:                req.SendEmail && req.SendDetailBill,
-			SendServiceConfirmation:       req.SendEmail && req.SendServiceConfirmation,
-			DetailBillFileHeader:          req.DetailBillFileHeader,
-			ServiceConfirmationFileHeader: req.ServiceConfirmationFileHeader,
-		})
+		attachments, prepareErr := prepareInvoiceEmailAttachments(&model.InvoiceRequest{Id: id}, req.invoiceEmailPayload)
 		if prepareErr != nil {
-			common.ApiError(c, prepareErr)
+			common.ApiError(c, invoiceFileError(prepareErr))
 			return
 		}
 		defer attachments.cleanup()
 		fileName := ""
 		filePath := ""
-		cleanupFile := false
 		if req.FileHeader != nil {
 			fileName, filePath, err = saveInvoicePDFFile(id, req.FileHeader)
 			if err != nil {
-				common.ApiError(c, err)
+				common.ApiError(c, invoiceFileError(err))
 				return
 			}
-			cleanupFile = true
-			defer func() {
-				if cleanupFile && filePath != "" {
-					_ = os.Remove(filePath)
-				}
-			}()
+			attachments.newPaths = append(attachments.newPaths, filePath)
 		}
 		request, err = model.ApproveInvoiceRequest(id, c.GetInt("id"), model.InvoiceReviewInput{
 			InvoiceEmailAttachments: attachments.files,
+			InvoiceEmailSelection:   req.InvoiceEmailSelection,
 			InvoiceNo:               req.InvoiceNo,
 			InvoiceUrl:              req.InvoiceUrl,
 			InvoiceFileName:         fileName,
 			InvoiceFilePath:         filePath,
 			InvoiceSentTo:           req.InvoiceSentTo,
-			InvoiceSendStatus:       model.InvoiceSendStatusPending,
+			InvoiceSendStatus:       req.sendStatus(),
 			AdminRemark:             req.AdminRemark,
 		})
 		if err == nil {
-			cleanupFile = false
 			attachments.retain()
-		}
-		if err == nil && req.SendEmail {
-			request, err = sendInvoiceFileAndUpdateStatus(request, attachments.email...)
+			err = dispatchInvoiceEmail(request, attachments)
 		}
 	} else {
 		var req reviewInvoiceRequestPayload
@@ -279,9 +274,17 @@ func ResendInvoiceEmail(c *gin.Context) {
 		common.ApiErrorMsg(c, "发票尚未开具")
 		return
 	}
+	if request.InvoiceEmailActive() {
+		common.ApiError(c, model.ErrInvoiceEmailBusy)
+		return
+	}
 	payload, err := parseInvoiceEmailPayload(c)
 	if err != nil {
-		common.ApiError(c, err)
+		common.ApiError(c, invoiceFileError(err))
+		return
+	}
+	if !payload.SendEmail {
+		common.ApiSuccess(c, request)
 		return
 	}
 	previousRecipient := common.NormalizeEmailAddress(request.InvoiceSentTo)
@@ -300,23 +303,21 @@ func ResendInvoiceEmail(c *gin.Context) {
 		common.ApiErrorMsg(c, "发票接收邮箱格式不正确，请修改后重试")
 		return
 	}
-	request.InvoiceSentTo = recipient
-	attachments, err := prepareInvoiceEmailAttachments(request, payload)
-	if err != nil {
+	if _, err := readSavedInvoicePDF(request.InvoiceFilePath); err != nil {
 		common.ApiError(c, err)
 		return
 	}
+	attachments, err := prepareInvoiceEmailAttachments(request, payload)
+	if err != nil {
+		common.ApiError(c, invoiceFileError(err))
+		return
+	}
 	defer attachments.cleanup()
-	if err := model.UpdateInvoiceEmailAttachments(id, attachments.files); err != nil {
+	if err := model.BeginInvoiceEmailResend(request, recipient, payload.sendStatus(), attachments.files, payload.InvoiceEmailSelection); err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	attachments.retain()
-	request, err = sendInvoiceFileAndUpdateStatus(request, attachments.email...)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
 	if previousRecipient != recipient {
 		model.RecordLogWithAdminInfo(request.UserId, model.LogTypeManage,
 			fmt.Sprintf("管理员修正发票（ID %d）收件邮箱并重发：%s -> %s", request.Id, common.MaskEmail(previousRecipient), common.MaskEmail(recipient)),
@@ -324,6 +325,10 @@ func ResendInvoiceEmail(c *gin.Context) {
 				"admin_id": c.GetInt("id"), "admin_username": c.GetString("username"), "invoice_id": request.Id,
 				"previous_recipient": previousRecipient, "new_recipient": recipient,
 			})
+	}
+	if err := dispatchInvoiceEmail(request, attachments); err != nil {
+		common.ApiError(c, err)
+		return
 	}
 	common.ApiSuccess(c, request)
 }
@@ -357,47 +362,33 @@ func DownloadInvoiceFile(c *gin.Context) {
 }
 
 func parseInvoiceApprovePayload(c *gin.Context, id int) (invoiceApprovePayload, error) {
-	payload := invoiceApprovePayload{SendEmail: true}
+	payload := invoiceApprovePayload{}
 	contentType := c.GetHeader("Content-Type")
 	if strings.HasPrefix(strings.ToLower(contentType), "multipart/form-data") {
 		detail, err := model.GetInvoiceRequestDetail(id)
 		if err != nil {
 			return payload, err
 		}
+		payload.invoiceEmailPayload, err = parseInvoiceEmailPayload(c)
+		if err != nil {
+			return payload, err
+		}
 		payload.InvoiceNo = strings.TrimSpace(c.PostForm("invoice_no"))
 		payload.InvoiceUrl = strings.TrimSpace(c.PostForm("invoice_url"))
 		payload.AdminRemark = strings.TrimSpace(c.PostForm("admin_remark"))
-		payload.InvoiceSentTo = strings.TrimSpace(c.PostForm("invoice_sent_to"))
 		if payload.InvoiceSentTo == "" {
 			payload.InvoiceSentTo = detail.Email
-		}
-		if raw := strings.TrimSpace(c.PostForm("send_email")); raw != "" {
-			payload.SendEmail = parseInvoiceBool(raw, payload.SendEmail)
-		}
-		if raw := strings.TrimSpace(c.PostForm("send_detail_bill")); raw != "" {
-			payload.SendDetailBill = parseInvoiceBool(raw, false)
-		}
-		if raw := strings.TrimSpace(c.PostForm("send_service_confirmation")); raw != "" {
-			payload.SendServiceConfirmation = parseInvoiceBool(raw, false)
 		}
 		fileHeader, err := c.FormFile("invoice_file")
 		if err != nil {
 			return payload, fmt.Errorf("请上传发票 PDF")
 		}
 		payload.FileHeader = fileHeader
-		if payload.SendDetailBill {
-			if detailBillFileHeader, err := c.FormFile("detail_bill_file"); err == nil {
-				payload.DetailBillFileHeader = detailBillFileHeader
-			} else if payload.SendEmail {
-				return payload, fmt.Errorf("请上传明细账单 PDF")
-			}
+		if payload.SendDetailBill && payload.DetailBillFileHeader == nil {
+			return payload, fmt.Errorf("请上传明细账单 PDF")
 		}
-		if payload.SendServiceConfirmation {
-			if serviceConfirmationFileHeader, err := c.FormFile("service_confirmation_file"); err == nil {
-				payload.ServiceConfirmationFileHeader = serviceConfirmationFileHeader
-			} else if payload.SendEmail {
-				return payload, fmt.Errorf("请上传产品明细清单 PDF")
-			}
+		if payload.SendServiceConfirmation && payload.ServiceConfirmationFileHeader == nil {
+			return payload, fmt.Errorf("请上传产品明细清单 PDF")
 		}
 		if payload.SendEmail {
 			payload.InvoiceSentTo = common.NormalizeEmailAddress(payload.InvoiceSentTo)
@@ -426,16 +417,17 @@ func parseInvoiceApprovePayload(c *gin.Context, id int) (invoiceApprovePayload, 
 }
 
 func parseInvoiceEmailPayload(c *gin.Context) (invoiceEmailPayload, error) {
-	payload := invoiceEmailPayload{}
+	payload := invoiceEmailPayload{SendEmail: true}
 	contentType := strings.ToLower(c.GetHeader("Content-Type"))
 	if strings.HasPrefix(contentType, "multipart/form-data") {
 		payload.InvoiceSentTo = strings.TrimSpace(c.PostForm("invoice_sent_to"))
-		if raw := strings.TrimSpace(c.PostForm("send_detail_bill")); raw != "" {
-			payload.SendDetailBill = parseInvoiceBool(raw, false)
+		payload.SendEmail = parseInvoiceBool(c.PostForm("send_email"), true)
+		if !payload.SendEmail {
+			return payload, nil
 		}
-		if raw := strings.TrimSpace(c.PostForm("send_service_confirmation")); raw != "" {
-			payload.SendServiceConfirmation = parseInvoiceBool(raw, false)
-		}
+		payload.AsyncEmail = strings.TrimSpace(c.PostForm("async_email")) == "true"
+		payload.SendDetailBill = parseInvoiceBool(c.PostForm("send_detail_bill"), false)
+		payload.SendServiceConfirmation = parseInvoiceBool(c.PostForm("send_service_confirmation"), false)
 		if payload.SendDetailBill {
 			if fileHeader, err := c.FormFile("detail_bill_file"); err == nil {
 				payload.DetailBillFileHeader = fileHeader
@@ -477,6 +469,14 @@ func parseInvoiceBool(raw string, defaultValue bool) bool {
 	return raw == "true" || raw == "1" || strings.EqualFold(raw, "on") || strings.EqualFold(raw, "yes")
 }
 
+func invoiceFileError(err error) error {
+	var pathError *os.PathError
+	if errors.As(err, &pathError) {
+		return errors.New("发票或附件 PDF 读写失败，请稍后重试")
+	}
+	return err
+}
+
 func saveInvoicePDFFile(invoiceID int, fileHeader *multipart.FileHeader) (string, string, error) {
 	if fileHeader == nil {
 		return "", "", fmt.Errorf("请上传发票 PDF")
@@ -492,36 +492,42 @@ func saveInvoicePDFFile(invoiceID int, fileHeader *multipart.FileHeader) (string
 		return "", "", err
 	}
 	defer file.Close()
-
-	data, err := io.ReadAll(io.LimitReader(file, maxInvoicePDFSize+1))
+	data, err := readInvoicePDF(file)
 	if err != nil {
 		return "", "", err
 	}
+	filePath, err := saveInvoiceEmailAttachment(invoiceID, "invoice", data)
+	if err != nil {
+		return "", "", err
+	}
+	return sanitizeInvoiceFilename(fileHeader.Filename), filePath, nil
+}
+
+func readSavedInvoicePDF(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, errors.New("发票 PDF 文件不存在或无法读取")
+	}
+	defer file.Close()
+	return readInvoicePDF(file)
+}
+
+func readInvoicePDF(file io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(file, maxInvoicePDFSize+1))
+	if err != nil {
+		return nil, errors.New("发票 PDF 无法读取")
+	}
 	if len(data) == 0 || len(data) > maxInvoicePDFSize {
-		return "", "", fmt.Errorf("发票 PDF 大小不能超过 10MB")
+		return nil, fmt.Errorf("发票 PDF 大小不能超过 10MB")
 	}
 	header := data
 	if len(header) > 1024 {
 		header = header[:1024]
 	}
 	if !bytes.Contains(header, []byte("%PDF-")) {
-		return "", "", fmt.Errorf("仅支持上传有效 PDF 文件")
+		return nil, fmt.Errorf("仅支持上传有效 PDF 文件")
 	}
-
-	now := time.Now()
-	dir := filepath.Join("data", "invoices", now.Format("2006"), now.Format("01"))
-	if err := os.MkdirAll(dir, 0750); err != nil {
-		return "", "", err
-	}
-	safeName := fmt.Sprintf("invoice_%d_%d.pdf", invoiceID, now.UnixNano())
-	filePath, err := filepath.Abs(filepath.Join(dir, safeName))
-	if err != nil {
-		return "", "", err
-	}
-	if err := os.WriteFile(filePath, data, 0600); err != nil {
-		return "", "", err
-	}
-	return sanitizeInvoiceFilename(fileHeader.Filename), filePath, nil
+	return data, nil
 }
 
 func sanitizeInvoiceFilename(filename string) string {
@@ -583,36 +589,86 @@ func sanitizeInvoicePDFAttachmentFilename(filename string, defaultFilename strin
 	return filename
 }
 
-func sendInvoiceFileAndUpdateStatus(request *model.InvoiceRequest, extraAttachments ...*common.EmailAttachment) (*model.InvoiceRequest, error) {
-	if request == nil {
-		return nil, model.ErrInvoiceRequestNotFound
-	}
-	recipient := common.NormalizeEmailAddress(request.InvoiceSentTo)
-	if recipient == "" {
-		recipient = common.NormalizeEmailAddress(request.Email)
-	}
-	err := sendInvoiceFileEmail(request, extraAttachments...)
-	if err != nil {
-		if common.ValidateEmailAddress(recipient) == nil {
-			updated, updateErr := model.UpdateInvoiceSendStatusWithRecipient(request.Id, recipient, model.InvoiceSendStatusFailed, err.Error())
-			if updateErr != nil {
-				return nil, updateErr
-			}
-			return updated, nil
+var (
+	invoiceEmailOnce   sync.Once
+	invoiceEmailWakeup = make(chan struct{}, 1)
+)
+
+func dispatchInvoiceEmail(request *model.InvoiceRequest, attachments *preparedInvoiceAttachments) error {
+	switch request.InvoiceSendStatus {
+	case model.InvoiceSendStatusQueued:
+		select {
+		case invoiceEmailWakeup <- struct{}{}:
+		default:
 		}
-		updated, updateErr := model.UpdateInvoiceSendStatus(request.Id, model.InvoiceSendStatusFailed, err.Error())
-		if updateErr != nil {
-			return nil, updateErr
-		}
-		return updated, nil
+	case model.InvoiceSendStatusSending:
+		return sendInvoiceFileAndUpdateStatus(request, attachments)
 	}
-	return model.UpdateInvoiceSendStatusWithRecipient(request.Id, recipient, model.InvoiceSendStatusSent, "")
+	return nil
 }
 
-func sendInvoiceFileEmail(request *model.InvoiceRequest, extraAttachments ...*common.EmailAttachment) error {
-	if strings.TrimSpace(request.InvoiceFilePath) == "" {
-		return fmt.Errorf("发票 PDF 文件不存在")
+func StartInvoiceEmailTask() {
+	invoiceEmailOnce.Do(func() {
+		go func() {
+			ticker := time.NewTicker(15 * time.Second)
+			defer ticker.Stop()
+			for {
+				if err := processInvoiceEmails(); err != nil {
+					common.SysError("invoice email queue processing failed")
+				}
+				select {
+				case <-invoiceEmailWakeup:
+				case <-ticker.C:
+				}
+			}
+		}()
+	})
+}
+
+func processInvoiceEmails() error {
+	for {
+		request, err := model.ClaimInvoiceEmail(common.GetTimestamp())
+		if err != nil || request == nil {
+			return err
+		}
+		if err := sendInvoiceFileAndUpdateStatus(request, nil); err != nil {
+			return err
+		}
 	}
+}
+
+func sendInvoiceFileAndUpdateStatus(request *model.InvoiceRequest, attachments *preparedInvoiceAttachments) error {
+	if attachments == nil {
+		var err error
+		attachments, err = prepareInvoiceEmailAttachments(request, invoiceEmailPayload{InvoiceEmailSelection: request.InvoiceEmailSelection})
+		if err != nil {
+			return model.FinishInvoiceEmail(request, model.InvoiceSendStatusFailed, invoiceFileError(err).Error())
+		}
+	}
+	data, err := readSavedInvoicePDF(request.InvoiceFilePath)
+	if err != nil {
+		return model.FinishInvoiceEmail(request, model.InvoiceSendStatusFailed, invoiceFileError(err).Error())
+	}
+	status, message := invoiceEmailOutcome(sendInvoiceFileEmail(request, data, attachments.email...))
+	return model.FinishInvoiceEmail(request, status, message)
+}
+
+func invoiceEmailOutcome(err error) (string, string) {
+	if err == nil {
+		return model.InvoiceSendStatusSent, ""
+	}
+	var unknown *common.SMTPOutcomeUnknown
+	if errors.As(err, &unknown) {
+		return model.InvoiceSendStatusUnknown, model.InvoiceSendUnknownMessage
+	}
+	var rejected *textproto.Error
+	if errors.As(err, &rejected) {
+		return model.InvoiceSendStatusFailed, fmt.Sprintf("邮件服务器拒绝接收发票邮件（SMTP %d）", rejected.Code)
+	}
+	return model.InvoiceSendStatusFailed, "发票邮件发送失败，请检查附件和邮件配置后重试"
+}
+
+func sendInvoiceFileEmail(request *model.InvoiceRequest, data []byte, extraAttachments ...*common.EmailAttachment) error {
 	receiver := strings.TrimSpace(request.InvoiceSentTo)
 	if receiver == "" {
 		receiver = strings.TrimSpace(request.Email)
@@ -622,10 +678,6 @@ func sendInvoiceFileEmail(request *model.InvoiceRequest, extraAttachments ...*co
 	}
 	if err := common.ValidateEmailAddress(receiver); err != nil {
 		return fmt.Errorf("发票接收邮箱格式不正确")
-	}
-	data, err := os.ReadFile(request.InvoiceFilePath)
-	if err != nil {
-		return err
 	}
 	filename := strings.TrimSpace(request.InvoiceFileName)
 	if filename == "" {
@@ -643,7 +695,7 @@ func sendInvoiceFileEmail(request *model.InvoiceRequest, extraAttachments ...*co
 			attachments = append(attachments, *attachment)
 		}
 	}
-	return common.SendEmailWithAttachments(subject, receiver, content, attachments)
+	return common.SendEmailTrackedWithAttachments(subject, receiver, content, attachments)
 }
 
 func buildInvoiceEmailContent(request *model.InvoiceRequest) string {

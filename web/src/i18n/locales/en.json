@@ -8156,6 +8156,19 @@
     "若通过第三方收单渠道付款，上表已同步列示对应支付机构的交易单号及平台订单号，便于与支付账单核对。": "For payments made through a third-party acquiring channel, the table above also lists the payment institution's transaction number and the platform order number for reconciliation against your payment statement.",
     "同步支付单号失败": "Failed to sync payment references",
     "{{method}}（Stripe）": "{{method}} (Stripe)",
-    "加载发票详情失败": "Failed to load invoice details"
+    "加载发票详情失败": "Failed to load invoice details",
+    "其他信息": "Other info",
+    "结果不明，请核实后再重发": "Result unclear. Verify before resending",
+    "未发送": "Not sent",
+    "发票 {{name}} 已通过，邮件已转入后台发送": "Invoice {{name}} approved. Email is being sent in the background",
+    "发票 {{name}} 邮件已转入后台发送": "Invoice {{name}} email is being sent in the background",
+    "发票 {{name}} 已通过，邮件已发送": "Invoice {{name}} approved and email sent",
+    "发票 {{name}} 邮件已发送": "Invoice {{name}} email sent",
+    "发票 {{name}} 邮件发送失败：{{error}}": "Invoice {{name}} email failed: {{error}}",
+    "发票 {{name}} 邮件结果不明，请核实用户是否已收到后再决定是否重发": "Invoice {{name}} email result is unclear. Check whether the user received it before resending",
+    "邮件正在后台发送，请等待结果后再操作": "The email is being sent in the background. Wait for the result before trying again",
+    "上次发送结果不明，请先核实用户是否已收到；确认未收到后再重发，避免重复投递。": "The last delivery result is unclear. Check whether the user received it first, and resend only if they did not, to avoid duplicates.",
+    "继续重发": "Resend anyway",
+    "重发邮件失败": "Failed to resend email"
   }
 }

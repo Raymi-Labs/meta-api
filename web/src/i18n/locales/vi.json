@@ -8546,6 +8546,19 @@
     "若通过第三方收单渠道付款，上表已同步列示对应支付机构的交易单号及平台订单号，便于与支付账单核对。": "Nếu thanh toán qua kênh thu hộ của bên thứ ba, bảng trên đã liệt kê kèm mã giao dịch của tổ chức thanh toán tương ứng và mã đơn hàng nền tảng để thuận tiện đối chiếu với sao kê thanh toán.",
     "同步支付单号失败": "Đồng bộ mã thanh toán thất bại",
     "{{method}}（Stripe）": "{{method}} (Stripe)",
-    "加载发票详情失败": "Không tải được chi tiết hóa đơn"
+    "加载发票详情失败": "Không tải được chi tiết hóa đơn",
+    "其他信息": "Thông tin khác",
+    "结果不明，请核实后再重发": "Kết quả chưa rõ. Hãy xác minh trước khi gửi lại",
+    "未发送": "Chưa gửi",
+    "发票 {{name}} 已通过，邮件已转入后台发送": "Đã duyệt hóa đơn {{name}}. Email đang được gửi ở chế độ nền",
+    "发票 {{name}} 邮件已转入后台发送": "Email hóa đơn {{name}} đang được gửi ở chế độ nền",
+    "发票 {{name}} 已通过，邮件已发送": "Đã duyệt hóa đơn {{name}} và đã gửi email",
+    "发票 {{name}} 邮件已发送": "Đã gửi email hóa đơn {{name}}",
+    "发票 {{name}} 邮件发送失败：{{error}}": "Gửi email hóa đơn {{name}} thất bại: {{error}}",
+    "发票 {{name}} 邮件结果不明，请核实用户是否已收到后再决定是否重发": "Kết quả gửi email hóa đơn {{name}} chưa rõ. Hãy kiểm tra người dùng đã nhận chưa trước khi quyết định gửi lại",
+    "邮件正在后台发送，请等待结果后再操作": "Email đang được gửi ở chế độ nền. Vui lòng chờ kết quả rồi thao tác lại",
+    "上次发送结果不明，请先核实用户是否已收到；确认未收到后再重发，避免重复投递。": "Kết quả lần gửi trước chưa rõ. Hãy kiểm tra người dùng đã nhận chưa và chỉ gửi lại nếu chưa nhận, để tránh gửi trùng.",
+    "继续重发": "Vẫn gửi lại",
+    "重发邮件失败": "Gửi lại email thất bại"
   }
 }

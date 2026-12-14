@@ -88,8 +88,13 @@ func invoiceAttachmentResponse(t *testing.T, recorder *httptest.ResponseRecorder
 // Only listens on loopback and captures MIME messages; no real emails are sent.
 func captureInvoiceSMTP(t *testing.T) <-chan []byte {
 	t.Helper()
+	return captureInvoiceSMTPWithReplies(t, nil)
+}
+
+func captureInvoiceSMTPWithReplies(test *testing.T, replies <-chan string) <-chan []byte {
+	test.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
+	require.NoError(test, err)
 	originalServer, originalPort, originalFrom, originalSSL := common.SMTPServer, common.SMTPPort, common.SMTPFrom, common.SMTPSSLEnabled
 	common.SMTPServer, common.SMTPPort = "127.0.0.1", listener.Addr().(*net.TCPAddr).Port
 	common.SMTPFrom, common.SMTPSSLEnabled = "sender@example.test", false
@@ -117,6 +122,16 @@ func captureInvoiceSMTP(t *testing.T) <-chan []byte {
 						break
 					}
 					messages <- message
+					if replies != nil {
+						select {
+						case reply := <-replies:
+							if reply != "" {
+								_ = protocol.PrintfLine("%s", reply)
+							}
+						case <-time.After(4 * time.Second):
+						}
+						break
+					}
 				}
 				if line == "QUIT" {
 					_ = protocol.PrintfLine("221 goodbye")
@@ -127,7 +142,7 @@ func captureInvoiceSMTP(t *testing.T) <-chan []byte {
 			_ = protocol.Close()
 		}
 	}()
-	t.Cleanup(func() {
+	test.Cleanup(func() {
 		_ = listener.Close()
 		<-finished
 		common.SMTPServer, common.SMTPPort, common.SMTPFrom, common.SMTPSSLEnabled = originalServer, originalPort, originalFrom, originalSSL
@@ -295,7 +310,8 @@ func TestInvoiceAttachmentsCleanupWhenApprovalRejected(t *testing.T) {
 func TestInvoiceAttachmentsDatabaseFailureDoesNotSendOrKeepNewFiles(t *testing.T) {
 	request := setupInvoiceAttachmentTest(t)
 	messages := captureInvoiceSMTP(t)
-	_, err := model.ApproveInvoiceRequest(request.Id, 1, model.InvoiceReviewInput{InvoiceNo: "TEST"})
+	require.NoError(t, os.WriteFile("invoice.pdf", []byte("%PDF-1.4 test invoice"), 0600))
+	_, err := model.ApproveInvoiceRequest(request.Id, 1, model.InvoiceReviewInput{InvoiceNo: "TEST", InvoiceFilePath: "invoice.pdf"})
 	require.NoError(t, err)
 	require.NoError(t, model.DB.Callback().Update().Before("gorm:update").Register("invoice_test_failure", func(tx *gorm.DB) {
 		tx.AddError(fmt.Errorf("test database unavailable"))
@@ -329,13 +345,19 @@ func TestInvoiceAttachmentsRejectCorruptOrOversizedSavedFiles(t *testing.T) {
 func TestInvoiceAttachmentsMigrateExistingRecord(t *testing.T) {
 	request := setupInvoiceAttachmentTest(t)
 	// Model the previous schema, then rerun the same AutoMigrate used at startup.
-	for _, column := range []string{"detail_bill_file_name", "detail_bill_file_path", "service_confirmation_file_name", "service_confirmation_file_path"} {
+	for _, column := range []string{
+		"detail_bill_file_name", "detail_bill_file_path", "service_confirmation_file_name", "service_confirmation_file_path",
+		"invoice_send_detail_bill", "invoice_send_service_confirmation", "invoice_send_attempt", "invoice_send_started_at",
+	} {
 		require.NoError(t, model.DB.Migrator().DropColumn(&model.InvoiceRequest{}, column))
 	}
 	require.NoError(t, model.DB.AutoMigrate(&model.InvoiceRequest{}))
 	stored, err := model.GetInvoiceRequestDetail(request.Id)
 	require.NoError(t, err)
 	require.Empty(t, stored.InvoiceEmailAttachments)
+	require.Empty(t, stored.InvoiceEmailSelection)
+	require.Zero(t, stored.InvoiceSendAttempt)
+	require.Zero(t, stored.InvoiceSendStartedAt)
 	require.Equal(t, request.Status, stored.Status)
 	require.Equal(t, request.ServiceFeeQuota, stored.ServiceFeeQuota)
 }

@@ -7944,6 +7944,19 @@
     "若通过第三方收单渠道付款，上表已同步列示对应支付机构的交易单号及平台订单号，便于与支付账单核对。": "Si el pago se realizó a través de un canal de adquirencia de terceros, la tabla anterior también incluye el número de transacción de la entidad de pago correspondiente y el número de pedido de la plataforma, para facilitar la conciliación con su extracto de pagos.",
     "同步支付单号失败": "No se pudieron sincronizar las referencias de pago",
     "{{method}}（Stripe）": "{{method}} (Stripe)",
-    "加载发票详情失败": "No se pudieron cargar los detalles de la factura"
+    "加载发票详情失败": "No se pudieron cargar los detalles de la factura",
+    "其他信息": "Otra información",
+    "结果不明，请核实后再重发": "Resultado incierto. Verifique antes de reenviar",
+    "未发送": "No enviado",
+    "发票 {{name}} 已通过，邮件已转入后台发送": "Factura {{name}} aprobada. El correo se está enviando en segundo plano",
+    "发票 {{name}} 邮件已转入后台发送": "El correo de la factura {{name}} se está enviando en segundo plano",
+    "发票 {{name}} 已通过，邮件已发送": "Factura {{name}} aprobada y correo enviado",
+    "发票 {{name}} 邮件已发送": "Correo de la factura {{name}} enviado",
+    "发票 {{name}} 邮件发送失败：{{error}}": "Error en el correo de la factura {{name}}: {{error}}",
+    "发票 {{name}} 邮件结果不明，请核实用户是否已收到后再决定是否重发": "El resultado del correo de la factura {{name}} es incierto. Compruebe si el usuario lo recibió antes de reenviar",
+    "邮件正在后台发送，请等待结果后再操作": "El correo se está enviando en segundo plano. Espere el resultado antes de volver a intentarlo",
+    "上次发送结果不明，请先核实用户是否已收到；确认未收到后再重发，避免重复投递。": "El resultado del último envío es incierto. Compruebe primero si el usuario lo recibió y reenvíe solo si no lo recibió, para evitar duplicados.",
+    "继续重发": "Reenviar de todos modos",
+    "重发邮件失败": "No se pudo reenviar el correo"
   }
 }

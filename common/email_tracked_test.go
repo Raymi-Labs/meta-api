@@ -11,15 +11,27 @@ import (
 	"time"
 )
 
+func TestInvoiceEmailAttachmentTimeout(test *testing.T) {
+	require.Equal(test, 31*time.Second, smtpAttachmentTimeout(1))
+	require.Equal(test, 70*time.Second, smtpAttachmentTimeout(40*1024*1024))
+	require.Equal(test, 90*time.Second, smtpAttachmentTimeout(100*1024*1024))
+}
+
 func TestQuotaNoticeSMTPOutcome(t *testing.T) {
 	oldServer, oldPort, oldSSL, oldFrom := SMTPServer, SMTPPort, SMTPSSLEnabled, SMTPFrom
 	t.Cleanup(func() { SMTPServer, SMTPPort, SMTPSSLEnabled, SMTPFrom = oldServer, oldPort, oldSSL, oldFrom })
-	for _, outcome := range []string{"accepted", "rejected", "lost_reply"} {
+	for _, outcome := range []string{"accepted", "rejected", "lost_reply", "attachment_ipv6"} {
 		t.Run(outcome, func(t *testing.T) {
-			listener, err := net.Listen("tcp4", "127.0.0.1:0")
+			SMTPServer = "127.0.0.1"
+			if outcome == "attachment_ipv6" {
+				SMTPServer = "::1"
+			}
+			listener, err := net.Listen("tcp", net.JoinHostPort(SMTPServer, "0"))
+			if err != nil && outcome == "attachment_ipv6" {
+				t.Skipf("IPv6 loopback unavailable: %v", err)
+			}
 			require.NoError(t, err)
 			defer listener.Close()
-			SMTPServer = "127.0.0.1"
 			SMTPPort = listener.Addr().(*net.TCPAddr).Port
 			SMTPSSLEnabled = false
 			SMTPFrom = "sender@example.invalid"
@@ -64,11 +76,15 @@ func TestQuotaNoticeSMTPOutcome(t *testing.T) {
 					}
 				}
 			}()
-			err = SendEmailTrackedWithSenderName("公告", "recipient@example.invalid", "fixture", "Meta-API团队")
+			if outcome == "attachment_ipv6" {
+				err = SendEmailTrackedWithAttachments("发票", "recipient@example.invalid", "fixture", []EmailAttachment{{Filename: "invoice.pdf", Data: []byte("%PDF-1.4")}})
+			} else {
+				err = SendEmailTrackedWithSenderName("公告", "recipient@example.invalid", "fixture", "Meta-API团队")
+			}
 			var unknown *SMTPOutcomeUnknown
 			var rejected *textproto.Error
 			switch outcome {
-			case "accepted":
+			case "accepted", "attachment_ipv6":
 				require.NoError(t, err)
 			case "rejected":
 				require.True(t, errors.As(err, &rejected), fmt.Sprint(err))
