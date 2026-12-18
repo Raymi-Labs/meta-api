@@ -4,6 +4,7 @@ package routeinsight
 // attempts in the 15-minute window) a route, and separately its peers, need
 // before first-token speed can mark it unhealthy.
 const (
+	ReasonSlowTTFT   = "slow_ttft"
 	MinTTFTSamples   = 10
 	slowTTFTQuantile = 0.75
 	// overflowTTFTMs stands for the open ">120s" histogram bin.
@@ -60,7 +61,7 @@ func ApplySlowTTFT(health map[routeKey]RouteHealth, windows map[routeKey]*Window
 		h := health[key]
 		h.TTFTP75Ms, h.PeerTTFTP75Ms = &ownP75, &peerP75
 		if h.Status == StatusHealthy && ratio > 0 && ownP75 >= minMs && float64(ownP75) >= ratio*float64(peerP75) {
-			h.Status, h.Reason = StatusUnhealthy, "slow_ttft"
+			h.Status, h.Reason = StatusUnhealthy, ReasonSlowTTFT
 		}
 		health[key] = h
 	}

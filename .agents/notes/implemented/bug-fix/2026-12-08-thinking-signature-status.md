@@ -22,4 +22,4 @@ Status: implemented
 
 历史可能由网关或客户端重建，分类只说明同样的请求不能正常继续，不证明客户责任。证据不足时保持原状态。
 
-只处理原生 Messages / Anthropic 适配器，不覆盖显式生效的状态码映射。未经证明的故障不从分组可用率分母排除；可能改写历史的覆盖或补救重发不做新归类。参见[历史完整性](2026-11-24-claude-thinking-history-integrity.md)和[向客户端隐藏内部选渠详情](2026-12-07-route-error-privacy.md)。
+只处理原生 Messages / Anthropic 适配器，不覆盖显式生效的状态码映射。未经证明的故障不从分组可用率分母排除；可能改写历史的覆盖或补救重发不做新归类。参见[历史完整性](2026-11-24-claude-thinking-history-integrity.md)、[向客户端隐藏内部选渠详情](2026-12-07-route-error-privacy.md)及后续针对中转渠道扩展既有自愈的[Claude 思考签名稳定性](2026-12-18-claude-thinking-signature-affinity-and-heal.md)。

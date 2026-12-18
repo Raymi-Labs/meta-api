@@ -25,6 +25,7 @@ func TestThinkingSignatureStatusBoundaries(t *testing.T) {
 	}{
 		{"gateway-rewritten", "api_error", sig, 500, nil, "", 500, false},
 		{"indexed", "api_error", sig, 500, nil, "", 400, true},
+		{"block_binding", "invalid_request_error", sig + `. The block is bound to a different conversation. Remove the block, or set ` + "`thinking.block_binding.prefix_mismatch_behavior`" + ` to "drop_block". (request id: abc-123)`, 400, nil, "", 400, true},
 		{"wrapped", "server_error", "status_code=500, ***.***.content.0: Invalid `signature` in `thinking` block (request id: abc-123)", 500, nil, "", 400, true},
 		{"unrelated override", "api_error", sig, 500, nil, `{"429":"503"}`, 400, true},
 		{"explicit override", "api_error", sig, 500, nil, `{"500":"502"}`, 502, false},

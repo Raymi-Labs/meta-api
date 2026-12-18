@@ -88,7 +88,14 @@ func routeHealthAvoidSet(param *RetryParam, base []model.ChannelFilter) map[int]
 }
 
 // RouteHealthAvoids is used by session affinity: a sticky channel that is now
-// unhealthy is released to normal selection, which applies the full rules.
+// failing is released to normal selection, which applies the full rules.
+// slow_ttft alone does not evict an established sticky session — switching
+// channels mid-conversation breaks prompt caches and signed thinking history,
+// while slow_ttft still steers new sessions away via routeHealthAvoidSet.
 func RouteHealthAvoids(c *gin.Context, modelName string, channelID int) bool {
-	return healthRoutingActive(c) && routeinsight.Health(channelID, modelName).Status == routeinsight.StatusUnhealthy
+	if !healthRoutingActive(c) {
+		return false
+	}
+	health := routeinsight.Health(channelID, modelName)
+	return health.Status == routeinsight.StatusUnhealthy && health.Reason != routeinsight.ReasonSlowTTFT
 }

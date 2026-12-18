@@ -44,19 +44,21 @@ var (
 )
 
 type channelAffinityMeta struct {
-	CacheKey       string
-	TTLSeconds     int
-	RuleName       string
-	SkipRetry      bool
-	AffinityUsed   bool
-	KeySourceType  string
-	KeySourceKey   string
-	KeySourcePath  string
-	KeyHint        string
-	KeyFingerprint string
-	UsingGroup     string
-	ModelName      string
-	RequestPath    string
+	BaseCacheKey     string
+	CacheKey         string
+	TTLSeconds       int
+	RuleName         string
+	SkipRetry        bool
+	AffinityUsed     bool
+	RecordSuppressed bool
+	KeySourceType    string
+	KeySourceKey     string
+	KeySourcePath    string
+	KeyHint          string
+	KeyFingerprint   string
+	UsingGroup       string
+	ModelName        string
+	RequestPath      string
 }
 
 type ChannelAffinityStatsContext struct {
@@ -468,18 +470,20 @@ func GetPreferredChannelByAffinity(c *gin.Context, modelName string, usingGroup 
 		// Treat the entire suffix as opaque, even when a session begins with the namespace.
 		cacheKey := channelAffinityCacheNamespace + ":" + cacheKeySuffix
 		setChannelAffinityContext(c, channelAffinityMeta{
-			CacheKey:       cacheKey,
-			TTLSeconds:     ttlSeconds,
-			RuleName:       rule.Name,
-			SkipRetry:      rule.SkipRetryOnFailure,
-			KeySourceType:  strings.TrimSpace(usedSource.Type),
-			KeySourceKey:   strings.TrimSpace(usedSource.Key),
-			KeySourcePath:  strings.TrimSpace(usedSource.Path),
-			KeyHint:        buildChannelAffinityKeyHint(affinityValue),
-			KeyFingerprint: affinityFingerprint(affinityValue),
-			UsingGroup:     usingGroup,
-			ModelName:      modelName,
-			RequestPath:    path,
+			BaseCacheKey:     cacheKey,
+			CacheKey:         cacheKey,
+			TTLSeconds:       ttlSeconds,
+			RuleName:         rule.Name,
+			SkipRetry:        rule.SkipRetryOnFailure,
+			RecordSuppressed: false,
+			KeySourceType:    strings.TrimSpace(usedSource.Type),
+			KeySourceKey:     strings.TrimSpace(usedSource.Key),
+			KeySourcePath:    strings.TrimSpace(usedSource.Path),
+			KeyHint:          buildChannelAffinityKeyHint(affinityValue),
+			KeyFingerprint:   affinityFingerprint(affinityValue),
+			UsingGroup:       usingGroup,
+			ModelName:        modelName,
+			RequestPath:      path,
 		})
 
 		channelID, found, err := cache.Get(cacheKey)
@@ -599,13 +603,66 @@ func ShouldReleaseChannelAffinityOnFailure(info *relaycommon.RelayInfo, err *typ
 	return IsGatewayFailure(err)
 }
 
+// SwitchChannelAffinityToModelScope isolates the current request onto a
+// model-scoped secondary key under the same rule/group/session prefix so an
+// auxiliary model (e.g. haiku) or retired model never overwrites a healthy
+// session binding held for other models, while still keeping stickiness for
+// this model.
+func SwitchChannelAffinityToModelScope(c *gin.Context, modelName string) (int, bool) {
+	if c == nil {
+		return 0, false
+	}
+	meta, ok := getChannelAffinityMeta(c)
+	if !ok {
+		return 0, false
+	}
+	baseKey := meta.BaseCacheKey
+	if baseKey == "" {
+		baseKey = meta.CacheKey
+	}
+	model := strings.TrimSpace(modelName)
+	if baseKey == "" || model == "" {
+		return 0, false
+	}
+	modelKey := baseKey + ":model:" + model
+	meta.BaseCacheKey = baseKey
+	meta.CacheKey = modelKey
+	meta.AffinityUsed = false
+	meta.RecordSuppressed = false
+	setChannelAffinityContext(c, meta)
+
+	channelID, found, err := getChannelAffinityCache().Get(modelKey)
+	if err != nil {
+		common.SysError(fmt.Sprintf("channel affinity model-scope cache get failed: err=%v", err))
+		return 0, false
+	}
+	if found {
+		return channelID, true
+	}
+	return 0, false
+}
+
+// SuppressChannelAffinityRecord prevents a single-turn capability/tier fallback
+// from overwriting or releasing an existing healthy session affinity binding.
+func SuppressChannelAffinityRecord(c *gin.Context) {
+	if c == nil {
+		return
+	}
+	meta, ok := getChannelAffinityMeta(c)
+	if !ok {
+		return
+	}
+	meta.RecordSuppressed = true
+	setChannelAffinityContext(c, meta)
+}
+
 // A late failure must not evict a healthy binding installed by another request.
 func ReleaseChannelAffinityOnFailure(c *gin.Context, channelID int) {
 	if c == nil || channelID <= 0 {
 		return
 	}
 	meta, ok := getChannelAffinityMeta(c)
-	if !ok || meta.CacheKey == "" {
+	if !ok || meta.CacheKey == "" || meta.RecordSuppressed {
 		return
 	}
 	if _, err := cachex.DeleteIfEqual(getChannelAffinityCache(), meta.CacheKey, channelID); err != nil {
@@ -615,6 +672,9 @@ func ReleaseChannelAffinityOnFailure(c *gin.Context, channelID int) {
 
 func RecordChannelAffinity(c *gin.Context, channelID int) {
 	if channelID <= 0 || c == nil || c.Writer == nil || !RequestSucceeded(c) {
+		return
+	}
+	if meta, ok := getChannelAffinityMeta(c); ok && meta.RecordSuppressed {
 		return
 	}
 	setting := operation_setting.GetChannelAffinitySetting()

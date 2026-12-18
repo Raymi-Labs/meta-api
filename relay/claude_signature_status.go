@@ -14,7 +14,7 @@ import (
 
 // Deliberately separate from the self-heal matcher: normalizing presentation
 // must never authorize deleting signed history or replaying a request.
-var rejectedThinkingBlock = regexp.MustCompile(`^(?:status_code=(?:400|500), )?(?:messages\.([0-9]{1,9})|\*\*\*\.\*\*\*)\.content\.([0-9]{1,9}): Invalid ` + "`signature` in `thinking` block" + `(?: \(request id: [A-Za-z0-9_-]{1,128}\)){0,2}$`)
+var rejectedThinkingBlock = regexp.MustCompile(`^(?:status_code=(?:400|500), )?(?:messages\.([0-9]{1,9})|\*\*\*\.\*\*\*)\.content\.([0-9]{1,9}): Invalid ` + "`signature` in `thinking` block" + `(?:\. The block is bound to a different conversation\. Remove the block, or set ` + "`thinking\\.block_binding\\.prefix_mismatch_behavior`" + ` to "drop_block"\.)?(?: \(request id: [A-Za-z0-9_-]{1,128}\)){0,2}$`)
 
 // Keep effective, explicitly configured channel mappings ahead of normalization.
 func setClaudeFinalErrorStatus(info *relaycommon.RelayInfo, resp *http.Response, e *types.NewAPIError, mapping string, originalHistory bool) {

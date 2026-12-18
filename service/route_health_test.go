@@ -103,6 +103,44 @@ func TestHealthRoutingSkipsUnhealthyOnlyWhenReplaceable(t *testing.T) {
 	require.False(t, RouteHealthAvoids(routeParam().Ctx, "m", 2))
 }
 
+func TestSlowTTFTAvoidsNewSelectionsWithoutEvictingAffinity(t *testing.T) {
+	seedRoutePool(t)
+	setRouteRouting(t, map[string]string{"route_routing_setting.health_routing_enabled": "true", "route_routing_setting.probe_percent": "0"})
+
+	restore := routeinsight.SetHealthForTesting(
+		routeinsight.HealthEntry{ChannelID: 1, Model: "m", Health: routeinsight.RouteHealth{Status: routeinsight.StatusUnhealthy, Reason: routeinsight.ReasonSlowTTFT}},
+		routeinsight.HealthEntry{ChannelID: 2, Model: "m", Health: healthy(0.95)},
+	)
+	t.Cleanup(restore)
+
+	// New sessions still steer away from slow_ttft channels.
+	for i := 0; i < 5; i++ {
+		channel, group, err := CacheGetRandomSatisfiedChannel(routeParam())
+		require.NoError(t, err)
+		require.Equal(t, 2, channel.Id)
+		require.Equal(t, "pool-a", group)
+	}
+	candidates, group, err := CacheGetSatisfiedChannelCandidates(routeParam())
+	require.NoError(t, err)
+	require.Equal(t, "pool-a", group)
+	require.Len(t, candidates, 1)
+	require.Equal(t, 2, candidates[0].Id)
+
+	// Existing sticky sessions must not be evicted solely for slow_ttft.
+	require.False(t, RouteHealthAvoids(routeParam().Ctx, "m", 1))
+	require.False(t, RouteHealthAvoids(routeParam().Ctx, "m", 2))
+
+	// Real failure reasons still release session affinity.
+	for _, reason := range []string{"low_success_rate", "recent_failure_burst", ""} {
+		restore()
+		restore = routeinsight.SetHealthForTesting(
+			routeinsight.HealthEntry{ChannelID: 1, Model: "m", Health: routeinsight.RouteHealth{Status: routeinsight.StatusUnhealthy, Reason: reason}},
+			routeinsight.HealthEntry{ChannelID: 2, Model: "m", Health: healthy(0.95)},
+		)
+		require.True(t, RouteHealthAvoids(routeParam().Ctx, "m", 1), "reason %q must still release affinity", reason)
+	}
+}
+
 func TestHealthRoutingSkipsWholeUnhealthyGroupInTokenOrder(t *testing.T) {
 	seedRoutePool(t)
 	oldRatios, oldUsable := ratio_setting.GroupRatio2JSONString(), setting.UserUsableGroups2JSONString()

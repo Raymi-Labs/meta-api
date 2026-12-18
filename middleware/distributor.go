@@ -225,54 +225,94 @@ func appendUniqueChannelID(ids []int, channelID int) []int {
 	return append(ids, channelID)
 }
 
+type affinityCandidateState int
+
+const (
+	affinityCandidateUsable affinityCandidateState = iota
+	affinityCandidateUnusable
+	affinityCandidateModelMismatch
+	affinityCandidateRequestMismatch
+)
+
+func validateAffinityChannel(c *gin.Context, preferredChannelID int, modelName string, usingGroup string, clientID string, excludeChannels []int) (*model.Channel, string, affinityCandidateState) {
+	for _, channelID := range excludeChannels {
+		if channelID == preferredChannelID {
+			return nil, "", affinityCandidateUnusable
+		}
+	}
+	preferred, err := model.CacheGetChannel(preferredChannelID)
+	if err != nil || preferred == nil || preferred.Status != common.ChannelStatusEnabled {
+		return nil, "", affinityCandidateUnusable
+	}
+	if !IsTokenChannelAllowed(c, preferred.Id) || !service.IsChannelAllowedForClient(preferred, clientID) {
+		return nil, "", affinityCandidateUnusable
+	}
+	if service.IsChannelUnavailableForRequestContext(c, preferred) {
+		return nil, "", affinityCandidateUnusable
+	}
+	selectGroup := ""
+	if usingGroup == "auto" || service.HasTokenRoutingConfig(c) {
+		autoGroups := service.RequestModelRoutingGroups(c, usingGroup, modelName)
+		for _, group := range autoGroups {
+			if model.IsChannelEnabledForGroupModel(group, modelName, preferred.Id) {
+				selectGroup = group
+				break
+			}
+		}
+	} else if model.IsChannelEnabledForGroupModel(usingGroup, modelName, preferred.Id) {
+		selectGroup = usingGroup
+	}
+	if selectGroup == "" {
+		return nil, "", affinityCandidateModelMismatch
+	}
+	if service.IsChannelModelCircuitOpen(preferred, modelName) {
+		return nil, "", affinityCandidateUnusable
+	}
+	if service.RouteHealthAvoids(c, modelName, preferred.Id) {
+		return nil, "", affinityCandidateUnusable
+	}
+	if service.IsCodexAutoReviewRequestModel(modelName) && !constant.IsCodexAutoReviewCompatibleChannelType(preferred.Type) {
+		return nil, "", affinityCandidateRequestMismatch
+	}
+	if service.ChannelInputCapabilityError(c, preferred, modelName) != nil {
+		return nil, "", affinityCandidateRequestMismatch
+	}
+	if !service.ChannelAllowsRequestedServiceTier(c, preferred, modelName) {
+		return nil, "", affinityCandidateRequestMismatch
+	}
+	return preferred, selectGroup, affinityCandidateUsable
+}
+
 func tryAffinityChannel(c *gin.Context, modelName string, usingGroup string, clientID string, excludeChannels []int) (*model.Channel, string, bool) {
 	preferredChannelID, found := service.GetPreferredChannelByAffinity(c, modelName, usingGroup)
 	if !found {
 		return nil, "", false
 	}
-	for _, channelID := range excludeChannels {
-		if channelID == preferredChannelID {
+	preferred, selectGroup, state := validateAffinityChannel(c, preferredChannelID, modelName, usingGroup, clientID, excludeChannels)
+	switch state {
+	case affinityCandidateUsable:
+		return preferred, selectGroup, true
+	case affinityCandidateRequestMismatch:
+		service.SuppressChannelAffinityRecord(c)
+		return nil, "", false
+	case affinityCandidateModelMismatch:
+		modelChannelID, modelFound := service.SwitchChannelAffinityToModelScope(c, modelName)
+		if !modelFound {
 			return nil, "", false
 		}
-	}
-	preferred, err := model.CacheGetChannel(preferredChannelID)
-	if err != nil || preferred == nil {
-		return nil, "", false
-	}
-	if service.IsCodexAutoReviewRequestModel(modelName) && !constant.IsCodexAutoReviewCompatibleChannelType(preferred.Type) {
-		return nil, "", false
-	}
-	if service.ChannelInputCapabilityError(c, preferred, modelName) != nil {
-		return nil, "", false
-	}
-	if !service.ChannelAllowsRequestedServiceTier(c, preferred, modelName) {
-		return nil, "", false
-	}
-	if !IsTokenChannelAllowed(c, preferred.Id) || !service.IsChannelAllowedForClient(preferred, clientID) {
-		return nil, "", false
-	}
-	if service.IsChannelUnavailableForRequestContext(c, preferred) {
-		return nil, "", false
-	}
-	if service.IsChannelModelCircuitOpen(preferred, modelName) {
-		return nil, "", false
-	}
-	if service.RouteHealthAvoids(c, modelName, preferred.Id) {
-		return nil, "", false
-	}
-	if usingGroup == "auto" || service.HasTokenRoutingConfig(c) {
-		autoGroups := service.RequestModelRoutingGroups(c, usingGroup, modelName)
-		for _, group := range autoGroups {
-			if model.IsChannelEnabledForGroupModel(group, modelName, preferred.Id) {
-				return preferred, group, true
-			}
+		modelPreferred, modelGroup, modelState := validateAffinityChannel(c, modelChannelID, modelName, usingGroup, clientID, excludeChannels)
+		switch modelState {
+		case affinityCandidateUsable:
+			return modelPreferred, modelGroup, true
+		case affinityCandidateRequestMismatch:
+			service.SuppressChannelAffinityRecord(c)
+			return nil, "", false
+		default:
+			return nil, "", false
 		}
+	default:
 		return nil, "", false
 	}
-	if model.IsChannelEnabledForGroupModel(usingGroup, modelName, preferred.Id) {
-		return preferred, usingGroup, true
-	}
-	return nil, "", false
 }
 
 // ResolveAffinityChannelForRelay 返回经【完整校验】的亲和绑定渠道及其生效分组，供 relay 层的
