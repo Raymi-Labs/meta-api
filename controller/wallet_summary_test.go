@@ -12,9 +12,10 @@ import (
 
 func TestWalletSummaryIdentityAndPartialFailure(t *testing.T) {
 	db := useControllerCapacityTestDB(t)
-	old := model.LOG_DB
-	model.LOG_DB = db
-	t.Cleanup(func() { model.LOG_DB = old })
+	// The fixture supplies a local database and no Redis client.
+	oldRedis := common.RedisEnabled
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled = oldRedis })
 	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Log{}))
 	require.NoError(t, db.Create(&model.User{Id: 1, Username: "fixture-one", AffCode: "wallet-one", Quota: 1234}).Error)
 	require.NoError(t, db.Create(&model.User{Id: 2, Username: "fixture-two", AffCode: "wallet-two", Quota: 9999}).Error)

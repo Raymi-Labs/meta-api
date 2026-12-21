@@ -50,6 +50,17 @@ try {
       errors = [];
     let mode = 'normal';
     let delayedRequest;
+    let heldQuota;
+    let heldAccount;
+    let abortedQueries = 0;
+    page.on('requestfailed', (request) => {
+      const { pathname } = new URL(request.url());
+      if (
+        ['/api/data/', '/api/data/self'].includes(pathname) &&
+        request.failure()?.errorText === 'net::ERR_ABORTED'
+      )
+        abortedQueries++;
+    });
     page.on('pageerror', (e) => errors.push(e.message));
     const user = {
       id: 777,
@@ -94,10 +105,16 @@ try {
         requests.push(url.pathname);
         let body = { success: true, data: [] };
         if (url.pathname === '/api/status') body.data = status;
-        if (url.pathname === '/api/user/self') body.data = user;
+        if (url.pathname === '/api/user/self') {
+          if (mode === 'refresh') {
+            heldAccount = request;
+            return;
+          }
+          body.data = user;
+        }
         if (url.pathname === '/api/option/') body.data = [];
         if (
-          url.pathname === '/api/data/self/' ||
+          url.pathname === '/api/data/self' ||
           url.pathname === '/api/data/'
         ) {
           const requestMode = mode;
@@ -157,6 +174,12 @@ try {
             body.summary.tokens = 12936310889;
             body.data[0].token_used = 12936310889;
           }
+          if (requestMode === 'refresh') {
+            body.summary.requests = 456;
+            body.data[0].count = 456;
+            heldQuota = { request, body };
+            return;
+          }
           if (requestMode === 'slow') {
             body.summary.requests = 999;
             body.data[0].count = 999;
@@ -208,8 +231,33 @@ try {
         !text.includes('983.1660'),
     );
     assert(!requests.some((p) => p.startsWith('/api/log/')));
-    assert(requests.includes(role === 1 ? '/api/data/self/' : '/api/data/'));
+    assert(requests.includes(role === 1 ? '/api/data/self' : '/api/data/'));
+    assert(!requests.includes('/api/data/self/'), 'non-canonical self URL');
     if (role === 1) assert(!requests.includes('/api/data/'));
+    // Neither the account response nor a minimum skeleton timer should
+    // hold the refreshed usage behind an unrelated request.
+    mode = 'refresh';
+    await page.click('.dashboard-query-actions button:last-child');
+    for (let i = 0; i < 100 && !(heldAccount && heldQuota); i++)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    assert(heldAccount && heldQuota, 'refresh should start both requests');
+    await heldQuota.request.respond({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(heldQuota.body),
+    });
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('.dashboard-stat-grid')
+          ?.textContent.includes('456'),
+      { timeout: 900 },
+    );
+    await heldAccount.respond({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ success: true, data: user }),
+    });
     mode = 'slow';
     const slowStarted = new Promise((resolve) => {
       delayedRequest = resolve;
@@ -229,6 +277,7 @@ try {
       text.includes('221') && !text.includes('999'),
       'late response replaced current snapshot',
     );
+    assert(abortedQueries > 0, 'superseded query was not cancelled');
     await load('negative');
     await page.waitForFunction(() =>
       document

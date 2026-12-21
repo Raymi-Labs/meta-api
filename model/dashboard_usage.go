@@ -25,6 +25,11 @@ var dashboardUsageCacheOnce sync.Once
 var dashboardUsageCache *cachex.HybridCache[DashboardUsage]
 
 func GetCachedDashboardUsage(ctx context.Context, start, end int64, userID int, username string, byUser bool) (DashboardUsage, error) {
+	// Rolling windows rarely repeat exactly. Verify the retained events even
+	// for identical bounds on the unfiltered site-wide dashboard.
+	if userID == 0 && username == "" && !byUser && end-start <= dashboardHourWindow {
+		return queryDashboardUsage(ctx, start, end, userID, username, byUser, dashboardUsageRowLimit, true)
+	}
 	dashboardUsageCacheOnce.Do(func() {
 		dashboardUsageCache = cachex.NewHybridCache[DashboardUsage](cachex.HybridCacheConfig[DashboardUsage]{
 			Namespace: cachex.Namespace("dashboard_settlement:v3"),
@@ -293,6 +298,10 @@ func GetDashboardUsage(ctx context.Context, start, end int64, userID int, userna
 }
 
 func scanDashboardUsage(ctx context.Context, start, end int64, userID int, username string, byUser bool, limit int) (DashboardUsage, error) {
+	return queryDashboardUsage(ctx, start, end, userID, username, byUser, limit, false)
+}
+
+func queryDashboardUsage(ctx context.Context, start, end int64, userID int, username string, byUser bool, limit int, reuseHours bool) (DashboardUsage, error) {
 	if start <= 0 || end <= start || end-start > 31*86400 || userID < 0 || (userID > 0 && (username != "" || byUser)) {
 		return DashboardUsage{}, errors.New("请选择有效且不超过31天的时间范围")
 	}
@@ -304,7 +313,7 @@ func scanDashboardUsage(ctx context.Context, start, end int64, userID int, usern
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	query := LOG_DB.WithContext(ctx).Table("logs").Select("user_id, username, token_id, token_name, created_at, type, model_name, quota, prompt_tokens, completion_tokens, COALESCE(other, '') AS other").
+	query := LOG_DB.WithContext(ctx).Table("logs").
 		Where("type IN ? AND created_at >= ? AND created_at < ?", []int{LogTypeConsume, LogTypeRefund}, start, end)
 	if userID > 0 {
 		query = query.Where("user_id = ?", userID)
@@ -312,7 +321,14 @@ func scanDashboardUsage(ctx context.Context, start, end int64, userID int, usern
 	if username != "" {
 		query = query.Where("username = ?", username)
 	}
-	rows, err := query.Limit(limit + 1).Rows()
+	query = query.Limit(limit + 1)
+	if reuseHours && userID == 0 && username == "" && !byUser {
+		result, err := scanSiteDashboard(ctx, query, start, end, limit)
+		if !errors.Is(err, errDashboardUseFlatScan) {
+			return result, err
+		}
+	}
+	rows, err := query.Select("user_id, username, token_id, token_name, created_at, type, model_name, quota, prompt_tokens, completion_tokens, COALESCE(other, '') AS other").Rows()
 	if err != nil {
 		return DashboardUsage{}, err
 	}

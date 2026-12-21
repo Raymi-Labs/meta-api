@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { API } from '../../helpers/apiCore';
@@ -36,13 +36,13 @@ import { dashboardUsageSummary } from '../../helpers/dashboardMetrics';
 import { TIME_OPTIONS } from '../../constants/dashboard.constants';
 import { useIsMobile } from '../common/useIsMobile';
 import { useLatestRequestGuard } from '../common/useLatestRequestGuard';
-import { useMinimumLoadingTime } from '../common/useMinimumLoadingTime';
 
 export const useDashboardData = (userState, userDispatch, statusState) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const isMobile = useIsMobile();
   const quotaRequestGuard = useLatestRequestGuard();
+  const quotaAbort = useRef(null);
   const refreshRequestGuard = useLatestRequestGuard();
   const uptimeRequestGuard = useLatestRequestGuard();
   const userQuotaRequestGuard = useLatestRequestGuard();
@@ -64,7 +64,6 @@ export const useDashboardData = (userState, userDispatch, statusState) => {
   const [queryVersion, setQueryVersion] = useState(0);
   const [rangePreset, setRangePreset] = useState('custom');
   const [searchModalVisible, setSearchModalVisible] = useState(false);
-  const showLoading = useMinimumLoadingTime(loading);
 
   // ========== 输入状态 ==========
   const [inputs, setInputs] = useState({
@@ -237,6 +236,9 @@ export const useDashboardData = (userState, userDispatch, statusState) => {
   // ========== API 调用函数 ==========
   const loadQuotaData = useCallback(async () => {
     const requestId = quotaRequestGuard.createRequestId();
+    quotaAbort.current?.abort();
+    const controller = new AbortController();
+    quotaAbort.current = controller;
     setLoading(true);
     setQuotaError(false);
     setQuotaErrorMessage('');
@@ -253,10 +255,15 @@ export const useDashboardData = (userState, userDispatch, statusState) => {
       if (isAdminUser) {
         url = `/api/data/?username=${encodeURIComponent(username)}&start_timestamp=${localStartTimestamp}&end_timestamp=${localEndTimestamp}&default_time=${dataExportDefaultTime}`;
       } else {
-        url = `/api/data/self/?start_timestamp=${localStartTimestamp}&end_timestamp=${localEndTimestamp}&default_time=${dataExportDefaultTime}`;
+        url = `/api/data/self?start_timestamp=${localStartTimestamp}&end_timestamp=${localEndTimestamp}&default_time=${dataExportDefaultTime}`;
       }
 
-      const res = await API.get(url, { timeout: 25000 });
+      const res = await API.get(url, {
+        timeout: 25000,
+        disableDuplicate: true,
+        signal: controller.signal,
+        skipErrorHandler: true,
+      });
       if (!quotaRequestGuard.isLatestRequest(requestId)) {
         return null;
       }
@@ -278,14 +285,19 @@ export const useDashboardData = (userState, userDispatch, statusState) => {
         setQuotaErrorMessage(message || '');
         return null;
       }
-    } catch {
-      if (quotaRequestGuard.isLatestRequest(requestId)) {
+    } catch (error) {
+      if (
+        quotaRequestGuard.isLatestRequest(requestId) &&
+        !controller.signal.aborted
+      ) {
+        showError(error);
         setQuotaError(true);
         setCacheError(true);
       }
       return null;
     } finally {
       if (quotaRequestGuard.isLatestRequest(requestId)) {
+        quotaAbort.current = null;
         setLoading(false);
         setCacheLoading(false);
       }
@@ -377,7 +389,12 @@ export const useDashboardData = (userState, userDispatch, statusState) => {
         setPerfMetricsLoading(false);
       }
     }
-  }, [inputs.start_timestamp, inputs.end_timestamp, isAdminUser, perfMetricsRequestGuard]);
+  }, [
+    inputs.start_timestamp,
+    inputs.end_timestamp,
+    isAdminUser,
+    perfMetricsRequestGuard,
+  ]);
 
   const loadModelChannelTagStats = useCallback(
     async (daysOverride) => {
@@ -495,6 +512,7 @@ export const useDashboardData = (userState, userDispatch, statusState) => {
   useEffect(
     () => () => {
       quotaRequestGuard.createRequestId();
+      quotaAbort.current?.abort();
       setUsageSummary(null);
       refreshRequestGuard.createRequestId();
       accountRequestGuard.createRequestId();
@@ -524,8 +542,7 @@ export const useDashboardData = (userState, userDispatch, statusState) => {
         includePerfMetrics = false,
         includeUserBalanceTrend = false,
       } = options;
-      const data = await loadQuotaData();
-      if (!refreshRequestGuard.isLatestRequest(requestId)) return null;
+      const quotaTask = loadQuotaData();
       const tasks = [getUserData()];
       if (includeUptime) {
         tasks.push(loadUptimeData());
@@ -539,9 +556,10 @@ export const useDashboardData = (userState, userDispatch, statusState) => {
       if (includeUserBalanceTrend) {
         tasks.push(loadUserBalanceTrend());
       }
-      if (tasks.length > 0) {
-        await Promise.allSettled(tasks);
-      }
+      // Publish the chart with the same response as the cards. Independent
+      // panels have their own loading states and request guards.
+      void Promise.allSettled(tasks);
+      const data = await quotaTask;
       return refreshRequestGuard.isLatestRequest(requestId) ? data : null;
     },
     [
@@ -559,7 +577,7 @@ export const useDashboardData = (userState, userDispatch, statusState) => {
 
   return {
     // 基础状态
-    loading: showLoading,
+    loading,
     quotaError,
     quotaErrorMessage,
     usageSummary,
