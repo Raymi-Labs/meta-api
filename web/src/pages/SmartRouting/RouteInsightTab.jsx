@@ -42,7 +42,9 @@ import {
   formatPercent,
   formatRateBasis,
   normalizeStreamStallTimeout,
+  reportPeriod,
   routeReasonLabel,
+  routingNotice,
   statusColor,
 } from './format';
 import GroupOverviewCard from './GroupOverviewCard';
@@ -59,9 +61,9 @@ const ROUTING_KEYS = {
 };
 
 export default function RouteInsightTab() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [minutes, setMinutes] = useState(60);
-  const [hours, setHours] = useState(24);
+  const [hours, setHours] = useState(1);
   const [modelInput, setModelInput] = useState('');
   const [modelFilter, setModelFilter] = useState('');
   const [groupFilter, setGroupFilter] = useState('');
@@ -70,6 +72,8 @@ export default function RouteInsightTab() {
   const [shadowData, setShadowData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [shadowError, setShadowError] = useState('');
+  const [routingRevision, setRoutingRevision] = useState(0);
   const [routing, setRouting] = useState(null);
   const [saving, setSaving] = useState(false);
   const [stallDraft, setStallDraft] = useState(STREAM_STALL_TIMEOUT_DEFAULT);
@@ -100,21 +104,28 @@ export default function RouteInsightTab() {
     const routingAt = routingGen.current;
     setLoading(true);
     setError('');
-    try {
-      const model = modelFilter
-        ? `&model=${encodeURIComponent(modelFilter)}`
-        : '';
-      const [channels, shadow] = await Promise.all([
-        API.get(`/api/route_insight/channels?minutes=${minutes}${model}`),
-        API.get(`/api/route_insight/shadow?hours=${hours}${model}`),
-      ]);
-      if (current !== generation.current) return;
-      if (!channels.data?.success) throw new Error(channels.data?.message);
-      if (!shadow.data?.success) throw new Error(shadow.data?.message);
-      setChannelData(channels.data.data);
-      setShadowData(shadow.data.data);
+    setShadowError('');
+    const model = modelFilter
+      ? `&model=${encodeURIComponent(modelFilter)}`
+      : '';
+    const loadReport = async (url, apply, reject) => {
+      try {
+        // A refresh after a switch change must not reuse a pre-save response.
+        const { data } = await API.get(url, { disableDuplicate: true });
+        if (current !== generation.current) return;
+        if (!data?.success || !data.data) throw new Error(data?.message);
+        apply(data.data);
+      } catch (failure) {
+        if (current !== generation.current) return;
+        reject(
+          failure?.response?.data?.message || failure?.message || t('加载失败'),
+        );
+      }
+    };
+    const applyChannels = (data) => {
+      setChannelData(data);
       if (routingAt === routingGen.current && !savingRef.current) {
-        const next = channels.data.data.routing;
+        const next = data.routing;
         setRouting(next);
         // Reset any uncommitted draft to the server value, even when the value is unchanged,
         // but only if the input is not currently focused (user may be actively editing).
@@ -126,19 +137,31 @@ export default function RouteInsightTab() {
             next?.stream_stall_timeout_seconds ?? STREAM_STALL_TIMEOUT_DEFAULT,
           );
       }
-    } catch (failure) {
-      if (current !== generation.current) return;
-      setError(
-        failure?.response?.data?.message || failure?.message || t('加载失败'),
-      );
-    } finally {
-      if (current === generation.current) setLoading(false);
-    }
+    };
+    await Promise.all([
+      loadReport(
+        `/api/route_insight/channels?minutes=${minutes}${model}`,
+        applyChannels,
+        (message) => {
+          setChannelData(null);
+          setError(message);
+        },
+      ),
+      loadReport(
+        `/api/route_insight/shadow?hours=${hours}${model}`,
+        setShadowData,
+        (message) => {
+          setShadowData(null);
+          setShadowError(message);
+        },
+      ),
+    ]);
+    if (current === generation.current) setLoading(false);
   }, [minutes, hours, modelFilter, t]);
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, routingRevision]);
 
   const patchRouting = (patch) =>
     setRouting((current) => (current ? { ...current, ...patch } : current));
@@ -169,7 +192,15 @@ export default function RouteInsightTab() {
     if (!beginSave()) return false;
     try {
       await putOption(key, value);
-      patchRouting(patch);
+      if (key === ROUTING_KEYS.health) {
+        // Confirm the applied switch and snapshot together before reporting live routing.
+        generation.current += 1;
+        setChannelData(null);
+        setRouting(null);
+        setRoutingRevision((current) => current + 1);
+      } else {
+        patchRouting(patch);
+      }
       showSuccess(t('保存成功'));
       return true;
     } catch (failure) {
@@ -231,9 +262,7 @@ export default function RouteInsightTab() {
     (row) => !groupFilter || row.group === groupFilter,
   );
 
-  const snapshotAge = channelData?.snapshot_at
-    ? Math.max(0, Math.round(Date.now() / 1000 - channelData.snapshot_at))
-    : null;
+  const notice = routingNotice(t, channelData);
 
   const shadowColumns = [
     { title: t('模型'), dataIndex: 'model' },
@@ -356,12 +385,8 @@ export default function RouteInsightTab() {
 
   return (
     <Space vertical align='start' style={{ width: '100%' }} spacing='medium'>
-      <Banner
-        type='info'
-        description={t(
-          '影子决策只记录智能路由会选哪条线路，不改变调度；样本不足或数据过期视为未知。',
-        )}
-      />
+      {notice && <Banner {...notice} closeIcon={null} />}
+      {error && <Banner type='danger' description={error} />}
       <GroupOverviewCard
         selectedGroup={groupFilter}
         onSelectGroup={selectGroup}
@@ -373,16 +398,18 @@ export default function RouteInsightTab() {
           !root && <Text type='tertiary'>{t('仅超级管理员可修改')}</Text>
         }
       >
-        {routing ? (
+        {error ? (
+          <Button onClick={load} loading={loading}>
+            {t('刷新')}
+          </Button>
+        ) : routing ? (
           <Space vertical align='start' style={{ width: '100%' }}>
             <Space wrap>
               <Switch
                 checked={routing.health_routing_enabled}
                 disabled={!root || saving}
                 onChange={(checked) =>
-                  saveRouting(ROUTING_KEYS.health, checked, {
-                    health_routing_enabled: checked,
-                  })
+                  saveRouting(ROUTING_KEYS.health, checked)
                 }
               />
               <Text strong>{t('智能路由总开关')}</Text>
@@ -559,6 +586,7 @@ export default function RouteInsightTab() {
           onChange={setHours}
           prefix={t('影子决策')}
           optionList={[
+            { value: 1, label: t('最近 1 小时') },
             { value: 24, label: t('最近 24 小时') },
             { value: 168, label: t('最近 7 天') },
             { value: 720, label: t('最近 30 天') },
@@ -570,30 +598,24 @@ export default function RouteInsightTab() {
         <Button onClick={load} loading={loading}>
           {t('刷新')}
         </Button>
-        {snapshotAge != null && (
+        {!!channelData?.snapshot_at && (
           <Text type={channelData?.snapshot_failing ? 'danger' : 'tertiary'}>
-            {channelData?.snapshot_failing
-              ? t('健康快照刷新失败，数据按未知处理')
-              : t('健康快照 {{seconds}} 秒前更新', { seconds: snapshotAge })}
+            {t('快照时间')} ·{' '}
+            {new Date(channelData.snapshot_at * 1000).toLocaleString(
+              i18n.language,
+            )}
+            {channelData.snapshot_failing && ` · ${t('刷新失败')}`}
           </Text>
         )}
       </Space>
-      {channelData && !channelData.enabled && (
-        <Banner
-          type='warning'
-          description={t('路由观测已关闭（ROUTE_INSIGHT_ENABLED=false）')}
-        />
-      )}
-      {channelData && channelData.memory_cache_enabled === false && (
-        <Banner
-          type='warning'
-          description={t(
-            '未启用内存缓存（未配置 Redis 且 MEMORY_CACHE_ENABLED 未开启），影子决策与智能路由不会生效。',
-          )}
-        />
-      )}
-      {error && <Banner type='danger' description={error} />}
       <Card title={t('影子决策对照')} style={{ width: '100%' }}>
+        {shadowError && <Banner type='danger' description={shadowError} />}
+        {shadowData?.start_time && (
+          <Text type='tertiary' size='small'>
+            {t('统计时段')} · {reportPeriod(shadowData, i18n.language)} ·{' '}
+            {t('按小时')}
+          </Text>
+        )}
         <Table
           size='small'
           rowKey='model'

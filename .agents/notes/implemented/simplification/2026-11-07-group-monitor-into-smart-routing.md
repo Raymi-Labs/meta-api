@@ -8,12 +8,12 @@ Status: implemented
 
 ## Decision
 
-[一小时回看](../bug-fix/2026-12-21-route-health-hourly-fallback.md)让不健康渠道浮层和逐次尝试表展示相同的跨组判定依据。分组概览的请求统计窗口保持原值。
+[一小时回看](../bug-fix/2026-12-21-route-health-hourly-fallback.md)让不健康渠道浮层和逐次尝试表展示相同的跨组判定依据。分组和影子统计的[默认时段与实际范围](../bug-fix/2026-12-22-smart-routing-status-and-retry.md)独立于健康判定。
 
 后续调整见[400 排除规则](../bug-fix/2026-12-21-routing-exclude-bad-request.md)。分组概览和模型详情统一排除 400，已排除次数不再标注为用户错误。
 
 - 删除看板 `ChannelMonitorPanel` 及其语言切换测试 `web/scripts/channel-monitor-language.test.jsx`（同时从 `test:site-language` 移除），并清理只被它使用的 11 条界面文案。
-- 智能路由页顶部新增「分组概览」卡片（`web/src/pages/SmartRouting/GroupOverviewCard.jsx`），数据来自新增的管理员接口 `GET /api/route_insight/groups?hours=`（1–168，默认 24）：
+- 智能路由页顶部新增「分组概览」卡片（`web/src/pages/SmartRouting/GroupOverviewCard.jsx`），数据来自新增的管理员接口 `GET /api/route_insight/groups?hours=`（1–168，默认 1）：
   - 请求结果用分组健康口径：读 `group_health_half_hour_metrics`，全部模型、全部实例在数据库里按分组求和（`model.SumGroupHealthMetricsByGroup`，一条 `GROUP BY group_name`，三种数据库通用）。同一请求在同组内重试只算一次，明确的用户错误排除并单列，按半小时汇总，含当前半小时。
   - 管理员看全部分组：不按用户可用分组或模型可见性过滤（与用户侧 `/api/health/groups` 不同，故放在 `AdminAuth` 的 `/api/route_insight` 下）；不列 `auto`；分组设置里有但没有样本的分组也列出；有样本但已不在分组设置里的分组标「已不在分组配置中」。
   - 「当前不健康渠道」取线路健康快照（`routeinsight.UnhealthyRoutes`）：健康按渠道 × 模型判定，渠道的能力覆盖其全部分组 × 模型，所以一条不健康线路计入该渠道所在的每个分组；只列启用中的渠道，悬浮显示渠道名、模型和原因。快照过期时显示「—」（未知），不显示为 0。

@@ -74,8 +74,9 @@ func TestRouteInsightGroupsSumAllGroupsAndAttributeUnhealthyChannels(t *testing.
 		return body
 	}
 
-	body := request("?hours=1")
+	body := request("")
 	require.Equal(t, 1, body.Data.Hours)
+	require.Equal(t, 1, request("?hours=invalid").Data.Hours)
 	require.True(t, body.Data.SnapshotFresh)
 	byName := map[string]routeInsightGroupRow{}
 	order := make([]string, 0)
@@ -113,10 +114,12 @@ func TestRouteInsightGroupsSumAllGroupsAndAttributeUnhealthyChannels(t *testing.
 	require.Equal(t, http.StatusOK, w.Code)
 	var channelBody struct {
 		Data struct {
-			Channels []routeInsightChannelRow `json:"channels"`
+			SnapshotFresh bool                     `json:"snapshot_fresh"`
+			Channels      []routeInsightChannelRow `json:"channels"`
 		} `json:"data"`
 	}
 	require.NoError(t, common.Unmarshal(w.Body.Bytes(), &channelBody))
+	require.True(t, channelBody.Data.SnapshotFresh)
 	require.Len(t, channelBody.Data.Channels, 1)
 	channel := channelBody.Data.Channels[0]
 	require.Equal(t, 1.0, *channel.SuccessRate)
@@ -130,4 +133,47 @@ func TestRouteInsightGroupsSumAllGroupsAndAttributeUnhealthyChannels(t *testing.
 
 	require.EqualValues(t, 125, request("?hours=24").Data.Groups[0].RequestCount)
 	require.Equal(t, 168, request("?hours=9999").Data.Hours, "the window is capped at group-health retention")
+}
+
+func TestRouteInsightShadowWindowAndSamples(t *testing.T) {
+	db := useControllerCapacityTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.RouteShadowMetric{}))
+	now := time.Now()
+	name := "shadow-window-" + now.Format("150405.000000000")
+	previous := now.Truncate(time.Hour).Add(-time.Hour)
+	for _, at := range []time.Time{previous.Add(-time.Hour), now} {
+		routeinsight.RecordShadow(routeinsight.ShadowObservation{
+			Model: name, At: at, ActualChannel: 1, Decision: routeinsight.Decision{ChannelID: 2, Tier: []int{2}},
+		})
+	}
+	request := func(query string) {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/route_insight/shadow?model="+name+query, nil)
+		GetRouteInsightShadow(c)
+		var result struct {
+			Data struct {
+				Hours   int                         `json:"hours"`
+				Start   int64                       `json:"start_time"`
+				End     int64                       `json:"end_time"`
+				Bucket  int64                       `json:"bucket_seconds"`
+				Samples []routeinsight.RecentSample `json:"recent_disagreements"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(w.Body.Bytes(), &result))
+		data := result.Data
+		require.EqualValues(t, 3600, data.Bucket)
+		if query == "&hours=9999" {
+			require.Equal(t, 720, data.Hours)
+			require.Len(t, data.Samples, 2, "a short query must not truncate the sample buffer")
+			return
+		}
+		require.Equal(t, 1, data.Hours)
+		require.Equal(t, data.End/data.Bucket*data.Bucket-data.Bucket, data.Start)
+		require.Len(t, data.Samples, 1)
+		require.Equal(t, now.Unix(), data.Samples[0].At)
+	}
+	request("")
+	request("&hours=-1")
+	request("&hours=9999")
 }
