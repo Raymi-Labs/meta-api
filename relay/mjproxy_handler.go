@@ -65,9 +65,8 @@ func RelayMidjourneyImage(c *gin.Context) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		responseBody, _ := io.ReadAll(resp.Body)
 		c.JSON(resp.StatusCode, gin.H{
-			"error": string(responseBody),
+			"error": "图片获取失败，请稍后重试。",
 		})
 		return
 	}
@@ -136,6 +135,32 @@ func RelayMidjourneyNotify(c *gin.Context) *dto.MidjourneyResponse {
 	return nil
 }
 
+func PublicMidjourneyFailure(code int) dto.MidjourneyResponse {
+	message := "任务处理失败，请凭请求 ID 联系支持。"
+	switch code {
+	case 30:
+		message = types.RateLimitMessage
+	case 23:
+		message = "任务队列已满，请稍后再试。"
+	case 24:
+		message = "请求未通过内容安全检查，请调整内容。"
+	case constant.MjErrorUnknown:
+	default:
+		code = constant.MjRequestError
+	}
+	return dto.MidjourneyResponse{Code: code, Description: message}
+}
+
+// Do not change the submission or settlement outcome. Only a confirmed
+// acceptance can carry the original task result (including an upload array).
+func writeMidjourneyFailure(c *gin.Context, status, code int) bool {
+	if status == http.StatusOK && (code == 1 || code == 21 || code == 22) {
+		return false
+	}
+	c.JSON(status, PublicMidjourneyFailure(code))
+	return true
+}
+
 func applyMidjourneyRateLimitMetadata(c *gin.Context, result *dto.MidjourneyResponseWithStatusCode) {
 	if c == nil || result == nil || result.UpstreamStatusCode != http.StatusTooManyRequests {
 		return
@@ -171,7 +196,24 @@ func applyMidjourneyRateLimitMetadata(c *gin.Context, result *dto.MidjourneyResp
 	}
 }
 
-func coverMidjourneyTaskDto(c *gin.Context, originTask *model.Midjourney) (midjourneyTask dto.MidjourneyDto) {
+// PublicMidjourneyTask also covers historical records. Polling and settlement
+// keep the original provider description and status.
+func PublicMidjourneyTask(task model.Midjourney) model.Midjourney {
+	task.ChannelId = 0
+	task.Description = ""
+	if task.Status == "FAILURE" || task.FailReason != "" {
+		task.FailReason = "绘图任务失败，请凭任务 ID 联系支持。"
+		if task.Code != 0 && task.Code != 1 && task.Code != 21 && task.Code != 22 {
+			task.MjId = ""
+		}
+		task.Properties, task.Buttons, task.ImageUrl, task.VideoUrl, task.VideoUrls = "", "", "", "", ""
+		task.State = ""
+	}
+	return task
+}
+
+func coverMidjourneyTaskDto(c *gin.Context, source *model.Midjourney) (midjourneyTask dto.MidjourneyDto) {
+	originTask := PublicMidjourneyTask(*source)
 	midjourneyTask.MjId = originTask.MjId
 	midjourneyTask.Progress = originTask.Progress
 	midjourneyTask.PromptEn = originTask.PromptEn
@@ -322,6 +364,9 @@ func RelaySwapFace(c *gin.Context, info *relaycommon.RelayInfo) *dto.MidjourneyR
 	if err != nil {
 		return service.MidjourneyErrorWrapper(constant.MjRequestError, "insert_midjourney_task_failed")
 	}
+	if writeMidjourneyFailure(c, mjResp.StatusCode, midjResponse.Code) {
+		return nil
+	}
 	c.Writer.WriteHeader(mjResp.StatusCode)
 	respBody, err := common.Marshal(midjResponse)
 	if err != nil {
@@ -359,6 +404,9 @@ func RelayMidjourneyTaskImageSeed(c *gin.Context) *dto.MidjourneyResponse {
 		return &midjResponseWithStatus.Response
 	}
 	midjResponse := &midjResponseWithStatus.Response
+	if writeMidjourneyFailure(c, midjResponseWithStatus.StatusCode, midjResponse.Code) {
+		return nil
+	}
 	c.Writer.WriteHeader(midjResponseWithStatus.StatusCode)
 	respBody, err := common.Marshal(midjResponse)
 	if err != nil {
@@ -703,6 +751,9 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 		}
 	}
 
+	if writeMidjourneyFailure(c, midjResponseWithStatus.StatusCode, midjResponse.Code) {
+		return nil
+	}
 	if midjResponse.Code == 22 { //22-排队中，说明任务已存在
 		//修改返回值
 		newBody := strings.Replace(string(responseBody), `"code":22`, `"code":1`, -1)
@@ -861,6 +912,9 @@ func relayEnterpriseMJSubmit(c *gin.Context, info *relaycommon.RelayInfo, action
 		model.RecordConsumeLog(c, info.UserId, model.RecordConsumeLogParams{ChannelId: info.ChannelId, ModelName: service.CovertMjpActionToModelName(action), TokenName: c.GetString("token_name"), Quota: task.Quota, Content: action, TokenId: info.TokenId, Group: info.UsingGroup, Other: other})
 		model.UpdateUserRequestCount(info.UserId)
 		model.UpdateChannelUsedQuota(info.ChannelId, task.Quota)
+	}
+	if writeMidjourneyFailure(c, response.StatusCode, result.Code) {
+		return nil
 	}
 	// Preserve protocol bodies (especially upload's array result) and the existing
 	// accepted/queued compatibility normalization.

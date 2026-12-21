@@ -142,3 +142,17 @@ func TestLogExportRejectsDisappearingRows(t *testing.T) {
 	require.ErrorContains(t, err, "日志记录已变化")
 	require.Equal(t, 250, written)
 }
+
+func TestLogExportFailureAudience(t *testing.T) {
+	db := setupLogExportDB(t)
+	require.NoError(t, db.Create(&model.Log{UserId: 1, CreatedAt: 100, Type: model.LogTypeError, RequestId: "local-request", Content: "上游 fixture-private", Other: `{"request_failure":true,"failure_category":"rate_limit","failure_reason":"上游 fixture-private","error_code":"upstream_error"}`}).Error)
+	user := callLogExport(t, 1, false, "")
+	require.Equal(t, 200, user.Code)
+	require.Contains(t, user.Body.String(), "local-request")
+	require.Contains(t, user.Body.String(), "限流")
+	require.NotContains(t, user.Body.String(), "上游")
+	require.NotContains(t, user.Body.String(), "fixture-private")
+	admin := callLogExport(t, 9, true, "")
+	require.Equal(t, 200, admin.Code)
+	require.Contains(t, admin.Body.String(), "fixture-private")
+}

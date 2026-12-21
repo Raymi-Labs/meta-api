@@ -19,7 +19,7 @@ func referenceRequestError(err error) *dto.TaskError {
 // The shared task DTO remains string-based for other video providers.
 func normalizeReferenceImage(payload map[string]any) (string, error) {
 	if _, exists := payload["images"]; exists {
-		return "", fmt.Errorf("xAI first-frame input uses image.url or input_reference, not images")
+		return "", fmt.Errorf("First-frame input uses image.url or input_reference, not images")
 	}
 	reference := ""
 	for _, field := range []string{"image", "input_reference"} {

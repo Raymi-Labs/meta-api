@@ -95,17 +95,7 @@ func extendChannelRateLimitLocalCooldown(channelID int, cooldown time.Duration, 
 	}
 	channelRateLimitCooldownMu.Unlock()
 
-	if common.RedisEnabled && common.RDB != nil {
-		_, _ = common.RDB.Eval(context.Background(), `
-local current_ttl = redis.call('PTTL', KEYS[1])
-local requested_ttl = tonumber(ARGV[2])
-if current_ttl < requested_ttl then
-    redis.call('PSETEX', KEYS[1], requested_ttl, ARGV[1])
-    return requested_ttl
-end
-return current_ttl
-`, []string{channelRateLimitCooldownKey(channelID)}, channelRateLimitCooldownReason, cooldown.Milliseconds()).Result()
-	}
+	extendRedisRateLimit(channelRateLimitCooldownKey(channelID), cooldown)
 	remaining := time.Until(until)
 	if remaining < 0 {
 		return 0
@@ -142,4 +132,18 @@ func resetChannelRateLimitCooldownForTest() {
 	channelRateLimitCooldownMu.Lock()
 	channelRateLimitLocalCooldown = map[int]time.Time{}
 	channelRateLimitCooldownMu.Unlock()
+}
+
+func extendRedisRateLimit(key string, cooldown time.Duration) {
+	if common.RedisEnabled && common.RDB != nil {
+		_, _ = common.RDB.Eval(context.Background(), `
+local current_ttl = redis.call('PTTL', KEYS[1])
+local requested_ttl = tonumber(ARGV[2])
+if current_ttl < requested_ttl then
+    redis.call('PSETEX', KEYS[1], requested_ttl, ARGV[1])
+    return requested_ttl
+end
+return current_ttl
+`, []string{key}, channelRateLimitCooldownReason, cooldown.Milliseconds()).Result()
+	}
 }

@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"mime"
 	"net/http"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -29,12 +31,26 @@ func OpenaiTTSHandler(c *gin.Context, resp *http.Response, info *relaycommon.Rel
 	usage := &dto.Usage{}
 	usage.PromptTokens = info.GetEstimatePromptTokens()
 	usage.TotalTokens = info.GetEstimatePromptTokens()
-	for k, v := range resp.Header {
-		c.Writer.Header().Set(k, v[0])
+	protect := service.UseProviderOutputPolicy(info)
+	invalidAudio := false
+	if protect {
+		ct, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+		invalidAudio = strings.HasPrefix(ct, "text/") || ct == "application/json" || strings.HasSuffix(ct, "+json")
+		if info.IsStream {
+			ct = "text/event-stream"
+		} else if !strings.HasPrefix(ct, "audio/") {
+			ct = "application/octet-stream"
+		}
+		c.Header("Content-Type", ct)
+	} else {
+		for k, v := range resp.Header {
+			c.Writer.Header().Set(k, v[0])
+		}
 	}
 	c.Writer.WriteHeader(resp.StatusCode)
 
 	if info.IsStream {
+		failureSent := false
 		helper.StreamScannerHandler(c, resp, info, func(data string) bool {
 			if service.SundaySearch(data, "usage") {
 				var simpleResponse dto.SimpleResponse
@@ -47,6 +63,13 @@ func OpenaiTTSHandler(c *gin.Context, resp *http.Response, info *relaycommon.Rel
 					usage.CompletionTokens = simpleResponse.OutputTokens
 					usage.TotalTokens = simpleResponse.TotalTokens
 				}
+			}
+			if failureSent {
+				return true
+			}
+			if protect && service.ProviderFailure(common.StringToByteSlice(data)) {
+				data = string(service.PublicProviderFailure(info, common.StringToByteSlice(data)))
+				failureSent = true
 			}
 			_ = helper.StringData(c, data)
 			return true
@@ -61,9 +84,14 @@ func OpenaiTTSHandler(c *gin.Context, resp *http.Response, info *relaycommon.Rel
 			return usage
 		}
 
+		output := bodyBytes
+		if protect && (invalidAudio || service.ProviderFailure(bodyBytes)) {
+			c.Header("Content-Type", "application/json")
+			output = service.PublicProviderFailure(info, bodyBytes)
+		}
 		// 写入响应到客户端
 		c.Writer.WriteHeaderNow()
-		_, err = c.Writer.Write(bodyBytes)
+		_, err = c.Writer.Write(output)
 		if err != nil {
 			logger.LogError(c, fmt.Sprintf("failed to write TTS response: %v", err))
 		}
@@ -119,7 +147,23 @@ func OpenaiSTTHandler(c *gin.Context, resp *http.Response, info *relaycommon.Rel
 		return types.NewOpenAIError(err, types.ErrorCodeReadResponseBodyFailed, http.StatusInternalServerError), nil
 	}
 	// 写入新的 response body
-	service.IOCopyBytesGracefully(c, resp, responseBody)
+	if service.UseProviderOutputPolicy(info) {
+		ct, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+		if ct == "text/html" || service.ProviderFailure(responseBody) {
+			ct = "application/json"
+			output := service.PublicProviderFailure(info, responseBody)
+			c.Data(resp.StatusCode, ct, output)
+		} else {
+			switch ct {
+			case "application/json", "text/plain", "text/vtt", "application/x-subrip":
+			default:
+				ct = "text/plain"
+			}
+			c.Data(resp.StatusCode, ct, responseBody)
+		}
+	} else {
+		service.IOCopyBytesGracefully(c, resp, responseBody)
+	}
 
 	var responseData struct {
 		Usage *dto.Usage `json:"usage"`

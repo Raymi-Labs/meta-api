@@ -93,6 +93,11 @@ func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskErr
 	if ch.Status != common.ChannelStatusEnabled {
 		return service.TaskErrorWrapperLocal(errors.New("the channel of the origin task is disabled"), "task_channel_disable", http.StatusBadRequest)
 	}
+	// The xAI adaptor only submits new generations. A locked remix would
+	// bypass model selection and cannot carry the original video ID upstream.
+	if ch.Type == constant.ChannelTypeXai && info.Action == constant.TaskActionRemix {
+		return service.TaskErrorWrapperLocal(errors.New("Remix is not supported for this video"), "unsupported_remix", http.StatusBadRequest)
+	}
 	info.LockedChannel = ch
 
 	if originTask.ChannelId != info.ChannelId {
@@ -663,6 +668,14 @@ func TaskModel2Dto(task *model.Task) *dto.TaskDto {
 func PublicTaskModel2Dto(task *model.Task) *dto.TaskDto {
 	out := TaskModel2Dto(task)
 	if _, ok := GetTaskAdaptor(task.Platform).(channel.OpenAIVideoConverter); !ok {
+		out.ChannelId = 0
+		out.Properties = model.Properties{OriginModelName: task.Properties.OriginModelName}
+		out.FailReason, out.ResultURL, out.Data = "", "", nil
+		if task.Status == model.TaskStatusFailure || task.FailReason != "" {
+			out.FailReason = "任务处理失败，请凭任务 ID 联系支持。"
+		} else if task.Platform == constant.TaskPlatformSuno {
+			out.Data = publicSunoData(task.Data)
+		}
 		return out
 	}
 	out.ChannelId = 0

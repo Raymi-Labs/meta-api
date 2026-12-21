@@ -33,10 +33,8 @@ func GetSelfContentSafetyState(c *gin.Context) {
 	}
 	if latest := state.LatestViolation; latest != nil {
 		data["latest_violation"] = gin.H{
-			"error_type": latest.ErrorType, "error_code": latest.ErrorCode,
-			"official_message": latest.OfficialMessage, "fine_category": latest.FineCategory,
+			"fine_category": latest.FineCategory,
 			"reason_source": latest.ReasonSource, "reason_confidence": latest.ReasonConfidence,
-			"reason_summary": latest.ReasonSummary, "classifier_version": latest.ClassifierVersion,
 			"model_name": latest.ModelName, "is_stream": latest.IsStream,
 			"created_at": latest.CreatedAt, "window_count": latest.WindowCount,
 			"burst_count": latest.BurstCount, "cooldown_until": latest.CooldownUntil,

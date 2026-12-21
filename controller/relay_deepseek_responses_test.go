@@ -271,8 +271,10 @@ func TestRelayDeepSeekResponsesStateAndErrors(t *testing.T) {
 			} else {
 				require.Equal(t, status, w.Code, w.Body.String())
 			}
-			require.Contains(t, w.Body.String(), "original DeepSeek fixture error")
-			require.Contains(t, w.Body.String(), "fixture_error")
+			require.NotContains(t, w.Body.String(), "original DeepSeek fixture error")
+			require.Contains(t, w.Body.String(), `"error":`)
+			require.NotContains(t, w.Header().Get("X-Request-ID"), "deepseek-upstream-fixture")
+			require.NotContains(t, w.Body.String(), "fixture_error")
 			f.take(t)
 			require.Empty(t, f.requests)
 		})
@@ -290,7 +292,9 @@ func TestRelayDeepSeekResponsesStreamFailure(t *testing.T) {
 			})
 			w := f.relay(t, `{"model":"deepseek-flash","input":"OK","stream":true}`)
 			require.Contains(t, w.Body.String(), "event: response."+terminal)
-			require.Contains(t, w.Body.String(), "original stream failure")
+			require.NotContains(t, w.Body.String(), "original stream failure")
+			require.NotContains(t, w.Body.String(), "fixture_error")
+			require.Contains(t, w.Body.String(), "fixture reasoning")
 			require.NotContains(t, w.Body.String(), "event: response.completed")
 			f.take(t)
 			require.Empty(t, f.requests, "never replay after reasoning output")

@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -176,6 +177,8 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	var secondLastStreamData string // 存储倒数第二个stream data，用于音频模型
 	var terminalError *types.NewAPIError
 	var completed bool
+	protectOutput := info.RelayFormat == types.RelayFormatOpenAI && service.UseProviderOutputPolicy(info)
+	failureSent := false
 	var claudeTerminal *dto.ChatCompletionsStreamResponse
 	// Only terminal metadata is deferred for Messages; content never waits for
 	// another upstream block. Gemini keeps its existing conversion behavior.
@@ -205,7 +208,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 			data = string(kimiUsageEvidence.normalize(info, []byte(data)))
 			if eventError := chatCompletionsStreamEventError(data); eventError != nil {
 				terminalError = eventError
-				private := eventError.PrivateAvailabilityMessage() != ""
+				private := protectOutput || eventError.PrivateAvailabilityMessage() != ""
 				if service.IsContentSafetyPolicyError(eventError) {
 					terminalError = service.NormalizeContentSafetyPolicyError(eventError)
 					if !private && info.RelayFormat == types.RelayFormatOpenAI {
@@ -263,6 +266,16 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 					return false
 				}
 			} else if immediate {
+				if protectOutput && (failureSent || service.ProviderFailure(common.StringToByteSlice(data))) {
+					if !failureSent {
+						failureSent = true
+						if err := helper.StringData(c, string(service.PublicProviderFailure(info, common.StringToByteSlice(data)))); err != nil {
+							return false
+						}
+					}
+					// Keep collecting usage, without emitting a synthetic success.
+					return true
+				}
 				out, err := filterChatStreamUsage(data, info.ShouldIncludeUsage)
 				if err == nil && out != "" {
 					err = HandleStreamFormat(c, info, out, info.ChannelSetting.ForceFormat, thinkToContent)
@@ -352,6 +365,9 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	}
 	applyUsagePostProcessing(info, usage, common.StringToByteSlice(usageData))
 
+	if failureSent {
+		return usage, nil
+	}
 	if info.RelayFormat == types.RelayFormatClaude {
 		if claudeTerminal == nil {
 			claudeTerminal = &dto.ChatCompletionsStreamResponse{
@@ -492,7 +508,7 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 		responseBody = geminiRespStr
 	}
 
-	service.IOCopyBytesGracefully(c, resp, responseBody)
+	service.CopyProviderJSON(c, info, resp, responseBody)
 
 	return &simpleResponse.Usage, nil
 }
@@ -675,8 +691,14 @@ func OpenaiHandlerWithUsage(c *gin.Context, info *relaycommon.RelayInfo, resp *h
 	}
 
 	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") || strings.HasPrefix(strings.TrimSpace(string(responseBody)), "data:") {
-		service.IOCopyBytesGracefully(c, resp, responseBody)
-		return &dto.Usage{}, nil
+		if !service.UseProviderOutputPolicy(info) {
+			service.IOCopyBytesGracefully(c, resp, responseBody)
+			return &dto.Usage{}, nil
+		}
+		// Some image endpoints return SSE even for a non-stream request.
+		stream := *resp
+		stream.Body = io.NopCloser(bytes.NewReader(responseBody))
+		return handleImageEvents(c, info, &stream)
 	}
 
 	var usageResp dto.SimpleResponse
@@ -700,7 +722,7 @@ func OpenaiHandlerWithUsage(c *gin.Context, info *relaycommon.RelayInfo, resp *h
 			info.ImageResponseCount = &count
 		}
 	}
-	service.IOCopyBytesGracefully(c, resp, responseBody)
+	service.CopyProviderJSON(c, info, resp, responseBody)
 
 	normalizeOpenAIUsage(&usageResp.Usage)
 	applyUsagePostProcessing(info, &usageResp.Usage, responseBody)
@@ -743,6 +765,11 @@ func OpenaiImageStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp 
 		return OpenaiImageJSONAsStreamHandler(c, info, resp)
 	}
 
+	return handleImageEvents(c, info, resp)
+}
+
+func handleImageEvents(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
+	protectOutput := service.UseProviderOutputPolicy(info)
 	usage := &dto.Usage{}
 	var lastStreamData []byte
 
@@ -750,12 +777,15 @@ func OpenaiImageStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp 
 		raw := common.StringToByteSlice(data)
 		lastStreamData = raw
 
-		shouldContinue := true
-		if isOpenAIImageStreamErrorEvent(raw) {
-			if info != nil && info.StreamStatus != nil {
-				info.StreamStatus.RecordError(extractOpenAIImageStreamErrorMessage(raw))
-			}
-			shouldContinue = false
+		var partial string
+		var failed bool
+		if protectOutput {
+			partial, failed = imageFailureEvent(raw)
+		} else {
+			failed = isOpenAIImageStreamErrorEvent(raw)
+		}
+		if failed && info != nil && info.StreamStatus != nil {
+			info.StreamStatus.RecordError(extractOpenAIImageStreamErrorMessage(raw))
 		}
 
 		var usageResp dto.SimpleResponse
@@ -766,6 +796,14 @@ func OpenaiImageStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp 
 			}
 		}
 
+		if protectOutput && (failed || partial != "") {
+			event := partial
+			if event == "" {
+				event = "error"
+			}
+			// Partial failures must not end a batch or hide its final usage.
+			raw = []byte(`{"type":"` + event + `","error":{"code":"image_generation_failed","message":"Image generation failed"}}`)
+		}
 		if err := writeOpenaiImageStreamChunk(c, raw); err != nil {
 			if info != nil && info.StreamStatus != nil {
 				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, err)
@@ -773,7 +811,7 @@ func OpenaiImageStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp 
 			return false
 		}
 
-		return shouldContinue
+		return !failed
 	})
 
 	if info != nil && info.StreamStatus != nil && info.StreamStatus.EndReason == relaycommon.StreamEndReasonDone {
@@ -813,6 +851,24 @@ func isOpenAIImageStreamErrorEvent(data []byte) bool {
 		return false
 	}
 	return payloadType == "error" || payloadType == "upstream_error" || len(payload.Error) > 0
+}
+
+func imageFailureEvent(data []byte) (partial string, failed bool) {
+	var payload struct {
+		Type  string          `json:"type"`
+		Error json.RawMessage `json:"error"`
+	}
+	if common.Unmarshal(data, &payload) != nil {
+		return "", true
+	}
+	switch t := strings.ToLower(strings.TrimSpace(payload.Type)); t {
+	case "image_generation.partial_failed", "image_edit.partial_failed":
+		return t, false
+	case "error", "upstream_error", "image_generation.failed", "image_edit.failed":
+		return "", true
+	default:
+		return "", len(payload.Error) > 0 && string(payload.Error) != "null"
+	}
 }
 
 func extractOpenAIImageStreamErrorMessage(data []byte) string {

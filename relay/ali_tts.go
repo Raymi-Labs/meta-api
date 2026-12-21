@@ -41,7 +41,7 @@ func AliTTSHelper(c *gin.Context, info *relaycommon.RelayInfo, request *dto.Audi
 	// Settle confirmed usage even on cancellation/partial failure. BillingSession
 	// is idempotent, so the controller's failure refund cannot undo this charge.
 	if apiErr == nil || (usage != nil && usage.TotalTokens > 0) {
-		content := "阿里云 TTS 上游累计用量；每连接结算一次"
+		content := "语音合成累计用量；每连接结算一次"
 		if info.UpstreamModelName != "qwen-audio-3.1-tts-flash" {
 			content += "；输入单位为计费字符"
 		}

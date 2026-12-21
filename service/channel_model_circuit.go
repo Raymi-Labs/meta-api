@@ -141,3 +141,23 @@ func resetChannelModelCircuitForTest() {
 	channelModelLocalCircuit = map[string]time.Time{}
 	channelModelCircuitMu.Unlock()
 }
+
+// Unlike a fixed-duration circuit, repeated Retry-After values can extend
+// this deadline but must never shorten an existing model cooldown.
+func extendModelRateLimit(channelID int, name string, ttl time.Duration) time.Duration {
+	return extendCircuitDeadline(channelModelCircuitKey(channelID, name), ttl)
+}
+
+func extendCircuitDeadline(key string, ttl time.Duration) time.Duration {
+	now := time.Now()
+	until := now.Add(ttl)
+	channelModelCircuitMu.Lock()
+	if old := channelModelLocalCircuit[key]; old.After(until) {
+		until = old
+	} else {
+		channelModelLocalCircuit[key] = until
+	}
+	channelModelCircuitMu.Unlock()
+	extendRedisRateLimit(key, until.Sub(now))
+	return until.Sub(now)
+}

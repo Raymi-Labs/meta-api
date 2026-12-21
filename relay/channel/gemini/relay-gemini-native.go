@@ -17,6 +17,18 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// Keep the native block signal, without provider text or diagnostic fields.
+func publicPromptBlock(feedback *dto.GeminiChatPromptFeedback) []byte {
+	reason := *feedback.BlockReason
+	switch reason {
+	case "SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "IMAGE_SAFETY", "MODEL_ARMOR":
+	default:
+		reason = "OTHER"
+	}
+	data, _ := common.Marshal(gin.H{"promptFeedback": gin.H{"blockReason": reason}})
+	return data
+}
+
 func GeminiTextGenerationHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
 	defer service.CloseResponseBodyGracefully(resp)
 
@@ -40,12 +52,14 @@ func GeminiTextGenerationHandler(c *gin.Context, info *relaycommon.RelayInfo, re
 	info.ObserveResponseModel(geminiResponse.ModelVersion)
 	if len(geminiResponse.Candidates) == 0 && geminiResponse.PromptFeedback != nil && geminiResponse.PromptFeedback.BlockReason != nil {
 		common.SetContextKey(c, constant.ContextKeyAdminRejectReason, fmt.Sprintf("gemini_block_reason=%s", *geminiResponse.PromptFeedback.BlockReason))
+		if service.UseProviderOutputPolicy(info) {
+			responseBody = publicPromptBlock(geminiResponse.PromptFeedback)
+		}
 	}
-
 	// 计算使用量（基于 UsageMetadata）
 	usage := buildUsageFromGeminiMetadata(geminiResponse.UsageMetadata, info.GetEstimatePromptTokens())
 
-	service.IOCopyBytesGracefully(c, resp, responseBody)
+	service.CopyProviderJSON(c, info, resp, responseBody)
 
 	return &usage, nil
 }
@@ -81,7 +95,7 @@ func NativeGeminiEmbeddingHandler(c *gin.Context, resp *http.Response, info *rel
 	}
 	usage := buildGeminiEmbeddingUsage(c, info, metadata)
 
-	service.IOCopyBytesGracefully(c, resp, responseBody)
+	service.CopyProviderJSON(c, info, resp, responseBody)
 
 	return usage, nil
 }
@@ -89,7 +103,19 @@ func NativeGeminiEmbeddingHandler(c *gin.Context, resp *http.Response, info *rel
 func GeminiTextGenerationStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
 	helper.SetEventStreamHeaders(c)
 
+	protect := service.UseProviderOutputPolicy(info)
+	failed := false
 	return geminiStreamHandler(c, info, resp, func(data string, geminiResponse *dto.GeminiChatResponse) bool {
+		if failed {
+			return true
+		} // Continue reading usage without delivering a second terminal event.
+		if protect && len(geminiResponse.Candidates) == 0 && geminiResponse.PromptFeedback != nil && geminiResponse.PromptFeedback.BlockReason != nil {
+			failed = true
+			data = string(publicPromptBlock(geminiResponse.PromptFeedback))
+		} else if protect && service.ProviderFailure(common.StringToByteSlice(data)) {
+			failed = true
+			data = string(service.PublicProviderFailure(info, common.StringToByteSlice(data)))
+		}
 		err := helper.StringData(c, data)
 		if err != nil {
 			logger.LogError(c, "failed to write stream data: "+err.Error())

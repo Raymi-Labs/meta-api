@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 )
@@ -70,7 +71,7 @@ func FinishChatStreamError(c *gin.Context, info *relaycommon.RelayInfo, apiErr *
 		return apiErr
 	}
 	if !common.GetContextKeyBool(c, constant.ContextKeyResponsesStreamErrorWritten) && c.Request.Context().Err() == nil {
-		clientError := apiErr.ForClient(c.GetString(common.RequestIdKey))
+		clientError := service.ClientRelayError(info, apiErr, c.GetString(common.RequestIdKey))
 		switch info.RelayFormat {
 		case types.RelayFormatClaude:
 			_ = helper.ClaudeData(c, dto.ClaudeResponse{Type: "error", Error: clientError.ToClaudeError()})

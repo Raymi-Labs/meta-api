@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -390,7 +391,15 @@ func RelayTTS(c *gin.Context, info *relaycommon.RelayInfo, request *dto.AudioReq
 					return nil, fail(errors.New("result before task-started"))
 				}
 			case "task-failed":
-				_ = writeOutput(frame.kind, frame.data)
+				if client != nil && connected {
+					var public ttsEvent
+					public.Header.Event, public.Header.TaskID = "task-failed", state.id
+					public.Header.ErrorCode, public.Header.Message = "speech_failed", "语音合成失败，请检查已收到的音频。"
+					if writeTTSEvent(client, public) == nil {
+						// Suppress the controller's second, protocol-incompatible error frame.
+						common.SetContextKey(c, constant.ContextKeyResponsesStreamErrorWritten, true)
+					}
+				}
 				return nil, fail(fmt.Errorf("Ali TTS task failed (%s): %s", event.Header.ErrorCode, event.Header.Message))
 			case "task-finished":
 				if !state.finishing {

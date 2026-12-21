@@ -30,22 +30,6 @@ func IsContentSafetyRecordOnlyGroup(group string) bool {
 	return group == ContentSafetyRecordOnlyGroup
 }
 
-var contentSafetyPolicyCodes = map[string]struct{}{
-	"content_filter":                  {},
-	"content_policy":                  {},
-	"content_policy_violation":        {},
-	"cyber_policy":                    {},
-	"moderation_blocked":              {},
-	"policy_violation":                {},
-	"prompt_blocked":                  {},
-	"prohibited_content":              {},
-	"responsible_ai_policy_violation": {},
-	"safety":                          {},
-	"blocked_by_safety":               {},
-	"safety_policy_violation":         {},
-	"safety_violation":                {},
-}
-
 func IsContentSafetyPolicyError(err *types.NewAPIError) bool {
 	if err == nil {
 		return false
@@ -60,8 +44,7 @@ func IsContentSafetyPolicyError(err *types.NewAPIError) bool {
 }
 
 func IsContentSafetyPolicyCode(code string) bool {
-	_, ok := contentSafetyPolicyCodes[strings.ToLower(strings.TrimSpace(code))]
-	return ok
+	return types.IsContentSafetyPolicyCode(code)
 }
 
 // NormalizeContentSafetyPolicyError preserves the upstream error while making
@@ -141,7 +124,7 @@ func canonicalContentSafetyPolicyCode(err *types.NewAPIError) string {
 	oai := err.ToOpenAIError()
 	for _, candidate := range []string{string(err.GetErrorCode()), fmt.Sprintf("%v", oai.Code), oai.Type} {
 		candidate = strings.ToLower(strings.TrimSpace(candidate))
-		if _, ok := contentSafetyPolicyCodes[candidate]; ok {
+		if IsContentSafetyPolicyCode(candidate) {
 			return candidate
 		}
 	}
@@ -186,11 +169,11 @@ func recordContentSafetyUserNotice(result *model.ContentSafetyEnforcementResult)
 	var content string
 	switch result.Violation.Action {
 	case model.ContentSafetyActionCooldownStarted:
-		content = fmt.Sprintf("内容安全冷静期已开始：10 分钟内连续 %d 次请求被上游策略拒绝，模型请求将暂停 10 分钟。30 天历史累计 %d 次；不会自动永久停用，重复冷静期将提交管理员复核。", result.Violation.BurstCount, count)
+		content = fmt.Sprintf("内容安全冷静期已开始：10 分钟内连续 %d 次请求未通过内容安全检查，模型请求将暂停 10 分钟。30 天历史累计 %d 次；不会自动永久停用，重复冷静期将提交管理员复核。", result.Violation.BurstCount, count)
 	case model.ContentSafetyActionCooldownActive:
 		content = fmt.Sprintf("内容安全事件已记录：该请求与并发请求重叠在已开始的冷静期内。30 天历史累计 %d 次，冷静期不会因此延长。", count)
 	default:
-		content = fmt.Sprintf("重要内容安全警告：上游明确拒绝了本次请求。当前 10 分钟窗口为 %d/%d，达到 %d 次将进入 10 分钟冷静期；30 天历史累计 %d 次。该记录不等同于认定主观恶意。", result.Violation.BurstCount, ContentSafetyPolicyBurstThreshold, ContentSafetyPolicyBurstThreshold, count)
+		content = fmt.Sprintf("重要内容安全警告：本次请求未通过内容安全检查。当前 10 分钟窗口为 %d/%d，达到 %d 次将进入 10 分钟冷静期；30 天历史累计 %d 次。该记录不等同于认定主观恶意。", result.Violation.BurstCount, ContentSafetyPolicyBurstThreshold, ContentSafetyPolicyBurstThreshold, count)
 	}
 	model.RecordLog(result.Violation.UserId, model.LogTypeSystem, content)
 }

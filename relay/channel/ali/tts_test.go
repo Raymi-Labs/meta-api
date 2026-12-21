@@ -317,3 +317,66 @@ func TestAliTTSCommandsKeepEmptyInputAndReserveBeforeText(t *testing.T) {
 		t.Fatal("cancel was not sent")
 	}
 }
+
+func TestAliTTSDuplexPublicFailure(t *testing.T) {
+	service.InitHttpClient()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u := websocket.Upgrader{}
+		conn, err := u.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetReadDeadline(time.Now().Add(4 * time.Second))
+		run, err := readTTSTest(conn)
+		if err != nil {
+			return
+		}
+		event := ttsEvent{}
+		event.Header.Event, event.Header.TaskID = "task-failed", run.Header.TaskID
+		event.Header.Message, event.Header.ErrorCode = "上游 private-detail", "private-code"
+		event.Payload.Parameters = map[string]any{"detail": "private-field"}
+		_ = writeTTSEvent(conn, event)
+	}))
+	defer upstream.Close()
+	result := make(chan *types.NewAPIError, 1)
+	r := gin.New()
+	r.GET("/", func(c *gin.Context) {
+		u := websocket.Upgrader{}
+		conn, err := u.Upgrade(c.Writer, c.Request, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		info := ttsTestInfo(upstream.URL)
+		info.ClientWs = conn
+		_, e := RelayTTS(c, info, nil, nil)
+		result <- e
+	})
+	gateway := httptest.NewServer(r)
+	defer gateway.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(gateway.URL, "http")+"/", nil)
+	require.NoError(t, err)
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	run := taskCommand("run-task", "user-task")
+	run.Payload.Model = "voice-model"
+	run.Payload.TaskGroup = "audio"
+	run.Payload.Task = "tts"
+	run.Payload.Function = "SpeechSynthesizer"
+	run.Payload.Parameters = map[string]any{"voice": "saved"}
+	require.NoError(t, writeTTSEvent(conn, run))
+	_, data, err := conn.ReadMessage()
+	require.NoError(t, err)
+	require.Contains(t, string(data), "task-failed")
+	require.Contains(t, string(data), "user-task")
+	require.NotContains(t, string(data), "private-")
+	require.NotContains(t, string(data), "上游")
+	select {
+	case e := <-result:
+		require.NotNil(t, e)
+		require.Contains(t, e.Error(), "private-detail")
+	case <-time.After(5 * time.Second):
+		t.Fatal("TTS handler did not finish")
+	}
+}
