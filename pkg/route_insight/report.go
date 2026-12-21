@@ -9,20 +9,21 @@ import (
 )
 
 type ChannelReport struct {
-	ChannelID     int          `json:"channel_id"`
-	Group         string       `json:"group"`
-	Model         string       `json:"model"`
-	ProbeWindow   Window       `json:"probe_window"`
-	Window        Window       `json:"window"`
-	SuccessRate   *float64     `json:"success_rate"`
-	WilsonLower   *float64     `json:"success_lower_bound"`
-	TTFTP50Ms     *int64       `json:"ttft_p50_ms"`
-	TTFTP95Ms     *int64       `json:"ttft_p95_ms"`
-	DurationP50Ms *int64       `json:"duration_p50_ms"`
-	DurationP95Ms *int64       `json:"duration_p95_ms"`
-	TTFTSamples   int64        `json:"ttft_samples"`
-	CurrentStatus HealthStatus `json:"current_status"`
-	CurrentReason string       `json:"current_reason"`
+	ChannelID        int          `json:"channel_id"`
+	Group            string       `json:"group"`
+	Model            string       `json:"model"`
+	ProbeWindow      Window       `json:"probe_window"`
+	Window           Window       `json:"window"`
+	SuccessRate      *float64     `json:"success_rate"`
+	WilsonLower      *float64     `json:"success_lower_bound"`
+	TTFTP50Ms        *int64       `json:"ttft_p50_ms"`
+	TTFTP95Ms        *int64       `json:"ttft_p95_ms"`
+	DurationP50Ms    *int64       `json:"duration_p50_ms"`
+	DurationP95Ms    *int64       `json:"duration_p95_ms"`
+	TTFTSamples      int64        `json:"ttft_samples"`
+	CurrentStatus    HealthStatus `json:"current_status"`
+	CurrentReason    string       `json:"current_reason"`
+	CurrentRateBasis *RateBasis   `json:"current_rate_basis,omitempty"`
 	// Current 15-minute first-token P75 of this route and of the same model's
 	// other channels, when both have enough samples.
 	CurrentTTFTP75Ms *int64 `json:"current_ttft_p75_ms,omitempty"`
@@ -66,7 +67,7 @@ func ChannelReports(ctx context.Context, now time.Time, minutes int, modelName s
 		report := ChannelReport{ChannelID: k.channelID, Group: k.group, Model: k.model, Window: *w, ProbeWindow: probeWindows[k],
 			SuccessRate: w.SuccessRate(), TTFTP50Ms: w.TTFT.Quantile(0.5), TTFTP95Ms: w.TTFT.Quantile(0.95),
 			DurationP50Ms: w.Duration.Quantile(0.5), DurationP95Ms: w.Duration.Quantile(0.95), TTFTSamples: w.TTFT.Count(),
-			CurrentStatus: current.Status, CurrentReason: current.Reason,
+			CurrentStatus: current.Status, CurrentReason: current.Reason, CurrentRateBasis: current.RateBasis,
 			CurrentTTFTP75Ms: current.TTFTP75Ms, PeerTTFTP75Ms: current.PeerTTFTP75Ms}
 		if w.Evidence() > 0 {
 			lower := w.WilsonLower()

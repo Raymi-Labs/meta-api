@@ -170,13 +170,28 @@ func GetAllSatisfiedChannels(group, modelName string, allowedChannels, excludeCh
 	return result, true
 }
 
-// QueryRouteAttemptHistory supplies a bounded channel/model aggregate, not full
-// minute histograms. Tests do not change customers' historical success rate.
-func QueryRouteAttemptHistory(ctx context.Context, start, end int64) ([]RouteAttemptMetric, error) {
-	var rows []RouteAttemptMetric
+// RouteAttemptHistory is a query result. Both windows use the same real
+// attempts across groups and replicas, excluding tests and local rejections.
+type RouteAttemptHistory struct {
+	ChannelID    int
+	ModelName    string
+	HourSuccess  int64
+	HourFailures int64
+	DaySuccess   int64
+	DayFailures  int64
+}
+
+// Collect both windows in the existing daily scan without loading histograms.
+func QueryRouteAttemptHistory(ctx context.Context, now time.Time) ([]RouteAttemptHistory, error) {
+	var rows []RouteAttemptHistory
+	hourStart := now.Add(-time.Hour).Unix()
+	const failures = "service_failure_count + rate_limited_count + unknown_failure_count"
 	err := DB.WithContext(ctx).Model(&RouteAttemptMetric{}).
-		Select("channel_id, model_name, SUM(success_count) AS success_count, SUM(service_failure_count) AS service_failure_count, SUM(rate_limited_count) AS rate_limited_count, SUM(unknown_failure_count) AS unknown_failure_count").
-		Where("bucket_ts >= ? AND bucket_ts <= ? AND probe = ?", start, end, false).
+		Select(`channel_id, model_name,
+			SUM(CASE WHEN bucket_ts >= ? THEN success_count ELSE 0 END) AS hour_success,
+			SUM(CASE WHEN bucket_ts >= ? THEN `+failures+` ELSE 0 END) AS hour_failures,
+			SUM(success_count) AS day_success, SUM(`+failures+`) AS day_failures`, hourStart, hourStart).
+		Where("bucket_ts >= ? AND bucket_ts <= ? AND probe = ?", now.Add(-24*time.Hour).Unix(), now.Unix(), false).
 		Group("channel_id, model_name").Find(&rows).Error
 	return rows, err
 }

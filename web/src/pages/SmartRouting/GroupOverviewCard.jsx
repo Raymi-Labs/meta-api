@@ -21,6 +21,7 @@ import {
   healthTone,
 } from '../../components/group-health/healthUtils';
 import { formatHealthOutcomeDescription } from '../../components/group-health';
+import { formatRateBasis, routeReasonLabel } from './format';
 
 const { Text } = Typography;
 
@@ -39,13 +40,6 @@ export default function GroupOverviewCard({ selectedGroup, onSelectGroup }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const generation = useRef(0);
-
-  const reasonLabel = (reason) =>
-    ({
-      low_success_rate: t('成功率低'),
-      recent_failure_burst: t('近期集中失败'),
-      slow_ttft: t('首字过慢'),
-    })[reason] || reason;
 
   const load = useCallback(async () => {
     const current = ++generation.current;
@@ -94,16 +88,26 @@ export default function GroupOverviewCard({ selectedGroup, onSelectGroup }) {
                 <Text
                   strong
                 >{`#${channel.channel_id} ${channel.channel_name || ''}`}</Text>
-                <div>
-                  <Text type='tertiary' size='small'>
-                    {channel.models
-                      .map(
-                        (name, index) =>
-                          `${name}（${reasonLabel(channel.reasons[index])}）`,
-                      )
-                      .join('、')}
-                  </Text>
-                </div>
+                {channel.models.map((name, index) => {
+                  const reason = channel.reasons[index];
+                  const basis = formatRateBasis(
+                    t,
+                    channel.rate_basis_by_model?.[name],
+                  );
+                  return (
+                    <div key={name}>
+                      <Text type='tertiary' size='small'>
+                        {name}（{routeReasonLabel(t, reason) || reason}）
+                        {basis && (
+                          <>
+                            <br />
+                            {basis}
+                          </>
+                        )}
+                      </Text>
+                    </div>
+                  );
+                })}
               </div>
             ))}
           </div>

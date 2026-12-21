@@ -103,6 +103,34 @@ func TestHealthRoutingSkipsUnhealthyOnlyWhenReplaceable(t *testing.T) {
 	require.False(t, RouteHealthAvoids(routeParam().Ctx, "m", 2))
 }
 
+func TestLowVolumeRouteSelectionAndAffinity(t *testing.T) {
+	seedRoutePool(t)
+	setRouteRouting(t, map[string]string{"route_routing_setting.health_routing_enabled": "true", "route_routing_setting.probe_percent": "0"})
+	for _, tc := range []struct {
+		name        string
+		history     model.RouteAttemptHistory
+		wantChannel int
+	}{
+		{"mixed old day", model.RouteAttemptHistory{HourSuccess: 3, DaySuccess: 35, DayFailures: 2}, 1},
+		{"bad recent hour", model.RouteAttemptHistory{HourSuccess: 9, HourFailures: 1, DaySuccess: 99, DayFailures: 1}, 2},
+		{"quiet zero-success route", model.RouteAttemptHistory{DayFailures: 4}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := routeinsight.EvaluateEvidence(routeinsight.Window{}, routeinsight.Window{}, tc.history, routeinsight.Window{}, .95)
+			t.Cleanup(routeinsight.SetHealthForTesting(
+				routeinsight.HealthEntry{ChannelID: 1, Model: "m", Health: h},
+				routeinsight.HealthEntry{ChannelID: 2, Model: "m", Health: healthy(1)},
+			))
+			param := routeParam()
+			channel, group, err := CacheGetRandomSatisfiedChannel(param)
+			require.NoError(t, err)
+			require.Equal(t, "pool-a", group)
+			require.Equal(t, tc.wantChannel, channel.Id)
+			require.Equal(t, tc.wantChannel != 1, RouteHealthAvoids(param.Ctx, "m", 1))
+		})
+	}
+}
+
 func TestSlowTTFTAvoidsNewSelectionsWithoutEvictingAffinity(t *testing.T) {
 	seedRoutePool(t)
 	setRouteRouting(t, map[string]string{"route_routing_setting.health_routing_enabled": "true", "route_routing_setting.probe_percent": "0"})

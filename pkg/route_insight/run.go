@@ -97,9 +97,10 @@ func Health(channelID int, modelName string) RouteHealth {
 }
 
 type UnhealthyRoute struct {
-	ChannelID int    `json:"channel_id"`
-	Model     string `json:"model"`
-	Reason    string `json:"reason"`
+	ChannelID int        `json:"channel_id"`
+	Model     string     `json:"model"`
+	Reason    string     `json:"reason"`
+	RateBasis *RateBasis `json:"rate_basis,omitempty"`
 }
 
 // UnhealthyRoutes lists the snapshot's unhealthy channel/model routes. The
@@ -114,7 +115,7 @@ func UnhealthyRoutes() ([]UnhealthyRoute, bool) {
 	routes := make([]UnhealthyRoute, 0)
 	for key, health := range snapshot {
 		if health.Status == StatusUnhealthy {
-			routes = append(routes, UnhealthyRoute{ChannelID: key.channelID, Model: key.model, Reason: health.Reason})
+			routes = append(routes, UnhealthyRoute{ChannelID: key.channelID, Model: key.model, Reason: health.Reason, RateBasis: health.RateBasis})
 		}
 	}
 	sort.Slice(routes, func(i, j int) bool {
@@ -163,13 +164,13 @@ func refreshSnapshot(ctx context.Context, now time.Time) error {
 		return err
 	}
 	shortStart := now.Add(-ShortWindow).Unix()
-	historyRows, err := model.QueryRouteAttemptHistory(ctx, now.Add(-24*time.Hour).Unix(), now.Unix())
+	historyRows, err := model.QueryRouteAttemptHistory(ctx, now)
 	if err != nil {
 		return err
 	}
-	history := map[routeKey]Window{}
+	history := make(map[routeKey]model.RouteAttemptHistory, len(historyRows))
 	for _, row := range historyRows {
-		history[routeKey{channelID: row.ChannelID, model: row.ModelName}] = Window{Success: row.SuccessCount, ServiceFailure: row.ServiceFailureCount, RateLimited: row.RateLimitedCount, UnknownFailure: row.UnknownFailureCount}
+		history[routeKey{channelID: row.ChannelID, model: row.ModelName}] = row
 	}
 	probes := map[routeKey]Window{}
 	shortWindows := map[routeKey]*Window{}

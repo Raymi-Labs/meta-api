@@ -8,6 +8,8 @@ Status: implemented
 
 ## Decision
 
+[一小时回看](../bug-fix/2026-12-21-route-health-hourly-fallback.md)保留逐次尝试的分组与展示窗口，另从跨组快照提供判定成功率低的窗口和成功次数。
+
 后续调整见[400 排除规则](../bug-fix/2026-12-21-routing-exclude-bad-request.md)。影子决策跳过 400 尝试，仅有 400 的请求不参与交付率统计。
 
 新增 `pkg/route_insight`，只观测、不改变调度和计费：

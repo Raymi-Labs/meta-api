@@ -2,6 +2,9 @@ package routeinsight
 
 import (
 	"math"
+	"time"
+
+	"github.com/QuantumNous/new-api/model"
 )
 
 // Health thresholds. The success-rate threshold is an administrator setting
@@ -9,6 +12,7 @@ import (
 // are fixed initial values to be tuned against observed baselines.
 const (
 	MinSamples            = 10   // minimum for the ordinary live-window rate; recovery uses separate evidence
+	MinHistoryFailures    = 3    // allow low-volume failures to count before ten attempts
 	DefaultUnhealthyBelow = 0.90 // success rate below this marks a route unhealthy
 	BurstMinSamples       = 5    // 5m burst detector needs at least this many
 	BurstFailureRate      = 0.5  // 5m upstream failure share that marks a burst
@@ -96,16 +100,37 @@ func (w Window) WilsonLower() float64 {
 	return math.Max(0, (centre-margin)/denominator)
 }
 
+// RateBasis explains a low-success decision. The report's selected group and
+// time filter can have entirely different successes and denominators.
+type RateBasis struct {
+	Minutes int   `json:"minutes"`
+	Success int64 `json:"success"`
+	Total   int64 `json:"total"`
+}
+
 type RouteHealth struct {
-	Status HealthStatus `json:"status"`
-	Score  float64      `json:"score"`
-	Reason string       `json:"reason"`
-	Short  Window       `json:"short"` // last 5 minutes
-	Long   Window       `json:"long"`  // last 15 minutes
+	Status    HealthStatus `json:"status"`
+	Score     float64      `json:"score"`
+	Reason    string       `json:"reason"`
+	RateBasis *RateBasis   `json:"rate_basis,omitempty"`
+	Short     Window       `json:"short"` // last 5 minutes
+	Long      Window       `json:"long"`  // last 15 minutes
 	// TTFTP75Ms / PeerTTFTP75Ms are set when the route and its same-model
 	// peers both have enough first-token samples (see ApplySlowTTFT).
 	TTFTP75Ms     *int64 `json:"ttft_p75_ms,omitempty"`
 	PeerTTFTP75Ms *int64 `json:"peer_ttft_p75_ms,omitempty"`
+}
+
+func (h *RouteHealth) markLowRate(period time.Duration, success, total int64) {
+	h.Status, h.Reason = StatusUnhealthy, "low_success_rate"
+	h.RateBasis = &RateBasis{Minutes: int(period / time.Minute), Success: success, Total: total}
+}
+
+func rateThreshold(value float64) float64 {
+	if value <= 0 || value >= 1 {
+		return DefaultUnhealthyBelow
+	}
+	return value
 }
 
 // Evaluate classifies a route from its 5m and 15m windows. unhealthyBelow is
@@ -113,9 +138,6 @@ type RouteHealth struct {
 // Wilson lower bound, kept for display only: routing uses the tiers, not
 // small score differences.
 func Evaluate(short, long Window, unhealthyBelow float64) RouteHealth {
-	if unhealthyBelow <= 0 || unhealthyBelow >= 1 {
-		unhealthyBelow = DefaultUnhealthyBelow
-	}
 	health := RouteHealth{Short: short, Long: long, Status: StatusUnknown, Reason: "insufficient_samples"}
 	health.Score = long.WilsonLower()
 	if n := short.Evidence(); n >= BurstMinSamples && float64(short.Failures())/float64(n) >= BurstFailureRate {
@@ -125,8 +147,8 @@ func Evaluate(short, long Window, unhealthyBelow float64) RouteHealth {
 	if long.Evidence() < MinSamples {
 		return health
 	}
-	if rate := long.SuccessRate(); rate != nil && *rate < unhealthyBelow {
-		health.Status, health.Reason = StatusUnhealthy, "low_success_rate"
+	if rate := long.SuccessRate(); rate != nil && *rate < rateThreshold(unhealthyBelow) {
+		health.markLowRate(LongWindow, long.Success, long.Evidence())
 		return health
 	}
 	health.Status, health.Reason = StatusHealthy, "ok"
@@ -134,12 +156,13 @@ func Evaluate(short, long Window, unhealthyBelow float64) RouteHealth {
 }
 
 // EvaluateEvidence combines exact-model tests and customer observations without
-// adding synthetic successes to customer success rates. Recent failures win;
-// historical failure can recover using new evidence, never mere inactivity.
-func EvaluateEvidence(short, long, history, probes Window, threshold float64) RouteHealth {
+// adding synthetic successes to customer success rates. Only an inconclusive
+// live window can reach the hourly fallback and the zero-success safeguard.
+func EvaluateEvidence(short, long Window, history model.RouteAttemptHistory, probes Window, threshold float64) RouteHealth {
 	h := Evaluate(short, long, threshold)
 	if short.Evidence() >= 3 && short.Success == 0 && short.Failures() >= 3 || probes.Failures() > 0 {
 		h.Status, h.Reason = StatusUnhealthy, "recent_failure_burst"
+		h.RateBasis = nil
 		return h
 	}
 	if h.Status != StatusUnknown {
@@ -151,12 +174,12 @@ func EvaluateEvidence(short, long, history, probes Window, threshold float64) Ro
 		h.Status, h.Reason = StatusHealthy, "ok"
 		return h
 	}
-	if threshold <= 0 || threshold >= 1 {
-		threshold = DefaultUnhealthyBelow
-	}
-	historical := Evaluate(Window{}, history, threshold)
-	if historical.Status == StatusUnhealthy || history.Failures() >= 3 && history.SuccessRate() != nil && *history.SuccessRate() < threshold {
-		h.Status, h.Reason = StatusUnhealthy, "low_success_rate"
+	total := history.HourSuccess + history.HourFailures
+	if (total >= MinSamples || history.HourFailures >= MinHistoryFailures) &&
+		float64(history.HourSuccess)/float64(total) < rateThreshold(threshold) {
+		h.markLowRate(time.Hour, history.HourSuccess, total)
+	} else if history.DaySuccess == 0 && history.DayFailures >= MinHistoryFailures {
+		h.markLowRate(24*time.Hour, 0, history.DayFailures)
 	}
 	return h
 }

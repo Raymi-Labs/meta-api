@@ -18,7 +18,40 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import { describe, expect, test } from 'bun:test';
-import { normalizeStreamStallTimeout as normalize } from './format';
+import {
+  formatRateBasis,
+  normalizeStreamStallTimeout as normalize,
+  routeReasonLabel,
+} from './format';
+
+describe('route status evidence', () => {
+  const t = (key) => key;
+  test('uses the cross-group snapshot window and preserves zero successes', () => {
+    for (const [minutes, label] of [
+      [15, '最近 15 分钟'],
+      [60, '最近 1 小时'],
+      [1440, '最近 24 小时'],
+    ]) {
+      const success = minutes === 1440 ? 0 : 9;
+      expect(formatRateBasis(t, { minutes, success, total: 10 })).toBe(
+        `跨分组 · ${label} · 成功 ${success}/10`,
+      );
+    }
+    expect(routeReasonLabel(t, 'insufficient_samples')).toBe('样本不足');
+    expect(routeReasonLabel(t, 'low_success_rate')).toBe('成功率低');
+    expect(routeReasonLabel(t, 'stale_snapshot')).toBeUndefined();
+  });
+  test('does not infer missing or unsupported evidence from report filters', () => {
+    for (const basis of [
+      null,
+      undefined,
+      { minutes: 5, total: 4 },
+      { minutes: 60, total: 0 },
+    ]) {
+      expect(formatRateBasis(t, basis)).toBe('');
+    }
+  });
+});
 
 describe('normalizeStreamStallTimeout', () => {
   test('zero and negative values turn the timer off', () => {
