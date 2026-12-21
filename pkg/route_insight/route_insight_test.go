@@ -328,3 +328,59 @@ func TestUnhealthyRoutesFollowSnapshotFreshness(t *testing.T) {
 	require.False(t, fresh, "a stale snapshot is unknown, never an all-clear")
 	require.Nil(t, routes)
 }
+
+func TestBadRequestHealthClassification(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		wire, status int
+		want         Outcome
+	}{
+		{"local", 0, 400, OutcomeBadRequest},
+		{"stream event", 200, 400, OutcomeBadRequest},
+		{"ordinary rejection", 400, 400, OutcomeBadRequest},
+		{"provider rejection remapped", 400, 502, OutcomeBadRequest},
+		{"remapped provider failure", 502, 400, OutcomeServiceFailure},
+		{"remapped rate limit", 429, 400, OutcomeRateLimited},
+		{"other client status", 404, 404, OutcomeUnknownFailure},
+		{"other validation status", 422, 422, OutcomeUnknownFailure},
+		{"timeout", 504, 504, OutcomeServiceFailure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := types.WithOpenAIError(types.OpenAIError{Message: "400 in text alone is not a status"}, tc.status)
+			err.UpstreamStatusCode = tc.wire
+			require.Equal(t, tc.want, ClassifyAttempt(AttemptInput{Err: err, Delivered: true}))
+		})
+	}
+	sig := types.WithClaudeError(types.ClaudeError{}, 500)
+	sig.MarkThinkingSignatureRejection(500)
+	require.Equal(t, OutcomeBadRequest, ClassifyAttempt(AttemptInput{Err: sig}))
+	require.False(t, OutcomeBadRequest.IsUpstreamFailure())
+}
+
+func TestOnlyBadRequestsCannotTripOrRecoverRoute(t *testing.T) {
+	useTestDB(t)
+	ctx := t.Context()
+	now := time.Now()
+	collector := newAttemptCollector(model.SaveRouteAttemptSnapshots)
+	for i := 0; i < 20; i++ {
+		for _, ch := range []int{1, 2, 3} {
+			collector.record(Attempt{ChannelID: ch, Group: "g", Model: "m", Outcome: OutcomeBadRequest, Probe: i%2 == 0, At: now})
+		}
+	}
+	for i := 0; i < 3; i++ {
+		collector.record(Attempt{ChannelID: 2, Group: "g", Model: "m", Outcome: OutcomeSuccess, At: now})
+		collector.record(Attempt{ChannelID: 3, Group: "g", Model: "m", Outcome: OutcomeUnknownFailure, At: now.Add(-time.Hour)})
+	}
+	require.NoError(t, collector.flush(ctx, now))
+	require.NoError(t, refreshSnapshot(ctx, now))
+	require.Equal(t, StatusUnknown, Health(1, "m").Status)
+	require.Equal(t, StatusHealthy, Health(2, "m").Status)
+	require.Equal(t, StatusUnhealthy, Health(3, "m").Status)
+	reports, err := ChannelReports(ctx, now, 15, "m")
+	require.NoError(t, err)
+	require.Len(t, reports, 1)
+	require.Equal(t, 2, reports[0].ChannelID)
+	require.EqualValues(t, 3, reports[0].Window.Attempts)
+	require.Zero(t, reports[0].ProbeWindow.Attempts)
+	require.Equal(t, 1.0, *reports[0].SuccessRate)
+}

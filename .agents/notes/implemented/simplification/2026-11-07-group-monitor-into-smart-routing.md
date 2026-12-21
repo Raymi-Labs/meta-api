@@ -8,6 +8,8 @@ Status: implemented
 
 ## Decision
 
+后续调整见[400 排除规则](../bug-fix/2026-12-21-routing-exclude-bad-request.md)。分组概览和模型详情统一排除 400，已排除次数不再标注为用户错误。
+
 - 删除看板 `ChannelMonitorPanel` 及其语言切换测试 `web/scripts/channel-monitor-language.test.jsx`（同时从 `test:site-language` 移除），并清理只被它使用的 11 条界面文案。
 - 智能路由页顶部新增「分组概览」卡片（`web/src/pages/SmartRouting/GroupOverviewCard.jsx`），数据来自新增的管理员接口 `GET /api/route_insight/groups?hours=`（1–168，默认 24）：
   - 请求结果用分组健康口径：读 `group_health_half_hour_metrics`，全部模型、全部实例在数据库里按分组求和（`model.SumGroupHealthMetricsByGroup`，一条 `GROUP BY group_name`，三种数据库通用）。同一请求在同组内重试只算一次，明确的用户错误排除并单列，按半小时汇总，含当前半小时。

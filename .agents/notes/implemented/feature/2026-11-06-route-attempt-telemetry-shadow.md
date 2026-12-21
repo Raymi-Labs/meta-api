@@ -8,6 +8,8 @@ Status: implemented
 
 ## Decision
 
+后续调整见[400 排除规则](../bug-fix/2026-12-21-routing-exclude-bad-request.md)。影子决策跳过 400 尝试，仅有 400 的请求不参与交付率统计。
+
 新增 `pkg/route_insight`，只观测、不改变调度和计费：
 
 - **逐次尝试**：`controller/relay.go` 重试循环在每次上游尝试后记录渠道/实际组/模型/结果，结果区分 success、service_failure、rate_limited（429）、capacity_rejected（VM 执行前拒绝）、unknown、user_error、client_canceled、local_delivery（本地写回失败）。重试成功不会抹掉前一次失败。成功尝试记录本次首字与完成耗时到固定区间直方图（`LatencyBoundsMs`），P50/P95 取所在区间上界，属保守估计。

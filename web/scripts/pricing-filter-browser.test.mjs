@@ -875,14 +875,14 @@ try {
       '已观测 12 次 · 计入统计 7 次',
       '成功 1 · 服务失败 2 · 未归因失败 4',
       '客户端断开 3 次（包含在未归因失败中）',
-      '已排除用户错误 5 次',
+      '已排除 5 次',
     ])
       assert(classifiedDetails.includes(expected), expected);
     const classifiedPanel = await findPanel('Shared');
     const classifiedHour = await classifiedPanel.$('.group-health-bar');
     assert.match(
       await classifiedHour.evaluate((el) => el.title),
-      /计入统计 7 次.*服务失败 2.*未归因失败 4.*客户端断开 3 次.*已排除用户错误 5 次/,
+      /计入统计 7 次.*服务失败 2.*未归因失败 4.*客户端断开 3 次.*已排除 5 次/,
     );
     await classifiedHour.click();
     const classifiedHourText = await classifiedPanel.$eval(
@@ -891,7 +891,7 @@ try {
     );
     assert.match(
       classifiedHourText,
-      /14\.29%.*计入统计 7 次.*服务失败 2.*未归因失败 4.*客户端断开 3 次.*已排除用户错误 5 次/,
+      /14\.29%.*计入统计 7 次.*服务失败 2.*未归因失败 4.*客户端断开 3 次.*已排除 5 次/,
     );
     assert(
       await classifiedPanel.$$eval('.group-health-number', (numbers) =>
@@ -912,10 +912,7 @@ try {
       ['无有效统计样本'],
     );
     const excludedDetails = await openOutcomeDetails('Empty');
-    assert.match(
-      excludedDetails,
-      /已观测 4 次 · 计入统计 0 次.*已排除用户错误 4 次/,
-    );
+    assert.match(excludedDetails, /已观测 4 次 · 计入统计 0 次.*已排除 4 次/);
     const excludedPanel = await findPanel('Empty');
     assert.equal(
       await excludedPanel.$$eval(
@@ -927,7 +924,7 @@ try {
     const excludedHour = await excludedPanel.$('.group-health-bar');
     assert.match(
       await excludedHour.evaluate((el) => el.title),
-      /无有效统计样本.*已观测 4 次 · 计入统计 0 次.*已排除用户错误 4 次/,
+      /无有效统计样本.*已观测 4 次 · 计入统计 0 次.*已排除 4 次/,
     );
     await excludedHour.click();
     const excludedHourText = await excludedPanel.$eval(
@@ -1199,7 +1196,7 @@ try {
     assert(compactShared.text.includes('未归因 4 次 · 已排除 5 次'));
     assert.match(
       compactShared.title,
-      /已观测 12 次 · 计入统计 7 次.*服务失败 2.*未归因失败 4.*客户端断开 3 次.*已排除用户错误 5 次/,
+      /已观测 12 次 · 计入统计 7 次.*服务失败 2.*未归因失败 4.*客户端断开 3 次.*已排除 5 次/,
     );
     const compactGPT = compactRows.find(({ group }) => group === 'GPT');
     assert.equal(compactGPT.rate, '80.00%');
@@ -1242,7 +1239,7 @@ try {
       '已观测 12 次 · 计入统计 7 次',
       '成功 1 · 服务失败 2 · 未归因失败 4',
       '客户端断开 3 次（包含在未归因失败中）',
-      '已排除用户错误 5 次',
+      '已排除 5 次',
     ])
       assert(modelDetails.includes(expected), expected);
     await screenshotPanel('Shared', 'model-details', '.semi-sidesheet');
@@ -1252,7 +1249,7 @@ try {
     );
     assert.match(
       modelExcludedDetails,
-      /已观测 4 次 · 计入统计 0 次.*已排除用户错误 4 次/,
+      /已观测 4 次 · 计入统计 0 次.*已排除 4 次/,
     );
     await screenshotPanel('Empty', 'model-excluded-only', '.semi-sidesheet');
     const detailLegend = await page.$eval(

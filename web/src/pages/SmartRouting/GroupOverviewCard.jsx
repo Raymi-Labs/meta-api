@@ -17,6 +17,7 @@ import { API } from '../../helpers/apiCore';
 import {
   formatHealthLatency,
   formatHealthRate,
+  getHealthCounts,
   healthTone,
 } from '../../components/group-health/healthUtils';
 import { formatHealthOutcomeDescription } from '../../components/group-health';
@@ -159,9 +160,8 @@ export default function GroupOverviewCard({ selectedGroup, onSelectGroup }) {
         `${row.service_failure_count || 0} / ${row.unknown_failure_count || 0}`,
     },
     {
-      title: t('已排除用户错误'),
-      dataIndex: 'excluded_user_error_count',
-      render: (value) => (value || 0).toLocaleString(),
+      title: t('已排除'),
+      render: (_, row) => getHealthCounts(row).excluded.toLocaleString(),
     },
     {
       title: t('平均首字'),
@@ -233,6 +233,7 @@ export default function GroupOverviewCard({ selectedGroup, onSelectGroup }) {
         {t(
           '成功率与模型广场的分组健康同一口径：同一请求在同组内重试只算一次，明确的用户错误不计入；计入统计不足 30 次显示为灰色。按半小时汇总，包含当前半小时。',
         )}{' '}
+        {t('400 错误不计入健康统计。')}{' '}
         {t('各分组消耗额度见使用日志中的「分组汇总」。')}{' '}
         <Link to='/console/log'>{t('打开使用日志')}</Link>
       </Text>
