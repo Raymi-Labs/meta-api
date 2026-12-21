@@ -123,3 +123,22 @@ func TestLogExportCursorExcludesNewRows(t *testing.T) {
 	}
 	require.Equal(t, "普通文本,\"换行\"\n下一行", logCSVText("普通文本,\"换行\"\n下一行"))
 }
+
+func TestLogExportRejectsDisappearingRows(t *testing.T) {
+	db := setupLogExportDB(t)
+	rows := make([]model.Log, 251)
+	for i := range rows {
+		rows[i] = model.Log{UserId: 1, CreatedAt: 100, Type: model.LogTypeConsume}
+	}
+	require.NoError(t, db.CreateInBatches(rows, 100).Error)
+	written := 0
+	err := model.WalkExportLogs(context.Background(), model.AdminLogQueryFilters{StartTimestamp: 90, EndTimestamp: 110}, 9, true, func(*model.Log) error {
+		written++
+		if written == 1 {
+			return db.Delete(&model.Log{}, rows[0].Id).Error
+		}
+		return nil
+	})
+	require.ErrorContains(t, err, "日志记录已变化")
+	require.Equal(t, 250, written)
+}

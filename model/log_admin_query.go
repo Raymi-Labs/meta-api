@@ -17,10 +17,13 @@ type AdminLogQueryFilters struct {
 	ModelName      string
 	ModelMatch     LogModelMatch
 	Username       string
-	TokenName      string
-	Channel        int
-	Group          string
-	RequestID      string
+	// UserIDs holds exact admin-resolved user IDs from the primary users table.
+	// Self-service queries never populate or read this field.
+	UserIDs   []int
+	TokenName string
+	Channel   int
+	Group     string
+	RequestID string
 }
 
 type TopUserStat struct {
@@ -71,6 +74,31 @@ func applyExplicitLogTextFilter(tx *gorm.DB, column string, value string) (*gorm
 	return tx.Where(column+" = ?", value), nil
 }
 
+func isDigitsOnly(value string) bool {
+	if value == "" {
+		return false
+	}
+	for _, ch := range value {
+		if ch < '0' || ch > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// Keep ID order for indexed point lookups. For other bounded admin searches,
+// ordering by time avoids scanning backwards through older, unrelated days.
+func logListOrderBy(filters AdminLogQueryFilters, self bool) string {
+	bounded := filters.StartTimestamp != 0 || filters.EndTimestamp != 0
+	if bounded && !self && filters.RequestID == "" && len(filters.UserIDs) != 1 {
+		keyword := strings.TrimSpace(filters.Username)
+		if keyword == "" || isLogUserKeyword(keyword) {
+			return "logs.created_at desc, logs.type desc, logs.id desc"
+		}
+	}
+	return "logs.id desc"
+}
+
 // Numeric admin searches target the immutable user ID, not historical usernames.
 // Self-service queries retain exact username semantics and never interpret IDs.
 func applyLogUserFilter(tx *gorm.DB, keyword string, admin bool) (*gorm.DB, error) {
@@ -91,14 +119,7 @@ func applyLogUserFilter(tx *gorm.DB, keyword string, admin bool) (*gorm.DB, erro
 		}
 		return tx.Where("logs.username = ?", name), nil
 	}
-	numeric := true
-	for _, ch := range keyword {
-		if ch < '0' || ch > '9' {
-			numeric = false
-			break
-		}
-	}
-	if numeric {
+	if isDigitsOnly(keyword) {
 		id, err := strconv.Atoi(keyword)
 		if err != nil || id <= 0 {
 			return nil, errors.New("用户 ID 必须是有效的正整数")
@@ -116,7 +137,13 @@ func applyAdminLogFilters(tx *gorm.DB, filters AdminLogQueryFilters, fuzzyUserna
 	if tx, err = filters.applyModel(tx); err != nil {
 		return nil, err
 	}
-	if tx, err = applyLogUserFilter(tx, filters.Username, fuzzyUsername); err != nil {
+	if fuzzyUsername && len(filters.UserIDs) > 0 {
+		if len(filters.UserIDs) == 1 {
+			tx = tx.Where("logs.user_id = ?", filters.UserIDs[0])
+		} else {
+			tx = tx.Where("logs.user_id IN ?", filters.UserIDs)
+		}
+	} else if tx, err = applyLogUserFilter(tx, filters.Username, fuzzyUsername); err != nil {
 		return nil, err
 	}
 	if filters.TokenName != "" {

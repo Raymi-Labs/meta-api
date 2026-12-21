@@ -136,7 +136,16 @@ const makePage = async (role = 1, dark = false, logs = [logRecord]) => {
     if (url.pathname === '/api/log/self/' || url.pathname === '/api/log/') {
       body = {
         success: true,
-        data: { items: logs, page: 1, page_size: 10, total: logs.length },
+        data: {
+          items: logs,
+          page: 1,
+          page_size: 10,
+          total: logs.length,
+          ...(role === 10 &&
+          url.searchParams.get('username') === 'person@example.test'
+            ? { user_match: 'ids:42' }
+            : {}),
+        },
       };
     }
     if (
@@ -257,6 +266,7 @@ try {
   const { page, errors, apiRequests } = await makePage(1);
   await page.goto(`${baseURL}/console/log`, { waitUntil: 'networkidle0' });
   await page.waitForSelector('.usage-logs-table .semi-table-row');
+  assert.equal(await page.$('.usage-logs-filter-user'), null);
   const summaryHeader = await page.$eval(
     '.usage-logs-table .semi-table-thead',
     (element) => element.textContent,
@@ -351,6 +361,30 @@ try {
     ),
     false,
   );
+  const userInput = '.usage-logs-filter-user input';
+  const userHelp = '.usage-logs-filter-user [id="username-extraText"]';
+  await admin.page.waitForSelector(userHelp, { visible: true });
+  assert.match(
+    await admin.page.$eval(userHelp, (el) => el.innerText),
+    /显示名.*name:123/,
+  );
+  assert.equal(
+    await admin.page.$eval(userInput, (el) =>
+      el.getAttribute('aria-describedby'),
+    ),
+    'username-extraText',
+  );
+  await admin.page.type(userInput, 'person@example.test');
+  const statsRequest = admin.page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return (
+      url.pathname === '/api/log/stat' &&
+      url.searchParams.get('username') === 'person@example.test'
+    );
+  });
+  await clickButton(admin.page, '查询');
+  const statsURL = new URL((await statsRequest).url());
+  assert.equal(statsURL.searchParams.get('user_match'), 'ids:42');
   assert.deepEqual(admin.errors, []);
   await admin.page.close();
   console.log('Administrator full columns and controls passed');
@@ -369,6 +403,14 @@ try {
     );
     await page.goto(`${baseURL}/console/log`, { waitUntil: 'networkidle0' });
     if (mobile) {
+      await page.waitForSelector(userHelp, { visible: true });
+      assert.equal(
+        await page.$eval(
+          userHelp,
+          (el) => el.getBoundingClientRect().right <= innerWidth,
+        ),
+        true,
+      );
       await clickButton(page, '详情');
       await page.waitForFunction(() => {
         const details = document

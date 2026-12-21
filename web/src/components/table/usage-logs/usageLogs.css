@@ -76,6 +76,11 @@
   border: 1px solid var(--semi-color-border);
   border-radius: 12px;
 }
+.usage-logs-filters .usage-logs-filter-user {
+  min-width: 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
 /* Regular users have fewer fields, so keep their filters in a balanced grid. */
 .usage-logs-filters-user {
   display: grid;

@@ -473,7 +473,10 @@ func getAllLogsFrom(db *gorm.DB, filters AdminLogQueryFilters, startIdx, num int
 	if err != nil {
 		return nil, 0, err
 	}
-	err = tx.Order("logs.id desc").Limit(num).Offset(startIdx).Find(&logs).Error
+	if total == 0 || int64(startIdx) >= total {
+		return []*Log{}, total, nil
+	}
+	err = tx.Order(logListOrderBy(filters, false)).Limit(num).Offset(startIdx).Find(&logs).Error
 	if err != nil {
 		return nil, 0, err
 	}
@@ -545,7 +548,10 @@ func GetUserLogsFilteredContext(ctx context.Context, userId int, filters AdminLo
 		common.SysError("failed to count user logs: " + err.Error())
 		return nil, 0, errors.New("查询日志失败")
 	}
-	err = tx.Order("logs.id desc").Limit(num).Offset(startIdx).Find(&logs).Error
+	if total == 0 || (total < logSearchCountLimit && int64(startIdx) >= total) {
+		return []*Log{}, total, nil
+	}
+	err = tx.Order(logListOrderBy(filters, true)).Limit(num).Offset(startIdx).Find(&logs).Error
 	if err != nil {
 		common.SysError("failed to search user logs: " + err.Error())
 		return nil, 0, errors.New("查询日志失败")

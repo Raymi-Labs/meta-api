@@ -177,13 +177,15 @@ const LogsFilters = ({
               <LogChannelPicker formApi={formApi} t={t} />
               <Form.Input
                 field='username'
+                fieldClassName='usage-logs-filter-user'
+                aria-label={t('用户名称 / 邮箱 / ID')}
                 prefix={<IconSearch />}
-                placeholder={t('用户名称 / ID')}
+                placeholder={t('用户名称 / 邮箱 / ID')}
                 extraText={t(
-                  '纯数字精确匹配用户 ID；纯数字用户名请使用 name:用户名',
+                  '也可搜显示名。纯数字按 ID 查询，数字用户名请用 name:123',
                 )}
                 showClear
-                pure
+                noLabel
                 size={filterSize}
               />
             </>

@@ -55,8 +55,10 @@ func sanitizeAccessLogPath(path string) string {
 	if err != nil {
 		return base + "?redacted=invalid-query"
 	}
+	// Admin usage-log filters can contain account emails or a list of matched IDs.
+	logQuery := strings.HasPrefix(base, "/api/log/")
 	for key := range query {
-		if sensitiveAccessQueryKey(key) {
+		if sensitiveAccessQueryKey(key) || (logQuery && (key == "username" || key == "user_match")) {
 			query.Set(key, "[REDACTED]")
 		}
 	}

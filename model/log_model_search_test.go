@@ -1,6 +1,7 @@
 package model
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"testing"
@@ -12,33 +13,38 @@ import (
 	"gorm.io/gorm"
 )
 
+func openUsageLogTestDB(t *testing.T, dialect string) *gorm.DB {
+	t.Helper()
+	var driver gorm.Dialector
+	switch dialect {
+	case "sqlite":
+		driver = sqlite.Open(":memory:")
+	case "mysql":
+		dsn := cmp.Or(os.Getenv("LOG_MODEL_TEST_MYSQL_DSN"), os.Getenv("TEST_MYSQL_DSN"))
+		if dsn == "" {
+			t.Skip("no isolated MySQL fixture")
+		}
+		driver = mysql.Open(dsn)
+	case "postgres":
+		dsn := cmp.Or(os.Getenv("LOG_MODEL_TEST_POSTGRES_DSN"), os.Getenv("TEST_POSTGRES_DSN"))
+		if dsn == "" {
+			t.Skip("no isolated PostgreSQL fixture")
+		}
+		driver = postgres.Open(dsn)
+	}
+	db, err := gorm.Open(driver, &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	return db
+}
+
 func TestUsageLogModelSearchDialects(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
-			var driver gorm.Dialector
-			switch dialect {
-			case "sqlite":
-				driver = sqlite.Open(":memory:")
-			case "mysql":
-				dsn := os.Getenv("LOG_MODEL_TEST_MYSQL_DSN")
-				if dsn == "" {
-					t.Skip("no isolated MySQL fixture")
-				}
-				driver = mysql.Open(dsn)
-			case "postgres":
-				dsn := os.Getenv("LOG_MODEL_TEST_POSTGRES_DSN")
-				if dsn == "" {
-					t.Skip("no isolated PostgreSQL fixture")
-				}
-				driver = postgres.Open(dsn)
-			}
-			db, err := gorm.Open(driver, &gorm.Config{})
-			require.NoError(t, err)
-			sqlDB, err := db.DB()
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = sqlDB.Close() })
-			// Shadow logs only on this connection; never migrate, delete or seed host tables.
-			err = db.Connection(func(conn *gorm.DB) error {
+			db := openUsageLogTestDB(t, dialect)
+			err := db.Connection(func(conn *gorm.DB) error {
 				conn = conn.Session(&gorm.Session{NewDB: true}) // fresh statement per query on this pinned connection
 				modelType := "VARCHAR(191)"
 				if dialect == "mysql" {

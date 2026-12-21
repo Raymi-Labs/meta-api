@@ -62,9 +62,16 @@ export function createUsageLogQuerySession(
   linkedModel,
 ) {
   const base = buildUsageLogQuery(values, admin, linkedModel);
+  const username = String(base.username || '').trim();
+  const resolveUser =
+    admin &&
+    username !== '' &&
+    !/^\d+$/.test(username) &&
+    !username.startsWith('name:');
+  const needsResolution = resolveUser || Boolean(base.model_keyword);
   let resolved;
   async function page(number, size) {
-    if (!base.model_keyword) return readPage(base, number, size);
+    if (!needsResolution) return readPage(base, number, size);
     if (resolved) return readPage(await resolved, number, size);
     const first = readPage(base, number, size);
     resolved = first
@@ -72,10 +79,24 @@ export function createUsageLogQuerySession(
         const kind = data?.model_keyword_match;
         // Old servers ignore unknown parameters. Never display an unfiltered
         // result (or export it) when the server didn't acknowledge this search.
-        if (!success || (kind !== 'exact' && kind !== 'contains')) {
+        const match = data?.user_match;
+        if (
+          !success ||
+          (base.model_keyword && kind !== 'exact' && kind !== 'contains') ||
+          (resolveUser &&
+            match !== 'contains' &&
+            !(
+              typeof match === 'string' &&
+              /^ids:[1-9]\d*(,[1-9]\d*){0,199}$/.test(match)
+            ))
+        ) {
           throw new Error(message || '加载日志失败');
         }
-        return { ...base, model_keyword_match: kind };
+        return {
+          ...base,
+          ...(base.model_keyword && { model_keyword_match: kind }),
+          ...(resolveUser && { user_match: match }),
+        };
       })
       .catch((error) => {
         resolved = undefined; // A retry belongs to this session, not a new draft.
@@ -87,7 +108,7 @@ export function createUsageLogQuerySession(
   return {
     page,
     async parameters() {
-      if (!base.model_keyword) return base;
+      if (!needsResolution) return base;
       if (!resolved) await page(1, 1);
       return resolved;
     },

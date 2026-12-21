@@ -37,7 +37,8 @@ func listUsageLogs(c *gin.Context, admin bool) {
 	common.ApiSuccess(c, struct {
 		*common.PageInfo
 		ModelMatch string `json:"model_keyword_match,omitempty"`
-	}{page, f.ModelMatch.Kind()})
+		UserMatch  string `json:"user_match,omitempty"`
+	}{page, f.ModelMatch.Kind(), f.UserMatch()})
 }
 
 // SearchAllLogs 保留兼容入口，当前仅返回接口已废弃提示。
