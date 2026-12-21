@@ -31,6 +31,27 @@ export const formatLatency = (value) => {
 export const statusColor = (status) =>
   ({ healthy: 'green', unhealthy: 'red', unknown: 'grey' })[status] || 'grey';
 
+export const routeReasonLabel = (t, reason) =>
+  ({
+    low_success_rate: t('成功率低'),
+    recent_failure_burst: t('近期集中失败'),
+    slow_ttft: t('首字过慢'),
+    insufficient_samples: t('样本不足'),
+  })[reason];
+
+// Only the snapshot knows which window triggered the decision. Never fall
+// back to the selected group's success rate on older servers.
+export function formatRateBasis(t, basis) {
+  if (!basis?.total) return '';
+  const period = {
+    15: t('最近 15 分钟'),
+    60: t('最近 1 小时'),
+    1440: t('最近 24 小时'),
+  }[basis.minutes];
+  if (!period) return '';
+  return `${t('跨分组')} · ${period} · ${t('成功')} ${basis.success}/${basis.total}`;
+}
+
 export const STREAM_STALL_TIMEOUT_DEFAULT = 180;
 export const STREAM_STALL_TIMEOUT_MIN = 30;
 export const STREAM_STALL_TIMEOUT_MAX = 600;

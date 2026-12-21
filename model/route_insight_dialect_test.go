@@ -83,10 +83,11 @@ func TestRouteInsightTablesAcrossDialects(t *testing.T) {
 			require.Equal(t, rows[0].TTFTHistogram, got[0].TTFTHistogram)
 
 			require.NoError(t, SaveRouteAttemptSnapshots(ctx, []RouteAttemptMetric{{ID: "probe", BucketTs: ts, ChannelID: 1, GroupName: "g", ModelName: "m", Probe: true, AttemptCount: 10, SuccessCount: 10}}))
-			historical, historyErr := QueryRouteAttemptHistory(ctx, now.Add(-24*time.Hour).Unix(), now.Unix())
+			historical, historyErr := QueryRouteAttemptHistory(ctx, now)
 			require.NoError(t, historyErr)
-			require.Len(t, historical, 1)
-			require.EqualValues(t, 4, historical[0].SuccessCount)
+			require.Equal(t, []RouteAttemptHistory{{
+				ChannelID: 1, ModelName: "m", HourSuccess: 4, HourFailures: 1, DaySuccess: 4, DayFailures: 1,
+			}}, historical, "exclude probes and expired rows in both windows")
 			shadow := []RouteShadowMetric{{ID: "00000000-0000-0000-0000-00000000000c", BucketTs: now.Unix() / 3600 * 3600, ModelName: "m", DecisionCount: 2, DisagreeCount: 1}}
 			require.NoError(t, SaveRouteShadowSnapshots(ctx, shadow))
 			shadow[0].DecisionCount = 3
@@ -99,6 +100,22 @@ func TestRouteInsightTablesAcrossDialects(t *testing.T) {
 			all, err := QueryRouteAttemptMetrics(ctx, 0, now.Unix(), "")
 			require.NoError(t, err)
 			require.Len(t, all, 2, "attempt rows older than 3 days are removed")
+
+			// Both cutoffs are inclusive. Merge groups/replicas by exact route,
+			// retaining only the four outcomes that contribute to Window.Evidence.
+			require.NoError(t, SaveRouteAttemptSnapshots(ctx, []RouteAttemptMetric{
+				{ID: "hour", BucketTs: ts - 3600, ChannelID: 1, ModelName: "m", GroupName: "g", SuccessCount: 2, RateLimitedCount: 1},
+				{ID: "replica", BucketTs: ts - 3600, ChannelID: 1, ModelName: "m", GroupName: "g", UnknownFailureCount: 2, UserErrorCount: 10},
+				{ID: "earlier", BucketTs: ts - 3660, ChannelID: 1, ModelName: "m", GroupName: "other", ServiceFailureCount: 2, LocalDeliveryCount: 10},
+				{ID: "day", BucketTs: ts - 86400, ChannelID: 1, ModelName: "m", GroupName: "other", SuccessCount: 3, ClientCanceledCount: 10, CapacityRejectedCount: 10},
+				{ID: "expired", BucketTs: ts - 86460, ChannelID: 1, ModelName: "m", SuccessCount: 100},
+				{ID: "future", BucketTs: ts + 60, ChannelID: 1, ModelName: "m", ServiceFailureCount: 100},
+			}))
+			historical, historyErr = QueryRouteAttemptHistory(ctx, time.Unix(ts, 0))
+			require.NoError(t, historyErr)
+			require.Equal(t, []RouteAttemptHistory{{
+				ChannelID: 1, ModelName: "m", HourSuccess: 6, HourFailures: 4, DaySuccess: 9, DayFailures: 6,
+			}}, historical)
 		})
 	}
 }

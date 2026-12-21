@@ -38,7 +38,7 @@ func TestRouteInsightGroupsSumAllGroupsAndAttributeUnhealthyChannels(t *testing.
 		common.MemoryCacheEnabled = previousCache
 		_ = ratio_setting.UpdateGroupRatioByJSONString(previousRatios)
 	})
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.GroupHealthMetric{}, &model.GroupHealthHalfHourMetric{}))
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.GroupHealthMetric{}, &model.GroupHealthHalfHourMetric{}, &model.RouteAttemptMetric{}))
 	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"a":1,"b":1,"idle":1,"auto":1}`))
 	require.NoError(t, db.Create(&model.Channel{Id: 1, Name: "ch-one", Group: "a,b", Status: common.ChannelStatusEnabled}).Error)
 	require.NoError(t, db.Create(&model.Channel{Id: 2, Name: "ch-two", Group: "a", Status: common.ChannelStatusManuallyDisabled}).Error)
@@ -53,8 +53,10 @@ func TestRouteInsightGroupsSumAllGroupsAndAttributeUnhealthyChannels(t *testing.
 		{ID: "retired", GroupName: "retired", ModelName: "m1", BucketTs: ts, RequestCount: 2, SuccessCount: 2},
 		{ID: "auto", GroupName: "auto", ModelName: "m1", BucketTs: ts, RequestCount: 9, SuccessCount: 9},
 	}))
+	hourly := routeinsight.EvaluateEvidence(routeinsight.Window{}, routeinsight.Window{},
+		model.RouteAttemptHistory{HourSuccess: 9, HourFailures: 1, DaySuccess: 90, DayFailures: 1}, routeinsight.Window{}, .95)
 	restore := routeinsight.SetHealthForTesting(
-		routeinsight.HealthEntry{ChannelID: 1, Model: "m1", Health: routeinsight.RouteHealth{Status: routeinsight.StatusUnhealthy, Reason: "low_success_rate"}},
+		routeinsight.HealthEntry{ChannelID: 1, Model: "m1", Health: hourly},
 		routeinsight.HealthEntry{ChannelID: 1, Model: "m2", Health: routeinsight.RouteHealth{Status: routeinsight.StatusHealthy}},
 		routeinsight.HealthEntry{ChannelID: 2, Model: "m1", Health: routeinsight.RouteHealth{Status: routeinsight.StatusUnhealthy, Reason: "slow_ttft"}},
 	)
@@ -92,8 +94,35 @@ func TestRouteInsightGroupsSumAllGroupsAndAttributeUnhealthyChannels(t *testing.
 	require.InDelta(t, 92.0, *a.SuccessRate, 0.001)
 	require.InDelta(t, 1000.0, *a.AvgTTFTMs, 0.001)
 	require.Len(t, a.UnhealthyChannels, 1, "disabled channels and healthy routes are not listed")
-	require.Equal(t, routeInsightUnhealthyChannel{ChannelID: 1, ChannelName: "ch-one", Models: []string{"m1"}, Reasons: []string{"low_success_rate"}}, a.UnhealthyChannels[0])
+	require.Equal(t, routeInsightUnhealthyChannel{
+		ChannelID: 1, ChannelName: "ch-one", Models: []string{"m1"}, Reasons: []string{"low_success_rate"},
+		RateBasisByModel: map[string]*routeinsight.RateBasis{"m1": {Minutes: 60, Success: 9, Total: 10}},
+	}, a.UnhealthyChannels[0])
 	require.Len(t, byName["b"].UnhealthyChannels, 1, "a channel's unhealthy route is skipped in every group it serves")
+	require.Equal(t, a.UnhealthyChannels, byName["b"].UnhealthyChannels)
+	// The selected report window contains only successes. Both admin views
+	// still explain the same cross-group hourly decision.
+	require.NoError(t, model.SaveRouteAttemptSnapshots(t.Context(), []model.RouteAttemptMetric{
+		{ID: "current-a", BucketTs: now.Add(-5 * time.Minute).Unix(), ChannelID: 1, GroupName: "a", ModelName: "m1", AttemptCount: 3, SuccessCount: 3},
+		{ID: "earlier-b", BucketTs: now.Add(-30 * time.Minute).Unix(), ChannelID: 1, GroupName: "b", ModelName: "m1", AttemptCount: 7, SuccessCount: 6, ServiceFailureCount: 1},
+	}))
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/route_insight/channels?minutes=15&model=m1", nil)
+	GetRouteInsightChannels(c)
+	require.Equal(t, http.StatusOK, w.Code)
+	var channelBody struct {
+		Data struct {
+			Channels []routeInsightChannelRow `json:"channels"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(w.Body.Bytes(), &channelBody))
+	require.Len(t, channelBody.Data.Channels, 1)
+	channel := channelBody.Data.Channels[0]
+	require.Equal(t, 1.0, *channel.SuccessRate)
+	require.Equal(t, "low_success_rate", channel.CurrentReason)
+	require.Equal(t, a.UnhealthyChannels[0].RateBasisByModel["m1"], channel.CurrentRateBasis)
+
 	require.EqualValues(t, 0, byName["b"].RequestCount)
 	require.False(t, byName["retired"].Configured)
 	require.NotNil(t, byName["idle"].UnhealthyChannels)

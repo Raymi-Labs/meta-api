@@ -8,6 +8,8 @@ Status: implemented
 
 ## Decision
 
+[一小时回看](../bug-fix/2026-12-21-route-health-hourly-fallback.md)让不健康渠道浮层和逐次尝试表展示相同的跨组判定依据。分组概览的请求统计窗口保持原值。
+
 后续调整见[400 排除规则](../bug-fix/2026-12-21-routing-exclude-bad-request.md)。分组概览和模型详情统一排除 400，已排除次数不再标注为用户错误。
 
 - 删除看板 `ChannelMonitorPanel` 及其语言切换测试 `web/scripts/channel-monitor-language.test.jsx`（同时从 `test:site-language` 移除），并清理只被它使用的 11 条界面文案。

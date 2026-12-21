@@ -68,10 +68,11 @@ func GetRouteInsightChannels(c *gin.Context) {
 }
 
 type routeInsightUnhealthyChannel struct {
-	ChannelID   int      `json:"channel_id"`
-	ChannelName string   `json:"channel_name"`
-	Models      []string `json:"models"`
-	Reasons     []string `json:"reasons"`
+	ChannelID        int                                `json:"channel_id"`
+	ChannelName      string                             `json:"channel_name"`
+	Models           []string                           `json:"models"`
+	Reasons          []string                           `json:"reasons"`
+	RateBasisByModel map[string]*routeinsight.RateBasis `json:"rate_basis_by_model,omitempty"`
 }
 
 type routeInsightGroupRow struct {
@@ -138,6 +139,12 @@ func GetRouteInsightGroups(c *gin.Context) {
 			}
 			entry.Models = append(entry.Models, route.Model)
 			entry.Reasons = append(entry.Reasons, route.Reason)
+			if route.RateBasis != nil {
+				if entry.RateBasisByModel == nil {
+					entry.RateBasisByModel = make(map[string]*routeinsight.RateBasis)
+				}
+				entry.RateBasisByModel[route.Model] = route.RateBasis
+			}
 		}
 	}
 	for group, channels := range byGroup {

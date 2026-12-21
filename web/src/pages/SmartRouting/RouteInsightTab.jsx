@@ -40,7 +40,9 @@ import {
   STREAM_STALL_TIMEOUT_DEFAULT,
   formatLatency,
   formatPercent,
+  formatRateBasis,
   normalizeStreamStallTimeout,
+  routeReasonLabel,
   statusColor,
 } from './format';
 import GroupOverviewCard from './GroupOverviewCard';
@@ -88,12 +90,6 @@ export default function RouteInsightTab() {
       all_unhealthy: t('全部不健康，按原顺序'),
       no_data: t('无数据'),
     })[reason] || reason;
-  const unhealthyReasonLabel = (reason) =>
-    ({
-      low_success_rate: t('成功率低'),
-      recent_failure_burst: t('近期集中失败'),
-      slow_ttft: t('首字过慢'),
-    })[reason];
   const statusLabel = (status) =>
     ({ healthy: t('健康'), unhealthy: t('不健康'), unknown: t('未知') })[
       status
@@ -283,21 +279,28 @@ export default function RouteInsightTab() {
     { title: t('分组'), dataIndex: 'group' },
     {
       title: t('当前状态'),
-      render: (_, row) => (
-        <Space vertical align='start' spacing={2}>
-          <Tag color={statusColor(row.current_status)}>
-            {statusLabel(row.current_status)}
-            {row.current_status === 'unhealthy' &&
-              unhealthyReasonLabel(row.current_reason) &&
-              ` · ${unhealthyReasonLabel(row.current_reason)}`}
-          </Tag>
-          {row.current_reason === 'slow_ttft' && (
-            <Text type='tertiary' size='small'>
-              {`P75 ${formatLatency(row.current_ttft_p75_ms)} / ${formatLatency(row.peer_ttft_p75_ms)}`}
-            </Text>
-          )}
-        </Space>
-      ),
+      render: (_, row) => {
+        const reason = routeReasonLabel(t, row.current_reason);
+        const basis = formatRateBasis(t, row.current_rate_basis);
+        return (
+          <Space vertical align='start' spacing={2}>
+            <Tag color={statusColor(row.current_status)}>
+              {statusLabel(row.current_status)}
+              {reason && ` · ${reason}`}
+            </Tag>
+            {basis && (
+              <Text type='tertiary' size='small'>
+                {basis}
+              </Text>
+            )}
+            {row.current_reason === 'slow_ttft' && (
+              <Text type='tertiary' size='small'>
+                {`P75 ${formatLatency(row.current_ttft_p75_ms)} / ${formatLatency(row.peer_ttft_p75_ms)}`}
+              </Text>
+            )}
+          </Space>
+        );
+      },
     },
     { title: t('尝试'), render: (_, row) => row.window.attempts },
     {
@@ -437,7 +440,7 @@ export default function RouteInsightTab() {
               />
               <Text type='tertiary'>
                 {t(
-                  '最近 15 分钟成功率低于此值（且至少 10 次）的渠道视为不健康，约 15 秒内生效。',
+                  '近 15 分钟满 10 次时，成功率低于阈值则避让。样本不足时看近 1 小时（满 10 次或失败至少 3 次）。近 24 小时零成功且失败至少 3 次也会避让。',
                 )}
               </Text>
             </Space>
@@ -630,6 +633,9 @@ export default function RouteInsightTab() {
             empty={t('暂无数据')}
           />
           <Text type='tertiary' size='small'>
+            {t(
+              '表中成功率按分组和所选时段统计，下界仅供参考。当前状态按渠道和模型跨分组判断。',
+            )}{' '}
             {t(
               '成功率计入成功、上游失败、429 和结果不明（未完整返回且无明确错误），不含用户错误和客户端取消；P50/P95 为保守估计。',
             )}{' '}
