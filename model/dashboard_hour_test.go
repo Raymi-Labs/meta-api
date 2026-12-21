@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 
@@ -104,10 +105,76 @@ func TestDashboardVerifiedHoursAcrossDatabases(t *testing.T) {
 				require.Equal(t, DashboardUsage{}, got)
 				require.NoError(t, conn.Exec("DELETE FROM logs").Error)
 				require.Empty(t, check(3599, 10801).Rows)
+				checkDashboardDecodeBatches(t, conn, check)
 				return nil
 			}))
 		})
 	}
+}
+
+// Reuse the same batch slots several times, including partial hours and
+// sparse metadata. A reused struct must not inherit fields from an older row.
+func checkDashboardDecodeBatches(t *testing.T, conn *gorm.DB, check func(int64, int64) DashboardUsage) {
+	t.Helper()
+	siteDashboardCache.Purge()
+	type event struct {
+		ID, Type, TokenId, PromptTokens, CompletionTokens, Quota int
+		CreatedAt                                                int64
+		ModelName, TokenName, Other                              string
+	}
+	rows := make([]event, 1031)
+	for i := range rows {
+		row := event{ID: i + 1, Type: LogTypeConsume, TokenId: 1, TokenName: "t", ModelName: "文本", Quota: i + 1, PromptTokens: 100, CompletionTokens: 3, CreatedAt: 3599 + int64(i*71%7202)}
+		switch i % 5 {
+		case 0:
+			row.Other = `{"billing_unit":"token","cache_tokens":25,"prompt_tokens_semantic":"inclusive","cache_creation_tokens_1h":1}`
+		case 1:
+			row.Other = `{"task_billing":{"id":"A"},"model_price":0.3}`
+			row.ModelName = "图片"
+		case 2:
+			row.Type = LogTypeRefund
+		case 3:
+			row.TokenId, row.TokenName = 0, "模型测试"
+			row.Other = `{"model_ratio":1,"cache_tokens":12}`
+		case 4:
+			row.Other = `{}`
+		}
+		rows[i] = row
+	}
+	rows[310].CreatedAt, rows[512].CreatedAt = 10800, 3599
+	// Hit the byte limit before the row limit. MySQL's TEXT is limited to 64 KiB.
+	for i := 60; i < 76; i++ {
+		rows[i].Other = strings.Repeat(" ", 20000) + `{"billing_unit":"token"}`
+	}
+	if conn.Dialector.Name() == "sqlite" {
+		rows[521].Other = strings.Repeat(" ", dashboardBatchBytes+1) + `{"model_ratio":1}`
+	}
+	require.NoError(t, conn.Table("logs").CreateInBatches(&rows, 64).Error)
+	check(3599, 10801)
+	require.Equal(t, 2, siteDashboardCache.Len())
+	check(3599, 10801)
+	require.NoError(t, conn.Exec("UPDATE logs SET quota=77 WHERE id=517").Error)
+	check(3600, 10800)
+	siteDashboardCache.Purge()
+	require.NoError(t, conn.Exec("UPDATE logs SET other='invalid' WHERE id=365").Error)
+	got, err := GetCachedDashboardUsage(context.Background(), 3599, 10801, 0, "", false)
+	require.ErrorContains(t, err, "无法解析")
+	require.Equal(t, DashboardUsage{}, got)
+	require.Zero(t, siteDashboardCache.Len())
+}
+
+func TestDashboardDecodeCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	decoder := &dashboardDecoder{batches: make([]dashboardDecodeBatch, 2)}
+	defer decoder.wait()
+	target := &dashboardHourScan{fresh: newDashboardUsageAccumulator(3599, 7201, false)}
+	for range len(decoder.batches[0].items) + 1 {
+		require.NoError(t, decoder.push(ctx, target, dashboardUsageLog{CreatedAt: 3599, Type: LogTypeConsume, Quota: 1, Other: "{}"}))
+	}
+	cancel()
+	require.ErrorIs(t, decoder.flush(ctx), context.Canceled)
+	require.Empty(t, target.fresh.buckets)
 }
 
 func TestDashboardVerifiedHourLimits(t *testing.T) {

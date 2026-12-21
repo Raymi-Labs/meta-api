@@ -23,44 +23,20 @@ import {
   IllustrationConstruction,
   IllustrationConstructionDark,
 } from '@douyinfe/semi-illustrations';
-import { timestamp2string, timestamp2string1, isDataCrossYear } from './date';
+import { timestamp2string1, isDataCrossYear } from './date';
 import { copy } from './clipboard';
 import { showSuccess } from './toast';
 import {
-  STORAGE_KEYS,
   DEFAULT_TIME_INTERVALS,
   DEFAULTS,
   ILLUSTRATION_SIZE,
 } from '../constants/dashboard.constants';
 
 // ========== 时间相关工具函数 ==========
-export const getDefaultTime = () => {
-  try {
-    const value = localStorage.getItem(STORAGE_KEYS.DATA_EXPORT_DEFAULT_TIME);
-    return ['hour', 'day', 'week'].includes(value) ? value : 'hour';
-  } catch {
-    return 'hour';
-  }
-};
-
 export const getTimeInterval = (timeType, isSeconds = false) => {
   const intervals =
     DEFAULT_TIME_INTERVALS[timeType] || DEFAULT_TIME_INTERVALS.hour;
   return isSeconds ? intervals.seconds : intervals.minutes;
-};
-
-export const getInitialTimestamp = () => {
-  const defaultTime = getDefaultTime();
-  const now = new Date().getTime() / 1000;
-
-  switch (defaultTime) {
-    case 'hour':
-      return timestamp2string(now - 86400);
-    case 'week':
-      return timestamp2string(now - 86400 * 30);
-    default:
-      return timestamp2string(now - 86400 * 7);
-  }
 };
 
 // ========== 数据处理工具函数 ==========
