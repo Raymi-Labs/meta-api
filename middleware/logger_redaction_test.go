@@ -27,6 +27,8 @@ func TestSanitizeAccessLogPath(t *testing.T) {
 	}
 	for _, tc := range []struct{ input, want string }{
 		{"/api/status", "/api/status"},
+		{"/api/log/?username=someone%40example.test&user_match=ids%3A7%2C8&p=2", "/api/log/?p=2&user_match=%5BREDACTED%5D&username=%5BREDACTED%5D"},
+		{"/api/log/export?username=someone%40example.test&type=2", "/api/log/export?type=2&username=%5BREDACTED%5D"},
 		{"/api/oauth/github?code=private-code&state=private-state", "/api/oauth/github"},
 		{"/oauth/callback?code=private-code", "/oauth/callback"},
 		{"/v1/models?%6bey=private-key&model=a", "/v1/models?key=%5BREDACTED%5D&model=a"},

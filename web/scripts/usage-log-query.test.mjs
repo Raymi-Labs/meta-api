@@ -224,3 +224,75 @@ test('an old server or failed first page cannot show/export unfiltered rows; ret
   );
   assert.equal((await legacy.parameters()).model_name, '%abc%');
 });
+
+test('one admin page pins user and model filters together, even with no rows', async () => {
+  for (const match of ['ids:17,26', 'contains']) {
+    const calls = [];
+    let finish;
+    const initial = new Promise((resolve) => {
+      finish = resolve;
+    });
+    const session = createUsageLogQuerySession(
+      { username: 'A+B@example.test', model_name: 'sol' },
+      true,
+      async (query, page) => {
+        calls.push([query, page]);
+        return page === 1 ? initial : { success: true, data: { items: [] } };
+      },
+    );
+    const first = session.page(1, 10);
+    const stats = session.parameters();
+    const csv = session.parameters();
+    const next = session.page(2, 10);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][0].user_match, undefined);
+    finish({
+      success: true,
+      data: { items: [], user_match: match, model_keyword_match: 'exact' },
+    });
+    await Promise.all([first, next]);
+    assert.equal(calls.length, 2);
+    const params = await stats;
+    assert.equal(params.user_match, match);
+    assert.equal(params.model_keyword_match, 'exact');
+    assert.deepEqual(calls[1][0], params);
+    assert.deepEqual(await csv, params);
+    const encoded = new URLSearchParams(params);
+    assert.equal(encoded.get('username'), 'A+B@example.test');
+    assert.equal(encoded.get('user_match'), match);
+  }
+});
+
+test('missing or invalid admin user confirmation fails closed and remains retryable', async () => {
+  const matches = [undefined, 'ids:', 'ids:0', 'ids:1,,2', 'ids:11'];
+  const session = createUsageLogQuerySession(
+    { username: 'Alice' },
+    true,
+    async () => ({
+      success: true,
+      data: { items: [], user_match: matches.shift() },
+    }),
+  );
+  await assert.rejects(session.page(1, 10));
+  for (let i = 0; i < 3; i++) await assert.rejects(session.parameters());
+  assert.equal((await session.parameters()).user_match, 'ids:11');
+  assert.equal(matches.length, 0);
+});
+
+test('direct user filters and self requests never depend on identity resolution', async () => {
+  for (const [admin, username] of [
+    [true, ' 00123 '],
+    [true, ' name:123 '],
+    [true, ' '],
+    [false, 'someone'],
+  ]) {
+    const session = createUsageLogQuerySession(
+      { username, user_match: 'ids:100' },
+      admin,
+      () => assert.fail('unexpected probe'),
+    );
+    const params = await session.parameters();
+    assert.equal(params.username, admin ? username : undefined);
+    assert.equal(Object.hasOwn(params, 'user_match'), false);
+  }
+});

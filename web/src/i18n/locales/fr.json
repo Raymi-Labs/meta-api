@@ -8289,6 +8289,8 @@
     "邮件正在后台发送，请等待结果后再操作": "L’e-mail est en cours d’envoi en arrière-plan. Attendez le résultat avant de réessayer",
     "上次发送结果不明，请先核实用户是否已收到；确认未收到后再重发，避免重复投递。": "Le résultat du dernier envoi est incertain. Vérifiez d’abord si l’utilisateur l’a reçu et renvoyez uniquement s’il ne l’a pas reçu, afin d’éviter les doublons.",
     "继续重发": "Renvoyer quand même",
-    "重发邮件失败": "Échec du renvoi de l’e-mail"
+    "重发邮件失败": "Échec du renvoi de l’e-mail",
+    "用户名称 / 邮箱 / ID": "Nom d’utilisateur / E-mail / ID",
+    "也可搜显示名。纯数字按 ID 查询，数字用户名请用 name:123": "Recherchez aussi par nom affiché. Les chiffres seuls désignent un ID. Utilisez name:123 pour un nom numérique."
   }
 }

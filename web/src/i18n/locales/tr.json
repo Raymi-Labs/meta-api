@@ -7957,6 +7957,8 @@
     "邮件正在后台发送，请等待结果后再操作": "E-posta arka planda gönderiliyor. Tekrar denemeden önce sonucu bekleyin",
     "上次发送结果不明，请先核实用户是否已收到；确认未收到后再重发，避免重复投递。": "Son gönderimin sonucu belirsiz. Önce kullanıcının alıp almadığını kontrol edin ve yinelenen gönderimi önlemek için yalnızca almadıysa yeniden gönderin.",
     "继续重发": "Yine de yeniden gönder",
-    "重发邮件失败": "E-posta yeniden gönderilemedi"
+    "重发邮件失败": "E-posta yeniden gönderilemedi",
+    "用户名称 / 邮箱 / ID": "Kullanıcı adı / E-posta / ID",
+    "也可搜显示名。纯数字按 ID 查询，数字用户名请用 name:123": "Görünen adla da arayabilirsiniz. Sayılar kimlik olarak aranır. Sayısal kullanıcı adı için name:123 yazın."
   }
 }

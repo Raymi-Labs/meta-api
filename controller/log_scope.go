@@ -25,6 +25,13 @@ func readUsageLogFilters(c *gin.Context, admin bool) (f model.AdminLogQueryFilte
 		f.Scope, err = parseAdminLogScope(c)
 		f.Username = c.Query("username")
 		f.Channel, _ = strconv.Atoi(c.Query("channel"))
+		if err == nil {
+			matches := c.QueryArray("user_match")
+			if len(matches) > 1 || (len(matches) == 1 && matches[0] == "") {
+				return f, errors.New("请求参数无效")
+			}
+			f.UserIDs, err = model.ResolveAdminLogUserIDs(c.Request.Context(), f.Username, c.Query("user_match"))
+		}
 	} else {
 		selfID = c.GetInt("id")
 		if selfID <= 0 {

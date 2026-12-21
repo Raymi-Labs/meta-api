@@ -7957,6 +7957,8 @@
     "邮件正在后台发送，请等待结果后再操作": "E-mail jest wysyłany w tle. Poczekaj na wynik, zanim spróbujesz ponownie",
     "上次发送结果不明，请先核实用户是否已收到；确认未收到后再重发，避免重复投递。": "Wynik ostatniej wysyłki jest niejasny. Najpierw sprawdź, czy użytkownik otrzymał wiadomość, i wyślij ponownie tylko wtedy, gdy jej nie otrzymał, aby uniknąć duplikatów.",
     "继续重发": "Wyślij mimo to",
-    "重发邮件失败": "Nie udało się ponownie wysłać e-maila"
+    "重发邮件失败": "Nie udało się ponownie wysłać e-maila",
+    "用户名称 / 邮箱 / ID": "Nazwa użytkownika / E-mail / ID",
+    "也可搜显示名。纯数字按 ID 查询，数字用户名请用 name:123": "Możesz też szukać po nazwie wyświetlanej. Cyfry oznaczają ID. Dla liczbowej nazwy użytkownika wpisz name:123."
   }
 }

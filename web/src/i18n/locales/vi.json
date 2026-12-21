@@ -8559,6 +8559,8 @@
     "邮件正在后台发送，请等待结果后再操作": "Email đang được gửi ở chế độ nền. Vui lòng chờ kết quả rồi thao tác lại",
     "上次发送结果不明，请先核实用户是否已收到；确认未收到后再重发，避免重复投递。": "Kết quả lần gửi trước chưa rõ. Hãy kiểm tra người dùng đã nhận chưa và chỉ gửi lại nếu chưa nhận, để tránh gửi trùng.",
     "继续重发": "Vẫn gửi lại",
-    "重发邮件失败": "Gửi lại email thất bại"
+    "重发邮件失败": "Gửi lại email thất bại",
+    "用户名称 / 邮箱 / ID": "Tên người dùng / Email / ID",
+    "也可搜显示名。纯数字按 ID 查询，数字用户名请用 name:123": "Có thể tìm theo tên hiển thị. Chỉ nhập số để tìm ID. Dùng name:123 cho tên người dùng dạng số."
   }
 }

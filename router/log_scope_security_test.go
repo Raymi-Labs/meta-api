@@ -29,7 +29,11 @@ func TestLogScopeRoutesRejectNonAdmin(t *testing.T) {
 			c.Next()
 		})
 		SetApiRouter(r)
-		for _, path := range []string{"/api/channel/usage?start_time=1&end_time=2", "/api/log/channel-options?keyword=muze", "/api/log/group-summary?start_timestamp=1&end_timestamp=2"} {
+		for _, path := range []string{
+			"/api/channel/usage?start_time=1&end_time=2", "/api/log/channel-options?keyword=muze", "/api/log/group-summary?start_timestamp=1&end_timestamp=2",
+			"/api/log/?username=test&user_match=ids:2", "/api/log/stat?username=test&user_match=ids:2",
+			"/api/log/top-users?username=test&user_match=ids:2", "/api/log/export?start_timestamp=1&end_timestamp=2&username=test&user_match=ids:2",
+		} {
 			req := httptest.NewRequest(http.MethodGet, path, nil)
 			req.Header.Set("New-Api-User", "1")
 			w := httptest.NewRecorder()

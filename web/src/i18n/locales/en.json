@@ -8169,6 +8169,8 @@
     "邮件正在后台发送，请等待结果后再操作": "The email is being sent in the background. Wait for the result before trying again",
     "上次发送结果不明，请先核实用户是否已收到；确认未收到后再重发，避免重复投递。": "The last delivery result is unclear. Check whether the user received it first, and resend only if they did not, to avoid duplicates.",
     "继续重发": "Resend anyway",
-    "重发邮件失败": "Failed to resend email"
+    "重发邮件失败": "Failed to resend email",
+    "用户名称 / 邮箱 / ID": "Username / Email / ID",
+    "也可搜显示名。纯数字按 ID 查询，数字用户名请用 name:123": "You can also search by display name. Digits match an ID. Use name:123 for a numeric username."
   }
 }
