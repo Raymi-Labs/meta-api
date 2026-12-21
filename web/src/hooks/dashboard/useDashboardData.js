@@ -17,14 +17,27 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import {
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+  useContext,
+} from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { API } from '../../helpers/apiCore';
 import { setUserData } from '../../helpers/data';
 import { showError } from '../../helpers/toast';
-import { timestamp2string } from '../../helpers/date';
-import { getDefaultTime, getInitialTimestamp } from '../../helpers/dashboard';
+import {
+  DashboardOpening,
+  dashboardOwner,
+  dashboardRequest,
+  initialDashboardQuery,
+  requestDashboardUsage,
+} from '../../helpers/dashboardOpening';
+import { getStoredUser } from '../../helpers/storage';
 import {
   dashboardPresetRange,
   isDashboardAdmin,
@@ -66,18 +79,15 @@ export const useDashboardData = (userState, userDispatch, statusState) => {
   const [searchModalVisible, setSearchModalVisible] = useState(false);
 
   // ========== 输入状态 ==========
-  const [inputs, setInputs] = useState({
-    username: '',
-    token_name: '',
-    model_name: '',
-    start_timestamp: getInitialTimestamp(),
-    end_timestamp: timestamp2string(new Date().getTime() / 1000),
-    channel: '',
-    data_export_default_time: '',
-  });
-
-  const [dataExportDefaultTime, setDataExportDefaultTime] =
-    useState(getDefaultTime());
+  const opening = useContext(DashboardOpening);
+  const account = userState?.user;
+  const [initial] = useState(
+    () => opening?.initialFor(account) ?? initialDashboardQuery(),
+  );
+  const [inputs, setInputs] = useState(initial.inputs);
+  const [dataExportDefaultTime, setDataExportDefaultTime] = useState(
+    initial.grain,
+  );
 
   // ========== 数据状态 ==========
   const [quotaData, setQuotaData] = useState([]);
@@ -116,7 +126,7 @@ export const useDashboardData = (userState, userDispatch, statusState) => {
   const [activeUptimeTab, setActiveUptimeTab] = useState('');
 
   // ========== 常量 ==========
-  const isAdminUser = isDashboardAdmin(userState?.user);
+  const isAdminUser = isDashboardAdmin(account);
 
   // ========== Panel enable flags ==========
   const apiInfoEnabled = statusState?.status?.api_info_enabled ?? true;
@@ -237,8 +247,7 @@ export const useDashboardData = (userState, userDispatch, statusState) => {
   const loadQuotaData = useCallback(async () => {
     const requestId = quotaRequestGuard.createRequestId();
     quotaAbort.current?.abort();
-    const controller = new AbortController();
-    quotaAbort.current = controller;
+    let controller;
     setLoading(true);
     setQuotaError(false);
     setQuotaErrorMessage('');
@@ -247,33 +256,25 @@ export const useDashboardData = (userState, userDispatch, statusState) => {
     setCacheError(false);
     setCacheRate(null);
     try {
-      let url = '';
-      const { start_timestamp, end_timestamp, username } = inputs;
-      let localStartTimestamp = Math.floor(Date.parse(start_timestamp) / 1000);
-      let localEndTimestamp = Math.floor(Date.parse(end_timestamp) / 1000);
-
-      if (isAdminUser) {
-        url = `/api/data/?username=${encodeURIComponent(username)}&start_timestamp=${localStartTimestamp}&end_timestamp=${localEndTimestamp}&default_time=${dataExportDefaultTime}`;
-      } else {
-        url = `/api/data/self?start_timestamp=${localStartTimestamp}&end_timestamp=${localEndTimestamp}&default_time=${dataExportDefaultTime}`;
-      }
-
-      const res = await API.get(url, {
-        timeout: 25000,
-        disableDuplicate: true,
-        signal: controller.signal,
-        skipErrorHandler: true,
-      });
-      if (!quotaRequestGuard.isLatestRequest(requestId)) {
+      const { url, start, end } = dashboardRequest(
+        inputs,
+        dataExportDefaultTime,
+        isAdminUser,
+      );
+      const request =
+        opening?.take(account, url) ?? requestDashboardUsage(url, account.id);
+      controller = request.controller;
+      quotaAbort.current = controller;
+      const res = await request.response;
+      if (!quotaRequestGuard.isLatestRequest(requestId)) return null;
+      if (dashboardOwner(account) !== dashboardOwner(getStoredUser())) {
+        setQuotaError(true);
+        setCacheError(true);
         return null;
       }
       const { success, message, data } = res.data;
       if (success) {
-        const summary = dashboardUsageSummary(
-          res.data,
-          localStartTimestamp,
-          localEndTimestamp,
-        );
+        const summary = dashboardUsageSummary(res.data, start, end);
         const rows = dashboardQuotaRows(data);
         setUsageSummary(summary);
         setCacheRate(summary.cache_rate);
@@ -288,7 +289,7 @@ export const useDashboardData = (userState, userDispatch, statusState) => {
     } catch (error) {
       if (
         quotaRequestGuard.isLatestRequest(requestId) &&
-        !controller.signal.aborted
+        !controller?.signal.aborted
       ) {
         showError(error);
         setQuotaError(true);
@@ -302,7 +303,14 @@ export const useDashboardData = (userState, userDispatch, statusState) => {
         setCacheLoading(false);
       }
     }
-  }, [dataExportDefaultTime, inputs, isAdminUser, quotaRequestGuard]);
+  }, [
+    account,
+    opening,
+    dataExportDefaultTime,
+    inputs,
+    isAdminUser,
+    quotaRequestGuard,
+  ]);
 
   const loadUptimeData = useCallback(async () => {
     const requestId = uptimeRequestGuard.createRequestId();

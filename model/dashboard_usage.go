@@ -137,15 +137,14 @@ func newDashboardUsageAccumulator(start, end int64, byUser bool) *dashboardUsage
 }
 
 func (a *dashboardUsageAccumulator) add(row dashboardUsageLog) error {
-	if row.Quota < 0 || row.PromptTokens < 0 || row.CompletionTokens < 0 {
-		return errors.New("统计日志含无效的金额或用量")
+	other, err := decodeDashboardUsage(row)
+	if err != nil {
+		return err
 	}
-	var other dashboardUsageOther
-	if row.Other != "" {
-		if err := common.UnmarshalJsonStr(row.Other, &other); err != nil {
-			return errors.New("统计日志用量明细无法解析")
-		}
-	}
+	return a.addDecoded(row, other)
+}
+
+func (a *dashboardUsageAccumulator) addDecoded(row dashboardUsageLog, other dashboardUsageOther) error {
 	// Bound individual counters before addition (including legacy JSON fields),
 	// then bound aggregate counters to exact JavaScript integer precision.
 	for _, value := range []int{row.Quota, row.PromptTokens, row.CompletionTokens, other.CacheTokens, other.CacheCreationTokens, other.CacheCreationTokens5m, other.CacheCreationTokens1h} {

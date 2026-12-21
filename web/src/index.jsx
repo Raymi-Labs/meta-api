@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, { lazy, Suspense, useEffect } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo } from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter, useLocation } from 'react-router-dom';
 import { UserProvider } from './context/User';
@@ -25,6 +25,10 @@ import { StatusProvider } from './context/Status';
 import { ThemeProvider } from './context/Theme';
 import './index.css';
 import PublicHomeShell from './components/layout/PublicHomeShell';
+import {
+  DashboardOpening,
+  createDashboardOpening,
+} from './helpers/dashboardOpening';
 import GlobalTopProgress from './components/common/ui/GlobalTopProgress';
 import { beginGlobalLoading, endGlobalLoading } from './helpers/globalLoading';
 import { getPublicShellPage } from './helpers/publicRoutes';
@@ -65,13 +69,26 @@ if (typeof window !== 'undefined') {
 
 const ShellRouter = () => {
   const location = useLocation();
+  const opening = useMemo(
+    () => createDashboardOpening(location.pathname),
+    [location.pathname],
+  );
+  useEffect(() => {
+    if (!opening) return;
+    opening.start();
+    // Reuse the same module as the lazy route while AppShell and i18n load.
+    import('./pages/Dashboard').catch(() => {});
+    return opening.cancel;
+  }, [opening]);
   if (getPublicShellPage(location.pathname)) {
     return <PublicHomeShell />;
   }
   return (
-    <Suspense fallback={<ShellFallback />}>
-      <AppShell />
-    </Suspense>
+    <DashboardOpening.Provider value={opening}>
+      <Suspense fallback={<ShellFallback />}>
+        <AppShell />
+      </Suspense>
+    </DashboardOpening.Provider>
   );
 };
 
