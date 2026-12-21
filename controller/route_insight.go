@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -52,10 +53,11 @@ func GetRouteInsightChannels(c *gin.Context) {
 		}
 		rows = append(rows, row)
 	}
-	snapshotAt, snapshotFailing := routeinsight.SnapshotState()
+	snapshotAt, snapshotFailing, fresh := routeinsight.SnapshotState()
 	common.ApiSuccess(c, gin.H{
 		"enabled":          routeinsight.Enabled(),
 		"minutes":          minutes,
+		"snapshot_fresh":   fresh,
 		"snapshot_at":      snapshotAt,
 		"snapshot_failing": snapshotFailing,
 		"latency_bounds":   routeinsight.LatencyBoundsMs,
@@ -87,7 +89,7 @@ type routeInsightGroupRow struct {
 // group-health definition (same-group retries folded, user errors excluded),
 // joined with the live route-health snapshot's unhealthy channels.
 func GetRouteInsightGroups(c *gin.Context) {
-	hours := boundedQueryInt(c, "hours", 24, grouphealth.MeasurementLookbackHours)
+	hours := boundedQueryInt(c, "hours", 1, grouphealth.MeasurementLookbackHours)
 	now := time.Now()
 	totals, err := grouphealth.AdminGroupTotals(c.Request.Context(), now, hours)
 	if err != nil {
@@ -161,7 +163,7 @@ func GetRouteInsightGroups(c *gin.Context) {
 		}
 	}
 
-	snapshotAt, snapshotFailing := routeinsight.SnapshotState()
+	snapshotAt, snapshotFailing, _ := routeinsight.SnapshotState()
 	common.ApiSuccess(c, gin.H{
 		"hours":                 totals.WindowHours,
 		"start_time":            totals.StartTime,
@@ -178,21 +180,29 @@ func GetRouteInsightGroups(c *gin.Context) {
 // GetRouteInsightShadow compares shadow recommendations with production.
 // recent_disagreements is this instance's in-memory sample only.
 func GetRouteInsightShadow(c *gin.Context) {
-	hours := boundedQueryInt(c, "hours", 24, 30*24)
+	hours := boundedQueryInt(c, "hours", 1, 30*24)
 	modelName := c.Query("model")
 	if len(modelName) > 255 {
 		common.ApiErrorMsg(c, "model too long")
 		return
 	}
-	reports, err := routeinsight.ShadowReports(c.Request.Context(), time.Now(), hours, modelName)
+	now := time.Now()
+	reports, err := routeinsight.ShadowReports(c.Request.Context(), now, hours, modelName)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
+	start := routeinsight.ShadowReportStart(now, hours)
+	samples := slices.DeleteFunc(routeinsight.RecentDisagreements(modelName), func(s routeinsight.RecentSample) bool {
+		return s.At < start || s.At > now.Unix()
+	})
 	common.ApiSuccess(c, gin.H{
 		"enabled":              routeinsight.Enabled(),
 		"hours":                hours,
+		"start_time":           start,
+		"end_time":             now.Unix(),
+		"bucket_seconds":       routeinsight.ShadowBucketSeconds,
 		"models":               reports,
-		"recent_disagreements": routeinsight.RecentDisagreements(modelName),
+		"recent_disagreements": samples,
 	})
 }

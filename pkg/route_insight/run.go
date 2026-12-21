@@ -85,7 +85,7 @@ func FinishRequest(modelName string, delivered bool, attemptCount int) {
 // The request path never queries the database.
 func Health(channelID int, modelName string) RouteHealth {
 	start()
-	if at := snapshotAt.Load(); at == 0 || time.Now().Unix()-at > int64(staleAfter/time.Second) {
+	if !snapshotFresh(snapshotAt.Load()) {
 		return RouteHealth{Status: StatusUnknown, Reason: "stale_snapshot"}
 	}
 	snapshotMu.RLock()
@@ -107,7 +107,7 @@ type UnhealthyRoute struct {
 // bool is false when the snapshot is missing or stale (state then unknown).
 func UnhealthyRoutes() ([]UnhealthyRoute, bool) {
 	start()
-	if at := snapshotAt.Load(); at == 0 || time.Now().Unix()-at > int64(staleAfter/time.Second) {
+	if !snapshotFresh(snapshotAt.Load()) {
 		return nil, false
 	}
 	snapshotMu.RLock()
@@ -127,10 +127,14 @@ func UnhealthyRoutes() ([]UnhealthyRoute, bool) {
 	return routes, true
 }
 
-// SnapshotState reports when the health snapshot was last rebuilt and whether
-// the latest rebuild failed (stale data then stays in use as unknown-safe).
-func SnapshotState() (int64, bool) {
-	return snapshotAt.Load(), snapshotFailing.Load()
+func snapshotFresh(at int64) bool {
+	return at > 0 && time.Now().Unix()-at <= int64(staleAfter/time.Second)
+}
+
+// A failed refresh does not invalidate the last good snapshot before its TTL.
+func SnapshotState() (at int64, failing, fresh bool) {
+	at = snapshotAt.Load()
+	return at, snapshotFailing.Load(), snapshotFresh(at)
 }
 
 func RecentDisagreements(modelName string) []RecentSample {

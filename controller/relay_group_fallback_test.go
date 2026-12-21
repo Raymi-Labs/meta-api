@@ -16,8 +16,10 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	routeinsight "github.com/QuantumNous/new-api/pkg/route_insight"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
@@ -35,9 +37,13 @@ func TestRelayPreferredGroupFallback(t *testing.T) {
 		routing                                    string
 		name                                       string
 		on, unavailable, healthy, allFail, limited bool
-		affinity, capacity                         bool
+		affinity, capacity, avoidPrimary           bool
 		retries, primaryCalls, backupCalls, status int
 	}{
+		{name: "health_retry_primary", routing: `{"groups":["primary","backup"]}`, avoidPrimary: true, healthy: true, allFail: true, retries: 1, primaryCalls: 1, backupCalls: 1, status: 200},
+		{name: "health_capacity_retry_primary", routing: `{"groups":["primary","backup"]}`, avoidPrimary: true, healthy: true, allFail: true, capacity: true, retries: 1, primaryCalls: 1, backupCalls: 1, status: 200},
+		{name: "health_no_extra_retry", routing: `{"groups":["primary","backup"]}`, avoidPrimary: true, healthy: true, allFail: true, retries: 0, backupCalls: 1, status: 503},
+		{name: "health_retry_refund", routing: `{"groups":["primary","backup"]}`, avoidPrimary: true, allFail: true, retries: 1, primaryCalls: 1, backupCalls: 1, status: 503},
 		{name: "affinity_highest_priority", affinity: true, retries: 1, primaryCalls: 1, backupCalls: 1, status: 200},
 		{name: "affinity_capacity_highest_priority", affinity: true, capacity: true, retries: 1, primaryCalls: 1, backupCalls: 1, status: 200},
 		{name: "affinity_no_extra_budget", affinity: true, retries: 0, primaryCalls: 1, status: 503},
@@ -151,6 +157,18 @@ func TestRelayPreferredGroupFallback(t *testing.T) {
 				ch := &model.Channel{Id: 998603 + i, Name: group, Group: group, Models: "group-fallback-model", Type: constant.ChannelTypeOpenAI, Status: status, Key: "fixture-key", BaseURL: &base, AutoBan: common.GetPointer(0), Priority: &priority}
 				require.NoError(t, db.Create(ch).Error)
 				require.NoError(t, db.Create(&model.Ability{Group: group, Model: "group-fallback-model", ChannelId: ch.Id, Enabled: status == common.ChannelStatusEnabled, Priority: &priority, Weight: 1}).Error)
+			}
+			if tc.avoidPrimary {
+				common.MemoryCacheEnabled = true
+				model.InitChannelCache()
+				cfg := config.GlobalConfig.Get("route_routing_setting").(*operation_setting.RouteRoutingSetting)
+				old := *cfg
+				t.Cleanup(func() { *cfg = old })
+				cfg.HealthRoutingEnabled, cfg.ProbePercent = true, 0
+				t.Cleanup(routeinsight.SetHealthForTesting(routeinsight.HealthEntry{
+					ChannelID: 998603, Model: "group-fallback-model",
+					Health: routeinsight.RouteHealth{Status: routeinsight.StatusUnhealthy},
+				}))
 			}
 			if tc.name == "scoped_model_to_backup" {
 				require.NoError(t, db.Create(&model.Ability{Group: "primary", Model: "group-other-model", ChannelId: 998603, Enabled: true, Priority: common.GetPointer(int64(1)), Weight: 1}).Error)

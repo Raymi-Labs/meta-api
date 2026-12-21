@@ -21,8 +21,61 @@ import { describe, expect, test } from 'bun:test';
 import {
   formatRateBasis,
   normalizeStreamStallTimeout as normalize,
+  reportPeriod,
   routeReasonLabel,
+  routingNotice,
 } from './format';
+
+describe('smart routing overview', () => {
+  const t = (key) => key;
+  const live = {
+    enabled: true,
+    memory_cache_enabled: true,
+    snapshot_fresh: true,
+    snapshot_failing: false,
+    routing: { health_routing_enabled: true },
+  };
+  const notice = (patch) => routingNotice(t, { ...live, ...patch });
+
+  test('confirms live routing only with a switch, cache and usable snapshot', () => {
+    expect(routingNotice(t, null)).toBeNull();
+    expect(notice({}).type).toBe('success');
+    expect(
+      notice({ routing: { health_routing_enabled: false } }).description,
+    ).toContain('仅记录影子决策');
+    expect(notice({ enabled: false }).description).toContain('路由观测已关闭');
+    expect(notice({ memory_cache_enabled: false }).description).toContain(
+      '未启用内存缓存',
+    );
+    for (const patch of [
+      { routing: null },
+      { snapshot_fresh: undefined },
+      { memory_cache_enabled: undefined },
+    ]) {
+      expect(notice(patch).description).toContain('未知');
+    }
+  });
+
+  test('a failed refresh can still leave the previous snapshot usable', () => {
+    expect(notice({ snapshot_failing: true }).description).toContain(
+      '暂用上次有效快照',
+    );
+    for (const failed of [true, false]) {
+      expect(
+        notice({ snapshot_fresh: false, snapshot_failing: failed }).description,
+      ).toContain('按原顺序选路');
+    }
+  });
+
+  test('prints the server range across midnight and tolerates older responses', () => {
+    const start = new Date(2026, 11, 21, 23).getTime() / 1000;
+    const end = new Date(2026, 11, 22, 0, 2).getTime() / 1000;
+    const range = reportPeriod({ start_time: start, end_time: end }, 'zh-CN');
+    expect(range).toContain('23:00');
+    expect(range).toContain('00:02');
+    expect(reportPeriod({ hours: 1 }, 'zh-CN')).toBe('');
+  });
+});
 
 describe('route status evidence', () => {
   const t = (key) => key;

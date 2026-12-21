@@ -40,14 +40,10 @@ func RequestRoutingGroups(c *gin.Context, preferredGroup string) []string {
 
 // Candidate discovery must not advance the request's group state: capacity
 // polling needs to revisit a group if its temporary exclusions are removed.
-func preferredGroupCandidates(param *RetryParam) ([]*model.Channel, string, error) {
+func preferredGroupCandidates(param *RetryParam, filters []model.ChannelFilter) ([]*model.Channel, string, error) {
 	groups := RequestModelRoutingGroups(param.Ctx, param.TokenGroup, param.ModelName)
-	start := common.GetContextKeyInt(param.Ctx, constant.ContextKeyAutoGroupIndex)
-	if start < 0 {
-		start = 0
-	}
-	filters := buildChannelSelectionFilters(param)
-	for index := start; index < len(groups); index++ {
+	start := max(0, common.GetContextKeyInt(param.Ctx, constant.ContextKeyAutoGroupIndex))
+	for index := range param.routeGroupOrder(groups, start) {
 		priorityRetry := 0
 		if index == start {
 			priorityRetry = param.GetRetry() - common.GetContextKeyInt(param.Ctx, constant.ContextKeyAutoGroupRetryIndex)
@@ -64,15 +60,21 @@ func preferredGroupCandidates(param *RetryParam) ([]*model.Channel, string, erro
 }
 
 func commitPreferredGroupSelection(param *RetryParam, group string) {
-	for index, candidate := range RequestModelRoutingGroups(param.Ctx, param.TokenGroup, param.ModelName) {
+	groups := RequestModelRoutingGroups(param.Ctx, param.TokenGroup, param.ModelName)
+	start := max(0, common.GetContextKeyInt(param.Ctx, constant.ContextKeyAutoGroupIndex))
+	for index, candidate := range groups {
 		if candidate != group {
 			continue
 		}
-		if index != common.GetContextKeyInt(param.Ctx, constant.ContextKeyAutoGroupIndex) {
+		common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroup, group)
+		if index < start && param.wasHealthSkipped(group) {
+			return
+		}
+		if index != start {
+			param.rememberHealthSkips(groups, start, index)
 			common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupRetryIndex, param.GetRetry())
 		}
 		common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex, index)
-		common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroup, group)
 		return
 	}
 }

@@ -31,6 +31,63 @@ export const formatLatency = (value) => {
 export const statusColor = (status) =>
   ({ healthy: 'green', unhealthy: 'red', unknown: 'grey' })[status] || 'grey';
 
+export function routingNotice(t, data) {
+  if (!data) return null;
+  if (data.enabled === false)
+    return {
+      type: 'warning',
+      description: t('路由观测已关闭（ROUTE_INSIGHT_ENABLED=false）'),
+    };
+  if (data.memory_cache_enabled === false)
+    return {
+      type: 'warning',
+      description: t(
+        '未启用内存缓存（未配置 Redis 且 MEMORY_CACHE_ENABLED 未开启），影子决策与智能路由不会生效。',
+      ),
+    };
+  const on = data.routing?.health_routing_enabled;
+  if (
+    data.enabled !== true ||
+    data.memory_cache_enabled !== true ||
+    typeof on !== 'boolean' ||
+    (on && typeof data.snapshot_fresh !== 'boolean')
+  )
+    return { type: 'warning', description: t('当前状态') + ' · ' + t('未知') };
+  if (!on)
+    return {
+      type: 'info',
+      description: t('智能路由已关闭。仅记录影子决策，按原顺序选路。'),
+    };
+  if (!data.snapshot_fresh)
+    return {
+      type: 'warning',
+      description: t('智能路由开关已打开。暂无有效健康快照，按原顺序选路。'),
+    };
+  if (data.snapshot_failing)
+    return {
+      type: 'warning',
+      description: t('智能路由仍在生效。健康快照刷新失败，暂用上次有效快照。'),
+    };
+  return {
+    type: 'success',
+    description: t(
+      '智能路由已生效。有可用替代时会避开不健康线路，影子决策继续记录对照。',
+    ),
+  };
+}
+
+// Half-hour and hourly aggregates cannot express exact rolling cutoffs.
+export function reportPeriod(data, language) {
+  if (!data?.start_time || !data.end_time || data.start_time > data.end_time)
+    return '';
+  return new Intl.DateTimeFormat(language, {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).formatRange(data.start_time * 1000, data.end_time * 1000);
+}
+
 export const routeReasonLabel = (t, reason) =>
   ({
     low_success_rate: t('成功率低'),

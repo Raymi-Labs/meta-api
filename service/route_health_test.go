@@ -95,7 +95,7 @@ func TestHealthRoutingSkipsUnhealthyOnlyWhenReplaceable(t *testing.T) {
 
 	setRouteRouting(t, map[string]string{"route_routing_setting.health_routing_enabled": "true", "route_routing_setting.probe_percent": "20"})
 	param = routeParam()
-	param.routeProbe, param.routeProbeKey = 0.01, 1
+	param.Ctx.Set(routeProbeKey, routeProbe{model: "m", draw: 0.01})
 	channel, _, err = CacheGetRandomSatisfiedChannel(param)
 	require.NoError(t, err)
 	require.Equal(t, 1, channel.Id, "a won probe lets the unhealthy line recover")
@@ -234,4 +234,124 @@ func TestHealthRoutingSkipsWholeUnhealthyGroupInTokenOrder(t *testing.T) {
 	require.Equal(t, 2, channel.Id, "an unknown channel in the first group keeps the request in that group")
 	require.Equal(t, "pool-a", group)
 	restore()
+}
+
+func TestHealthRoutingSharesProbeAndDefersOnlySkippedGroups(t *testing.T) {
+	seedRoutePool(t)
+	oldRatios, oldUsable, oldAuto := ratio_setting.GroupRatio2JSONString(), setting.UserUsableGroups2JSONString(), setting.AutoGroups2JsonString()
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(oldRatios))
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(oldUsable))
+		require.NoError(t, setting.UpdateAutoGroupsByJsonString(oldAuto))
+	})
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"pool-a":1,"pool-b":2,"pool-c":3}`))
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"pool-a":"","pool-b":"","pool-c":""}`))
+	require.NoError(t, setting.UpdateAutoGroupsByJsonString(`["pool-a","pool-b","pool-c"]`))
+	require.NoError(t, model.DB.Create(&model.Channel{Id: 4, Status: common.ChannelStatusEnabled, Type: constant.ChannelTypeOpenAI}).Error)
+	require.NoError(t, model.DB.Create(&model.Ability{Group: "pool-c", Model: "m", ChannelId: 4, Enabled: true}).Error)
+	model.InitChannelCache()
+	bad := routeinsight.RouteHealth{Status: routeinsight.StatusUnhealthy}
+	t.Cleanup(routeinsight.SetHealthForTesting(
+		routeinsight.HealthEntry{ChannelID: 1, Model: "m", Health: bad},
+		routeinsight.HealthEntry{ChannelID: 2, Model: "m", Health: bad},
+	))
+	setRouteRouting(t, map[string]string{"route_routing_setting.health_routing_enabled": "true", "route_routing_setting.probe_percent": "2"})
+	for _, mode := range []string{"auto", "preferred", "configured"} {
+		t.Run(mode, func(t *testing.T) {
+			newParam := func() *RetryParam {
+				p := routeParam()
+				common.SetContextKey(p.Ctx, constant.ContextKeyUserGroup, "member")
+				switch mode {
+				case "auto":
+					p.TokenGroup = "auto"
+				case "preferred":
+					common.SetContextKey(p.Ctx, constant.ContextKeyTokenAutoGroupFallback, true)
+				case "configured":
+					common.SetContextKey(p.Ctx, constant.ContextKeyTokenRoutingConfig, `{"groups":["pool-a","pool-b","pool-c"]}`)
+				}
+				return p
+			}
+			pre := newParam()
+			pre.Ctx.Set(routeProbeKey, routeProbe{model: "m", draw: 0.01})
+			ch, group, err := CacheGetRandomSatisfiedChannel(pre)
+			require.NoError(t, err)
+			require.Equal(t, "pool-a", group)
+			require.Equal(t, 1, ch.Id)
+			relay := &RetryParam{Ctx: pre.Ctx, TokenGroup: pre.TokenGroup, ModelName: pre.ModelName}
+			for _, excluded := range [][]int{nil, {1}, nil} {
+				relay.ExcludeChannels = excluded
+				candidates, selected, err := CacheGetSatisfiedChannelCandidates(relay)
+				require.NoError(t, err)
+				require.Equal(t, "pool-a", selected)
+				require.NotEmpty(t, candidates)
+				require.Equal(t, 0.01, routeProbeDraw(relay), "admission and polling reuse the distributor draw")
+			}
+			relay.Ctx.Set("use_channel", []string{"1"})
+			routeProbeDraw(relay)
+			next, ok := common.GetContextKeyType[routeProbe](relay.Ctx, routeProbeKey)
+			require.True(t, ok)
+			require.Equal(t, 1, next.attempt, "a real upstream attempt starts a new draw")
+
+			p := newParam()
+			p.Ctx.Set(routeProbeKey, routeProbe{model: "m", draw: 0.8})
+			_, selected, err := CacheGetSatisfiedChannelCandidates(p)
+			require.NoError(t, err)
+			require.Equal(t, "pool-b", selected)
+			_, exists := p.Ctx.Get(routeDeferredKey)
+			require.False(t, exists, "looking up candidates must not commit a skip")
+			CommitChannelCandidateSelection(p, selected)
+			p.ExcludeChannels = []int{3}
+			p.IncreaseRetry()
+			_, selected, err = CacheGetSatisfiedChannelCandidates(p)
+			require.NoError(t, err)
+			require.Equal(t, "pool-c", selected, "later groups go first")
+			CommitChannelCandidateSelection(p, selected)
+			p.ExcludeChannels = []int{3, 4}
+			p.IncreaseRetry()
+			p.AllowedChannels = []int{3, 4}
+			candidates, _, err := CacheGetSatisfiedChannelCandidates(p)
+			require.NoError(t, err)
+			require.Empty(t, candidates, "even a deferred group must pass the current channel allowlist")
+			p.AllowedChannels = nil
+			p.ExcludeChannels = []int{1, 3, 4}
+			candidates, selected, err = CacheGetSatisfiedChannelCandidates(p)
+			require.NoError(t, err)
+			require.Equal(t, "pool-a", selected)
+			require.Len(t, candidates, 1)
+			require.Equal(t, 2, candidates[0].Id)
+			CommitChannelCandidateSelection(p, selected)
+			require.Equal(t, 2, common.GetContextKeyInt(p.Ctx, constant.ContextKeyAutoGroupIndex))
+			require.Equal(t, "pool-a", common.GetContextKeyString(p.Ctx, constant.ContextKeyAutoGroup))
+			ch, group, err = CacheGetRandomSatisfiedChannel(p)
+			require.NoError(t, err)
+			require.Equal(t, "pool-a", group)
+			require.Equal(t, 2, ch.Id)
+			require.Equal(t, 2, p.GetRetry())
+			require.Equal(t, 2, common.GetContextKeyInt(p.Ctx, constant.ContextKeyAutoGroupIndex))
+			p.ExcludeChannels = []int{1, 2, 3, 4}
+			ch, _, err = CacheGetRandomSatisfiedChannel(p)
+			require.NoError(t, err)
+			require.Nil(t, ch, "an exhausted fallback must stop")
+			require.Equal(t, 2, p.GetRetry())
+			if mode == "configured" {
+				p.ExcludeChannels = []int{3, 4}
+				common.SetContextKey(p.Ctx, constant.ContextKeyTokenRoutingConfig, `{"groups":["pool-a","pool-b","pool-c"],"model_groups":{"m":["pool-b","pool-c"]}}`)
+				candidates, _, err := CacheGetSatisfiedChannelCandidates(p)
+				require.NoError(t, err)
+				require.Empty(t, candidates, "model scope is rechecked after a health skip")
+			}
+
+			ordinary := newParam()
+			ordinary.ExcludeChannels = []int{1, 2}
+			_, group, err = CacheGetRandomSatisfiedChannel(ordinary)
+			require.NoError(t, err)
+			require.Equal(t, "pool-b", group)
+			ordinary.ExcludeChannels = []int{3, 4}
+			candidates, _, err = CacheGetSatisfiedChannelCandidates(ordinary)
+			require.NoError(t, err)
+			require.Empty(t, candidates, "ordinary skips may not be reopened")
+		})
+	}
+	common.MemoryCacheEnabled = false
+	require.False(t, RouteHealthAvoids(routeParam().Ctx, "m", 1), "without the channel cache affinity stays unchanged")
 }

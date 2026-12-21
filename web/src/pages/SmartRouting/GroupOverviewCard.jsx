@@ -21,7 +21,7 @@ import {
   healthTone,
 } from '../../components/group-health/healthUtils';
 import { formatHealthOutcomeDescription } from '../../components/group-health';
-import { formatRateBasis, routeReasonLabel } from './format';
+import { formatRateBasis, reportPeriod, routeReasonLabel } from './format';
 
 const { Text } = Typography;
 
@@ -34,8 +34,8 @@ const TONE_COLOR = {
 };
 
 export default function GroupOverviewCard({ selectedGroup, onSelectGroup }) {
-  const { t } = useTranslation();
-  const [hours, setHours] = useState(24);
+  const { t, i18n } = useTranslation();
+  const [hours, setHours] = useState(1);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -216,6 +216,11 @@ export default function GroupOverviewCard({ selectedGroup, onSelectGroup }) {
         </Space>
       }
     >
+      {data?.start_time && (
+        <Text type='tertiary' size='small'>
+          {t('统计时段')} · {reportPeriod(data, i18n.language)}
+        </Text>
+      )}
       {error && <Banner type='danger' description={error} />}
       {data?.collection_incomplete && (
         <Banner

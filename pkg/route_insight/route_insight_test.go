@@ -206,6 +206,47 @@ func TestAttemptCollectorKeepsRetriedFailureAndMergesReplicas(t *testing.T) {
 	require.Equal(t, "stale_snapshot", Health(1, "m").Reason, "stale data is never trusted")
 }
 
+func TestShadowHourAcrossBoundary(t *testing.T) {
+	useTestDB(t)
+	hour := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	ctx := t.Context()
+	require.NoError(t, model.SaveRouteShadowSnapshots(ctx, []model.RouteShadowMetric{
+		{ID: "older", ModelName: "m", BucketTs: hour.Add(-2 * time.Hour).Unix(), RequestCount: 8},
+		{ID: "previous", ModelName: "m", BucketTs: hour.Add(-time.Hour).Unix(), RequestCount: 3},
+		{ID: "current", ModelName: "m", BucketTs: hour.Unix(), RequestCount: 1},
+		{ID: "replica", ModelName: "m", BucketTs: hour.Unix(), RequestCount: 2},
+		{ID: "other", ModelName: "other", BucketTs: hour.Unix(), RequestCount: 50},
+		{ID: "future", ModelName: "m", BucketTs: hour.Add(time.Hour).Unix(), RequestCount: 100},
+		{ID: "outside-day", ModelName: "m", BucketTs: hour.Add(-24 * time.Hour).Unix(), RequestCount: 10},
+	}))
+	for _, now := range []time.Time{hour, hour.Add(2 * time.Minute), hour.Add(time.Hour - time.Second)} {
+		reports, err := ShadowReports(ctx, now, 1, "m")
+		require.NoError(t, err)
+		require.Len(t, reports, 1)
+		require.EqualValues(t, 6, reports[0].Total.RequestCount)
+	}
+	reports, err := ShadowReports(ctx, hour.Add(time.Minute), 24, "m")
+	require.NoError(t, err)
+	require.Len(t, reports, 1)
+	require.EqualValues(t, 14, reports[0].Total.RequestCount, "longer queries keep their existing cutoff")
+}
+
+func TestSnapshotRefreshFailureKeepsFreshEvidence(t *testing.T) {
+	restore := SetHealthForTesting(HealthEntry{ChannelID: 1, Model: "m", Health: RouteHealth{Status: StatusUnhealthy}})
+	t.Cleanup(restore)
+	old := snapshotFailing.Swap(true)
+	t.Cleanup(func() { snapshotFailing.Store(old) })
+	for _, at := range []int64{time.Now().Unix(), time.Now().Add(-staleAfter - time.Second).Unix(), 0} {
+		snapshotAt.Store(at)
+		got, failed, fresh := SnapshotState()
+		require.Equal(t, at, got)
+		require.True(t, failed)
+		require.Equal(t, Health(1, "m").Status == StatusUnhealthy, fresh)
+		_, groupsFresh := UnhealthyRoutes()
+		require.Equal(t, groupsFresh, fresh)
+	}
+}
+
 func TestShadowCollectorCountsAgreementAndRequests(t *testing.T) {
 	useTestDB(t)
 	ctx := context.Background()

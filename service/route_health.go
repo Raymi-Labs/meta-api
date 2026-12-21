@@ -1,28 +1,92 @@
 package service
 
 import (
+	"iter"
 	"math/rand"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	routeinsight "github.com/QuantumNous/new-api/pkg/route_insight"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 )
 
-func healthRoutingActive(c *gin.Context) bool {
-	return routeinsight.Enabled() && operation_setting.GetRouteRoutingSetting().HealthRoutingEnabled
+func healthRoutingActive() bool {
+	return common.MemoryCacheEnabled && routeinsight.Enabled() && operation_setting.GetRouteRoutingSetting().HealthRoutingEnabled
 }
 
-// routeProbeDraw is drawn once per attempt (keyed by the exclusion count) so
-// every filter evaluation inside one selection sees the same decision, while
-// a retry after a failed probe draws again.
+const (
+	routeProbeKey    = "route_health_probe"
+	routeDeferredKey = "route_health_deferred_groups"
+)
+
+type routeProbe struct {
+	model   string
+	attempt int
+	draw    float64
+}
+
+// The distributor and capacity admission create separate RetryParams. Only
+// starting an upstream attempt advances use_channel, never capacity polling.
 func routeProbeDraw(param *RetryParam) float64 {
-	key := len(param.ExcludeChannels) + 1
-	if param.routeProbeKey != key {
-		param.routeProbe = rand.Float64()
-		param.routeProbeKey = key
+	attempt := len(param.Ctx.GetStringSlice("use_channel"))
+	prev, ok := common.GetContextKeyType[routeProbe](param.Ctx, routeProbeKey)
+	if ok && prev.model == param.ModelName && prev.attempt == attempt {
+		return prev.draw
 	}
-	return param.routeProbe
+	draw := rand.Float64()
+	param.Ctx.Set(routeProbeKey, routeProbe{model: param.ModelName, attempt: attempt, draw: draw})
+	return draw
+}
+
+type deferredRouteGroup struct {
+	model, group string
+}
+
+func (p *RetryParam) wasHealthSkipped(group string) bool {
+	deferred, _ := common.GetContextKeyType[map[deferredRouteGroup]bool](p.Ctx, routeDeferredKey)
+	return deferred[deferredRouteGroup{p.ModelName, group}]
+}
+
+// Only a committed selection can defer groups. Candidate reads, including
+// speculative retry checks, must not advance the request's routing state.
+func (p *RetryParam) rememberHealthSkips(groups []string, start, selected int) {
+	if len(p.healthSkipped) == 0 || selected <= start {
+		return
+	}
+	deferred, _ := common.GetContextKeyType[map[deferredRouteGroup]bool](p.Ctx, routeDeferredKey)
+	for _, group := range groups[start:selected] {
+		if !p.healthSkipped[group] {
+			continue
+		}
+		if deferred == nil {
+			deferred = make(map[deferredRouteGroup]bool)
+			p.Ctx.Set(routeDeferredKey, deferred)
+		}
+		deferred[deferredRouteGroup{p.ModelName, group}] = true
+	}
+}
+
+// Exhaust the forward path before reconsidering groups skipped solely for
+// health. Re-read the permitted order and apply the normal filters on both
+// passes. Never rewind the retry cursor or replenish the attempt budget.
+func (p *RetryParam) routeGroupOrder(groups []string, start int) iter.Seq[int] {
+	return func(yield func(int) bool) {
+		for i := start; i < len(groups); i++ {
+			if !yield(i) {
+				return
+			}
+		}
+		deferred, ok := common.GetContextKeyType[map[deferredRouteGroup]bool](p.Ctx, routeDeferredKey)
+		if !ok || !healthRoutingActive() {
+			return
+		}
+		for i, group := range groups[:min(start, len(groups))] {
+			if deferred[deferredRouteGroup{p.ModelName, group}] && !yield(i) {
+				return
+			}
+		}
+	}
 }
 
 // routeHealthAvoidSet lists channels the health router skips for this
@@ -45,11 +109,13 @@ func routeHealthAvoidSet(param *RetryParam, base []model.ChannelFilter) map[int]
 	unhealthy := map[int]bool{}
 	groupsOf := map[int][]int{}
 	healthyCount := make([]int, len(groups))
+	remaining := make([]int, len(groups))
 	for index, group := range groups {
 		channels, ok := model.GetAllSatisfiedChannels(group, param.ModelName, param.AllowedChannels, param.ExcludeChannels, base...)
 		if !ok {
 			return nil
 		}
+		remaining[index] = len(channels)
 		for _, channel := range channels {
 			groupsOf[channel.Id] = append(groupsOf[channel.Id], index)
 			if routeinsight.Health(channel.Id, param.ModelName).Status == routeinsight.StatusUnhealthy {
@@ -82,6 +148,15 @@ func routeHealthAvoidSet(param *RetryParam, base []model.ChannelFilter) map[int]
 		}
 		if skippable {
 			avoid[id] = true
+			for _, index := range groupsOf[id] {
+				remaining[index]--
+				if remaining[index] == 0 {
+					if param.healthSkipped == nil {
+						param.healthSkipped = make(map[string]bool)
+					}
+					param.healthSkipped[groups[index]] = true
+				}
+			}
 		}
 	}
 	return avoid
@@ -93,7 +168,7 @@ func routeHealthAvoidSet(param *RetryParam, base []model.ChannelFilter) map[int]
 // channels mid-conversation breaks prompt caches and signed thinking history,
 // while slow_ttft still steers new sessions away via routeHealthAvoidSet.
 func RouteHealthAvoids(c *gin.Context, modelName string, channelID int) bool {
-	if !healthRoutingActive(c) {
+	if !healthRoutingActive() {
 		return false
 	}
 	health := routeinsight.Health(channelID, modelName)
