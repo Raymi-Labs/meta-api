@@ -58,8 +58,7 @@ export function formatHealthOutcomeDescription(stats, t) {
       t('客户端断开 {{count}} 次（包含在未归因失败中）', {
         count: counts.disconnected,
       }),
-    counts.excluded > 0 &&
-      t('已排除用户错误 {{count}} 次', { count: counts.excludedUser }),
+    counts.excluded > 0 && t('已排除 {{count}} 次', { count: counts.excluded }),
   ]
     .filter(Boolean)
     .join(' · ');
@@ -97,6 +96,7 @@ export function GroupHealthOutcomeDetails({ stats }) {
         {t(
           '成功率为成功次数除以计入统计的次数；服务失败和未归因失败均计入，明确的用户错误排除。',
         )}{' '}
+        {t('400 错误不计入健康统计。')}{' '}
         {t(
           '历史未分类失败归入未归因失败；客户端断开包含在未归因失败中，不能视为主动取消。',
         )}

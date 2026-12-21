@@ -571,6 +571,9 @@ func executeChannelStyleTest(
 			common.SysError("failed to resolve channel health probe groups: " + groupErr.Error())
 		} else {
 			defer func() {
+				if grouphealth.IsBadRequest(result.newAPIError) {
+					return
+				}
 				outcome := grouphealth.OutcomeSuccess
 				if result.localErr != nil || result.newAPIError != nil {
 					outcome = grouphealth.OutcomeServiceFailure

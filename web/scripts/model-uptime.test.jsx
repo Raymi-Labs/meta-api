@@ -28,8 +28,12 @@ if (process.env.META_UPTIME_TEST === import.meta.url) {
       t: (key, args = {}) => key.replace(/{{(\w+)}}/g, (_, name) => args[name]),
     }),
   }));
-  const { GroupHealthPanel, GroupHealthScopeNote, GroupHealthSummary } =
-    await import('../src/components/group-health');
+  const {
+    GroupHealthPanel,
+    GroupHealthScopeNote,
+    GroupHealthSummary,
+    GroupHealthOutcomeDetails,
+  } = await import('../src/components/group-health');
   const passing = {
     request_count: 0,
     success_rate: null,
@@ -41,6 +45,17 @@ if (process.env.META_UPTIME_TEST === import.meta.url) {
     uptime_rate: 100,
   };
   describe('model uptime evidence', () => {
+    test('excluded calls stay observable without assigning fault to a user', () => {
+      const html = renderToStaticMarkup(
+        <GroupHealthOutcomeDetails
+          stats={{ request_count: 0, excluded_count: 3 }}
+        />,
+      );
+      expect(html).toContain('已观测 3 次 · 计入统计 0 次');
+      expect(html).toContain('已排除 3 次');
+      expect(html).toContain('400 错误不计入健康统计。');
+      expect(html).not.toContain('用户错误 3 次');
+    });
     test('72 hours carry reference measurements without inventing sample counts', () => {
       const ts = 1800000000;
       const stats = {

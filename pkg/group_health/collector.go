@@ -33,8 +33,14 @@ const (
 	OutcomeServiceFailure Outcome = "service_failure"
 	OutcomeUnknownFailure Outcome = "unknown_failure"
 	OutcomeUserError      Outcome = "user_error"
+	OutcomeBadRequest     Outcome = "bad_request"
 	OutcomeClientCanceled Outcome = "client_canceled"
 )
+
+// The stored exclusion counter is shared. A 400 alone does not assign blame.
+func (o Outcome) excluded() bool {
+	return o == OutcomeUserError || o == OutcomeBadRequest
+}
 
 type Sample struct {
 	Group, Model string
@@ -112,7 +118,7 @@ func (c *collector) record(sample Sample) {
 		if sample.Outcome == OutcomeSuccess {
 			row.ProbeSuccessCount++
 		}
-	} else if sample.Outcome == OutcomeUserError {
+	} else if sample.Outcome.excluded() {
 		row.ExcludedUserErrorCount++
 	} else {
 		row.RequestCount++

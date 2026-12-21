@@ -29,6 +29,22 @@ func (r *Request) Failure(group string) {
 	r.observeGroup(group, OutcomeServiceFailure)
 }
 
+// IsBadRequest uses the provider status before channel remapping. For errors
+// inside a successful HTTP stream, use the event status. Verified Claude
+// signature rejections are normalized to 400 even inside a provider 500.
+func IsBadRequest(err *types.NewAPIError) bool {
+	if err == nil {
+		return false
+	}
+	if err.IsThinkingSignatureRejection() {
+		return true
+	}
+	if err.UpstreamStatusCode >= http.StatusBadRequest {
+		return err.UpstreamStatusCode == http.StatusBadRequest
+	}
+	return err.StatusCode == http.StatusBadRequest
+}
+
 // OutcomeForError keeps uncertain failures (including downstream disconnects)
 // in the availability denominator. A disconnect does not prove user intent.
 func OutcomeForError(err *types.NewAPIError) Outcome {
@@ -38,12 +54,20 @@ func OutcomeForError(err *types.NewAPIError) Outcome {
 			return OutcomeUserError
 		}
 	}
-	switch types.ClassifyFailure(err) {
-	case types.FailureUserRequest:
+	// A channel mapping to 400 must not hide an actual provider failure.
+	if err != nil && err.StatusCode == http.StatusBadRequest && !err.IsThinkingSignatureRejection() &&
+		(err.UpstreamStatusCode == http.StatusTooManyRequests || err.UpstreamStatusCode >= http.StatusInternalServerError) {
+		return OutcomeServiceFailure
+	}
+	class := types.ClassifyFailure(err)
+	switch {
+	case class == types.FailureUserRequest:
 		return OutcomeUserError
-	case types.FailureClientCanceled:
+	case class == types.FailureClientCanceled:
 		return OutcomeClientCanceled
-	case types.FailureService:
+	case IsBadRequest(err):
+		return OutcomeBadRequest
+	case class == types.FailureService:
 		return OutcomeServiceFailure
 	default:
 		return OutcomeUnknownFailure
@@ -155,7 +179,7 @@ func (r *Request) store(sample Sample) {
 	previous, exists := r.groups[sample.Group]
 	if exists && (previous.Outcome == OutcomeSuccess ||
 		(previous.Outcome == OutcomeServiceFailure && sample.Outcome != OutcomeSuccess) ||
-		(sample.Outcome == OutcomeUserError && previous.Outcome != OutcomeUserError)) {
+		(sample.Outcome.excluded() && !previous.Outcome.excluded())) {
 		// A later cancellation cannot undo delivered success; an excluded request
 		// error or uncertain interruption cannot erase an established service
 		// failure from an earlier same-group attempt. A successful retry can.

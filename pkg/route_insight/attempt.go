@@ -33,6 +33,7 @@ const (
 	OutcomeCapacityRejected Outcome = "capacity_rejected"
 	OutcomeUnknownFailure   Outcome = "unknown_failure"
 	OutcomeUserError        Outcome = "user_error"
+	OutcomeBadRequest       Outcome = Outcome(grouphealth.OutcomeBadRequest)
 	OutcomeClientCanceled   Outcome = "client_canceled"
 	// OutcomeLocalDelivery is a proven local write failure toward the client;
 	// it is not evidence about the upstream channel.
@@ -69,6 +70,8 @@ func ClassifyAttempt(in AttemptInput) Outcome {
 			return OutcomeClientCanceled
 		}
 		return OutcomeServiceFailure
+	case grouphealth.IsBadRequest(in.Err):
+		return OutcomeBadRequest
 	case in.Err != nil:
 		if in.Err.StatusCode == http.StatusTooManyRequests || in.Err.UpstreamStatusCode == http.StatusTooManyRequests {
 			if outcome := grouphealth.OutcomeForError(in.Err); outcome == grouphealth.OutcomeServiceFailure {
@@ -127,6 +130,9 @@ func newAttemptCollector(save func(context.Context, []model.RouteAttemptMetric) 
 }
 
 func (c *attemptCollector) record(a Attempt) {
+	if a.Outcome == OutcomeBadRequest {
+		return
+	}
 	if a.ChannelID <= 0 || a.Model == "" || a.Group == "" || a.Group == "auto" || len(a.Group) > 64 || len(a.Model) > 255 {
 		return
 	}

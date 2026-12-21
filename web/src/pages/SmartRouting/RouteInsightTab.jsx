@@ -632,7 +632,8 @@ export default function RouteInsightTab() {
           <Text type='tertiary' size='small'>
             {t(
               '成功率计入成功、上游失败、429 和结果不明（未完整返回且无明确错误），不含用户错误和客户端取消；P50/P95 为保守估计。',
-            )}
+            )}{' '}
+            {t('400 错误不计入健康统计。')}
           </Text>
         </Card>
       </div>

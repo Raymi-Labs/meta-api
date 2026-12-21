@@ -63,10 +63,15 @@ func (t *routeAttemptTracker) finishAttempt(info *relaycommon.RelayInfo, err *ty
 	if t == nil || t.actual == nil || info == nil {
 		return
 	}
-	t.attempts++
-	now := time.Now()
 	outcome := routeinsight.ClassifyAttempt(routeinsight.AttemptInput{Info: info, Err: err, Delivered: delivered,
 		DownstreamWrite: downstreamWrite, CapacityRejection: capacity})
+	// Exclude the attempt from both the comparison and its request denominator.
+	// A real failure or a delivered retry in the same request still counts.
+	if outcome == routeinsight.OutcomeBadRequest {
+		return
+	}
+	t.attempts++
+	now := time.Now()
 	attempt := routeinsight.Attempt{ChannelID: t.actual.ChannelID, Group: info.UsingGroup, Model: t.model, Outcome: outcome, At: now}
 	if outcome == routeinsight.OutcomeSuccess {
 		duration := now.Sub(t.start).Milliseconds()

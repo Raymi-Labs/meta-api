@@ -140,3 +140,37 @@ func TestRequestKnownServiceFailureSurvivesCancellationAtEveryStage(t *testing.T
 		})
 	}
 }
+
+func TestBadRequestExclusionPreservesSameGroupEvidence(t *testing.T) {
+	now := time.Now()
+	bad := types.WithClaudeError(types.ClaudeError{Type: "invalid_request_error", Message: "unsupported thinking.type"}, 400)
+	require.Equal(t, types.FailureUnknown, types.ClassifyFailure(bad), "health exclusion must not rewrite the logged failure class")
+	require.Equal(t, OutcomeBadRequest, OutcomeForError(bad))
+	r := NewRequest("m", true)
+	r.ObserveResult(&relaycommon.RelayInfo{UsingGroup: "rejected"}, bad, true, now)
+	r.ObserveUnrecordedFailure("rejected", bad)
+	r.ObserveFailure("retry", bad)
+	r.ObserveResult(&relaycommon.RelayInfo{UsingGroup: "retry"}, nil, true, now)
+	r.ObserveFailure("gateway", types.WithOpenAIError(types.OpenAIError{}, 502))
+	r.ObserveFailure("gateway", bad)
+	r.ObserveResult(&relaycommon.RelayInfo{UsingGroup: "interrupted"}, nil, false, now)
+	r.ObserveFailure("interrupted", bad)
+	require.Equal(t, OutcomeSuccess, r.groups["retry"].Outcome)
+	require.Equal(t, OutcomeServiceFailure, r.groups["gateway"].Outcome)
+	require.Equal(t, OutcomeUnknownFailure, r.groups["interrupted"].Outcome)
+	require.Len(t, r.Samples(now), 4)
+	collector := newCollector(nil)
+	for _, sample := range r.Samples(now) {
+		collector.record(sample)
+	}
+	for key, row := range collector.buckets {
+		if key.group == "rejected" {
+			require.EqualValues(t, 1, row.ExcludedUserErrorCount)
+			require.Zero(t, row.RequestCount)
+			require.Nil(t, summarize(row).SuccessRate)
+		} else {
+			require.EqualValues(t, 1, row.RequestCount)
+			require.Zero(t, row.ExcludedUserErrorCount)
+		}
+	}
+}

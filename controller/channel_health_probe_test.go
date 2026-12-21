@@ -40,6 +40,7 @@ func TestChannelHealthProbeActualExecution(t *testing.T) {
 		body    string
 		success bool
 	}{
+		{400, `{"error":{"type":"invalid_request_error","message":"unexpected parameter"}}`, false},
 		{500, `{"error":{"message":"unavailable"}}`, false},
 		{200, `{"id":"probe","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`, true},
 		{200, `{"error":{"message":"invalid response"}}`, false},
@@ -54,7 +55,7 @@ func TestChannelHealthProbeActualExecution(t *testing.T) {
 		result := testChannel(ch, 8001, "probe-model", "", common.GetPointer(false), nil)
 		require.Equal(t, tc.success, result.localErr == nil && result.newAPIError == nil)
 	}
-	require.Equal(t, 3, calls)
+	require.Equal(t, 4, calls, "the 400 is returned to the tester but excluded from both probe series")
 	// A local video preflight and failed user lookup do not add probe evidence.
 	require.NotNil(t, testChannel(ch, 0, "sora-2", "", nil, nil).preflight)
 	require.Error(t, testChannel(ch, 0, "probe-model", "", nil, nil).localErr)
