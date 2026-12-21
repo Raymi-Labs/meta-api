@@ -2,6 +2,7 @@ package controller
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -28,10 +29,10 @@ func RelayDeepSeekTool(c *gin.Context) {
 	info := relaycommon.GenRelayInfoDeepSeekTool(c)
 	respondError := func(err *types.NewAPIError) {
 		service.MarkRequestFailure(c, err)
-		c.AbortWithStatusJSON(err.StatusCode, gin.H{"error": err.ForClient(info.RequestId).ToOpenAIError()})
+		c.AbortWithStatusJSON(err.StatusCode, gin.H{"error": err.ForProviderClient(info.RequestId).ToOpenAIError()})
 	}
 	if info.ChannelType != constant.ChannelTypeDeepSeek {
-		respondError(types.NewErrorWithStatusCode(errors.New("DeepSeek web tools require a DeepSeek channel"), "deepseek_tool_channel_required", http.StatusBadRequest))
+		respondError(types.NewErrorWithStatusCode(errors.New("当前模型不支持此网页工具。"), "deepseek_tool_channel_required", http.StatusBadRequest))
 		return
 	}
 
@@ -81,8 +82,8 @@ func RelayDeepSeekTool(c *gin.Context) {
 		respondError(apiErr)
 		return
 	}
-	if retryAfter := resp.Header.Get("Retry-After"); retryAfter != "" {
-		c.Header("Retry-After", retryAfter)
+	if retryAfter := service.ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now()); retryAfter > 0 {
+		c.Header("Retry-After", fmt.Sprint(int64(1+(retryAfter-1)/time.Second)))
 	}
 	success, upstreamErr := deepSeekToolOutcome(path, resp.StatusCode, data)
 	c.Set(service.RequestOutcomeKey, success)
@@ -96,13 +97,16 @@ func RelayDeepSeekTool(c *gin.Context) {
 		}
 		recordDeepSeekToolConsumption(c, info, path, price)
 	} else if upstreamErr != nil {
-		if upstreamErr.PrivateAvailabilityMessage() != "" {
-			respondError(upstreamErr)
-			return
-		}
-		service.MarkRequestFailure(c, upstreamErr)
+		respondError(upstreamErr)
+		return
 	}
-	c.Data(resp.StatusCode, resp.Header.Get("Content-Type"), data)
+	// Preserve the existing hit/empty settlement above, even for mixed pages.
+	result, ok := publicDeepSeekToolResult(data, success)
+	if !ok {
+		respondError(types.NewErrorWithStatusCode(errors.New("invalid tool result"), types.ErrorCodeBadResponseBody, resp.StatusCode))
+		return
+	}
+	c.Data(resp.StatusCode, "application/json", result)
 }
 
 // Admin probes share the exact wire protocol, not the relay's customer billing session.
@@ -174,7 +178,9 @@ func deepSeekToolOutcome(path string, status int, data []byte) (bool, *types.New
 		root = gjson.ParseBytes(data)
 	}
 	detail := root.Get("error")
-	if status >= http.StatusBadRequest || (status == http.StatusOK && detail.Exists() && detail.Type != gjson.Null) {
+	validResult := path == constant.DeepSeekSearchPath && root.Get("results").IsArray() ||
+		path == constant.DeepSeekFetchPath && root.Get("content").Type == gjson.String
+	if status != http.StatusOK || !validResult || (detail.Exists() && detail.Type != gjson.Null) {
 		var provider types.OpenAIError
 		if detail.IsObject() {
 			_ = common.UnmarshalJsonStr(detail.Raw, &provider)
@@ -190,9 +196,6 @@ func deepSeekToolOutcome(path string, status int, data []byte) (bool, *types.New
 		err := types.WithOpenAIError(provider, status)
 		err.UpstreamStatusCode = status
 		return false, err
-	}
-	if status != http.StatusOK {
-		return false, nil
 	}
 	if path == constant.DeepSeekSearchPath {
 		results := root.Get("results")
@@ -213,6 +216,56 @@ func deepSeekToolOutcome(path string, status int, data []byte) (bool, *types.New
 	}
 	content := root.Get("content")
 	return path == constant.DeepSeekFetchPath && content.Type == gjson.String && strings.TrimSpace(content.Str) != "", nil
+}
+
+// Inspect the envelope and result objects only. Never search page text for error words.
+func publicDeepSeekToolResult(data []byte, billable bool) ([]byte, bool) {
+	root := gjson.ParseBytes(data)
+	diagnostic := func(v gjson.Result) bool {
+		for _, key := range []string{"error", "errors", "message", "error_message", "error_code", "details", "debug", "metadata", "code"} {
+			if field := v.Get(key); field.Exists() && field.Type != gjson.Null {
+				return true
+			}
+		}
+		return false
+	}
+	dirty := diagnostic(root)
+	hits := root.Get("results")
+	if hits.IsArray() {
+		hits.ForEach(func(_, item gjson.Result) bool { dirty = dirty || diagnostic(item); return !dirty })
+	}
+	if !dirty {
+		return data, true
+	}
+	if !billable {
+		return nil, false
+	}
+	// Keep valid hits alongside a failed item, without forwarding its extensions.
+	project := func(v gjson.Result) map[string]json.RawMessage {
+		out := make(map[string]json.RawMessage)
+		for _, k := range []string{"url", "title", "content", "snippet", "description", "published_at", "date", "site_name", "icon", "index"} {
+			if f := v.Get(k); f.Type == gjson.String || f.Type == gjson.Number {
+				out[k] = json.RawMessage(f.Raw)
+			}
+		}
+		return out
+	}
+	var result any = project(root)
+	if hits.IsArray() {
+		var items []map[string]json.RawMessage
+		hits.ForEach(func(_, item gjson.Result) bool {
+			if item.Get("error").Type == gjson.Null && (item.Get("url").Type == gjson.String || item.Get("title").Type == gjson.String) {
+				items = append(items, project(item))
+			}
+			return true
+		})
+		if len(items) == 0 {
+			return nil, false
+		}
+		result = gin.H{"results": items}
+	}
+	b, err := common.Marshal(result)
+	return b, err == nil
 }
 
 func recordDeepSeekToolConsumption(c *gin.Context, info *relaycommon.RelayInfo, path string, price types.PriceData) {

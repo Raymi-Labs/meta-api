@@ -62,3 +62,14 @@ func TestLegacyRouteFailureOnlyUsesFinalError(t *testing.T) {
 		require.NotContains(t, row.Other, "vendor-id")
 	}
 }
+
+func TestUserFailurePrivacy(t *testing.T) {
+	for _, category := range []string{"upstream_auth", "upstream_stream_break", "upstream_error", "rate_limit", "sampling_parameter", "fixture-secret"} {
+		row := &Log{Type: LogTypeError, Content: "上游错误", Other: `{"request_failure":true,"failure_category":"` + category + `","failure_reason":"上游 fixture-secret","failure_hint":"联系上游渠道","error_code":"upstream:fixture-secret","retry_after_seconds":75}`}
+		formatUserLogs([]*Log{row}, 0)
+		for _, s := range []string{"上游", "渠道", "upstream", "fixture-secret"} {
+			require.NotContains(t, row.Content+row.Other, s)
+		}
+		require.Contains(t, row.Other, `"retry_after_seconds":75`)
+	}
+}

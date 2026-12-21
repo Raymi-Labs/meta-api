@@ -40,7 +40,7 @@ func TestSelfContentSafetyStateAndAcknowledgement(t *testing.T) {
 		UserId: user.Id, EventKey: "controller-event", ErrorCode: "cyber_policy", ErrorType: "invalid_request",
 		CreatedAt: now, BurstCount: 1, WindowCount: 1, Action: model.ContentSafetyActionWarning,
 		InputHash: "private-input-hash", FineCategory: "credential_theft_phishing", ReasonSource: "local_rule",
-		ReasonConfidence: "medium", ReasonSummary: "本地规则推断；未保存原始请求正文。",
+		ReasonConfidence: "medium", ReasonSummary: "上游 fixture-private", OfficialMessage: "fixture-private",
 	}).Error)
 
 	gin.SetMode(gin.TestMode)
@@ -53,6 +53,9 @@ func TestSelfContentSafetyStateAndAcknowledgement(t *testing.T) {
 	require.Contains(t, recorder.Body.String(), `"has_unread_warning":true`)
 	require.Contains(t, recorder.Body.String(), `"fine_category":"credential_theft_phishing"`)
 	require.NotContains(t, recorder.Body.String(), "private-input-hash")
+	for _, private := range []string{"fixture-private", "cyber_policy", "official_message", "error_code", "reason_summary", "上游"} {
+		require.NotContains(t, recorder.Body.String(), private)
+	}
 	require.NotContains(t, recorder.Body.String(), "event_key")
 	require.NotContains(t, recorder.Body.String(), "channel_id")
 	require.NotContains(t, recorder.Body.String(), "token_id")

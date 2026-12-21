@@ -8,9 +8,9 @@ func PublicVideoFailure(code string) *OpenAIVideoError {
 		"video_input_rejected":     "Input content did not pass review; check the prompt and photos",
 		"video_output_rejected":    "Generated content did not pass review",
 		"video_invalid_input":      "Video parameters or photo format were rejected",
-		"video_access_unavailable": "This channel is not currently authorized or available; contact support with the task ID",
-		"video_cancelled":          "The upstream video task was cancelled",
-		"video_expired":            "The upstream video task expired",
+		"video_access_unavailable": "Video generation is currently unavailable; contact support with the task ID",
+		"video_cancelled":          "The video task was cancelled",
+		"video_expired":            "The video task expired",
 	}
 	if message, ok := messages[code]; ok {
 		return &OpenAIVideoError{Code: code, Message: message}

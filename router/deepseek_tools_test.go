@@ -112,7 +112,8 @@ func TestDeepSeekWebToolsRelayAndBilling(t *testing.T) {
 	require.NoError(t, model.DB.Model(&model.Ability{}).Where("channel_id = ?", deepseek.Id).Update("enabled", false).Error)
 	w = api.relayCall(token, http.MethodPost, constant.DeepSeekSearchPath, searchPayload)
 	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
-	require.Contains(t, w.Body.String(), "deepseek_tool_channel_required")
+	require.Contains(t, w.Body.String(), "unsupported_tool")
+	require.NotContains(t, w.Body.String(), "deepseek_tool_channel_required")
 	require.Zero(t, calls.Load())
 	require.NoError(t, model.DB.Model(&model.Ability{}).Where("channel_id = ?", deepseek.Id).Update("enabled", true).Error)
 
@@ -123,11 +124,17 @@ func TestDeepSeekWebToolsRelayAndBilling(t *testing.T) {
 	}{
 		{"search success", constant.DeepSeekSearchPath, searchPayload, ` { "results": [{"title":"first","content":""},{"title":"second"}] } `, 200, 0.00075},
 		{"fetch success", constant.DeepSeekFetchPath, fetchPayload, `{"title":"","content":"# Article","other":9007199254740993}`, 200, 0.001},
+		{"nested extension", constant.DeepSeekSearchPath, searchPayload, `{"results":[{"error":{"message":"上游 fixture-private"},"title":"fixture-private"}]}`, 200, 0.00075},
+		{"nested failure", constant.DeepSeekSearchPath, searchPayload, `{"results":[{"error":{"message":"上游 fixture-private"}}]}`, 200, 0},
+		{"empty with diagnostic", constant.DeepSeekSearchPath, searchPayload, `{"results":[],"message":"上游 fixture-private","code":"vendor-code"}`, 200, 0},
+		{"mixed hits", constant.DeepSeekSearchPath, searchPayload, `{"results":[{"error":{"message":"fixture-private"}},{"url":"https://example.invalid","title":"上游文章"}]}`, 200, 0.00075},
 		{"search empty", constant.DeepSeekSearchPath, searchPayload, `{"results":[]}`, 200, 0},
 		{"search placeholders", constant.DeepSeekSearchPath, searchPayload, `{"results":[null,{}]}`, 200, 0},
 		{"invalid JSON", constant.DeepSeekFetchPath, fetchPayload, `{"content":"incomplete"`, 200, 0},
 		{"page content is not a provider error", constant.DeepSeekFetchPath, fetchPayload, `{"content":"no available accounts in group fixture"}`, 200, 0.001},
 		{"fetch empty", constant.DeepSeekFetchPath, fetchPayload, `{"title":"Only title","content":" \n "}`, 200, 0},
+		{"embedded failure", constant.DeepSeekSearchPath, searchPayload, `{"error":{"message":"upstream fixture-private","code":"vendor-code"},"results":[]}`, 200, 0},
+		{"plain failure", constant.DeepSeekFetchPath, fetchPayload, "upstream fixture-private", 404, 0},
 		{"fetch failure", constant.DeepSeekFetchPath, fetchPayload, `{"error":{"param":null,"message":"not found"}}`, 404, 0},
 		{"search server error", constant.DeepSeekSearchPath, searchPayload, `{"results":[{"title":"ignore on error"}]}`, 500, 0},
 		{"search rate limited", constant.DeepSeekSearchPath, searchPayload, `{ "error":{"message":"slow down","param":null} }`, 429, 0},
@@ -144,8 +151,18 @@ func TestDeepSeekWebToolsRelayAndBilling(t *testing.T) {
 
 			w := api.relayCall(token, http.MethodPost, tc.path, tc.payload)
 			require.Equal(t, tc.status, w.Code, w.Body.String())
-			require.Equal(t, tc.response, w.Body.String())
-			require.Equal(t, "application/json", w.Header().Get("Content-Type"))
+			if tc.name == "mixed hits" {
+				require.Contains(t, w.Body.String(), "上游文章")
+				require.NotContains(t, w.Body.String(), "fixture-private")
+			} else if tc.name == "nested extension" || tc.name == "nested failure" || tc.name == "empty with diagnostic" || tc.status != 200 || tc.name == "embedded failure" || tc.name == "invalid JSON" {
+				require.Contains(t, w.Body.String(), `"error":`)
+				require.NotContains(t, w.Body.String(), tc.response)
+				require.NotContains(t, w.Body.String(), "fixture-private")
+				require.NotContains(t, w.Body.String(), "vendor-code")
+			} else {
+				require.Equal(t, tc.response, w.Body.String())
+			}
+			require.Contains(t, w.Header().Get("Content-Type"), "application/json")
 			if tc.status == 429 {
 				require.Equal(t, "7", w.Header().Get("Retry-After"))
 			}
@@ -237,7 +254,8 @@ func TestDeepSeekWebToolsRelayAndBilling(t *testing.T) {
 		attempts := calls.Load()
 		w := api.relayCall(token, http.MethodPost, constant.DeepSeekFetchPath, oversizedPage)
 		require.Equal(t, http.StatusBadGateway, w.Code)
-		require.Contains(t, w.Body.String(), "size limit")
+		require.Contains(t, w.Body.String(), "请求处理失败")
+		require.NotContains(t, w.Body.String(), "DeepSeek")
 		require.Equal(t, attempts+1, calls.Load())
 		<-requests
 		assertRefunded(t, before, wallet)

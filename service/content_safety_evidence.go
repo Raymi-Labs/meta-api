@@ -264,8 +264,8 @@ func deliverContentSafetyEmail(notification *model.ContentSafetyNotification, vi
 	if len(requestRef) > 12 {
 		requestRef = requestRef[len(requestRef)-12:]
 	}
-	content := fmt.Sprintf("<p>您好：</p><p>上游服务明确拒绝了您的一次请求，官方错误码为 <strong>%s</strong>。</p><p>本站处理：%s；当前短时计数 %d/%d，30 天累计 %d 次。</p><p>请求参考：%s。邮件不包含您的对话正文，也不代表本站对主观意图作出认定。请停止重复提交可能违反上游政策的内容；反复触发将进入冷静期并提交管理员复核。</p>",
-		html.EscapeString(violation.ErrorCode), html.EscapeString(contentSafetyActionDescription(notification.Kind)), violation.BurstCount,
+	content := fmt.Sprintf("<p>您好：</p><p>您的一次请求未通过内容安全检查。</p><p>本站处理：%s；当前短时计数 %d/%d，30 天累计 %d 次。</p><p>请求参考：%s。邮件不包含您的对话正文，也不代表本站对主观意图作出认定。请停止重复提交可能违反使用政策的内容；反复触发将进入冷静期并提交管理员复核。</p>",
+		html.EscapeString(contentSafetyActionDescription(notification.Kind)), violation.BurstCount,
 		ContentSafetyPolicyBurstThreshold, violation.WindowCount, html.EscapeString(requestRef))
 	err = common.SendEmail("重要内容安全警告", notification.Recipient, content)
 	status, lastError := model.ContentSafetyNotificationSent, ""
@@ -320,8 +320,8 @@ func EnrichContentSafetyClientError(err *types.NewAPIError, result *model.Conten
 	if result.ReviewCase != nil {
 		action = model.ContentSafetyActionReviewRequired
 	}
-	message := fmt.Sprintf("上游内容安全策略已拒绝本次请求（官方代码：%s）。本站警告：短时计数 %d/%d，30 天累计 %d 次；当前处理：%s。请勿重复提交类似内容。",
-		violation.ErrorCode, violation.BurstCount, ContentSafetyPolicyBurstThreshold, violation.WindowCount, contentSafetyActionDescription(action))
+	message := fmt.Sprintf("本次请求未通过内容安全检查。短时计数 %d/%d，30 天累计 %d 次。%s。请勿重复提交类似内容。",
+		violation.BurstCount, ContentSafetyPolicyBurstThreshold, violation.WindowCount, contentSafetyActionDescription(action))
 	metadata, _ := common.Marshal(map[string]any{
 		"content_safety": map[string]any{"official_code": violation.ErrorCode, "action": action,
 			"burst_count": violation.BurstCount, "burst_threshold": ContentSafetyPolicyBurstThreshold,

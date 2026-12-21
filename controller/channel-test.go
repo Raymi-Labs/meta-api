@@ -1258,6 +1258,22 @@ func TestChannel(c *gin.Context) {
 var testAllChannelsLock sync.Mutex
 var testAllChannelsRunning bool = false
 
+// Evaluate the original response before latency can turn it into a 408.
+// A per-model throttle is independent of the channel's automatic ban policy.
+func automaticChannelTestDecision(channel *model.Channel, apiErr *types.NewAPIError, milliseconds, disableThreshold int64) (*types.NewAPIError, bool) {
+	if channel.Status == common.ChannelStatusEnabled && service.RecordGrokMediaLimit(channel, channelTestModel(channel, ""), apiErr) {
+		return apiErr, false
+	}
+	if apiErr != nil && service.ShouldDisableChannel(channel.Type, apiErr) {
+		return apiErr, true
+	}
+	if common.AutomaticDisableChannelEnabled && milliseconds > disableThreshold {
+		err := fmt.Errorf("响应时间 %.2fs 超过阈值 %.2fs", float64(milliseconds)/1000.0, float64(disableThreshold)/1000.0)
+		return types.NewOpenAIError(err, types.ErrorCodeChannelResponseTimeExceeded, http.StatusRequestTimeout), true
+	}
+	return apiErr, false
+}
+
 func testAllChannels(notify bool) error {
 	testUserID, err := resolveChannelTestUserID(nil)
 	if err != nil {
@@ -1308,21 +1324,7 @@ func testAllChannels(notify bool) error {
 			tok := time.Now()
 			milliseconds := tok.Sub(tik).Milliseconds()
 
-			shouldBanChannel := false
-			newAPIError := result.newAPIError
-			// request error disables the channel
-			if newAPIError != nil {
-				shouldBanChannel = service.ShouldDisableChannel(channel.Type, result.newAPIError)
-			}
-
-			// 当错误检查通过，才检查响应时间
-			if common.AutomaticDisableChannelEnabled && !shouldBanChannel {
-				if milliseconds > disableThreshold {
-					err := fmt.Errorf("响应时间 %.2fs 超过阈值 %.2fs", float64(milliseconds)/1000.0, float64(disableThreshold)/1000.0)
-					newAPIError = types.NewOpenAIError(err, types.ErrorCodeChannelResponseTimeExceeded, http.StatusRequestTimeout)
-					shouldBanChannel = true
-				}
-			}
+			newAPIError, shouldBanChannel := automaticChannelTestDecision(channel, result.newAPIError, milliseconds, disableThreshold)
 
 			// disable channel
 			if isChannelEnabled && shouldBanChannel && channel.GetAutoBan() {
@@ -1381,7 +1383,18 @@ func pendingDisableConfirmationTestOptions(reason string) (string, *bool) {
 	return string(constant.EndpointTypeOpenAIResponse), common.GetPointer(true)
 }
 
+func handledGrokMediaPending(channel *model.Channel, index int) bool {
+	handled, err := service.ExpireGrokMediaPending(channel, index, time.Now().Unix())
+	if err != nil {
+		common.SysError(fmt.Sprintf("release model-limited pending channel failed: channel=%d index=%d err=%v", channel.Id, index, err))
+	}
+	return handled
+}
+
 func confirmSingleChannelPendingDisable(channel *model.Channel) {
+	if handledGrokMediaPending(channel, -1) {
+		return
+	}
 	testUserID, err := resolveChannelTestUserID(nil)
 	if err != nil {
 		common.SysError("resolve pending disable test user failed: " + err.Error())
@@ -1402,6 +1415,9 @@ func confirmSingleChannelPendingDisable(channel *model.Channel) {
 }
 
 func confirmMultiKeyPendingDisable(channel *model.Channel, keyIndex int) {
+	if handledGrokMediaPending(channel, keyIndex) {
+		return
+	}
 	key, err := channel.GetKeyByIndex(keyIndex)
 	if err != nil {
 		_ = model.ClearChannelPreDisable(channel.Id, "")

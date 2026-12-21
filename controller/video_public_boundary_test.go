@@ -105,3 +105,11 @@ func TestVideoRequestErrorHidesProvider(t *testing.T) {
 		require.Contains(t, err.Message, "private-provider")
 	}
 }
+
+func TestVideoHeaderConfigurationIsPrivate(t *testing.T) {
+	c, w := videoTestContext()
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+	respondTaskError(c, &dto.TaskError{LocalError: true, StatusCode: 500, Code: "channel:header_override_invalid", Message: "invalid regexp private-template"})
+	require.NotContains(t, w.Body.String(), "private-template")
+	require.NotContains(t, w.Body.String(), "channel:")
+}

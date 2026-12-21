@@ -50,7 +50,7 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	}
 
 	// 写入新的 response body
-	service.IOCopyBytesGracefully(c, resp, responseBody)
+	service.CopyProviderJSON(c, info, resp, responseBody)
 
 	return buildResponsesUsage(c, info, &responsesResponse), nil
 }
@@ -254,7 +254,7 @@ func OaiResponsesAggregateHandler(c *gin.Context, info *relaycommon.RelayInfo, r
 	}
 
 	sanitizeAggregatedResponseHeaders(resp)
-	service.IOCopyBytesGracefully(c, resp, responseBody)
+	service.CopyProviderJSON(c, info, resp, responseBody)
 	return buildResponsesUsage(c, info, finalResponse), nil
 }
 
@@ -312,9 +312,27 @@ func OaiResponsesStreamHandlerWithOptions(c *gin.Context, info *relaycommon.Rela
 	bufferedPreludeBytes := 0
 	bufferedPrelude := make([]bufferedResponsesStreamEvent, 0, 4)
 	var deliveryError error
+	protectOutput := service.UseProviderOutputPolicy(info)
+	privateTerminalSent := false
 	sendEvent := func(event dto.ResponsesStreamResponse, data string) bool {
+		if privateTerminalSent {
+			return true
+		}
 		if deliveryError != nil {
 			return false
+		}
+		// A completed frame may contain an untyped diagnostic. Project only
+		// the outgoing event, leaving the original usage and settlement intact.
+		if protectOutput && !isResponsesStreamFailureEvent(event) && service.ProviderFailure(common.StringToByteSlice(data)) {
+			event.Type = "response.failed"
+			detail := types.WithOpenAIError(types.OpenAIError{}, http.StatusBadGateway).ForProviderClient(info.RequestId).ToOpenAIError()
+			wire, err := common.Marshal(gin.H{"type": event.Type, "response": gin.H{"object": "response", "status": "failed", "error": detail}})
+			if err != nil {
+				deliveryError = err
+				return false
+			}
+			data = string(wire)
+			privateTerminalSent = true
 		}
 		if err := sendResponsesStreamData(c, event, data); err != nil {
 			deliveryError = err
@@ -379,7 +397,7 @@ func OaiResponsesStreamHandlerWithOptions(c *gin.Context, info *relaycommon.Rela
 				info.ObserveResponseModel(streamResponse.Response.Model)
 			}
 			explicitFailure := isResponsesStreamFailureEvent(streamResponse)
-			if explicitFailure {
+			if explicitFailure && !protectOutput {
 				data = decorateResponsesPolicyFailureData(streamResponse, data)
 			}
 			if explicitFailure && (streamResponse.Type == "" || streamResponse.Type == "response.completed") {
@@ -435,14 +453,18 @@ func OaiResponsesStreamHandlerWithOptions(c *gin.Context, info *relaycommon.Rela
 					return false
 				}
 				if shouldSendResponsesStreamData(streamResponse, opts) {
-					if clientErr := terminalError.ForClient(c.GetString(common.RequestIdKey)); clientErr != terminalError {
+					if clientErr := service.ClientRelayError(info, terminalError, c.GetString(common.RequestIdKey)); clientErr != terminalError {
 						// Keep response.failed correlated with response.created, without echoing provider extensions.
 						publicError := clientErr.ToOpenAIError()
 						frame := gin.H{"type": "error", "code": publicError.Code, "message": publicError.Message, "param": nil}
+						status := "failed"
+						if protectOutput && streamResponse.Response != nil && (streamResponse.Type == "response.incomplete" || streamResponse.Response.Status == "incomplete") {
+							status = "incomplete"
+						}
 						streamResponse.Type = "error"
 						if streamResponse.Response != nil {
-							streamResponse.Type = "response.failed"
-							frame = gin.H{"type": streamResponse.Type, "response": gin.H{"id": streamResponse.Response.ID, "object": "response", "status": "failed", "error": publicError}}
+							streamResponse.Type = "response." + status
+							frame = gin.H{"type": streamResponse.Type, "response": gin.H{"id": streamResponse.Response.ID, "object": "response", "status": status, "error": publicError}}
 						}
 						wire, marshalErr := common.Marshal(frame)
 						if marshalErr != nil {
@@ -971,6 +993,10 @@ func sendSyntheticResponsesFailed(c *gin.Context, info *relaycommon.RelayInfo, u
 		Message: message,
 		Type:    string(types.ErrorCodeBadResponseBody),
 		Code:    types.ErrorCodeBadResponseBody,
+	}
+	if service.UseProviderOutputPolicy(info) {
+		model = info.OriginModelName
+		openaiError = types.NewErrorWithStatusCode(errors.New(message), "upstream_stream_break", http.StatusBadGateway).ForProviderClient(c.GetString(common.RequestIdKey)).ToOpenAIError()
 	}
 	responseUsage := normalizeResponsesUsage(usage)
 	streamResponse := dto.ResponsesStreamResponse{

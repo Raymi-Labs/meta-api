@@ -159,17 +159,12 @@ const ContentSafetyNotice = () => {
                     '由于30天内多次进入冷静期，系统已提交管理员人工复核。只有管理员明确批准后才会永久停用账户。',
                   )
                 : coolingOff
-                  ? t(
-                      '冷静期内的新模型请求会在本地被拒绝，不会发送到上游，也不会新增风控次数。冷静期结束后自动恢复。',
-                    )
+                  ? t('冷静期内暂停模型请求，不新增违规次数。结束后自动恢复。')
                   : t(
-                      '上游明确拒绝了最近一次请求。请调整请求内容；10 分钟内第三次确认拒绝将进入 10 分钟冷静期。',
+                      '最近一次请求未通过内容安全检查。请调整内容，10 分钟内累计 3 次将暂停模型请求 10 分钟。',
                     )}
             </p>
             <div className='mt-2 grid gap-x-6 gap-y-1 text-xs text-[var(--semi-color-text-2)] md:grid-cols-2'>
-              <span>
-                {t('官方错误码')}: {latest?.error_code || '-'}
-              </span>
               <span>
                 {t('本地细分类')}:{' '}
                 {formatContentSafetyCategory(latest?.fine_category, t)}
@@ -185,11 +180,6 @@ const ContentSafetyNotice = () => {
                 {latest?.created_at ? timestamp2string(latest.created_at) : '-'}
               </span>
             </div>
-            {latest?.reason_summary ? (
-              <p className='mb-0 mt-2 text-xs leading-5 text-[var(--semi-color-text-1)]'>
-                {latest.reason_summary}
-              </p>
-            ) : null}
           </div>
         </div>
         {state?.has_unread_warning ? (

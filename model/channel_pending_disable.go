@@ -2,9 +2,12 @@ package model
 
 import (
 	"fmt"
+	"maps"
 	"sort"
 
 	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -259,4 +262,72 @@ func ClearChannelPreDisable(channelId int, usingKey string) error {
 		channel.ClearPendingDisable()
 	})
 	return nil
+}
+
+// ClearObservedPendingDisable only removes the pending marker seen by the
+// scanner. Re-read under a row lock so a stale sweep cannot undo an admin
+// action, a newer failure or an update to another key in the same pool.
+func ClearObservedPendingDisable(observed *Channel, index int) (bool, error) {
+	if observed == nil || observed.Id <= 0 || observed.Status != common.ChannelStatusEnabled {
+		return false, nil
+	}
+	matches := func(current *Channel) bool {
+		if current.Status != common.ChannelStatusEnabled || current.Type != observed.Type ||
+			current.Key != observed.Key || current.Models != observed.Models ||
+			current.GetModelMapping() != observed.GetModelMapping() ||
+			current.ChannelInfo.IsMultiKey != observed.ChannelInfo.IsMultiKey {
+			return false
+		}
+		if index < 0 {
+			return current.HasPendingDisable() && current.GetPendingDisableUntil() == observed.GetPendingDisableUntil() &&
+				current.GetPendingDisableReason() == observed.GetPendingDisableReason()
+		}
+		return current.HasPendingDisableKey(index) &&
+			current.ChannelInfo.MultiKeyPendingDisableUntil[index] == observed.ChannelInfo.MultiKeyPendingDisableUntil[index] &&
+			current.GetPendingDisableKeyReason(index) == observed.GetPendingDisableKeyReason(index)
+	}
+	clear := func(ch *Channel) {
+		if index < 0 {
+			ch.ClearPendingDisable()
+		} else {
+			ch.ClearPendingDisableKey(index)
+		}
+	}
+	changed := false
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var ch Channel
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&ch, observed.Id).Error; err != nil {
+			return err
+		}
+		if !matches(&ch) {
+			return nil
+		}
+		clear(&ch)
+		var result *gorm.DB
+		if index < 0 {
+			result = tx.Model(&ch).UpdateColumn("other_info", ch.OtherInfo)
+		} else {
+			result = tx.Model(&ch).UpdateColumn("channel_info", ch.ChannelInfo)
+		}
+		changed = result.RowsAffected == 1
+		return result.Error
+	})
+	if err != nil || !changed {
+		return false, err
+	}
+	if common.MemoryCacheEnabled {
+		// Cache readers retain the pointer after releasing the read lock.
+		channelSyncLock.Lock()
+		defer channelSyncLock.Unlock()
+		if cached := channelsIDM[observed.Id]; cached != nil && matches(cached) {
+			next := *cached
+			if index >= 0 {
+				next.ChannelInfo.MultiKeyPendingDisableUntil = maps.Clone(cached.ChannelInfo.MultiKeyPendingDisableUntil)
+				next.ChannelInfo.MultiKeyPendingDisableReason = maps.Clone(cached.ChannelInfo.MultiKeyPendingDisableReason)
+			}
+			clear(&next)
+			channelsIDM[observed.Id] = &next
+		}
+	}
+	return true, nil
 }

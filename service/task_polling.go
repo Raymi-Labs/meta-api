@@ -68,18 +68,36 @@ func acquireTaskPollingChannelCapacity(ctx context.Context, channel *model.Chann
 }
 
 func recordTaskPollingRateLimit(ctx context.Context, channel *model.Channel, resp *http.Response) {
-	if channel == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+	recordPollingLimit(ctx, channel, resp, "")
+}
+
+// Keep backoff for an accepted job separate from rejection of new submits.
+// A busy generation queue must not prevent collecting a completed result.
+func grokPollCircuitKey(channelID int, upstream string) string {
+	return "poll:" + channelModelCircuitKey(channelID, upstream)
+}
+
+func recordPollingLimit(ctx context.Context, ch *model.Channel, resp *http.Response, upstream string) {
+	if ch == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
 		return
 	}
-	apiErr := types.NewOpenAIError(
-		fmt.Errorf("task polling upstream rate limited"),
-		types.ErrorCodeBadResponseStatusCode,
-		resp.StatusCode,
-	)
+	retryAfter := ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+	if ch.Type == constant.ChannelTypeXai && ch.Id > 0 && upstream != "" && resp.Body != nil {
+		const maxErrorBody = 16 << 10
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody+1))
+		if err == nil && len(body) <= maxErrorBody && grokMediaLimitModel(string(body)) == upstream {
+			cooldown := normalizeRateLimitCooldown(retryAfter)
+			extendCircuitDeadline(grokPollCircuitKey(ch.Id, upstream), cooldown)
+			extendModelRateLimit(ch.Id, upstream, cooldown)
+			logger.LogInfo(ctx, fmt.Sprintf("task polling model rate limit: channel=%d model=%s ttl=%ds", ch.Id, upstream, retryAfterSeconds(cooldown)))
+			return
+		}
+	}
+	apiErr := types.NewOpenAIError(fmt.Errorf("task polling upstream rate limited"), types.ErrorCodeBadResponseStatusCode, resp.StatusCode)
 	apiErr.UpstreamStatusCode = resp.StatusCode
-	apiErr.RetryAfter = ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
-	cooldown := RecordChannelRateLimitCooldown(nil, channel, apiErr)
-	logger.LogInfo(ctx, fmt.Sprintf("task polling rate limit cooldown set: channel=%d ttl=%ds", channel.Id, int((cooldown+time.Second-1)/time.Second)))
+	apiErr.RetryAfter = retryAfter
+	cooldown := RecordChannelRateLimitCooldown(nil, ch, apiErr)
+	logger.LogInfo(ctx, fmt.Sprintf("task polling rate limit cooldown set: channel=%d ttl=%ds", ch.Id, retryAfterSeconds(cooldown)))
 }
 
 // sweepTimedOutTasks 在主轮询之前独立清理超时任务。
@@ -466,6 +484,15 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		return fmt.Errorf("task %s not found", taskId)
 	}
 	ch = EnterpriseTaskChannel(ch, task)
+	upstream := task.Properties.UpstreamModelName
+	if ch.Type == constant.ChannelTypeXai {
+		if upstream == "" {
+			upstream = ResolveChannelUpstreamModel(ch, task.Properties.OriginModelName)
+		}
+		if upstream != "" && isChannelModelCircuitKeyOpen(grokPollCircuitKey(ch.Id, upstream)) {
+			return nil
+		}
+	}
 	baseURL := constant.ChannelBaseURLs[ch.Type]
 	if ch.GetBaseURL() != "" {
 		baseURL = ch.GetBaseURL()
@@ -500,7 +527,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		recordTaskPollingRateLimit(ctx, ch, resp)
+		recordPollingLimit(ctx, ch, resp, upstream)
 		return fmt.Errorf("fetchTask returned status %d for task %s", resp.StatusCode, taskId)
 	}
 	responseBody, err := io.ReadAll(resp.Body)

@@ -39,3 +39,28 @@ func TestAccountPoolErrorPublicProjection(t *testing.T) {
 		require.Same(t, original, original.ForClient("r"))
 	}
 }
+
+func TestPublicRelayFailure(t *testing.T) {
+	for _, status := range []int{400, 401, 403, 429, 502, 504} {
+		for _, e := range []*NewAPIError{
+			WithOpenAIError(OpenAIError{Type: "upstream_private", Code: "fixture-secret", Param: "supplier", Message: "Too many requests for team fixture-secret and model grok-imagine-image. 0/0", Metadata: []byte(`{"private":"fixture-secret"}`)}, status),
+			WithClaudeError(ClaudeError{Type: "upstream_error", Message: "上游 fixture-secret"}, status),
+		} {
+			before := e.Error()
+			client := e.ForProviderClient("site-id")
+			require.Equal(t, status, client.StatusCode)
+			require.Equal(t, before, e.Error())
+			for _, wire := range []any{client.ToOpenAIError(), client.ToClaudeError()} {
+				raw, err := common.Marshal(wire)
+				require.NoError(t, err)
+				for _, s := range []string{"上游", "upstream", "supplier", "fixture-secret", "0/0"} {
+					require.NotContains(t, string(raw), s)
+				}
+				require.Contains(t, string(raw), "site-id")
+				if status == 429 {
+					require.Contains(t, string(raw), "稍后")
+				}
+			}
+		}
+	}
+}

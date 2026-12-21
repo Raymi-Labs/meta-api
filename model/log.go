@@ -98,8 +98,15 @@ func formatUserLogs(logs []*Log, startIdx int) {
 	for i := range logs {
 		logs[i].ChannelName = ""
 		logs[i].Content = redactUserVisibleManageContent(logs[i].Content)
-		var otherMap map[string]interface{}
-		otherMap, _ = common.StrToMap(logs[i].Other)
+		if logs[i].Type == LogTypeSystem {
+			// Historical safety notices are also included in user exports.
+			logs[i].Content = strings.ReplaceAll(logs[i].Content, "上游明确拒绝了本次请求", "本次请求未通过内容安全检查")
+			logs[i].Content = strings.ReplaceAll(logs[i].Content, "次请求被上游策略拒绝", "次请求未通过内容安全检查")
+		}
+		otherMap, _ := common.StrToMap(logs[i].Other)
+		if logs[i].Type == LogTypeRefund || logs[i].Type == LogTypeConsume {
+			projectProviderLog(logs[i], otherMap)
+		}
 		var finalDiagnostic string
 		if otherMap != nil {
 			if admin, ok := otherMap["admin_info"].(map[string]any); ok && logs[i].Type == LogTypeError {
@@ -112,25 +119,12 @@ func formatUserLogs(logs []*Log, startIdx int) {
 			delete(otherMap, "pulse_funding")
 		}
 		if logs[i].Type == LogTypeError {
-			// Error payloads used to include channel and upstream diagnostics at
-			// the top level. Use an allowlist for both legacy and new user views.
-			public := make(map[string]interface{})
-			for _, key := range []string{"request_failure", "failure_category", "failure_reason", "failure_hint", "request_path", "error_code", "status_code", "http_status", "latency_ms", "retry_after_seconds"} {
-				if value, ok := otherMap[key]; ok {
-					public[key] = value
-				}
-			}
-			code, _ := public["error_code"].(string)
-			reason, _ := public["failure_reason"].(string)
-			msg := types.PrivateAvailabilityMessage(code, reason)
-			if msg == "" && finalDiagnostic != "" {
-				msg = types.PrivateAvailabilityMessage(code, finalDiagnostic)
-			}
-			if msg != "" {
-				// Older rows can carry the supplier code in an otherwise public field.
-				public["error_code"] = "unavailable"
-				public["failure_reason"] = msg
-				public["failure_hint"] = "若持续失败，请提供请求 ID 联系管理员。"
+			var public map[string]any
+			mapped, _ := otherMap["upstream_model_name"].(string)
+			if common.PreserveModelOutput(logs[i].ModelName) || common.PreserveModelOutput(mapped) {
+				public = legacyUserFailureFields(otherMap, finalDiagnostic)
+			} else {
+				public = userFailureFields(otherMap, finalDiagnostic)
 			}
 			logs[i].Content = "请求失败，请提供请求 ID 联系管理员排查。"
 			if reason, ok := public["failure_reason"].(string); public["request_failure"] == true && ok && reason != "" {
@@ -197,6 +191,9 @@ func GetPublicTokenLogsByTokenIDs(tokenIDs []int, startTimestamp int64, endTimes
 	for i := range rows {
 		row := rows[i]
 		row.Content = strings.TrimSpace(row.Content)
+		if common.HasProviderOutputPolicy(row.ModelName) && !common.PreserveModelOutput(row.ModelName) {
+			row.Content = publicUsageText.Replace(row.Content)
+		}
 		row.CacheReadTokens, row.CacheWriteTokens = getPromptCacheSummaryFromOther(row.Other)
 		items = append(items, row.PublicTokenLogItem)
 	}

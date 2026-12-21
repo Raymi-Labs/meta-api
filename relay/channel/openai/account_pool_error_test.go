@@ -51,15 +51,26 @@ func TestAccountPoolErrorResponsesStream(t *testing.T) {
 // A normal 429 mentioning the caller's account must still reach the client,
 // including provider fields. Model-generated text must never be scanned.
 func TestAccountPoolErrorLeavesOtherChatFramesIntact(t *testing.T) {
-	c, rec := newResponsesStreamTestContext()
-	info := chatDeliveryInfo()
-	const text = `{"choices":[{"delta":{"content":"No available accounts"}}]}`
-	const limited = `{"error":{"type":"rate_limit_error","message":"Rate limit exceeded for account","code":"rate_limit_exceeded"},"provider_detail":"retry in 10s"}`
-	_, apiErr := OaiStreamHandler(c, info, newResponsesStreamHTTPResponse("data: "+text+"\n\ndata: "+limited+"\n\n"))
-	require.Error(t, apiErr)
-	require.Contains(t, rec.Body.String(), `"content":"No available accounts"`)
-	require.Contains(t, rec.Body.String(), limited)
-	require.NotContains(t, rec.Body.String(), types.ModelBusyMessage)
+	for _, model := range []string{"kimi-k3", "gpt-4o"} {
+		t.Run(model, func(t *testing.T) {
+			c, rec := newResponsesStreamTestContext()
+			info := chatDeliveryInfo()
+			info.UpstreamModelName = model
+			const text = `{"choices":[{"delta":{"content":"No available accounts"}}]}`
+			const limited = `{"error":{"type":"rate_limit_error","message":"Rate limit exceeded for account","code":"rate_limit_exceeded"},"provider_detail":"retry in 10s"}`
+			_, apiErr := OaiStreamHandler(c, info, newResponsesStreamHTTPResponse("data: "+text+"\n\ndata: "+limited+"\n\n"))
+			require.Error(t, apiErr)
+			require.Contains(t, rec.Body.String(), `"content":"No available accounts"`)
+			if model == "kimi-k3" {
+				require.Contains(t, rec.Body.String(), types.RateLimitMessage)
+				require.NotContains(t, rec.Body.String(), "provider_detail")
+				require.NotContains(t, rec.Body.String(), "Rate limit exceeded for account")
+			} else {
+				require.Contains(t, rec.Body.String(), limited)
+			}
+			require.NotContains(t, rec.Body.String(), types.ModelBusyMessage)
+		})
+	}
 }
 
 func TestRouteErrorDirectStreamFrames(t *testing.T) {

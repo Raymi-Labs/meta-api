@@ -132,16 +132,26 @@ func TestChatStructuredStreamKeepsReasoningOutOfJSON(t *testing.T) {
 }
 
 func TestChatStreamErrorDoesNotReplayDeliveredOutput(t *testing.T) {
-	c, recorder := newResponsesStreamTestContext()
-	info := chatDeliveryInfo()
-	body := "data: " + `{"choices":[{"delta":{"content":"partial"}}]}` + "\n\n" +
-		"data: " + `{"error":{"type":"server_error","code":"upstream_error","message":"unavailable"}}` + "\n\n"
-	_, err := OaiStreamHandler(c, info, newResponsesStreamHTTPResponse(body))
-	require.NotNil(t, err)
-	require.True(t, types.IsSkipRetryError(err))
-	require.Equal(t, 1, strings.Count(recorder.Body.String(), `"content":"partial"`))
-	require.Equal(t, 1, strings.Count(recorder.Body.String(), `"code":"upstream_error"`))
-	require.NotContains(t, recorder.Body.String(), "[DONE]")
+	for _, model := range []string{"kimi-k3", "gpt-4o"} {
+		t.Run(model, func(t *testing.T) {
+			c, recorder := newResponsesStreamTestContext()
+			info := chatDeliveryInfo()
+			info.UpstreamModelName = model
+			body := "data: " + `{"choices":[{"delta":{"content":"partial"}}]}` + "\n\n" +
+				"data: " + `{"error":{"type":"server_error","code":"upstream_error","message":"unavailable"}}` + "\n\n"
+			_, err := OaiStreamHandler(c, info, newResponsesStreamHTTPResponse(body))
+			require.NotNil(t, err)
+			require.True(t, types.IsSkipRetryError(err))
+			require.Equal(t, 1, strings.Count(recorder.Body.String(), `"content":"partial"`))
+			if model == "kimi-k3" {
+				require.Equal(t, 1, strings.Count(recorder.Body.String(), `"code":"api_error"`))
+				require.NotContains(t, recorder.Body.String(), "upstream_error")
+			} else {
+				require.Equal(t, 1, strings.Count(recorder.Body.String(), `"code":"upstream_error"`))
+			}
+			require.NotContains(t, recorder.Body.String(), "[DONE]")
+		})
+	}
 }
 
 func TestChatStreamOverloadRetryBoundary(t *testing.T) {

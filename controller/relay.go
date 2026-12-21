@@ -110,7 +110,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			if !shouldWriteRelayErrorResponse(c) {
 				return
 			}
-			clientError := newAPIError.ForClient(requestId)
+			clientError := service.ClientRelayError(relayInfo, newAPIError, requestId)
 			if !relayFormat.IsWebSocket() && c.Writer.Written() &&
 				strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
 				stalled := relayInfo != nil && relayInfo.StreamStatus != nil && relayInfo.StreamStatus.EndReason == relaycommon.StreamEndReasonTimeout
@@ -334,7 +334,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				// 不用历史重试错误覆盖——系统整体过载对用户更有指导性。
 				newAPIError = channelErr
 			} else if lastRelayError != nil {
-				// 保留原始上游错误，让用户能看到真正的失败原因
+				// 保留原始失败用于重试和诊断，响应由 ForClient 构造
 				newAPIError = lastRelayError
 			} else {
 				newAPIError = channelErr
@@ -486,7 +486,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
 		newAPIError = service.NormalizeResponsesConversationStateError(newAPIError)
 		newAPIError = service.GuardUpstreamCapabilityRetry(c, relayInfo.Request, newAPIError)
-		if cooldown := service.RecordChannelRateLimitCooldown(c, channel, newAPIError); cooldown > 0 {
+		cooldown, modelLimited := service.RecordModelOrChannelRateLimit(c, channel, relayInfo.OriginModelName, newAPIError)
+		if cooldown > 0 {
 			logger.LogInfo(c, fmt.Sprintf("upstream rate limit cooldown set: channel=%d ttl=%ds", channel.Id, int((cooldown+time.Second-1)/time.Second)))
 		}
 		if service.IsContentSafetyPolicyError(newAPIError) {
@@ -544,10 +545,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			continue
 		}
 
-		logCRSMemoryPressureShortCircuit(c, channel, newAPIError)
-		service.RecordChannelModelCircuitFailure(channel, relayInfo.OriginModelName, newAPIError)
-		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError)
-		service.RecordUserScopedCircuitFailure(c, channel, newAPIError)
+		if !modelLimited {
+			service.RecordChannelModelCircuitFailure(channel, relayInfo.OriginModelName, newAPIError)
+		}
+		processRelayChannelError(c, channel, newAPIError, modelLimited)
 
 		if chatErrorAfterWrite {
 			if !service.IsRetryableChatStreamOverload(newAPIError) || !canReplayConversationBeforeOutput(c, relayInfo) ||
@@ -784,6 +785,20 @@ func logCRSMemoryPressureShortCircuit(c *gin.Context, channel *model.Channel, er
 	logger.LogWarn(c, fmt.Sprintf("CRS memory pressure short-circuit: channel=%d %s", channel.Id, strings.Join(parts, "; ")))
 }
 
+// Model-specific failures must still appear in the attempt log, but must
+// not trip a key, whole channel, upstream address or user/tag circuit.
+func processRelayChannelError(c *gin.Context, channel *model.Channel, err *types.NewAPIError, modelLimited bool) {
+	channelError := *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan())
+	if modelLimited {
+		attachUpstreamDiagnosticsFromContext(c, err)
+		service.AppendRequestFailureAttempt(c, channelError, err)
+		return
+	}
+	logCRSMemoryPressureShortCircuit(c, channel, err)
+	processChannelError(c, channelError, err)
+	service.RecordUserScopedCircuitFailure(c, channel, err)
+}
+
 func processChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError) {
 	attachUpstreamDiagnosticsFromContext(c, err)
 	errorMessage := err.Error()
@@ -852,8 +867,8 @@ func RelayMidjourney(c *gin.Context) {
 
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
-			"description": fmt.Sprintf("failed to generate relay info: %s", err.Error()),
-			"type":        "upstream_error",
+			"description": "任务初始化失败，请凭请求 ID 联系支持。",
+			"type":        "task_request_failed",
 			"code":        4,
 		})
 		return
@@ -908,15 +923,17 @@ func RelayMidjourney(c *gin.Context) {
 	log.Println(mjErr)
 	if mjErr != nil {
 		statusCode := http.StatusBadRequest
+		public := relay.PublicMidjourneyFailure(mjErr.Code)
 		if mjErr.Code == 30 {
-			mjErr.Result = "当前分组负载已饱和，请稍后再试，或升级账户以提升服务质量。"
 			statusCode = http.StatusTooManyRequests
 		}
-		c.JSON(statusCode, gin.H{
-			"description": fmt.Sprintf("%s %s", mjErr.Description, mjErr.Result),
-			"type":        "upstream_error",
-			"code":        mjErr.Code,
-		})
+		switch mjErr.Description {
+		case "task_no_found", "midjourney_task_not_found":
+			public.Description = "未找到任务。"
+		case "quota_not_enough":
+			public.Description = "可用额度不足。"
+		}
+		c.JSON(statusCode, gin.H{"description": public.Description, "type": "task_request_failed", "code": public.Code})
 		channelId := c.GetInt("channel_id")
 		logger.LogError(c, fmt.Sprintf("relay error (channel #%d, status code %d): %s", channelId, statusCode, fmt.Sprintf("%s %s", mjErr.Description, mjErr.Result)))
 	}
@@ -996,9 +1013,9 @@ func respondMidjourneyCapacityError(c *gin.Context, apiErr *types.NewAPIError) {
 	if apiErr != nil && apiErr.StatusCode > 0 {
 		statusCode = apiErr.StatusCode
 	}
-	description := "channel capacity unavailable"
-	if apiErr != nil {
-		description = apiErr.Error()
+	description := types.ModelBusyMessage
+	if statusCode == http.StatusTooManyRequests {
+		description = types.RateLimitMessage
 	}
 	c.JSON(statusCode, gin.H{
 		"description": description,
@@ -1164,16 +1181,12 @@ func RelayTask(c *gin.Context) {
 			apiErr := types.NewOpenAIError(taskErr.Error, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode)
 			apiErr.UpstreamStatusCode = taskErr.UpstreamStatusCode
 			apiErr.RetryAfter = taskErr.RetryAfter
-			if cooldown := service.RecordChannelRateLimitCooldown(c, channel, apiErr); cooldown > 0 {
+			cooldown, modelLimited := service.RecordModelOrChannelRateLimit(c, channel, relayInfo.OriginModelName, apiErr)
+			if cooldown > 0 {
 				taskErr.RetryAfter = apiErr.RetryAfter
 				logger.LogInfo(c, fmt.Sprintf("task upstream rate limit cooldown set: channel=%d ttl=%ds", channel.Id, int((cooldown+time.Second-1)/time.Second)))
 			}
-			logCRSMemoryPressureShortCircuit(c, channel, apiErr)
-			processChannelError(c,
-				*types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey,
-					common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()),
-				apiErr)
-			service.RecordUserScopedCircuitFailure(c, channel, apiErr)
+			processRelayChannelError(c, channel, apiErr, modelLimited)
 		}
 
 		if relayInfo.EnterpriseId > 0 && c.GetBool("enterprise_task_submission_uncertain") {
@@ -1261,18 +1274,30 @@ func RelayTask(c *gin.Context) {
 	}
 }
 
-// respondTaskError 统一输出 Task 错误响应（含 429 限流提示改写）
+func privateTaskFailure(err *dto.TaskError) bool {
+	if !err.LocalError || err.UpstreamStatusCode > 0 || strings.HasPrefix(err.Code, "channel:") {
+		return true
+	}
+	switch err.Code {
+	case "task_failed", "invalid_response", "model_mapping_failed", "channel_not_found",
+		"task_channel_disable", "invalid_channel_id", "invalid_api_platform", "not_implemented", "unsupported_video_route":
+		return true
+	}
+	text := strings.ToLower(err.Code + " " + err.Message)
+	return strings.Contains(text, "upstream") || strings.Contains(text, "上游")
+}
+
 func respondTaskError(c *gin.Context, taskErr *dto.TaskError) {
-	// Do not expose provider response bodies or transport URLs in public video
-	// errors (including the user-visible request failure record).
-	if c.Request != nil && (strings.HasPrefix(c.Request.URL.Path, "/v1/videos") ||
-		strings.HasPrefix(c.Request.URL.Path, "/v1/video/generations") ||
-		strings.HasPrefix(c.Request.URL.Path, "/kling/v1/videos") ||
-		strings.HasPrefix(c.Request.URL.Path, "/jimeng")) &&
-		(!taskErr.LocalError || taskErr.Code == "task_failed" || taskErr.Code == "invalid_response" || taskErr.Code == "model_mapping_failed" || taskErr.Code == "channel_not_found") {
+	// Raw transport errors can contain private download URLs.
+	if privateTaskFailure(taskErr) {
 		copy := *taskErr
 		copy.Code = "video_request_failed"
 		copy.Message = "Video request failed; contact support with the request ID"
+		if c.Request == nil || !(strings.HasPrefix(c.Request.URL.Path, "/v1/video") ||
+			strings.HasPrefix(c.Request.URL.Path, "/kling/v1/videos") ||
+			strings.HasPrefix(c.Request.URL.Path, "/jimeng")) {
+			copy.Code, copy.Message = "task_request_failed", "请求处理失败，请凭请求 ID 联系支持。"
+		}
 		copy.Data = nil
 		copy.Error = nil
 		taskErr = &copy
@@ -1295,7 +1320,7 @@ func respondTaskError(c *gin.Context, taskErr *dto.TaskError) {
 		c.Header("Retry-After", fmt.Sprintf("%d", retryAfterSeconds))
 	}
 	if taskErr.StatusCode == http.StatusTooManyRequests {
-		taskErr.Message = "当前分组上游负载已饱和，请稍后再试"
+		taskErr = &dto.TaskError{StatusCode: taskErr.StatusCode, Code: "rate_limit_exceeded", Message: types.RateLimitMessage}
 	}
 	c.JSON(taskErr.StatusCode, taskErr)
 }

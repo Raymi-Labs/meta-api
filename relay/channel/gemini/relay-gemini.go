@@ -1741,7 +1741,7 @@ func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 			return nil, newAPIError
 		default:
 			c.JSON(newAPIError.StatusCode, gin.H{
-				"error": newAPIError.ToOpenAIError(),
+				"error": newAPIError.ForProviderClient(info.RequestId).ToOpenAIError(),
 			})
 		}
 		return &usage, nil
@@ -1769,7 +1769,7 @@ func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 		break
 	}
 
-	service.IOCopyBytesGracefully(c, resp, responseBody)
+	service.CopyProviderJSON(c, info, resp, responseBody)
 
 	return &usage, nil
 }
@@ -1810,7 +1810,7 @@ func GeminiEmbeddingHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *h
 		return nil, types.NewOpenAIError(jsonErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
 
-	service.IOCopyBytesGracefully(c, resp, jsonResponse)
+	service.CopyProviderJSON(c, info, resp, jsonResponse)
 	return usage, nil
 }
 

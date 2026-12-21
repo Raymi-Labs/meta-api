@@ -72,7 +72,7 @@ func VideoProxy(c *gin.Context) {
 	channel, err := model.CacheGetChannel(task.ChannelId)
 	if err != nil {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("Failed to get channel for task %s: %s", taskID, err.Error()))
-		videoProxyError(c, http.StatusInternalServerError, "server_error", "Failed to retrieve channel information")
+		videoProxyError(c, http.StatusInternalServerError, "server_error", "Video content request failed")
 		return
 	}
 	channel = service.EnterpriseTaskChannel(channel, task)
@@ -91,7 +91,7 @@ func VideoProxy(c *gin.Context) {
 	client, err := service.GetHttpClientWithProxy(proxy)
 	if err != nil {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("Failed to create proxy client for task %s: %s", taskID, err.Error()))
-		videoProxyError(c, http.StatusInternalServerError, "server_error", "Failed to create proxy client")
+		videoProxyError(c, http.StatusInternalServerError, "server_error", "Video content request failed")
 		return
 	}
 
@@ -100,7 +100,7 @@ func VideoProxy(c *gin.Context) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "", nil)
 	if err != nil {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("Failed to create request: %s", err.Error()))
-		videoProxyError(c, http.StatusInternalServerError, "server_error", "Failed to create proxy request")
+		videoProxyError(c, http.StatusInternalServerError, "server_error", "Video content request failed")
 		return
 	}
 
@@ -109,7 +109,7 @@ func VideoProxy(c *gin.Context) {
 		apiKey := task.PrivateData.Key
 		if apiKey == "" {
 			logger.LogError(c.Request.Context(), fmt.Sprintf("Missing stored API key for Gemini task %s", taskID))
-			videoProxyError(c, http.StatusInternalServerError, "server_error", "API key not stored for task")
+			videoProxyError(c, http.StatusInternalServerError, "server_error", "Video content request failed")
 			return
 		}
 		videoURL, err = getGeminiVideoURL(c, channel, task, apiKey)
@@ -122,7 +122,7 @@ func VideoProxy(c *gin.Context) {
 				}
 				videoProxyError(c, apiErr.StatusCode, "server_error", "Video content request failed")
 			} else {
-				videoProxyError(c, http.StatusBadGateway, "server_error", "Failed to resolve Gemini video URL")
+				videoProxyError(c, http.StatusBadGateway, "server_error", "Video content request failed")
 			}
 			return
 		}
@@ -138,7 +138,7 @@ func VideoProxy(c *gin.Context) {
 				}
 				videoProxyError(c, apiErr.StatusCode, "server_error", "Video content request failed")
 			} else {
-				videoProxyError(c, http.StatusBadGateway, "server_error", "Failed to resolve Vertex video URL")
+				videoProxyError(c, http.StatusBadGateway, "server_error", "Video content request failed")
 			}
 			return
 		}
@@ -171,7 +171,7 @@ func VideoProxy(c *gin.Context) {
 	req.URL, err = url.Parse(videoURL)
 	if err != nil {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("Failed to parse video URL for task %s (%T)", taskID, err))
-		videoProxyError(c, http.StatusInternalServerError, "server_error", "Failed to create proxy request")
+		videoProxyError(c, http.StatusInternalServerError, "server_error", "Video content request failed")
 		return
 	}
 	if isDoubaoTaskContentURL(channel.Type, baseURL, task.GetUpstreamTaskID(), req.URL) {
@@ -190,7 +190,7 @@ func VideoProxy(c *gin.Context) {
 		if credentialedContent {
 			if err := addGeminiContentAPIKey(req.URL, contentKey); err != nil {
 				logger.LogError(c.Request.Context(), fmt.Sprintf("Invalid Gemini content query for task %s", taskID))
-				videoProxyError(c, http.StatusBadGateway, "server_error", "Invalid video content URL")
+				videoProxyError(c, http.StatusBadGateway, "server_error", "Video content request failed")
 				return
 			}
 			req.Header.Set("x-goog-api-key", contentKey)
@@ -202,7 +202,7 @@ func VideoProxy(c *gin.Context) {
 		var capacityErr *types.NewAPIError
 		releaseSlot, capacityErr = acquireFixedChannelCapacityWithWait(c, channel)
 		if capacityErr != nil {
-			videoProxyError(c, capacityErr.StatusCode, "server_error", capacityErr.Error())
+			videoProxyError(c, capacityErr.StatusCode, "server_error", "Video content request failed")
 			return
 		}
 		if releaseSlot != nil {
@@ -235,15 +235,19 @@ func VideoProxy(c *gin.Context) {
 			)
 			apiErr.UpstreamStatusCode = resp.StatusCode
 			apiErr.RetryAfter = service.ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
-			service.RecordChannelRateLimitCooldown(c, channel, apiErr)
+			// xAI serves completed videos from a result URL. A download
+			// throttle does not establish a limit on the generation account.
+			if channel.Type != constant.ChannelTypeXai {
+				service.RecordChannelRateLimitCooldown(c, channel, apiErr)
+			}
 			if apiErr.RetryAfter > 0 {
 				c.Header("Retry-After", fmt.Sprintf("%d", int((apiErr.RetryAfter+time.Second-1)/time.Second)))
 			}
-			videoProxyError(c, http.StatusTooManyRequests, "server_error", "Video content request failed")
+			videoProxyError(c, http.StatusTooManyRequests, "rate_limit_error", types.RateLimitMessage)
 			return
 		}
 		videoProxyError(c, http.StatusBadGateway, "server_error",
-			fmt.Sprintf("Upstream service returned status %d", resp.StatusCode))
+			"Video content request failed")
 		return
 	}
 
