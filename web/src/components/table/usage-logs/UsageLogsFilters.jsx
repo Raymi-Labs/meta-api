@@ -17,9 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, { useState } from 'react';
-import { Button, Form, Switch } from '@douyinfe/semi-ui';
-import { IconSearch } from '@douyinfe/semi-icons';
+import React, { useId, useState } from 'react';
+import { Button, Form, Switch, Tooltip } from '@douyinfe/semi-ui';
+import { IconHelpCircle, IconSearch } from '@douyinfe/semi-icons';
 
 import LogDateRange from '../../common/ui/LogDateRange';
 import {
@@ -40,8 +40,11 @@ const LogsFilters = ({
   groupOptions,
   loading,
   isAdminUser,
+  isMobile,
   t,
 }) => {
+  const userHintId = useId();
+  const userHint = t('也可搜显示名。纯数字按 ID 查询，数字用户名请用 name:123');
   const filterSize = isAdminUser ? 'small' : 'default';
   const sensitiveClass = groupPrivacy ? 'usage-log-group-private' : undefined;
   const [vendor, setVendor] = useState('');
@@ -177,15 +180,32 @@ const LogsFilters = ({
               <LogChannelPicker formApi={formApi} t={t} />
               <Form.Input
                 field='username'
-                fieldClassName='usage-logs-filter-user'
+                className='usage-logs-filter-user'
                 aria-label={t('用户名称 / 邮箱 / ID')}
+                aria-describedby={userHintId}
                 prefix={<IconSearch />}
                 placeholder={t('用户名称 / 邮箱 / ID')}
-                extraText={t(
-                  '也可搜显示名。纯数字按 ID 查询，数字用户名请用 name:123',
-                )}
+                suffix={
+                  <Tooltip
+                    key={isMobile}
+                    trigger={isMobile ? 'click' : 'hover'}
+                    position='topRight'
+                    content={userHint}
+                  >
+                    <button
+                      type='button'
+                      className='flex h-6 w-7 items-center justify-center text-[var(--semi-color-text-2)] hover:text-[var(--semi-color-primary)]'
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <IconHelpCircle />
+                      <span id={userHintId} className='sr-only'>
+                        {userHint}
+                      </span>
+                    </button>
+                  </Tooltip>
+                }
                 showClear
-                noLabel
+                pure
                 size={filterSize}
               />
             </>
