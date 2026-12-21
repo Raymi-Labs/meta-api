@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"hash"
 	"time"
 
@@ -31,7 +30,7 @@ var errDashboardUseFlatScan = errors.New("dashboard requires original scan order
 // A digest covers exactly the inputs to add for a site-wide model bucket.
 // Delimit strings by length. For MySQL hits only the 32-byte digest of other
 // travels over the wire. Other drivers return text and hash it locally.
-func hashDashboardRow(h hash.Hash, row dashboardUsageLog, compact bool) error {
+func hashDashboardRow(h hash.Hash, row dashboardUsageLog, digest []byte) {
 	var buf [96]byte
 	data := binary.AppendVarint(buf[:0], row.CreatedAt)
 	for _, n := range []int{row.Type, row.Quota, row.PromptTokens, row.CompletionTokens, row.TokenId, len(row.TokenName), len(row.ModelName)} {
@@ -40,16 +39,7 @@ func hashDashboardRow(h hash.Hash, row dashboardUsageLog, compact bool) error {
 	h.Write(data)
 	h.Write([]byte(row.TokenName))
 	h.Write([]byte(row.ModelName))
-	if compact {
-		if len(row.Other) != sha256.Size {
-			return errDashboardHourChanged
-		}
-		h.Write([]byte(row.Other))
-	} else {
-		digest := sha256.Sum256([]byte(row.Other))
-		h.Write(digest[:])
-	}
-	return nil
+	h.Write(digest)
 }
 
 type dashboardHourScan struct {
@@ -97,10 +87,12 @@ func readDashboardHours(ctx context.Context, query *gorm.DB, start, end int64, l
 	}
 	defer rows.Close()
 	total := newDashboardUsageAccumulator(start, end, false)
+	edges := &dashboardHourScan{fresh: total}
 	hours := make(map[int64]*dashboardHourScan)
 	var row dashboardUsageLog
 	var gross int64
-	bucketCount := 0
+	decoder := newDashboardDecoder()
+	defer decoder.wait()
 	for n := 0; rows.Next(); n++ {
 		if n >= limit {
 			return DashboardUsage{}, errors.New("统计记录过多，请缩短时间范围或指定用户")
@@ -118,7 +110,7 @@ func readDashboardHours(ctx context.Context, query *gorm.DB, start, end int64, l
 		}
 		gross += int64(row.Quota)
 		hour := row.CreatedAt - row.CreatedAt%3600
-		target := total
+		target := edges
 		if hour >= start && hour <= end-3600 {
 			part := hours[hour]
 			if part == nil {
@@ -128,24 +120,28 @@ func readDashboardHours(ctx context.Context, query *gorm.DB, start, end int64, l
 				}
 				hours[hour] = part
 			}
-			if err := hashDashboardRow(part.hash, row, compact && part.cached != nil); err != nil {
-				return DashboardUsage{}, err
-			}
 			if part.cached != nil {
+				if compact {
+					if len(row.Other) != sha256.Size {
+						return DashboardUsage{}, errDashboardHourChanged
+					}
+					hashDashboardRow(part.hash, row, []byte(row.Other))
+				} else {
+					digest := sha256.Sum256([]byte(row.Other))
+					hashDashboardRow(part.hash, row, digest[:])
+				}
 				continue
 			}
-			target = part.fresh
+			target = part
 		}
-		before := len(target.buckets)
-		if err := target.add(row); err != nil {
-			return DashboardUsage{}, fmt.Errorf("统计失败：%w", err)
-		}
-		bucketCount += len(target.buckets) - before
-		if bucketCount > dashboardUsageBucketLimit {
-			return DashboardUsage{}, errors.New("统计分组过多，请缩短时间范围或指定用户")
+		if err := decoder.push(ctx, target, row); err != nil {
+			return DashboardUsage{}, err
 		}
 	}
 	if err := rows.Err(); err != nil {
+		return DashboardUsage{}, err
+	}
+	if err := decoder.flush(ctx); err != nil {
 		return DashboardUsage{}, err
 	}
 	// A previously cached hour with no remaining rows is absent from hours.

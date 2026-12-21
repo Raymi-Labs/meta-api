@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React, { useContext, useEffect, useRef, useState } from 'react';
+import { dashboardOwner } from '../../helpers/dashboardOpening';
 import { getRelativeTime } from '../../helpers/date';
 import { UserContext } from '../../context/User';
 import { StatusContext } from '../../context/Status';
@@ -408,8 +409,6 @@ const Dashboard = () => {
   const [userState] = useContext(UserContext);
   const user = userState?.user;
   if (!user?.id) return null;
-  return (
-    <DashboardContent key={`${user.id}:${user.role}:${user.group || ''}`} />
-  );
+  return <DashboardContent key={dashboardOwner(user)} />;
 };
 export default Dashboard;

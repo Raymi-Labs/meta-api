@@ -44,11 +44,17 @@ try {
       '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   });
   for (const role of [1, 10]) {
-    const page = await browser.newPage();
+    const context = await browser.createBrowserContext();
+    const page = await context.newPage();
     await page.setViewport({ width: role === 1 ? 1440 : 390, height: 1000 });
     const requests = [],
       errors = [];
     let mode = 'normal';
+    let holdShell = false;
+    let shellRequest;
+    let actor;
+    const usageRequests = [];
+    const isUsage = (path) => ['/api/data/', '/api/data/self'].includes(path);
     let delayedRequest;
     let heldQuota;
     let heldAccount;
@@ -70,6 +76,7 @@ try {
       quota: 500000,
       setting: '{}',
     };
+    actor = user;
     const status = {
       system_name: 'New API',
       quota_per_unit: 500000,
@@ -81,7 +88,8 @@ try {
     };
     await page.evaluateOnNewDocument(
       (user, status) => {
-        localStorage.setItem('user', JSON.stringify(user));
+        if (location.search === '?anonymous') localStorage.removeItem('user');
+        else localStorage.setItem('user', JSON.stringify(user));
         localStorage.setItem('status', JSON.stringify(status));
         localStorage.setItem('quota_per_unit', '500000');
         localStorage.setItem('quota_display_type', 'CUSTOM');
@@ -101,6 +109,10 @@ try {
       try {
         const url = new URL(request.url());
         if (url.origin !== base) return await request.abort();
+        if (holdShell && /^\/assets\/AppShell-.*\.js$/.test(url.pathname)) {
+          shellRequest = request;
+          return;
+        }
         if (!url.pathname.startsWith('/api/')) return await request.continue();
         requests.push(url.pathname);
         let body = { success: true, data: [] };
@@ -110,13 +122,17 @@ try {
             heldAccount = request;
             return;
           }
-          body.data = user;
+          body.data = actor;
         }
         if (url.pathname === '/api/option/') body.data = [];
-        if (
-          url.pathname === '/api/data/self' ||
-          url.pathname === '/api/data/'
-        ) {
+        if (isUsage(url.pathname)) {
+          usageRequests.push({
+            path: url.pathname,
+            id: request.headers()['new-api-user'],
+            grain: url.searchParams.get('default_time'),
+            start: Number(url.searchParams.get('start_timestamp')),
+            end: Number(url.searchParams.get('end_timestamp')),
+          });
           const requestMode = mode;
           const start = Number(url.searchParams.get('start_timestamp'));
           const end = Number(url.searchParams.get('end_timestamp'));
@@ -151,6 +167,10 @@ try {
               cache_rate: 21815522 / 26898923,
               unit_price: (92473150 / 27082015) * 1000000,
             };
+          if (mode === 'switch' && actor === user) {
+            body.summary.requests = 876543;
+            body.data[0].count = 876543;
+          }
           if (mode === 'error')
             body = {
               success: false,
@@ -218,7 +238,46 @@ try {
         assert(!bodyText.includes(removed), `removed copy remains: ${removed}`);
       }
     };
-    await load('normal');
+    // Hold the actual AppShell chunk. The query must complete before the
+    // dashboard can mount, and only the matching route may claim it.
+    const openBeforeShell = async (next, switchActor = false) => {
+      usageRequests.length = 0;
+      shellRequest = null;
+      holdShell = true;
+      const first = page.waitForResponse(
+        (response) => isUsage(new URL(response.url()).pathname),
+        { timeout: 7000 },
+      );
+      const loaded = load(next);
+      try {
+        await first;
+        for (let i = 0; i < 60 && !shellRequest; i++)
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        assert(shellRequest, 'test did not block the lazy application shell');
+        assert.equal(usageRequests.length, 1);
+        const early = usageRequests[0];
+        assert.equal(early.path, role === 1 ? '/api/data/self' : '/api/data/');
+        assert.equal(early.id, String(user.id));
+        const grain = status.data_export_default_time || 'hour';
+        assert.equal(early.grain, grain);
+        assert.equal(
+          early.end - early.start,
+          { hour: 1, day: 7, week: 30 }[grain] * 86400,
+        );
+        if (switchActor) {
+          actor = role === 1 ? { ...user, id: 778 } : { ...user, role: 1 };
+          await page.evaluate((nextUser) => {
+            localStorage.setItem('user', JSON.stringify(nextUser));
+          }, actor);
+        }
+      } finally {
+        holdShell = false;
+        await shellRequest?.continue();
+      }
+      await loaded;
+      assert.equal(usageRequests.length, switchActor ? 2 : 1);
+    };
+    await openBeforeShell('normal');
     await page.waitForFunction(() =>
       document
         .querySelector('.dashboard-stat-grid')
@@ -312,10 +371,29 @@ try {
       text = await page.$eval('.dashboard-stat-grid', (e) => e.textContent);
       assert(!text.includes('6.8291') && !text.includes('27,082,015'));
     }
+    for (const grain of ['day', 'week']) {
+      status.data_export_default_time = grain;
+      await page.evaluate((value) => {
+        localStorage.setItem('data_export_default_time', value);
+      }, grain);
+      await openBeforeShell('normal');
+    }
+    usageRequests.length = 0;
+    await page.goto(base + '/about', { waitUntil: 'networkidle0' });
+    assert.equal(usageRequests.length, 0);
+    await openBeforeShell('switch', true);
+    assert.equal(usageRequests[1].path, '/api/data/self');
+    assert.equal(usageRequests[1].id, String(actor.id));
+    text = await page.$eval('.dashboard-stat-grid', (e) => e.textContent);
+    assert(text.includes('221') && !text.includes('876,543'));
+    usageRequests.length = 0;
+    await page.goto(base + '/console?anonymous', { waitUntil: 'networkidle0' });
+    assert.equal(new URL(page.url()).pathname, '/login');
+    assert.equal(usageRequests.length, 0);
     assert.deepEqual(errors, []);
-    await page.close();
+    await context.close();
     console.log(
-      `PASS role=${role}: corrected cards, unified request, late-response isolation, signed refunds, ambiguous usage, legacy response and error states`,
+      `PASS role=${role}: early request, account isolation, anonymous redirect, corrected cards, unified request, late-response isolation, signed refunds, ambiguous usage, legacy response and error states`,
     );
   }
 } finally {

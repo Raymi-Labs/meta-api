@@ -85,6 +85,31 @@ try {
         },
       ],
     };
+    // The console validates the same settlement snapshot on initial load
+    // and refresh. A missing summary opens an error toast over mobile controls.
+    const usage = ['/api/data/self', '/api/data/'].includes(url.pathname);
+    const summary = usage
+      ? {
+          source: 'retained_settlement_logs_v1',
+          start_timestamp: Number(url.searchParams.get('start_timestamp')),
+          end_timestamp: Number(url.searchParams.get('end_timestamp')),
+          quota: 0,
+          requests: 0,
+          tokens: 0,
+          token_quota: 0,
+          other_quota: 0,
+          priced_tokens: 0,
+          input_tokens: 0,
+          cache_read_tokens: 0,
+          cache_included_records: 0,
+          cache_excluded_records: 0,
+          price_included_records: 0,
+          price_excluded_records: 0,
+          unclassified_records: 0,
+          cache_rate: null,
+          unit_price: null,
+        }
+      : undefined;
     await req.respond({
       contentType: 'application/json',
       body: JSON.stringify({
@@ -92,6 +117,7 @@ try {
           !(keyError && url.pathname === '/api/token/') &&
           !(failUsage && url.pathname === '/api/perf-metrics/summary'),
         data: fixtures[url.pathname] ?? [],
+        summary,
       }),
     });
   });
@@ -109,6 +135,7 @@ try {
       status,
     );
     await page.goto(origin + 'console', { waitUntil: 'networkidle0' });
+    assert.equal(await page.$('.dashboard-load-error'), null);
   };
   const toggle = '.dashboard-setup-toggle',
     guide = '.dashboard-setup';
