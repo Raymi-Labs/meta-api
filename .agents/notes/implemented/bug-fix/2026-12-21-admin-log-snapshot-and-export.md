@@ -27,4 +27,4 @@ Status: implemented
 
 ## Verification
 
-[三库测试](../../../../model/log_user_filter_test.go)在 SQLite、MySQL 5.7 和 8.4、PostgreSQL 16 上使用连接内临时表。覆盖重音近似值排在精确值之前、首尾空格、同名冲突、200 人边界、空类型跨批以及同秒和更早时间的新插入。[接口回归](../../../../controller/log_scope_test.go)核对改名、翻页、五个管理员入口和本人隔离。[前端测试](../../../../web/scripts/usage-log-query.test.mjs)验证首次请求共用、失败重试和旧服务响应。Chrome [页面回归](../../../../web/scripts/model-detail-log-view.browser.mjs)使用合成接口检查管理员桌面及手机提示、统计参数和普通用户界面。验证不涉及生产部署。
+[三库测试](../../../../model/log_user_filter_test.go)在 SQLite、MySQL 5.7 和 8.4、PostgreSQL 16 上使用连接内临时表。覆盖重音近似值排在精确值之前、首尾空格、同名冲突、200 人边界、空类型跨批以及同秒和更早时间的新插入。[接口回归](../../../../controller/log_scope_test.go)核对改名、翻页、五个管理员入口和本人隔离。[前端测试](../../../../web/scripts/usage-log-query.test.mjs)验证首次请求共用、失败重试和旧服务响应。Chrome [页面回归](../../../../web/scripts/model-detail-log-view.browser.mjs)使用合成接口检查管理员搜索框内的问号提示。桌面悬停、键盘聚焦和手机点按可查看完整说明，输入框通过 `aria-describedby` 关联说明。提示不占用额外行，回归同时检查统计参数和普通用户界面。验证不涉及生产部署。

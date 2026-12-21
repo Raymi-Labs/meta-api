@@ -62,7 +62,7 @@ const LogsPageContent = ({ admin }) => {
       )}
       <section className='usage-logs-page'>
         <LogsActions {...logsData} />
-        <LogsFilters {...logsData} />
+        <LogsFilters {...logsData} isMobile={isMobile} />
         <LogsStats {...logsData} />
         {logsData.listError ? (
           <div className='usage-logs-error' role='alert'>

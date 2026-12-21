@@ -362,18 +362,38 @@ try {
     false,
   );
   const userInput = '.usage-logs-filter-user input';
-  const userHelp = '.usage-logs-filter-user [id="username-extraText"]';
+  const userHelp = '.usage-logs-filter-user button';
+  const tooltip = '[role="tooltip"]';
   await admin.page.waitForSelector(userHelp, { visible: true });
-  assert.match(
-    await admin.page.$eval(userHelp, (el) => el.innerText),
-    /显示名.*name:123/,
-  );
+  assert.equal(await admin.page.$('#username-extraText'), null);
+  const inputInfo = await admin.page.accessibility.snapshot({
+    root: await admin.page.$(userInput),
+  });
+  assert.match(inputInfo.description, /显示名.*name:123/);
   assert.equal(
-    await admin.page.$eval(userInput, (el) =>
-      el.getAttribute('aria-describedby'),
+    await admin.page.$eval('.usage-logs-filter-user', (el) => el.offsetHeight),
+    await admin.page.$eval(
+      '.usage-logs-filter-request',
+      (el) => el.offsetHeight,
     ),
-    'username-extraText',
   );
+  const filterHeight = () =>
+    admin.page.$eval('.usage-logs-filter-fields', (el) => el.offsetHeight);
+  const initialHeight = await filterHeight();
+  await admin.page.hover(userHelp);
+  await admin.page.waitForSelector(tooltip, { visible: true });
+  assert.match(
+    await admin.page.$eval(tooltip, (el) => el.innerText),
+    /纯数字按 ID 查询.*name:123/,
+  );
+  assert.equal(await filterHeight(), initialHeight);
+  await admin.page.hover(userInput);
+  await admin.page.waitForSelector(tooltip, { hidden: true });
+  await admin.page.focus(userInput);
+  await admin.page.keyboard.press('Tab');
+  await admin.page.waitForSelector(tooltip, { visible: true });
+  await admin.page.keyboard.press('Escape');
+  await admin.page.waitForSelector(tooltip, { hidden: true });
   await admin.page.type(userInput, 'person@example.test');
   const statsRequest = admin.page.waitForRequest((request) => {
     const url = new URL(request.url());
@@ -396,7 +416,7 @@ try {
     request_id: `diagnostic-${id}`,
   }));
   for (const mobile of [false, true]) {
-    const { page, errors } = await makePage(
+    const { page, errors, apiRequests } = await makePage(
       mobile ? 10 : 1,
       mobile,
       failureLogs,
@@ -404,13 +424,24 @@ try {
     await page.goto(`${baseURL}/console/log`, { waitUntil: 'networkidle0' });
     if (mobile) {
       await page.waitForSelector(userHelp, { visible: true });
+      const logRequests = () =>
+        apiRequests.filter((url) => url.startsWith('GET /api/log/?')).length;
+      const initialRequests = logRequests();
+      await page.type(userInput, 'name:123');
+      await page.tap(userHelp);
+      await page.waitForSelector(tooltip, { visible: true });
+      assert.match(await page.$eval(tooltip, (el) => el.innerText), /name:123/);
       assert.equal(
-        await page.$eval(
-          userHelp,
-          (el) => el.getBoundingClientRect().right <= innerWidth,
-        ),
+        await page.$eval(tooltip, (el) => {
+          const rect = el.getBoundingClientRect();
+          return rect.left >= 0 && rect.right <= innerWidth;
+        }),
         true,
       );
+      await page.tap(userInput);
+      await page.waitForSelector(tooltip, { hidden: true });
+      assert.equal(await page.$eval(userInput, (el) => el.value), 'name:123');
+      assert.equal(logRequests(), initialRequests);
       await clickButton(page, '详情');
       await page.waitForFunction(() => {
         const details = document
