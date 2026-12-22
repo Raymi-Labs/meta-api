@@ -19,14 +19,24 @@ For commercial licensing, please contact support@quantumnous.com
 
 import { describe, expect, test } from 'bun:test';
 import {
+  DEFAULT_EPAY_CRYPTO_MIN_AMOUNT,
   EPAY_USDT_TRC20,
   isEpayUsdtEnabled,
   parseEpayMethods,
   setEpayUsdtEnabled,
   EPAY_CRYPTO_METHODS,
   getEpayCryptoMethod,
+  getEpayCryptoMinAmount,
+  getEpayCryptoReferenceMoney,
+  getEpayCryptoThresholds,
+  getPayMethodMinMoney,
+  getPayMethodMinTopUp,
   isEpayCryptoEnabled,
+  multiplyMoneyToCents,
+  parseMoneyToCents,
   setEpayCryptoEnabled,
+  setEpayCryptoThresholds,
+  shouldWarnEpayCryptoReference,
 } from './epayMethods';
 
 describe('Epay USDT configuration', () => {
@@ -104,10 +114,161 @@ describe('Epay USDT configuration', () => {
     '[null]',
     '[[]]',
     '[{"type":1}]',
+    '[{"type":""}]',
+    '[{"type":"   "}]',
+    '[{"type":" usdt.trc20 "}]',
+    '[{"type":"usdt.trc20"},{"type":"usdt.trc20"}]',
     '[{"type":"alipay","min_topup":2}]',
+    '[{"type":"usdt.trc20","min_topup":"5.5"}]',
+    '[{"type":"usdt.trc20","min_topup":"1000000001"}]',
+    '[{"type":"usdt.trc20","min_money":"-1"}]',
+    '[{"type":"usdt.trc20","min_money":"36.500"}]',
+    '[{"type":"usdt.trc20","min_money":"36.505"}]',
+    '[{"type":"usdt.trc20","min_money":".5"}]',
+    '[{"type":"usdt.trc20","min_money":"5."}]',
+    '[{"type":"usdt.trc20","min_crypto_amount":"-5"}]',
+    '[{"type":"usdt.trc20","min_crypto_amount":"5.0000000"}]',
+    '[{"type":"usdt.trc20","min_crypto_amount":".5"}]',
   ])('invalid configuration is never replaced silently: %s', (value) => {
     expect(isEpayUsdtEnabled(value)).toBe(false);
     expect(() => setEpayUsdtEnabled(value, true)).toThrow();
     expect(() => setEpayUsdtEnabled(value, false)).toThrow();
+  });
+
+  test('decimal cent math matches Go half-away-from-zero rounding on half-cent edges', () => {
+    expect(multiplyMoneyToCents(32.035, 1)).toBe(3204);
+    expect(parseMoneyToCents('32.04')).toBe(3204);
+    expect(multiplyMoneyToCents('6.935', 5, 1)).toBe(3468);
+    expect(multiplyMoneyToCents(11.558333333333334, 3)).toBe(3468);
+    expect(multiplyMoneyToCents(7.3, 5, 0.95)).toBe(3468);
+  });
+
+  test('shouldWarnEpayCryptoReference suppresses soft warning whenever explicit min_money is set', () => {
+    expect(
+      shouldWarnEpayCryptoReference({
+        method: { type: 'usdt.trc20', min_money: '30' },
+        amount: 31,
+        currency: 'CNY',
+        usdExchangeRate: 7.3,
+      }),
+    ).toBe(false);
+    expect(
+      shouldWarnEpayCryptoReference({
+        method: { type: 'usdt.trc20' },
+        amount: 31,
+        currency: 'CNY',
+        usdExchangeRate: 7.3,
+      }),
+    ).toBe(true);
+    expect(
+      shouldWarnEpayCryptoReference({
+        method: { type: 'usdt.trc20', min_crypto_amount: '0' },
+        amount: 10,
+        currency: 'CNY',
+        usdExchangeRate: 7.3,
+      }),
+    ).toBe(false);
+  });
+
+  test('all 12 USDT/USDC combinations default to 5 minimum crypto amount and support override or disable', () => {
+    for (const method of EPAY_CRYPTO_METHODS) {
+      expect(getEpayCryptoMinAmount(method.type)).toBe(
+        DEFAULT_EPAY_CRYPTO_MIN_AMOUNT,
+      );
+      expect(getEpayCryptoMinAmount({ type: method.type })).toBe(5);
+      expect(
+        getEpayCryptoMinAmount({ type: method.type, min_crypto_amount: '10' }),
+      ).toBe(10);
+      expect(
+        getEpayCryptoMinAmount({ type: method.type, min_crypto_amount: '0' }),
+      ).toBe(0);
+      expect(getEpayCryptoReferenceMoney({ type: method.type }, 7.3)).toBe(
+        36.5,
+      );
+    }
+    expect(getEpayCryptoMinAmount({ type: 'alipay' })).toBe(0);
+    expect(
+      getPayMethodMinMoney({ type: 'usdt.trc20', min_money: '38.5' }),
+    ).toBe(38.5);
+    expect(getPayMethodMinTopUp({ type: 'usdt.trc20', min_topup: '10' })).toBe(
+      10,
+    );
+  });
+
+  test('batch threshold updates preserve non-crypto methods and custom fields', () => {
+    const initial = [
+      { type: 'alipay', name: 'Alipay', min_topup: '1' },
+      { type: 'usdt.trc20', name: 'My USDT', min_topup: '5', color: '#00aa00' },
+      { type: 'usdc.base', name: 'USDC / Base' },
+    ];
+    const updated = setEpayCryptoThresholds(initial, {
+      minCryptoAmount: 8,
+      minMoney: 58.4,
+    });
+    const parsed = parseEpayMethods(updated);
+    expect(parsed[0]).toEqual(initial[0]);
+    expect(parsed[1]).toEqual({
+      type: 'usdt.trc20',
+      name: 'My USDT',
+      min_topup: '5',
+      color: '#00aa00',
+      min_crypto_amount: '8',
+      min_money: '58.4',
+    });
+    expect(parsed[2]).toEqual({
+      type: 'usdc.base',
+      name: 'USDC / Base',
+      min_crypto_amount: '8',
+      min_money: '58.4',
+    });
+    expect(getEpayCryptoThresholds(updated)).toEqual({
+      enabledCount: 2,
+      configuredMinCrypto: 8,
+      minCryptoAmount: 8,
+      minMoney: 58.4,
+      mixedMinCrypto: false,
+      mixedMinMoney: false,
+    });
+
+    // Clearing minMoney removes only min_money, setting minCryptoAmount to 0 explicitly disables notice
+    const cleared = setEpayCryptoThresholds(updated, {
+      minCryptoAmount: 0,
+      minMoney: null,
+    });
+    const parsedCleared = parseEpayMethods(cleared);
+    expect(parsedCleared[1].min_crypto_amount).toBe('0');
+    expect(parsedCleared[1].min_money).toBeUndefined();
+    expect(getEpayCryptoMinAmount(parsedCleared[1])).toBe(0);
+  });
+
+  test('detects mixed per-network thresholds and applies defaults on toggle', () => {
+    const mixed = [
+      { type: 'usdt.trc20', name: 'USDT / TRC20', min_crypto_amount: '5' },
+      {
+        type: 'usdc.base',
+        name: 'USDC / Base',
+        min_crypto_amount: '10',
+        min_money: '75',
+      },
+    ];
+    expect(getEpayCryptoThresholds(mixed)).toMatchObject({
+      enabledCount: 2,
+      mixedMinCrypto: true,
+      mixedMinMoney: true,
+    });
+
+    const added = setEpayCryptoEnabled([], 'usdc.solana', true, {
+      minCryptoAmount: 5,
+      minMoney: 38,
+    });
+    expect(parseEpayMethods(added)).toEqual([
+      {
+        name: 'USDC / Solana',
+        type: 'usdc.solana',
+        color: '#2775CA',
+        min_crypto_amount: '5',
+        min_money: '38',
+      },
+    ]);
   });
 });

@@ -31,6 +31,13 @@ import {
 } from '@douyinfe/semi-ui';
 import { API, showError, showSuccess, renderQuota } from '../../helpers';
 import { getPaymentCurrencySymbol } from '../../helpers/render';
+import {
+  getPayMethodMinMoney,
+  multiplyMoneyToCents,
+  parseMoneyToCents,
+} from '../../helpers/epayMethods';
+import { formatPaymentMoney } from '../../helpers/paymentCurrency';
+import { paymentBucket } from './walletFormat';
 import { Sparkles } from 'lucide-react';
 import {
   redirectToPayment,
@@ -50,10 +57,10 @@ import {
 
 const { Text } = Typography;
 
-// 过滤 EPay 支付方式。
+// 过滤 EPay 支付方式（排除 Stripe、Creem 与 Waffo）。
 function getEpayMethods(payMethods = []) {
   return (payMethods || []).filter(
-    (m) => m?.type && m.type !== 'stripe' && m.type !== 'creem',
+    (m) => m?.type && m.type !== 'creem' && paymentBucket(m.type) === 'epay',
   );
 }
 
@@ -65,6 +72,8 @@ const SubscriptionPlansCard = ({
   enableOnlineTopUp = false,
   enableStripeTopUp = false,
   enableCreemTopUp = false,
+  usdExchangeRate = 7.3,
+  locale,
   billingPreference,
   onChangeBillingPreference,
   activeSubscriptions = [],
@@ -174,13 +183,24 @@ const SubscriptionPlansCard = ({
       p?.plan,
       activeQuantity,
     );
+    const initialQuantity =
+      planQuantityConfig.max > 0 ? planQuantityConfig.min : 0;
+    const initialTotalCents = multiplyMoneyToCents(
+      p?.plan?.price_amount || 0,
+      initialQuantity,
+    );
+    const preferredEpayMethod =
+      epayMethods.find((method) => {
+        const minMoney = getPayMethodMinMoney(method);
+        return (
+          minMoney <= 0 || initialTotalCents >= parseMoneyToCents(minMoney)
+        );
+      }) || epayMethods[0];
     setSelectedPlan(p);
     setSelectedPurchaseMode('stack');
-    setSelectedPurchaseQuantity(
-      planQuantityConfig.max > 0 ? planQuantityConfig.min : 0,
-    );
+    setSelectedPurchaseQuantity(initialQuantity);
     setSelectedRenewTargetSubscriptionId(0);
-    setSelectedEpayMethod(epayMethods?.[0]?.type || '');
+    setSelectedEpayMethod(preferredEpayMethod?.type || '');
     setOpen(true);
   };
 
@@ -287,6 +307,21 @@ const SubscriptionPlansCard = ({
   const payEpay = async () => {
     if (!selectedEpayMethod) {
       showError(t('请选择支付方式'));
+      return;
+    }
+    const methodObj = epayMethods.find((m) => m.type === selectedEpayMethod);
+    const minMoney = getPayMethodMinMoney(methodObj);
+    const totalCents = multiplyMoneyToCents(
+      selectedPlan?.plan?.price_amount || 0,
+      selectedPurchaseQuantity || 0,
+    );
+    if (minMoney > 0 && totalCents < parseMoneyToCents(minMoney)) {
+      showError(
+        t('{{method}} 最低实付金额为 {{minMoney}}', {
+          method: methodObj?.name || selectedEpayMethod,
+          minMoney: formatPaymentMoney(minMoney, 'CNY', locale),
+        }),
+      );
       return;
     }
     if (!ensureRenewTargetSelected()) return;
@@ -404,10 +439,9 @@ const SubscriptionPlansCard = ({
                 const plan = p?.plan;
                 const totalAmount = Number(plan?.total_amount || 0);
                 const symbol = getPaymentCurrencySymbol();
-                const price = Number(plan?.price_amount || 0);
-                const convertedPrice = price;
-                const displayPrice = convertedPrice.toFixed(
-                  Number.isInteger(convertedPrice) ? 0 : 2,
+                const priceCents = parseMoneyToCents(plan?.price_amount || 0);
+                const displayPrice = (priceCents / 100).toFixed(
+                  priceCents % 100 === 0 ? 0 : 2,
                 );
                 const isPopular = index === 0 && plans.length > 1;
                 const purchasedCount = getPlanPurchaseCount(plan?.id);
@@ -634,6 +668,8 @@ const SubscriptionPlansCard = ({
         enableOnlineTopUp={enableOnlineTopUp}
         enableStripeTopUp={enableStripeTopUp}
         enableCreemTopUp={enableCreemTopUp}
+        usdExchangeRate={usdExchangeRate}
+        locale={locale}
         purchaseMode={selectedPurchaseMode}
         onChangePurchaseMode={setSelectedPurchaseMode}
         purchaseQuantity={selectedPurchaseQuantity}

@@ -58,10 +58,15 @@ import { copy } from '../../helpers/clipboard';
 import RedemptionCard from './RedemptionCard';
 import WalletToolbar from './WalletToolbar';
 import {
+  computeMinimumEligibleCount,
+  estimatePrice,
+  evaluatePaymentThresholds,
   paymentBucket,
   quoteBasis,
   formatInteger,
+  formatPresetQuota,
   meetsPaymentMinimum,
+  resolveEffectiveMinTopUp,
   resolvePayMethod,
 } from './walletFormat';
 import { UserContext } from '../../context/User';
@@ -117,10 +122,21 @@ const TopUpContent = () => {
 
   const [redemptionCode, setRedemptionCode] = useState('');
   const [paymentQuote, setPaymentQuote] = useState(EMPTY_PAYMENT_QUOTE);
-  const [minTopUp, setMinTopUp] = useState(statusState?.status?.min_topup || 1);
-  const [topUpCount, setTopUpCount] = useState(
-    statusState?.status?.min_topup || 1,
-  );
+  const initialCurrency = getCurrencyConfig();
+  const initialMinTopUp =
+    resolveEffectiveMinTopUp(
+      statusState?.status?.min_topup || 1,
+      'epay',
+      initialCurrency.type,
+      getQuotaPerUnit(),
+    ) || 1;
+  const [minTopUp, setMinTopUp] = useState(initialMinTopUp);
+  const [gatewayMinTopUps, setGatewayMinTopUps] = useState({
+    epay: initialMinTopUp,
+    stripe: initialMinTopUp,
+    waffo: 1,
+  });
+  const [topUpCount, setTopUpCount] = useState(initialMinTopUp);
   const [topUpLink, setTopUpLink] = useState(
     statusState?.status?.top_up_link || '',
   );
@@ -146,6 +162,8 @@ const TopUpContent = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [open, setOpen] = useState(false);
   const [payWay, setPayWay] = useState('');
+  const [payMethodManual, setPayMethodManual] = useState(false);
+  const [customAmountActive, setCustomAmountActive] = useState(false);
   const [amountLoading, setAmountLoading] = useState(false);
   const [paymentLoading, setPaymentLoading] = useState(false);
   const [confirmLoading, setConfirmLoading] = useState(false);
@@ -157,6 +175,7 @@ const TopUpContent = () => {
   const [balanceError, setBalanceError] = useState(false);
   const paymentBusyRef = useRef(false);
   const paymentSessionRef = useRef(0);
+  const keepConfirmOpenRef = useRef(false);
   const redeemBusyRef = useRef(false);
   const [confirmedPayment, setConfirmedPayment] = useState(null);
   const currentPaymentRef = useRef(null);
@@ -234,7 +253,71 @@ const TopUpContent = () => {
   const [topupInfo, setTopupInfo] = useState({
     amount_options: [],
     discount: {},
+    usd_exchange_rate: 0,
+    epay_unit_price: '',
   });
+
+  const usdExchangeRate =
+    Number(topupInfo.usd_exchange_rate) ||
+    Number(statusState?.status?.usd_exchange_rate) ||
+    7.3;
+
+  const activeMinTopUp = payWay
+    ? gatewayMinTopUps[paymentBucket(payWay)] || minTopUp
+    : minTopUp;
+
+  const getBucketBasis = useCallback(
+    (bucket) => {
+      if (quoteBases[bucket]) return quoteBases[bucket];
+      if (bucket === 'epay') {
+        const currency = getCurrencyConfig();
+        const quotaPerUnit = getQuotaPerUnit();
+        const exactPrice =
+          topupInfo.epay_unit_price && Number(topupInfo.epay_unit_price) > 0
+            ? String(topupInfo.epay_unit_price)
+            : Number(statusState?.status?.price) > 0
+              ? String(statusState.status.price)
+              : '';
+        if (!exactPrice) return null;
+        return {
+          exactUnitPrice: exactPrice,
+          unitRate:
+            Number(exactPrice) /
+            (currency.type === 'TOKENS' ? quotaPerUnit : 1),
+          currency: 'CNY',
+        };
+      }
+      return null;
+    },
+    [quoteBases, statusState?.status?.price, topupInfo.epay_unit_price],
+  );
+
+  const estimateMoneyForMethod = useCallback(
+    (method, count) => {
+      if (!method?.type) return null;
+      const numericCount = Number(count);
+      if (!Number.isFinite(numericCount) || numericCount <= 0) return null;
+      if (
+        !amountLoading &&
+        paymentQuote.count === numericCount &&
+        paymentQuote.method === method.type &&
+        paymentQuote.amount > 0
+      ) {
+        return { amount: paymentQuote.amount, currency: paymentQuote.currency };
+      }
+      const bucket = paymentBucket(method.type);
+      const basis = getBucketBasis(bucket);
+      const discount = topupInfo.discount?.[numericCount] || 1;
+      const currency = getCurrencyConfig();
+      const amount = estimatePrice(basis, numericCount, discount, {
+        currencyType: currency.type,
+        quotaPerUnit: getQuotaPerUnit(),
+      });
+      if (!amount || amount <= 0) return null;
+      return { amount, currency: basis?.currency || '' };
+    },
+    [amountLoading, getBucketBasis, paymentQuote, topupInfo.discount],
+  );
 
   const isPayMethodEnabled = (paymentMethod) => {
     if (!paymentMethod) return false;
@@ -248,7 +331,15 @@ const TopUpContent = () => {
   const canUsePayMethodForAmount = (paymentMethod, amountValue) => {
     if (!paymentMethod || !isPayMethodEnabled(paymentMethod)) return false;
     const payMethod = payMethods.find((item) => item.type === paymentMethod);
-    return !!payMethod && meetsPaymentMinimum(payMethod, amountValue);
+    const currency = getCurrencyConfig();
+    return (
+      !!payMethod &&
+      meetsPaymentMinimum(payMethod, amountValue, {
+        currencyType: currency.type,
+        quotaPerUnit: getQuotaPerUnit(),
+        gatewayMinTopUps,
+      })
+    );
   };
 
   const topUp = async (renewTargetSubscriptionId = 0, purchaseMode = '') => {
@@ -391,10 +482,16 @@ const TopUpContent = () => {
             method: paymentMethod,
           });
           const bucket = paymentBucket(paymentMethod);
+          const currency = getCurrencyConfig();
           const basis = quoteBasis(
             quote,
             normalizedValue,
             topupInfo.discount?.[normalizedValue],
+            {
+              exactUnitPrice: res.data.unit_price || '',
+              currencyType: currency.type,
+              quotaPerUnit: getQuotaPerUnit(),
+            },
           );
           setQuoteBases((previous) => ({ ...previous, [bucket]: basis }));
           return quote;
@@ -418,13 +515,27 @@ const TopUpContent = () => {
   }, 400);
 
   const selectPayMethod = (payment) => {
-    if (
-      topUpCount === ''
-        ? !isPayMethodEnabled(payment)
-        : !canUsePayMethodForAmount(payment, topUpCount)
-    )
-      return;
+    if (!isPayMethodEnabled(payment)) return;
+    setPayMethodManual(true);
     setPayWay(payment);
+  };
+
+  const adjustConfirmAmount = (targetCount) => {
+    if (paymentBusyRef.current) return;
+    const normalized = Number(targetCount);
+    if (!Number.isSafeInteger(normalized) || normalized <= 0) return;
+    const targetWay = confirmedPayment?.way || payWay;
+    if (!targetWay) return;
+    paymentSessionRef.current++;
+    keepConfirmOpenRef.current = true;
+    setPayMethodManual(true);
+    const matchedPreset = presetAmounts.find(
+      (preset) => preset.value === normalized,
+    );
+    setSelectedPreset(matchedPreset ? matchedPreset.value : null);
+    setCustomAmountActive(!matchedPreset);
+    setTopUpCount(normalized);
+    setConfirmedPayment({ count: normalized, way: targetWay, quote: null });
   };
 
   const openPaymentConfirm = async () => {
@@ -432,35 +543,65 @@ const TopUpContent = () => {
       showError(t('请选择支付方式'));
       return;
     }
-    if (topUpCount < minTopUp) {
-      showError(t('充值数量不能小于') + minTopUp);
+    const payMethod = payMethods.find((item) => item.type === payWay);
+    if (!payMethod || !isPayMethodEnabled(payWay)) {
+      showError(t('请选择支付方式'));
       return;
     }
-    if (!canUsePayMethodForAmount(payWay, topUpCount)) {
-      const payMethod = payMethods.find((item) => item.type === payWay);
-      const minTopupVal = Number(payMethod?.min_topup) || 0;
-      if (minTopupVal > Number(topUpCount || 0)) {
-        showError(t('此支付方式最低充值金额为') + ' ' + minTopupVal);
-      } else {
-        showError(t('请选择支付方式'));
-      }
+    const numericCount = topUpCount === '' ? NaN : Number(topUpCount);
+    if (!Number.isFinite(numericCount) || numericCount <= 0) {
+      showError(t('请输入有效的充值数量'));
+      return;
+    }
+    const currency = getCurrencyConfig();
+    const quotaPerUnit = getQuotaPerUnit();
+    const preEstimate = estimateMoneyForMethod(payMethod, numericCount);
+    const preCheck = evaluatePaymentThresholds({
+      method: payMethod,
+      count: numericCount,
+      minTopUp: activeMinTopUp,
+      estimatedMoney: preEstimate?.amount || 0,
+      currency: preEstimate?.currency || '',
+      usdExchangeRate,
+      currencyType: currency.type,
+      quotaPerUnit,
+    });
+    if (
+      preCheck.overStripeMax ||
+      preCheck.invalidTokensStep ||
+      preCheck.belowQuota
+    ) {
+      debouncedGetAmount.cancel();
+      paymentSessionRef.current++;
+      setConfirmedPayment({
+        count: numericCount,
+        way: payWay,
+        quote: {
+          amount: preEstimate?.amount || 0,
+          currency:
+            preEstimate?.currency ||
+            (paymentBucket(payWay) === 'epay' ? 'CNY' : 'USD'),
+          fallback: true,
+        },
+      });
+      setOpen(true);
       return;
     }
 
     setPaymentLoading(true);
     try {
       debouncedGetAmount.cancel();
-      const quote = await fetchQuotedAmount(topUpCount, payWay, {
+      const quote = await fetchQuotedAmount(numericCount, payWay, {
         showErrorToast: true,
       });
       if (
         aliveRef.current &&
         quote?.amount > 0 &&
-        currentPaymentRef.current.count === topUpCount &&
+        currentPaymentRef.current.count === numericCount &&
         currentPaymentRef.current.way === payWay
       ) {
         paymentSessionRef.current++;
-        setConfirmedPayment({ count: topUpCount, way: payWay, quote });
+        setConfirmedPayment({ count: numericCount, way: payWay, quote });
         setOpen(true);
       }
     } catch (error) {
@@ -521,7 +662,11 @@ const TopUpContent = () => {
         }
         if (!redirected) showError(t('支付失败'));
       } else {
-        showError(res?.data?.message || t('支付失败'));
+        const errorMessage =
+          res?.data?.message === 'error' && typeof res?.data?.data === 'string'
+            ? res.data.data
+            : res?.data?.message || t('支付失败');
+        showError(errorMessage);
       }
     } catch (err) {
       showError(err?.response?.data?.message || err?.message || t('支付失败'));
@@ -554,7 +699,11 @@ const TopUpContent = () => {
           showError(t('支付失败'));
         }
       } else {
-        showError(res?.data?.message || t('支付失败'));
+        const errorMessage =
+          res?.data?.message === 'error' && typeof res?.data?.data === 'string'
+            ? res.data.data
+            : res?.data?.message || t('支付失败');
+        showError(errorMessage);
       }
     } catch (err) {
       showError(err?.response?.data?.message || err?.message || t('支付失败'));
@@ -654,6 +803,10 @@ const TopUpContent = () => {
       setTopupInfo({
         amount_options: data.amount_options || [],
         discount: data.discount || {},
+        usd_exchange_rate: Number(data.usd_exchange_rate) || 0,
+        epay_unit_price: data.epay_unit_price
+          ? String(data.epay_unit_price)
+          : '',
       });
       let pMethods = Array.isArray(data.pay_methods)
         ? data.pay_methods
@@ -681,14 +834,42 @@ const TopUpContent = () => {
       setEnableCreemTopUp(!!data.enable_creem_topup);
       setEnableWaffoTopUp(enableWaffo);
 
+      const currency = getCurrencyConfig();
+      const quotaPerUnit = getQuotaPerUnit();
+      const epayMinTopUp =
+        Number(data.effective_min_topup) ||
+        resolveEffectiveMinTopUp(
+          data.min_topup,
+          'epay',
+          currency.type,
+          quotaPerUnit,
+        ) ||
+        1;
+      const stripeMinTopUp =
+        Number(data.effective_stripe_min_topup) ||
+        resolveEffectiveMinTopUp(
+          data.stripe_min_topup,
+          'stripe',
+          currency.type,
+          quotaPerUnit,
+        ) ||
+        1;
+      const waffoMinTopUp = Number(data.waffo_min_topup) || 1;
+      setGatewayMinTopUps({
+        epay: epayMinTopUp,
+        stripe: stripeMinTopUp,
+        waffo: waffoMinTopUp,
+      });
       const mTopUp = data.enable_online_topup
-        ? data.min_topup
+        ? epayMinTopUp
         : data.enable_stripe_topup
-          ? data.stripe_min_topup
+          ? stripeMinTopUp
           : enableWaffo
-            ? data.waffo_min_topup
+            ? waffoMinTopUp
             : 1;
       setMinTopUp(mTopUp);
+      setPayMethodManual(false);
+      setCustomAmountActive(false);
       setCreemProducts(JSON.parse(data.creem_products || '[]'));
       const values = data.amount_options?.length
         ? data.amount_options.map(Number)
@@ -894,8 +1075,26 @@ const TopUpContent = () => {
   };
 
   const selectPresetAmount = (preset) => {
+    const currency = getCurrencyConfig();
+    setPayMethodManual(false);
+    setCustomAmountActive(false);
     setTopUpCount(preset.value);
     setSelectedPreset(preset.value);
+    const nextPayMethod = resolvePayMethod(
+      payMethods,
+      payWay,
+      preset.value,
+      preset.value,
+      isPayMethodEnabled,
+      {
+        preserveSelected: false,
+        estimateMoneyForMethod,
+        currencyType: currency.type,
+        quotaPerUnit: getQuotaPerUnit(),
+        gatewayMinTopUps,
+      },
+    );
+    if (nextPayMethod !== payWay) setPayWay(nextPayMethod);
   };
 
   useEffect(() => {
@@ -929,44 +1128,91 @@ const TopUpContent = () => {
   }, [statusState?.status]);
 
   useEffect(() => {
+    const currency = getCurrencyConfig();
     const nextPayMethod = resolvePayMethod(
       payMethods,
       payWay,
       topUpCount,
       selectedPreset,
       isPayMethodEnabled,
+      {
+        preserveSelected: payMethodManual || customAmountActive,
+        estimateMoneyForMethod,
+        currencyType: currency.type,
+        quotaPerUnit: getQuotaPerUnit(),
+        gatewayMinTopUps,
+      },
     );
     if (nextPayMethod !== payWay) setPayWay(nextPayMethod);
     if (!nextPayMethod) resetPaymentQuote();
   }, [
     payMethods,
     payWay,
+    payMethodManual,
+    customAmountActive,
     topUpCount,
     selectedPreset,
+    gatewayMinTopUps,
     enableOnlineTopUp,
     enableStripeTopUp,
     enableWaffoTopUp,
+    estimateMoneyForMethod,
     resetPaymentQuote,
   ]);
 
   useEffect(() => {
     debouncedGetAmount.cancel();
     paymentSessionRef.current++;
-    setOpen(false);
-    setConfirmedPayment(null);
+    const keepOpen = keepConfirmOpenRef.current;
+    keepConfirmOpenRef.current = false;
+    if (!keepOpen) {
+      setOpen(false);
+      setConfirmedPayment(null);
+    }
     resetPaymentQuote();
+    const isEpay = paymentBucket(payWay) === 'epay';
+    const currency = getCurrencyConfig();
+    const step = Math.round(Number(getQuotaPerUnit()) || 0);
+    const numericCount = topUpCount === '' ? NaN : Number(topUpCount);
+    const invalidTokensStep =
+      currency.type === 'TOKENS' &&
+      step > 0 &&
+      Number.isSafeInteger(numericCount) &&
+      numericCount > 0 &&
+      numericCount % step !== 0;
     if (
       !payWay ||
-      topUpCount < minTopUp ||
-      (payWay === 'stripe' && topUpCount > 10000) ||
-      !canUsePayMethodForAmount(payWay, topUpCount)
+      !isPayMethodEnabled(payWay) ||
+      topUpCount === '' ||
+      numericCount < activeMinTopUp ||
+      invalidTokensStep ||
+      (payWay === 'stripe' && numericCount > 10000) ||
+      (!isEpay && !canUsePayMethodForAmount(payWay, numericCount))
     ) {
+      return;
+    }
+
+    if (keepOpen) {
+      const session = paymentSessionRef.current;
+      fetchQuotedAmount(numericCount, payWay, { showErrorToast: true }).then(
+        (quote) => {
+          if (
+            aliveRef.current &&
+            session === paymentSessionRef.current &&
+            currentPaymentRef.current.count === numericCount &&
+            currentPaymentRef.current.way === payWay &&
+            quote?.amount > 0
+          ) {
+            setConfirmedPayment({ count: numericCount, way: payWay, quote });
+          }
+        },
+      );
       return;
     }
 
     debouncedGetAmount(topUpCount, { paymentMethod: payWay });
     return () => debouncedGetAmount.cancel();
-  }, [payWay, topUpCount, resetPaymentQuote]);
+  }, [payWay, topUpCount, activeMinTopUp, resetPaymentQuote]);
 
   const updateWalletQuota = (remainingQuota, remainingTransferableQuota) => {
     if (!aliveRef.current || !userState.user) return;
@@ -981,6 +1227,48 @@ const TopUpContent = () => {
     userDispatch({ type: 'login', payload: updatedUser });
     setUserData(updatedUser);
   };
+
+  const confirmWay = confirmedPayment?.way || payWay;
+  const confirmCount = confirmedPayment?.count ?? topUpCount;
+  const confirmMethod = payMethods.find((method) => method.type === confirmWay);
+  const confirmCurrency = getCurrencyConfig();
+  const confirmQuotaPerUnit = getQuotaPerUnit();
+  const confirmMinTopUp = confirmWay
+    ? gatewayMinTopUps[paymentBucket(confirmWay)] || minTopUp
+    : minTopUp;
+  const confirmThreshold = evaluatePaymentThresholds({
+    method: confirmMethod,
+    count: confirmCount,
+    minTopUp: confirmMinTopUp,
+    estimatedMoney: confirmedPayment?.quote?.amount || 0,
+    currency: confirmedPayment?.quote?.currency || '',
+    usdExchangeRate,
+    currencyType: confirmCurrency.type,
+    quotaPerUnit: confirmQuotaPerUnit,
+  });
+  const confirmHasValidQuote =
+    !!confirmedPayment?.quote?.amount && !confirmedPayment?.quote?.fallback;
+  const confirmSuggestedCount =
+    confirmMethod &&
+    ((confirmThreshold.hardBlocked && !confirmThreshold.overStripeMax) ||
+      confirmThreshold.softCryptoWarning)
+      ? computeMinimumEligibleCount({
+          minimumQuota: confirmThreshold.minimumQuota,
+          targetMoney: confirmThreshold.targetMoney,
+          basis: getBucketBasis(paymentBucket(confirmWay)),
+          discounts: topupInfo.discount,
+          currencyType: confirmCurrency.type,
+          quotaPerUnit: confirmQuotaPerUnit,
+          maxCount: confirmWay === 'stripe' ? 10000 : 999999999,
+          currentCount: Number(confirmCount) || 0,
+        })
+      : null;
+  const confirmSuggestedLabel =
+    Number.isSafeInteger(confirmSuggestedCount) &&
+    confirmSuggestedCount > 0 &&
+    confirmSuggestedCount !== Number(confirmCount)
+      ? formatPresetQuota(confirmSuggestedCount, confirmCurrency)
+      : '';
 
   return (
     <div className='wallet-page' data-onboarding='wallet-management-panel'>
@@ -1034,10 +1322,17 @@ const TopUpContent = () => {
         handleCancel={() => {
           paymentSessionRef.current++;
           setOpen(false);
+          setConfirmedPayment(null);
         }}
         confirmLoading={confirmLoading}
         topUpCount={confirmedPayment?.count ?? topUpCount}
-        renderQuotaWithAmount={renderQuotaWithAmount}
+        renderQuotaWithAmount={(count) =>
+          formatPresetQuota(
+            Number(count),
+            confirmCurrency,
+            confirmCurrency.type === 'TOKENS' ? 0 : 2,
+          )
+        }
         amountLoading={amountLoading}
         renderAmount={(value = confirmedPayment?.quote?.amount) =>
           formatPaymentMoney(
@@ -1046,10 +1341,22 @@ const TopUpContent = () => {
             i18n.resolvedLanguage || i18n.language,
           )
         }
-        payWay={confirmedPayment?.way || payWay}
+        payWay={confirmWay}
         payMethods={payMethods}
         amountNumber={confirmedPayment?.quote?.amount}
+        quoteCurrency={confirmedPayment?.quote?.currency}
+        hasValidQuote={confirmHasValidQuote}
+        usdExchangeRate={usdExchangeRate}
+        locale={i18n.resolvedLanguage || i18n.language}
         discountRate={topupInfo?.discount?.[confirmedPayment?.count] || 1.0}
+        threshold={confirmThreshold}
+        currency={confirmCurrency}
+        suggestedAmountLabel={confirmSuggestedLabel}
+        onAdjustAmount={
+          confirmSuggestedLabel
+            ? () => adjustConfirmAmount(confirmSuggestedCount)
+            : undefined
+        }
       />
       <TopupHistoryModal
         visible={openHistory}
@@ -1119,26 +1426,19 @@ const TopUpContent = () => {
         selectPresetAmount={selectPresetAmount}
         discounts={topupInfo.discount}
         paymentQuote={paymentQuote}
-        basis={
-          payWay &&
-          (quoteBases[paymentBucket(payWay)] ??
-            (paymentBucket(payWay) === 'epay'
-              ? {
-                  unitRate:
-                    Number(statusState?.status?.price) /
-                    (getCurrencyConfig().type === 'TOKENS'
-                      ? getQuotaPerUnit()
-                      : 1),
-                  currency: 'CNY',
-                }
-              : null))
-        }
+        basis={payWay && getBucketBasis(paymentBucket(payWay))}
+        usdExchangeRate={usdExchangeRate}
         locale={i18n.resolvedLanguage || i18n.language}
         topUpCount={topUpCount}
-        minTopUp={minTopUp}
-        renderQuotaWithAmount={renderQuotaWithAmount}
-        setTopUpCount={setTopUpCount}
-        setSelectedPreset={setSelectedPreset}
+        minTopUp={activeMinTopUp}
+        setTopUpCount={(value) => {
+          setCustomAmountActive(true);
+          setTopUpCount(value);
+        }}
+        setSelectedPreset={(value) => {
+          setCustomAmountActive(value === null);
+          setSelectedPreset(value);
+        }}
         amountLoading={amountLoading}
         payMethods={payMethods}
         selectPayMethod={selectPayMethod}

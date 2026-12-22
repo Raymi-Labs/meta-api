@@ -20,20 +20,69 @@ For commercial licensing, please contact support@quantumnous.com
 import React from 'react';
 import { Banner } from '@douyinfe/semi-ui';
 import { useTranslation } from 'react-i18next';
-import { getEpayCryptoMethod } from '../../helpers/epayMethods';
+import {
+  formatThresholdValue,
+  getEpayCryptoMethod,
+  getEpayCryptoMinAmount,
+  getPayMethodMinMoney,
+} from '../../helpers/epayMethods';
+import { formatPaymentMoney } from '../../helpers/paymentCurrency';
 
-export default function CryptoPaymentNotice({ method }) {
-  const { t } = useTranslation();
+export default function CryptoPaymentNotice({ method, locale }) {
+  const { t, i18n } = useTranslation();
   const crypto = getEpayCryptoMethod(method);
   if (!crypto) return null;
+
+  const minCrypto = getEpayCryptoMinAmount(method);
+  const minMoney = getPayMethodMinMoney(method);
+  const activeLocale = locale || i18n.resolvedLanguage || i18n.language;
+  const formattedMinCrypto =
+    minCrypto > 0 ? formatThresholdValue(minCrypto, 6) : '';
+  const formattedMinMoney =
+    minMoney > 0 ? formatPaymentMoney(minMoney, 'CNY', activeLocale) : '';
+
+  let description;
+  if (formattedMinCrypto && formattedMinMoney) {
+    description = t(
+      '订单以人民币计价，最低交易金额为 {{minCrypto}} {{coin}}（最低实付 {{minMoney}}，具体以收银台实时换算为准）。请使用 {{network}} 网络支付 {{coin}}，并核对收银台的代币合约、地址和精确数量；到账确认后自动更新订单，请勿跨链或重复转账。',
+      {
+        minCrypto: formattedMinCrypto,
+        minMoney: formattedMinMoney,
+        network: crypto.network,
+        coin: crypto.coin,
+      },
+    );
+  } else if (formattedMinCrypto) {
+    description = t(
+      '订单以人民币计价，最低交易金额为 {{minCrypto}} {{coin}}（具体以收银台实时换算为准）。请使用 {{network}} 网络支付 {{coin}}，并核对收银台的代币合约、地址和精确数量；到账确认后自动更新订单，请勿跨链或重复转账。',
+      {
+        minCrypto: formattedMinCrypto,
+        network: crypto.network,
+        coin: crypto.coin,
+      },
+    );
+  } else if (formattedMinMoney) {
+    description = t(
+      '订单以人民币计价，最低实付金额为 {{minMoney}}。请使用 {{network}} 网络支付 {{coin}}，并核对收银台的代币合约、地址和精确数量；到账确认后自动更新订单，请勿跨链或重复转账。',
+      {
+        minMoney: formattedMinMoney,
+        network: crypto.network,
+        coin: crypto.coin,
+      },
+    );
+  } else {
+    description = t(
+      '订单以人民币计价。请使用 {{network}} 网络支付 {{coin}}，并核对收银台的代币合约、地址和精确数量；到账确认后自动更新订单，请勿跨链或重复转账。',
+      { network: crypto.network, coin: crypto.coin },
+    );
+  }
+
   return (
     <Banner
       type='info'
       closeIcon={null}
-      description={t(
-        '订单以人民币计价。请使用 {{network}} 网络支付 {{coin}}，并核对收银台的代币合约、地址和精确数量；到账确认后自动更新订单，请勿跨链或重复转账。',
-        { network: crypto.network, coin: crypto.coin },
-      )}
+      className='wallet-crypto-notice'
+      description={description}
     />
   );
 }

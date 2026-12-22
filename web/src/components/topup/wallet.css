@@ -265,6 +265,9 @@
   padding: 8px;
   border-radius: 6px;
 }
+.wallet-crypto-notice {
+  border-radius: 12px;
+}
 .wallet-pay-footer + section {
   margin-top: 16px;
 }

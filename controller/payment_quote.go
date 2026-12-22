@@ -9,16 +9,24 @@ import (
 )
 
 func writePaymentQuote(c *gin.Context, amount float64, currency string) {
+	writePaymentQuoteWithUnitPrice(c, amount, currency, "")
+}
+
+func writePaymentQuoteWithUnitPrice(c *gin.Context, amount float64, currency string, unitPrice string) {
 	normalizedCurrency := model.NormalizePaymentCurrency(currency)
 	if normalizedCurrency == "" {
 		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "支付币种配置无效"})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	payload := gin.H{
 		"message":   "success",
 		"data":      strconv.FormatFloat(amount, 'f', 2, 64),
 		"currency":  normalizedCurrency,
 		"estimated": true,
-	})
+	}
+	if unitPrice != "" {
+		payload["unit_price"] = unitPrice
+	}
+	c.JSON(http.StatusOK, payload)
 }

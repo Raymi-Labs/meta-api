@@ -21,6 +21,8 @@ import React, { useEffect, useState, useRef } from 'react';
 import {
   Button,
   Form,
+  Input,
+  InputNumber,
   Row,
   Col,
   Typography,
@@ -37,11 +39,47 @@ import {
 } from '../../../helpers';
 import { useTranslation } from 'react-i18next';
 import {
+  DEFAULT_EPAY_CRYPTO_MIN_AMOUNT,
   EPAY_CRYPTO_METHODS,
+  MAX_PAY_METHOD_MIN_TOPUP,
+  formatThresholdValue,
+  getEpayCryptoThresholds,
   isEpayCryptoEnabled,
   parseEpayMethods,
   setEpayCryptoEnabled,
+  setEpayCryptoThresholds,
 } from '../../../helpers/epayMethods';
+
+function formatPayMethodsValidationError(error, t) {
+  switch (error?.code) {
+    case 'empty_type':
+      return t('充值方式第 {{index}} 项缺少有效的 type 字段', {
+        index: error.index || 1,
+      });
+    case 'duplicate_type':
+      return t('充值方式存在重复的 type：{{type}}', {
+        type: error.methodType || '',
+      });
+    case 'invalid_min_topup':
+      return t('充值方式 {{type}} 的 min_topup 须为 0 至 {{max}} 的整数', {
+        type: error.methodType || '',
+        max: MAX_PAY_METHOD_MIN_TOPUP,
+      });
+    case 'invalid_min_money':
+      return t('充值方式 {{type}} 的 min_money 须为非负数字且最多 2 位小数', {
+        type: error.methodType || '',
+      });
+    case 'invalid_min_crypto_amount':
+      return t(
+        '充值方式 {{type}} 的 min_crypto_amount 须为非负数字且最多 6 位小数',
+        { type: error.methodType || '' },
+      );
+    default:
+      return t(
+        '充值方式设置须为 JSON 数组，且每项的 type 及其他字段均为字符串',
+      );
+  }
+}
 
 export default function SettingsPaymentGateway(props) {
   const { t } = useTranslation();
@@ -59,6 +97,8 @@ export default function SettingsPaymentGateway(props) {
     AmountDiscount: '',
   });
   const [originInputs, setOriginInputs] = useState({});
+  const [cryptoMinAmountText, setCryptoMinAmountText] = useState('');
+  const cryptoMinAmountDirtyRef = useRef(false);
   const formApiRef = useRef(null);
 
   useEffect(() => {
@@ -108,6 +148,49 @@ export default function SettingsPaymentGateway(props) {
     }
   }, [props.options]);
 
+  const cryptoThresholds = getEpayCryptoThresholds(inputs.PayMethods);
+  const hasEnabledCrypto = cryptoThresholds.enabledCount > 0;
+  const configuredCryptoMinAmount = hasEnabledCrypto
+    ? cryptoThresholds.configuredMinCrypto
+    : null;
+  const effectiveCryptoMinAmount = hasEnabledCrypto
+    ? cryptoThresholds.minCryptoAmount
+    : DEFAULT_EPAY_CRYPTO_MIN_AMOUNT;
+  const effectiveCryptoMinMoney = hasEnabledCrypto
+    ? cryptoThresholds.minMoney
+    : null;
+
+  useEffect(() => {
+    const syncedText =
+      configuredCryptoMinAmount === null
+        ? ''
+        : formatThresholdValue(configuredCryptoMinAmount, 6);
+    cryptoMinAmountDirtyRef.current = false;
+    setCryptoMinAmountText((prev) => {
+      const trimmedPrev = prev.trim();
+      if (
+        trimmedPrev !== '' &&
+        /^\d+(\.\d{0,6})?$/.test(trimmedPrev) &&
+        formatThresholdValue(Number(trimmedPrev), 6) === syncedText
+      ) {
+        return prev;
+      }
+      return syncedText;
+    });
+  }, [configuredCryptoMinAmount, hasEnabledCrypto]);
+  const usdExchangeRate =
+    Number(props.options?.USDExchangeRate) > 0
+      ? Number(props.options.USDExchangeRate)
+      : 7.3;
+  const referenceCryptoCny =
+    Number(effectiveCryptoMinAmount) > 0
+      ? (
+          Math.ceil(
+            Number(effectiveCryptoMinAmount) * usdExchangeRate * 100 - 1e-9,
+          ) / 100
+        ).toFixed(2)
+      : '';
+
   const handleFormChange = (values) => {
     // Semi may reuse its values object; derive the switch from a fresh snapshot.
     setInputs({ ...values });
@@ -115,12 +198,88 @@ export default function SettingsPaymentGateway(props) {
 
   const toggleCrypto = (type, enabled) => {
     try {
-      const payMethods = setEpayCryptoEnabled(inputs.PayMethods, type, enabled);
-      formApiRef.current.setValue('PayMethods', payMethods);
-    } catch {
-      showError(
-        t('充值方式设置须为 JSON 数组，且每项的 type 及其他字段均为字符串'),
+      const payMethods = setEpayCryptoEnabled(
+        inputs.PayMethods,
+        type,
+        enabled,
+        hasEnabledCrypto
+          ? {
+              minCryptoAmount: configuredCryptoMinAmount,
+              minMoney: effectiveCryptoMinMoney,
+            }
+          : {},
       );
+      formApiRef.current.setValue('PayMethods', payMethods);
+    } catch (error) {
+      showError(formatPayMethodsValidationError(error, t));
+    }
+  };
+
+  const updateCryptoMinAmount = (value) => {
+    if (!hasEnabledCrypto) return;
+    const raw =
+      value === '' || value === null || value === undefined
+        ? ''
+        : String(value).trim();
+    if (raw !== '' && !/^\d*(\.\d{0,6})?$/.test(raw)) return;
+    cryptoMinAmountDirtyRef.current = true;
+    setCryptoMinAmountText(raw);
+    if (raw !== '' && !/^\d+(\.\d{1,6})?$/.test(raw)) return;
+    const normalized = raw === '' ? null : raw;
+    try {
+      const payMethods = setEpayCryptoThresholds(inputs.PayMethods, {
+        minCryptoAmount: normalized,
+      });
+      formApiRef.current.setValue('PayMethods', payMethods);
+    } catch (error) {
+      showError(formatPayMethodsValidationError(error, t));
+    }
+  };
+
+  const handleCryptoMinAmountBlur = () => {
+    if (!hasEnabledCrypto || !cryptoMinAmountDirtyRef.current) return;
+    cryptoMinAmountDirtyRef.current = false;
+    const raw = cryptoMinAmountText.trim();
+    if (raw === '') return;
+    const normalizedRaw = /^\.\d{1,6}$/.test(raw) ? `0${raw}` : raw;
+    const stripped = normalizedRaw.replace(/\.$/, '');
+    if (/^\d+(\.\d{1,6})?$/.test(stripped)) {
+      const formatted = formatThresholdValue(Number(stripped), 6);
+      setCryptoMinAmountText(formatted);
+      if (stripped !== raw) {
+        try {
+          const payMethods = setEpayCryptoThresholds(inputs.PayMethods, {
+            minCryptoAmount: formatted,
+          });
+          formApiRef.current.setValue('PayMethods', payMethods);
+        } catch (error) {
+          showError(formatPayMethodsValidationError(error, t));
+        }
+      }
+    } else {
+      setCryptoMinAmountText(
+        configuredCryptoMinAmount === null
+          ? ''
+          : String(configuredCryptoMinAmount),
+      );
+    }
+  };
+
+  const updateCryptoMinMoney = (value) => {
+    if (!hasEnabledCrypto) return;
+    const normalized =
+      value === '' || value === null || value === undefined
+        ? null
+        : Number(value);
+    if (normalized !== null && (!Number.isFinite(normalized) || normalized < 0))
+      return;
+    try {
+      const payMethods = setEpayCryptoThresholds(inputs.PayMethods, {
+        minMoney: normalized,
+      });
+      formApiRef.current.setValue('PayMethods', payMethods);
+    } catch (error) {
+      showError(formatPayMethodsValidationError(error, t));
     }
   };
 
@@ -140,10 +299,8 @@ export default function SettingsPaymentGateway(props) {
     if (originInputs['PayMethods'] !== inputs.PayMethods) {
       try {
         parseEpayMethods(inputs.PayMethods);
-      } catch {
-        showError(
-          t('充值方式设置须为 JSON 数组，且每项的 type 及其他字段均为字符串'),
-        );
+      } catch (error) {
+        showError(formatPayMethodsValidationError(error, t));
         return;
       }
     }
@@ -346,6 +503,71 @@ export default function SettingsPaymentGateway(props) {
                 </div>
               </div>
             ))}
+            <div className='mt-3 mb-3 pt-3 border-t border-[var(--semi-color-border)]'>
+              <Row gutter={{ xs: 8, sm: 16, md: 24 }}>
+                <Col xs={24} sm={12} md={8}>
+                  <div className='mb-1'>
+                    <Text strong>{t('最低稳定币交易金额（USDT / USDC）')}</Text>
+                  </div>
+                  <Input
+                    value={cryptoMinAmountText}
+                    inputMode='decimal'
+                    disabled={loading || !hasEnabledCrypto}
+                    style={{ width: '100%' }}
+                    placeholder={t('默认 5，填 0 关闭提示')}
+                    onChange={updateCryptoMinAmount}
+                    onBlur={handleCryptoMinAmountBlur}
+                  />
+                </Col>
+                <Col xs={24} sm={12} md={8}>
+                  <div className='mb-1'>
+                    <Text strong>{t('最低实付金额（CNY，选填）')}</Text>
+                  </div>
+                  <InputNumber
+                    value={effectiveCryptoMinMoney ?? ''}
+                    min={0}
+                    precision={2}
+                    disabled={loading || !hasEnabledCrypto}
+                    style={{ width: '100%' }}
+                    placeholder={
+                      referenceCryptoCny
+                        ? t('例如：{{amount}}（留空仅提示不拦截）', {
+                            amount: referenceCryptoCny,
+                          })
+                        : t('留空仅提示不拦截')
+                    }
+                    onChange={updateCryptoMinMoney}
+                  />
+                </Col>
+              </Row>
+              {!hasEnabledCrypto && (
+                <Text type='tertiary' size='small' className='block mt-2'>
+                  {t('请先开启至少一个 USDT / USDC 网络开关后再配置门槛。')}
+                </Text>
+              )}
+              {(cryptoThresholds.mixedMinCrypto ||
+                cryptoThresholds.mixedMinMoney) && (
+                <Text type='warning' size='small' className='block mt-2'>
+                  {t(
+                    '部分网络在上方 JSON 中单独设置了门槛，修改此处会统一更新全部已启用稳定币网络。',
+                  )}
+                </Text>
+              )}
+              <Text type='tertiary' size='small' className='block mt-2'>
+                {referenceCryptoCny
+                  ? t(
+                      '按当前站点参考汇率（1 USD ≈ ¥{{rate}}），{{amount}} USDT/USDC 约 ¥{{cny}}。留空最低实付金额时前端仅作提醒不阻断；填写后余额充值与套餐购买低于该实付金额均会被拦截。',
+                      {
+                        rate: usdExchangeRate,
+                        amount: effectiveCryptoMinAmount,
+                        cny: referenceCryptoCny,
+                      },
+                    )
+                  : t(
+                      '填 0 可关闭最低稳定币交易金额提示；填写最低实付金额后，余额充值与套餐购买低于该实付金额均会被拦截。',
+                    )}
+              </Text>
+            </div>
             <div className='mt-2 space-y-1'>
               <Text type='secondary' className='block'>
                 {t(

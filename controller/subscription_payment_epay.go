@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
 type SubscriptionEpayPayRequest struct {
@@ -45,7 +45,8 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		common.ApiErrorMsg(c, "套餐金额过低")
 		return
 	}
-	if !operation_setting.ContainsPayMethod(req.PaymentMethod) {
+	payMethod, ok := operation_setting.FindPayMethod(req.PaymentMethod)
+	if !ok {
 		common.ApiErrorMsg(c, "支付方式不存在")
 		return
 	}
@@ -84,13 +85,18 @@ func SubscriptionRequestEpay(c *gin.Context) {
 	tradeNo := fmt.Sprintf("%s%d", common.GetRandomString(6), time.Now().Unix())
 	tradeNo = fmt.Sprintf("SUBUSR%dNO%s", userId, tradeNo)
 
+	totalMoneyDec := decimal.NewFromFloat(plan.PriceAmount).Mul(decimal.NewFromInt(int64(purchaseQuantity))).Round(2)
+	if minMoney := operation_setting.PayMethodMinMoney(payMethod); minMoney.IsPositive() && totalMoneyDec.LessThan(minMoney) {
+		common.ApiErrorMsg(c, fmt.Sprintf("该支付方式最低实付金额为 ¥%s", minMoney.StringFixed(2)))
+		return
+	}
+	totalMoney := totalMoneyDec.InexactFloat64()
+
 	client := GetEpayClient()
 	if client == nil {
 		common.ApiErrorMsg(c, "当前管理员未配置支付信息")
 		return
 	}
-
-	totalMoney := plan.PriceAmount * float64(purchaseQuantity)
 
 	order := &model.SubscriptionOrder{
 		UserId:                    userId,
@@ -114,7 +120,7 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		ServiceTradeNo: tradeNo,
 		// Epay signs raw values joined with '&'; normalize only the display name.
 		Name:      fmt.Sprintf("SUB:%s x%d", strings.ReplaceAll(plan.Title, "&", "＆"), purchaseQuantity),
-		Money:     strconv.FormatFloat(totalMoney, 'f', 2, 64),
+		Money:     totalMoneyDec.StringFixed(2),
 		Device:    epay.PC,
 		NotifyUrl: notifyUrl,
 		ReturnUrl: returnUrl,
