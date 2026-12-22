@@ -3,9 +3,11 @@ package controller
 import (
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,12 +26,41 @@ import (
 
 func GetTopUpInfo(c *gin.Context) {
 	common.OptionMapRWMutex.RLock()
+	enableOnlineTopUp := isEpayTopUpEnabled()
 	enableStripe := isStripeTopUpEnabled()
+	enableCreem := isCreemTopUpEnabled()
+	enableWaffo := isWaffoTopUpEnabled()
+	enableWaffoPancake := isWaffoPancakeTopUpEnabled()
+	creemProducts := setting.CreemProducts
 	payMethods := stripeTopUpPayMethods(operation_setting.PayMethods, enableStripe,
 		setting.StripeDisplayName, setting.StripeDisplayIcon, setting.StripeMinTopUp)
+	snap := operation_setting.GetPaymentSnapshotLocked()
+	stripeMinTopUpRaw := setting.StripeMinTopUp
+	waffoMinTopUpRaw := setting.WaffoMinTopUp
+	waffoPancakeMinTopUpRaw := setting.WaffoPancakeMinTopUp
 	common.OptionMapRWMutex.RUnlock()
 
-	enableWaffo := isWaffoTopUpEnabled()
+	for _, method := range payMethods {
+		methodType := method["type"]
+		if methodType == model.PaymentMethodWaffo || strings.HasPrefix(methodType, "waffo:") {
+			continue
+		}
+		if rawMin := operation_setting.PayMethodMinTopUp(method); rawMin > 0 {
+			if scaled, err := scaleTopUpMinAmountWithSnapshot(snap, rawMin); err == nil && scaled > 0 {
+				method["effective_min_topup"] = strconv.FormatInt(scaled, 10)
+			}
+		}
+	}
+
+	effectiveMinTopUp, err := scaleTopUpMinAmountWithSnapshot(snap, int64(snap.MinTopUp))
+	if err != nil {
+		effectiveMinTopUp = int64(snap.MinTopUp)
+	}
+	effectiveStripeMinTopUp, err := scaleTopUpMinAmountWithSnapshot(snap, int64(stripeMinTopUpRaw))
+	if err != nil {
+		effectiveStripeMinTopUp = int64(stripeMinTopUpRaw)
+	}
+
 	if enableWaffo {
 		hasWaffo := false
 		for _, method := range payMethods {
@@ -43,17 +74,22 @@ func GetTopUpInfo(c *gin.Context) {
 				"name":      "Waffo (Global Payment)",
 				"type":      model.PaymentMethodWaffo,
 				"color":     "rgba(var(--semi-blue-5), 1)",
-				"min_topup": strconv.Itoa(setting.WaffoMinTopUp),
+				"min_topup": strconv.Itoa(waffoMinTopUpRaw),
 			})
 		}
 	}
 
-	enableWaffoPancake := isWaffoPancakeTopUpEnabled()
+	epayUnitPrice := decimal.NewFromFloat(snap.Price)
+	if userID := c.GetInt("id"); userID > 0 {
+		if group, groupErr := model.GetUserGroup(userID, true); groupErr == nil {
+			epayUnitPrice = service.CalculateEpayUnitPriceDecimalFromSnapshot(snap, group)
+		}
+	}
 
 	data := gin.H{
-		"enable_online_topup":        isEpayTopUpEnabled(),
+		"enable_online_topup":        enableOnlineTopUp,
 		"enable_stripe_topup":        enableStripe,
-		"enable_creem_topup":         isCreemTopUpEnabled(),
+		"enable_creem_topup":         enableCreem,
 		"enable_waffo_topup":         enableWaffo,
 		"enable_waffo_pancake_topup": enableWaffoPancake,
 		"waffo_pay_methods": func() interface{} {
@@ -62,14 +98,18 @@ func GetTopUpInfo(c *gin.Context) {
 			}
 			return nil
 		}(),
-		"creem_products":          setting.CreemProducts,
-		"pay_methods":             payMethods,
-		"min_topup":               operation_setting.MinTopUp,
-		"stripe_min_topup":        setting.StripeMinTopUp,
-		"waffo_min_topup":         setting.WaffoMinTopUp,
-		"waffo_pancake_min_topup": setting.WaffoPancakeMinTopUp,
-		"amount_options":          operation_setting.GetPaymentSetting().AmountOptions,
-		"discount":                operation_setting.GetPaymentSetting().AmountDiscount,
+		"creem_products":             creemProducts,
+		"pay_methods":                payMethods,
+		"min_topup":                  snap.MinTopUp,
+		"effective_min_topup":        effectiveMinTopUp,
+		"stripe_min_topup":           stripeMinTopUpRaw,
+		"effective_stripe_min_topup": effectiveStripeMinTopUp,
+		"waffo_min_topup":            waffoMinTopUpRaw,
+		"waffo_pancake_min_topup":    waffoPancakeMinTopUpRaw,
+		"usd_exchange_rate":          snap.USDExchangeRate,
+		"epay_unit_price":            epayUnitPrice.String(),
+		"amount_options":             snap.AmountOptions,
+		"discount":                   snap.AmountDiscount,
 	}
 	common.ApiSuccess(c, data)
 }
@@ -84,13 +124,18 @@ type AmountRequest struct {
 }
 
 func GetEpayClient() *epay.Client {
-	if operation_setting.PayAddress == "" || operation_setting.EpayId == "" || operation_setting.EpayKey == "" {
+	common.OptionMapRWMutex.RLock()
+	payAddress := operation_setting.PayAddress
+	epayId := operation_setting.EpayId
+	epayKey := operation_setting.EpayKey
+	common.OptionMapRWMutex.RUnlock()
+	if payAddress == "" || epayId == "" || epayKey == "" {
 		return nil
 	}
 	withUrl, err := epay.NewClient(&epay.Config{
-		PartnerID: operation_setting.EpayId,
-		Key:       operation_setting.EpayKey,
-	}, operation_setting.PayAddress)
+		PartnerID: epayId,
+		Key:       epayKey,
+	}, payAddress)
 	if err != nil {
 		return nil
 	}
@@ -101,14 +146,47 @@ func getPayMoney(amount int64, group string) float64 {
 	return service.CalculateEpayTopUpPayMoney(amount, group)
 }
 
-func getMinTopup() int64 {
-	minTopup := operation_setting.MinTopUp
-	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
-		dMinTopup := decimal.NewFromInt(int64(minTopup))
-		dQuotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
-		minTopup = int(dMinTopup.Mul(dQuotaPerUnit).IntPart())
+var (
+	maxInt64Decimal = decimal.NewFromInt(math.MaxInt64)
+	minEpayPayMoney = decimal.NewFromFloat(0.01)
+)
+
+func scaleTopUpMinAmountWithSnapshot(snap operation_setting.PaymentSnapshot, units int64) (int64, error) {
+	if units <= 0 {
+		return 0, nil
 	}
-	return int64(minTopup)
+	if snap.QuotaDisplayType == operation_setting.QuotaDisplayTypeTokens {
+		dMinTopup := decimal.NewFromInt(units)
+		dQuotaPerUnit := decimal.NewFromFloat(snap.QuotaPerUnit)
+		scaled := dMinTopup.Mul(dQuotaPerUnit).Truncate(0)
+		if scaled.IsNegative() || scaled.GreaterThan(maxInt64Decimal) {
+			return 0, fmt.Errorf("top-up minimum threshold out of range")
+		}
+		return scaled.IntPart(), nil
+	}
+	return units, nil
+}
+
+func validateTokensUnitMultiple(snap operation_setting.PaymentSnapshot, amount int64) error {
+	if snap.QuotaDisplayType != operation_setting.QuotaDisplayTypeTokens {
+		return nil
+	}
+	dQuotaPerUnit := decimal.NewFromFloat(snap.QuotaPerUnit)
+	if !dQuotaPerUnit.IsPositive() {
+		return nil
+	}
+	if !decimal.NewFromInt(amount).Mod(dQuotaPerUnit).IsZero() {
+		return fmt.Errorf("充值数量必须为 %s 的整数倍", dQuotaPerUnit.Truncate(0).String())
+	}
+	return nil
+}
+
+func getMinTopupWithSnapshot(snap operation_setting.PaymentSnapshot) int64 {
+	scaled, err := scaleTopUpMinAmountWithSnapshot(snap, int64(snap.MinTopUp))
+	if err != nil {
+		return math.MaxInt64
+	}
+	return scaled
 }
 
 func RequestEpay(c *gin.Context) {
@@ -118,9 +196,37 @@ func RequestEpay(c *gin.Context) {
 		c.JSON(200, gin.H{"message": "error", "data": "invalid parameters"})
 		return
 	}
-	if req.Amount < getMinTopup() {
-		c.JSON(200, gin.H{"message": "error", "data": fmt.Sprintf("top-up amount must be at least %d", getMinTopup())})
+	snap := operation_setting.GetPaymentSnapshot()
+	minTopup := getMinTopupWithSnapshot(snap)
+	if req.Amount < minTopup {
+		c.JSON(200, gin.H{"message": "error", "data": fmt.Sprintf("top-up amount must be at least %d", minTopup)})
 		return
+	}
+	if stepErr := validateTokensUnitMultiple(snap, req.Amount); stepErr != nil {
+		c.JSON(200, gin.H{"message": "error", "data": stepErr.Error()})
+		return
+	}
+
+	payMethod, ok := operation_setting.FindPayMethod(req.PaymentMethod)
+	if !ok {
+		c.JSON(200, gin.H{"message": "error", "data": "payment method does not exist"})
+		return
+	}
+	rawMethodMin, parseErr := operation_setting.ParsePayMethodMinTopUp(payMethod)
+	if parseErr != nil {
+		c.JSON(200, gin.H{"message": "error", "data": "支付方式最低充值数量配置异常，请联系管理员"})
+		return
+	}
+	if rawMethodMin > 0 {
+		methodMinTopup, scaleErr := scaleTopUpMinAmountWithSnapshot(snap, rawMethodMin)
+		if scaleErr != nil {
+			c.JSON(200, gin.H{"message": "error", "data": "支付方式最低充值数量配置超出范围，请联系管理员"})
+			return
+		}
+		if req.Amount < methodMinTopup {
+			c.JSON(200, gin.H{"message": "error", "data": fmt.Sprintf("该支付方式最低充值数量为 %d", methodMinTopup)})
+			return
+		}
 	}
 
 	id := c.GetInt("id")
@@ -129,16 +235,16 @@ func RequestEpay(c *gin.Context) {
 		c.JSON(200, gin.H{"message": "error", "data": "failed to get user group"})
 		return
 	}
-	payMoney := getPayMoney(req.Amount, group)
-	if payMoney < 0.01 {
+	payMoneyDec := service.CalculateEpayTopUpPayMoneyDecimalFromSnapshot(snap, req.Amount, group)
+	if payMoneyDec.LessThan(minEpayPayMoney) {
 		c.JSON(200, gin.H{"message": "error", "data": "top-up amount is too low"})
 		return
 	}
-
-	if !operation_setting.ContainsPayMethod(req.PaymentMethod) {
-		c.JSON(200, gin.H{"message": "error", "data": "payment method does not exist"})
+	if minMoney := operation_setting.PayMethodMinMoney(payMethod); minMoney.IsPositive() && payMoneyDec.LessThan(minMoney) {
+		c.JSON(200, gin.H{"message": "error", "data": fmt.Sprintf("该支付方式最低实付金额为 ¥%s", minMoney.StringFixed(2))})
 		return
 	}
+	payMoney := payMoneyDec.InexactFloat64()
 
 	callBackAddress := service.GetCallbackAddress()
 	returnUrl, err := url.Parse(callBackAddress + "/api/user/epay/return")
@@ -162,7 +268,7 @@ func RequestEpay(c *gin.Context) {
 		Type:           req.PaymentMethod,
 		ServiceTradeNo: tradeNo,
 		Name:           fmt.Sprintf("TUC%d", req.Amount),
-		Money:          strconv.FormatFloat(payMoney, 'f', 2, 64),
+		Money:          payMoneyDec.StringFixed(2),
 		Device:         epay.PC,
 		NotifyUrl:      notifyUrl,
 		ReturnUrl:      returnUrl,
@@ -172,9 +278,9 @@ func RequestEpay(c *gin.Context) {
 		return
 	}
 	amount := req.Amount
-	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
+	if snap.QuotaDisplayType == operation_setting.QuotaDisplayTypeTokens {
 		dAmount := decimal.NewFromInt(int64(amount))
-		dQuotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
+		dQuotaPerUnit := decimal.NewFromFloat(snap.QuotaPerUnit)
 		amount = dAmount.Div(dQuotaPerUnit).IntPart()
 	}
 	topUp := &model.TopUp{
@@ -351,8 +457,14 @@ func RequestAmount(c *gin.Context) {
 		return
 	}
 
-	if req.Amount < getMinTopup() {
-		c.JSON(200, gin.H{"message": "error", "data": fmt.Sprintf("充值数量不能小于 %d", getMinTopup())})
+	snap := operation_setting.GetPaymentSnapshot()
+	minTopup := getMinTopupWithSnapshot(snap)
+	if req.Amount < minTopup {
+		c.JSON(200, gin.H{"message": "error", "data": fmt.Sprintf("充值数量不能小于 %d", minTopup)})
+		return
+	}
+	if stepErr := validateTokensUnitMultiple(snap, req.Amount); stepErr != nil {
+		c.JSON(200, gin.H{"message": "error", "data": stepErr.Error()})
 		return
 	}
 	id := c.GetInt("id")
@@ -361,12 +473,12 @@ func RequestAmount(c *gin.Context) {
 		c.JSON(200, gin.H{"message": "error", "data": "获取用户分组失败"})
 		return
 	}
-	payMoney := getPayMoney(req.Amount, group)
-	if payMoney <= 0.01 {
+	payMoneyDec, unitPrice := service.CalculateEpayQuoteFromSnapshot(snap, req.Amount, group)
+	if payMoneyDec.LessThan(minEpayPayMoney) {
 		c.JSON(200, gin.H{"message": "error", "data": "充值金额过低"})
 		return
 	}
-	writePaymentQuote(c, payMoney, "CNY")
+	writePaymentQuoteWithUnitPrice(c, payMoneyDec.InexactFloat64(), "CNY", unitPrice.String())
 }
 
 func GetUserTopUps(c *gin.Context) {

@@ -7,28 +7,52 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-func CalculateEpayTopUpPayMoney(amount int64, group string) float64 {
-	dAmount := decimal.NewFromInt(amount)
-	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
-		dQuotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
-		dAmount = dAmount.Div(dQuotaPerUnit)
-	}
+func CalculateEpayUnitPriceDecimal(group string) decimal.Decimal {
+	snap := operation_setting.GetPaymentSnapshot()
+	return CalculateEpayUnitPriceDecimalFromSnapshot(snap, group)
+}
 
+func CalculateEpayUnitPriceDecimalFromSnapshot(snap operation_setting.PaymentSnapshot, group string) decimal.Decimal {
 	topupGroupRatio := common.GetTopupGroupRatio(group)
 	if topupGroupRatio == 0 {
 		topupGroupRatio = 1
 	}
+	return decimal.NewFromFloat(snap.Price).Mul(decimal.NewFromFloat(topupGroupRatio))
+}
+
+func CalculateEpayQuoteFromSnapshot(snap operation_setting.PaymentSnapshot, amount int64, group string) (decimal.Decimal, decimal.Decimal) {
+	dAmount := decimal.NewFromInt(amount)
+	if snap.QuotaDisplayType == operation_setting.QuotaDisplayTypeTokens {
+		dQuotaPerUnit := decimal.NewFromFloat(snap.QuotaPerUnit)
+		dAmount = dAmount.Div(dQuotaPerUnit)
+	}
+
+	unitPrice := CalculateEpayUnitPriceDecimalFromSnapshot(snap, group)
 
 	discount := 1.0
-	if ds, ok := operation_setting.GetPaymentSetting().AmountDiscount[int(amount)]; ok && ds > 0 {
+	if ds, ok := snap.AmountDiscount[int(amount)]; ok && ds > 0 {
 		discount = ds
 	}
 
 	payMoney := dAmount.
-		Mul(decimal.NewFromFloat(operation_setting.Price)).
-		Mul(decimal.NewFromFloat(topupGroupRatio)).
-		Mul(decimal.NewFromFloat(discount))
-	return payMoney.InexactFloat64()
+		Mul(unitPrice).
+		Mul(decimal.NewFromFloat(discount)).
+		Round(2)
+	return payMoney, unitPrice
+}
+
+func CalculateEpayTopUpPayMoneyDecimalFromSnapshot(snap operation_setting.PaymentSnapshot, amount int64, group string) decimal.Decimal {
+	payMoney, _ := CalculateEpayQuoteFromSnapshot(snap, amount, group)
+	return payMoney
+}
+
+func CalculateEpayTopUpPayMoneyDecimal(amount int64, group string) decimal.Decimal {
+	snap := operation_setting.GetPaymentSnapshot()
+	return CalculateEpayTopUpPayMoneyDecimalFromSnapshot(snap, amount, group)
+}
+
+func CalculateEpayTopUpPayMoney(amount int64, group string) float64 {
+	return CalculateEpayTopUpPayMoneyDecimal(amount, group).InexactFloat64()
 }
 
 func CalculateStripeTopUpPayMoney(amount float64, group string) float64 {

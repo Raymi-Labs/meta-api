@@ -25,13 +25,10 @@ import {
   Spin,
   Tabs,
   TabPane,
-  Tooltip,
 } from '@douyinfe/semi-ui';
 import { getCurrencyConfig, getQuotaPerUnit } from '../../helpers/render';
 import { formatPaymentMoney } from '../../helpers/paymentCurrency';
-import { getEpayCryptoMethod } from '../../helpers/epayMethods';
 import SubscriptionPlansCard from './SubscriptionPlansCard';
-import CryptoPaymentNotice from './CryptoPaymentNotice';
 import PaymentMethodIcon from './PaymentMethodIcon';
 import {
   formatInteger,
@@ -55,7 +52,6 @@ const RechargeCard = ({
   selectPresetAmount,
   topUpCount,
   minTopUp,
-  renderQuotaWithAmount,
   setTopUpCount,
   setSelectedPreset,
   amountLoading,
@@ -65,6 +61,7 @@ const RechargeCard = ({
   paymentLoading,
   payWay,
   basis,
+  usdExchangeRate = 7.3,
   locale,
   paymentQuote,
   discounts,
@@ -88,10 +85,9 @@ const RechargeCard = ({
     (subscriptionPlans.length > 0 || stripeRenewals.length > 0);
   const activeTab = shouldShowTabs ? tab : 'topup';
   const currency = getCurrencyConfig();
+  const quotaPerUnit = getQuotaPerUnit();
   const recommended = recommendedPreset(presetAmounts);
   const grid = presetGrid(presetAmounts.length);
-  const selectedMethod = payMethods.find((method) => method.type === payWay);
-  const minimum = Math.max(minTopUp, Number(selectedMethod?.min_topup) || 0);
   const currentQuote =
     !amountLoading &&
     paymentQuote.count === topUpCount &&
@@ -105,7 +101,10 @@ const RechargeCard = ({
   const estimated = (count, discount) =>
     count === topUpCount && currentQuote
       ? currentQuote.amount
-      : estimatePrice(basis, count, discount);
+      : estimatePrice(basis, count, discount, {
+          currencyType: currency.type,
+          quotaPerUnit,
+        });
   const price = (count, discount) =>
     formatMoney(
       estimated(count, discount),
@@ -113,11 +112,10 @@ const RechargeCard = ({
         ? currentQuote.currency
         : basis?.currency,
     );
-  const overMaximum = payWay === 'stripe' && topUpCount > 10000;
-  const belowStripeMinimum =
-    payWay === 'stripe' &&
-    (topUpCount < minimum ||
-      (currentQuote?.currency === 'USD' && currentQuote.amount < 0.5));
+  const hasValidAmount =
+    topUpCount !== '' &&
+    Number.isFinite(Number(topUpCount)) &&
+    Number(topUpCount) > 0;
   const conversion = activeTab === 'topup' && currency.type !== 'USD' && (
     <small>
       1 $ ={' '}
@@ -155,14 +153,6 @@ const RechargeCard = ({
               >
                 {presetAmounts.map((preset) => {
                   const { value, discount } = preset;
-                  const limit =
-                    value < minimum
-                      ? t('此支付方式最低充值金额为') +
-                        ' ' +
-                        formatInteger(minimum)
-                      : payWay === 'stripe' && value > 10000
-                        ? '≤ 10,000'
-                        : '';
                   const discountLabel = t('折');
                   return (
                     <button
@@ -188,17 +178,15 @@ const RechargeCard = ({
                         )}
                       </span>
                       <span className='wallet-preset-price'>
-                        {limit || price(value, discount)}{' '}
-                        {!limit &&
-                          discount < 1 &&
-                          estimated(value, discount) > 0 && (
-                            <del>
-                              {formatMoney(
-                                estimated(value, discount) / discount,
-                                basis?.currency,
-                              )}
-                            </del>
-                          )}
+                        {price(value, discount)}{' '}
+                        {discount < 1 && estimated(value, discount) > 0 && (
+                          <del>
+                            {formatMoney(
+                              estimated(value, discount) / discount,
+                              basis?.currency,
+                            )}
+                          </del>
+                        )}
                       </span>
                     </button>
                   );
@@ -211,7 +199,7 @@ const RechargeCard = ({
                   >
                     <strong>{t('自定义金额')}</strong>
                     <span>
-                      {t('最低')} {renderQuotaWithAmount(minTopUp)}
+                      {t('最低')} {formatPresetQuota(minTopUp, currency)}
                     </span>
                   </button>
                 ) : (
@@ -258,34 +246,17 @@ const RechargeCard = ({
                         stripe: enableStripeTopUp,
                         waffo: enableWaffoTopUp,
                       }[bucket];
-                      const below =
-                        topUpCount !== '' &&
-                        Number(method.min_topup) > Number(topUpCount);
-                      const button = (
+                      return (
                         <Button
                           key={method.type}
                           data-wallet-payment-method
                           aria-pressed={payWay === method.type}
-                          disabled={!enabled || below || amountLoading}
+                          disabled={!enabled}
                           onClick={() => selectPayMethod(method.type)}
                           icon={<PaymentMethodIcon method={method} />}
                         >
                           {method.name}
                         </Button>
-                      );
-                      return below ? (
-                        <Tooltip
-                          key={method.type}
-                          content={
-                            t('此支付方式最低充值金额为') +
-                            ' ' +
-                            formatInteger(Number(method.min_topup))
-                          }
-                        >
-                          <span>{button}</span>
-                        </Tooltip>
-                      ) : (
-                        button
                       );
                     })}
                     {!payMethods.length &&
@@ -294,21 +265,6 @@ const RechargeCard = ({
                   <span className='wallet-pay-method-note'>
                     {t('预计支付金额会按当前支付方式实时计算')}
                   </span>
-                  {getEpayCryptoMethod(payWay) && (
-                    <CryptoPaymentNotice method={payWay} />
-                  )}
-                  {belowStripeMinimum && (
-                    <p className='wallet-warning'>
-                      {topUpCount < minimum
-                        ? t('此支付方式最低充值金额为') +
-                          ' ' +
-                          formatInteger(minimum)
-                        : t(
-                            '{{method}} 最低支付金额为 US$0.50，请调整充值数量，使预计支付金额不低于 US$0.50。',
-                            { method: selectedMethod?.name || 'Stripe' },
-                          )}
-                    </p>
-                  )}
                 </div>
                 <div className='wallet-checkout'>
                   <div>
@@ -337,13 +293,7 @@ const RechargeCard = ({
                   <Button
                     theme='solid'
                     type='primary'
-                    disabled={
-                      !payWay ||
-                      amountLoading ||
-                      topUpCount < minimum ||
-                      belowStripeMinimum ||
-                      overMaximum
-                    }
+                    disabled={!payWay || amountLoading || !hasValidAmount}
                     onClick={openPaymentConfirm}
                     loading={paymentLoading}
                   >
@@ -416,6 +366,8 @@ const RechargeCard = ({
               enableStripeTopUp={stripeSubscriptionsEnabled}
               stripeRenewals={stripeRenewals}
               enableCreemTopUp={enableCreemTopUp}
+              usdExchangeRate={usdExchangeRate}
+              locale={locale}
               billingPreference={billingPreference}
               onChangeBillingPreference={onChangeBillingPreference}
               activeSubscriptions={activeSubscriptions}

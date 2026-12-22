@@ -405,6 +405,11 @@ func UpdateOption(key string, value string) error {
 	if err := setting.ValidateStripeDisplayOption(key, value); err != nil {
 		return err
 	}
+	if key == "PayMethods" {
+		if _, err := operation_setting.ValidatePayMethodsJSON(value); err != nil {
+			return err
+		}
+	}
 	if common.IsRetiredPulseConfigKey(key) || common.IsPulseConfigKey(key) {
 		return errors.New("请通过 Meta Pulse 专用设置一次性保存配置")
 	}

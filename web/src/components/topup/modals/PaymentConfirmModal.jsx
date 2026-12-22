@@ -18,9 +18,24 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React from 'react';
-import { Modal, Typography, Card, Spin } from '@douyinfe/semi-ui';
+import {
+  Banner,
+  Button,
+  Modal,
+  Typography,
+  Card,
+  Spin,
+} from '@douyinfe/semi-ui';
 import { CreditCard } from 'lucide-react';
-import { getEpayCryptoMethod } from '../../../helpers/epayMethods';
+import {
+  formatThresholdValue,
+  getEpayCryptoMethod,
+  getEpayCryptoMinAmount,
+  getEpayCryptoReferenceMoney,
+  shouldWarnEpayCryptoReference,
+} from '../../../helpers/epayMethods';
+import { formatPaymentMoney } from '../../../helpers/paymentCurrency';
+import { formatInteger, formatPresetQuota } from '../walletFormat';
 import CryptoPaymentNotice from '../CryptoPaymentNotice';
 import PaymentMethodIcon from '../PaymentMethodIcon';
 
@@ -40,7 +55,15 @@ const PaymentConfirmModal = ({
   payMethods = [],
   // 新增：用于显示折扣明细
   amountNumber,
+  quoteCurrency = 'CNY',
+  hasValidQuote = true,
+  usdExchangeRate = 7.3,
+  locale,
   discountRate,
+  threshold = null,
+  currency = null,
+  suggestedAmountLabel = '',
+  onAdjustAmount,
 }) => {
   const payMethod = payMethods.find((method) => method.type === payWay) || {
     type: payWay,
@@ -53,8 +76,96 @@ const PaymentConfirmModal = ({
             ? 'Stripe'
             : payWay,
   };
+  const crypto = getEpayCryptoMethod(payMethod);
+  const minCryptoAmount =
+    threshold?.minCryptoAmount ??
+    (crypto ? getEpayCryptoMinAmount(payMethod) : 0);
+  const referenceMoney =
+    threshold?.referenceMoney ??
+    (minCryptoAmount > 0
+      ? getEpayCryptoReferenceMoney(payMethod, usdExchangeRate)
+      : 0);
+  const isHardBlocked = !amountLoading && !!threshold?.hardBlocked;
+  const belowCryptoReference =
+    !amountLoading &&
+    !isHardBlocked &&
+    (threshold
+      ? !!threshold.softCryptoWarning
+      : shouldWarnEpayCryptoReference({
+          method: payMethod,
+          amount: amountNumber,
+          currency: quoteCurrency,
+          usdExchangeRate,
+        }));
+  const canConfirm = !amountLoading && hasValidQuote && !isHardBlocked;
+  const methodDisplayName = payMethod.name || payWay;
+
+  let blockingMessage = '';
+  if (isHardBlocked) {
+    if (threshold.overStripeMax) {
+      blockingMessage = t('{{method}} 单次充值数量不能超过 10,000。', {
+        method: methodDisplayName,
+      });
+    } else if (threshold.invalidTokensStep) {
+      blockingMessage = t(
+        '{{method}} 充值数量必须为 {{step}} 的整数倍，请调整充值数量。',
+        {
+          method: methodDisplayName,
+          step: formatInteger(threshold.tokensStep),
+        },
+      );
+    } else if (threshold.belowStripeUsdMin) {
+      blockingMessage = t(
+        '{{method}} 最低支付金额为 US$0.50，请调整充值数量，使预计支付金额不低于 US$0.50。',
+        { method: payMethod.name || 'Stripe' },
+      );
+    } else if (threshold.belowMinMoney) {
+      const formattedMinMoney = formatPaymentMoney(
+        threshold.minMoney,
+        'CNY',
+        locale,
+      );
+      const formattedCurrent = formatPaymentMoney(amountNumber, 'CNY', locale);
+      blockingMessage =
+        minCryptoAmount > 0 && crypto
+          ? t(
+              '{{method}} 最低交易金额为 {{minCrypto}} {{coin}}（最低实付 {{minMoney}}），当前预计实付 {{currentMoney}}，请提高充值额度或更换其他支付方式。',
+              {
+                method: methodDisplayName,
+                minCrypto: formatThresholdValue(minCryptoAmount, 6),
+                coin: crypto.coin,
+                minMoney: formattedMinMoney,
+                currentMoney: formattedCurrent,
+              },
+            )
+          : t(
+              '{{method}} 最低实付金额为 {{minMoney}}，当前预计实付 {{currentMoney}}，请提高充值额度或更换其他支付方式。',
+              {
+                method: methodDisplayName,
+                minMoney: formattedMinMoney,
+                currentMoney: formattedCurrent,
+              },
+            );
+    } else if (threshold.belowQuota) {
+      const formattedMinQuota = currency
+        ? formatPresetQuota(threshold.minimumQuota, currency)
+        : renderQuotaWithAmount(threshold.minimumQuota);
+      blockingMessage = t(
+        '{{method}} 最低充值额度为 {{minQuota}}，请调整充值数量或更换其他支付方式。',
+        {
+          method: methodDisplayName,
+          minQuota: formattedMinQuota,
+        },
+      );
+    }
+  }
+
   const hasDiscount =
-    discountRate && discountRate > 0 && discountRate < 1 && amountNumber > 0;
+    !amountLoading &&
+    discountRate &&
+    discountRate > 0 &&
+    discountRate < 1 &&
+    amountNumber > 0;
   const originalAmount = hasDiscount ? amountNumber / discountRate : 0;
   const discountAmount = hasDiscount ? originalAmount - amountNumber : 0;
   return (
@@ -66,7 +177,8 @@ const PaymentConfirmModal = ({
         </div>
       }
       visible={open}
-      onOk={onlineTopUp}
+      onOk={canConfirm ? onlineTopUp : undefined}
+      okButtonProps={{ disabled: !canConfirm }}
       onCancel={handleCancel}
       maskClosable={false}
       size='small'
@@ -91,7 +203,9 @@ const PaymentConfirmModal = ({
               <div className='flex flex-col items-end'>
                 <div className='flex items-baseline space-x-2'>
                   <Text strong className='font-bold' style={{ color: 'red' }}>
-                    {renderAmount()}
+                    {amountLoading || !(amountNumber > 0)
+                      ? '—'
+                      : renderAmount()}
                   </Text>
                   {hasDiscount && (
                     <Text size='small' className='text-rose-500'>
@@ -155,7 +269,70 @@ const PaymentConfirmModal = ({
             </Text>
           </div>
         </Card>
-        {getEpayCryptoMethod(payWay) && <CryptoPaymentNotice method={payWay} />}
+        {isHardBlocked && blockingMessage ? (
+          <Banner
+            type='danger'
+            closeIcon={null}
+            className='!rounded-xl'
+            description={
+              <div className='space-y-2'>
+                <div>{blockingMessage}</div>
+                {suggestedAmountLabel && onAdjustAmount && (
+                  <div>
+                    <Button size='small' theme='light' onClick={onAdjustAmount}>
+                      {t('调整为 {{amount}}', { amount: suggestedAmountLabel })}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            }
+          />
+        ) : belowCryptoReference && crypto ? (
+          <Banner
+            type='warning'
+            closeIcon={null}
+            className='!rounded-xl'
+            description={
+              <div className='space-y-2'>
+                <div>
+                  {t(
+                    '{{method}} 最低交易金额为 {{minCrypto}} {{coin}}（参考约 {{referenceMoney}}，以收银台实时汇率为准）。当前预计实付 {{currentMoney}}，可能低于收银台最低要求导致下单失败，建议提高充值额度。',
+                    {
+                      method: payMethod.name,
+                      minCrypto: formatThresholdValue(minCryptoAmount, 6),
+                      coin: crypto.coin,
+                      referenceMoney: formatPaymentMoney(
+                        referenceMoney,
+                        'CNY',
+                        locale,
+                      ),
+                      currentMoney: formatPaymentMoney(
+                        amountNumber,
+                        'CNY',
+                        locale,
+                      ),
+                    },
+                  )}
+                </div>
+                <Text size='small' type='secondary' className='block'>
+                  {t(
+                    '请使用 {{network}} 网络支付 {{coin}}，并核对收银台的代币合约、地址和精确数量，请勿跨链或重复转账。',
+                    { network: crypto.network, coin: crypto.coin },
+                  )}
+                </Text>
+                {suggestedAmountLabel && onAdjustAmount && (
+                  <div>
+                    <Button size='small' theme='light' onClick={onAdjustAmount}>
+                      {t('调整为 {{amount}}', { amount: suggestedAmountLabel })}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            }
+          />
+        ) : (
+          crypto && <CryptoPaymentNotice method={payMethod} locale={locale} />
+        )}
       </div>
     </Modal>
   );

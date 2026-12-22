@@ -34,7 +34,17 @@ import { SiStripe } from 'react-icons/si';
 import { IconCreditCard, IconInfoCircle } from '@douyinfe/semi-icons';
 import { renderQuota } from '../../../helpers';
 import { getPaymentCurrencySymbol } from '../../../helpers/render';
-import { getEpayCryptoMethod } from '../../../helpers/epayMethods';
+import { formatPaymentMoney } from '../../../helpers/paymentCurrency';
+import {
+  formatThresholdValue,
+  getEpayCryptoMethod,
+  getEpayCryptoMinAmount,
+  getEpayCryptoReferenceMoney,
+  getPayMethodMinMoney,
+  multiplyMoneyToCents,
+  parseMoneyToCents,
+  shouldWarnEpayCryptoReference,
+} from '../../../helpers/epayMethods';
 import CryptoPaymentNotice from '../CryptoPaymentNotice';
 import {
   formatSubscriptionDuration,
@@ -55,6 +65,8 @@ const SubscriptionPurchaseModal = ({
   enableOnlineTopUp = false,
   enableStripeTopUp = false,
   enableCreemTopUp = false,
+  usdExchangeRate = 7.3,
+  locale,
   purchaseMode = 'stack',
   onChangePurchaseMode,
   purchaseQuantity = 1,
@@ -92,9 +104,12 @@ const SubscriptionPurchaseModal = ({
       )
     : 0;
   const price = plan ? Number(plan.price_amount || 0) : 0;
-  const convertedPrice = price * normalizedPurchaseQuantity;
+  const convertedPriceCents = plan
+    ? multiplyMoneyToCents(plan.price_amount || 0, normalizedPurchaseQuantity)
+    : 0;
+  const convertedPrice = convertedPriceCents / 100;
   const displayPrice = convertedPrice.toFixed(
-    Number.isInteger(convertedPrice) ? 0 : 2,
+    convertedPriceCents % 100 === 0 ? 0 : 2,
   );
   // 仅当网关启用且套餐存在对应支付 ID 时显示。
   const hasStripe = enableStripeTopUp && !!plan?.stripe_price_id;
@@ -192,6 +207,77 @@ const SubscriptionPurchaseModal = ({
             disabled: true,
           },
   ];
+  const activeLocale = locale || i18n.resolvedLanguage || i18n.language;
+  const selectedEpayMethodObj =
+    epayMethods.find((method) => method.type === selectedEpayMethod) || null;
+  const selectedEpayCrypto = selectedEpayMethodObj
+    ? getEpayCryptoMethod(selectedEpayMethodObj)
+    : null;
+  const selectedEpayMinMoney = getPayMethodMinMoney(selectedEpayMethodObj);
+  const selectedEpayMinCrypto = selectedEpayCrypto
+    ? getEpayCryptoMinAmount(selectedEpayMethodObj)
+    : 0;
+  const selectedEpayReferenceMoney =
+    selectedEpayMinCrypto > 0
+      ? getEpayCryptoReferenceMoney(selectedEpayMethodObj, usdExchangeRate)
+      : 0;
+  const epayBelowMinMoney =
+    hasEpay &&
+    selectedEpayMinMoney > 0 &&
+    convertedPriceCents > 0 &&
+    convertedPriceCents < parseMoneyToCents(selectedEpayMinMoney);
+  const epaySoftCryptoWarning =
+    hasEpay &&
+    !epayBelowMinMoney &&
+    shouldWarnEpayCryptoReference({
+      method: selectedEpayMethodObj,
+      amount: convertedPrice,
+      currency: 'CNY',
+      usdExchangeRate,
+    });
+  const epayTargetMoney = epayBelowMinMoney
+    ? selectedEpayMinMoney
+    : epaySoftCryptoWarning
+      ? selectedEpayReferenceMoney
+      : 0;
+  const epayTargetCents =
+    epayTargetMoney > 0 ? parseMoneyToCents(epayTargetMoney) : 0;
+  const maxAllowedByLimits = renewMode
+    ? maxPurchaseQuantity
+    : Math.min(
+        maxPurchaseQuantity,
+        purchaseLimit > 0 ? purchaseRemainCount : maxPurchaseQuantity,
+        stackLimit > 0 ? stackRemainCount : maxPurchaseQuantity,
+      );
+  let suggestedEpayQuantity = 0;
+  if (epayTargetCents > 0 && price > 0) {
+    for (
+      let qty = Math.max(minPurchaseQuantity, normalizedPurchaseQuantity + 1);
+      qty <= maxAllowedByLimits;
+      qty++
+    ) {
+      if (
+        multiplyMoneyToCents(plan?.price_amount || 0, qty) >= epayTargetCents
+      ) {
+        suggestedEpayQuantity = qty;
+        break;
+      }
+    }
+  }
+  const canSuggestEpayQuantity = suggestedEpayQuantity > 0;
+  const formatEpayOptionLabel = (method) => {
+    const baseName = method.name || method.type;
+    const crypto = getEpayCryptoMethod(method);
+    const minCrypto = crypto ? getEpayCryptoMinAmount(method) : 0;
+    const minMoney = getPayMethodMinMoney(method);
+    if (minCrypto > 0) {
+      return `${baseName} (≥ ${formatThresholdValue(minCrypto, 6)} ${crypto.coin})`;
+    }
+    if (minMoney > 0) {
+      return `${baseName} (≥ ${formatPaymentMoney(minMoney, 'CNY', activeLocale)})`;
+    }
+    return baseName;
+  };
   const stackMultiHint =
     !renewMode && !renewExtendMode && normalizedPurchaseQuantity > 1;
 
@@ -489,7 +575,7 @@ const SubscriptionPurchaseModal = ({
                     placeholder={t('选择支付方式')}
                     optionList={epayMethods.map((m) => ({
                       value: m.type,
-                      label: m.name || m.type,
+                      label: formatEpayOptionLabel(m),
                     }))}
                     disabled={limitBlocked}
                   />
@@ -498,14 +584,149 @@ const SubscriptionPurchaseModal = ({
                     type='primary'
                     onClick={onPayEpay}
                     loading={paying}
-                    disabled={!selectedEpayMethod || limitBlocked}
+                    disabled={
+                      !selectedEpayMethod || limitBlocked || epayBelowMinMoney
+                    }
                   >
                     {t('支付')}
                   </Button>
                 </div>
               )}
-              {hasEpay && getEpayCryptoMethod(selectedEpayMethod) && (
-                <CryptoPaymentNotice method={selectedEpayMethod} />
+              {hasEpay && epayBelowMinMoney ? (
+                <Banner
+                  type='danger'
+                  className='!rounded-xl'
+                  closeIcon={null}
+                  description={
+                    <div className='space-y-2'>
+                      <div>
+                        {selectedEpayCrypto && selectedEpayMinCrypto > 0
+                          ? t(
+                              '{{method}} 最低交易金额为 {{minCrypto}} {{coin}}（最低实付 {{minMoney}}），当前应付 {{currentMoney}}，请增加购买数量或更换其他支付方式。',
+                              {
+                                method:
+                                  selectedEpayMethodObj?.name ||
+                                  selectedEpayMethod,
+                                minCrypto: formatThresholdValue(
+                                  selectedEpayMinCrypto,
+                                  6,
+                                ),
+                                coin: selectedEpayCrypto.coin,
+                                minMoney: formatPaymentMoney(
+                                  selectedEpayMinMoney,
+                                  'CNY',
+                                  activeLocale,
+                                ),
+                                currentMoney: formatPaymentMoney(
+                                  convertedPrice,
+                                  'CNY',
+                                  activeLocale,
+                                ),
+                              },
+                            )
+                          : t(
+                              '{{method}} 最低实付金额为 {{minMoney}}（当前应付 {{currentMoney}}），请增加购买数量或更换其他支付方式。',
+                              {
+                                method:
+                                  selectedEpayMethodObj?.name ||
+                                  selectedEpayMethod,
+                                minMoney: formatPaymentMoney(
+                                  selectedEpayMinMoney,
+                                  'CNY',
+                                  activeLocale,
+                                ),
+                                currentMoney: formatPaymentMoney(
+                                  convertedPrice,
+                                  'CNY',
+                                  activeLocale,
+                                ),
+                              },
+                            )}
+                      </div>
+                      {canSuggestEpayQuantity && onChangePurchaseQuantity && (
+                        <div>
+                          <Button
+                            size='small'
+                            theme='light'
+                            onClick={() =>
+                              onChangePurchaseQuantity(suggestedEpayQuantity)
+                            }
+                          >
+                            {t('调整为 {{count}} 份', {
+                              count: suggestedEpayQuantity,
+                            })}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  }
+                />
+              ) : hasEpay && epaySoftCryptoWarning && selectedEpayCrypto ? (
+                <Banner
+                  type='warning'
+                  className='!rounded-xl'
+                  closeIcon={null}
+                  description={
+                    <div className='space-y-2'>
+                      <div>
+                        {t(
+                          '{{method}} 最低交易金额为 {{minCrypto}} {{coin}}（参考约 {{referenceMoney}}，以收银台实时汇率为准）。当前应付 {{currentMoney}}，可能低于收银台最低要求，建议增加购买数量或更换其他支付方式。',
+                          {
+                            method:
+                              selectedEpayMethodObj?.name || selectedEpayMethod,
+                            minCrypto: formatThresholdValue(
+                              selectedEpayMinCrypto,
+                              6,
+                            ),
+                            coin: selectedEpayCrypto.coin,
+                            referenceMoney: formatPaymentMoney(
+                              selectedEpayReferenceMoney,
+                              'CNY',
+                              activeLocale,
+                            ),
+                            currentMoney: formatPaymentMoney(
+                              convertedPrice,
+                              'CNY',
+                              activeLocale,
+                            ),
+                          },
+                        )}
+                      </div>
+                      <Text size='small' type='secondary' className='block'>
+                        {t(
+                          '请使用 {{network}} 网络支付 {{coin}}，并核对收银台的代币合约、地址和精确数量，请勿跨链或重复转账。',
+                          {
+                            network: selectedEpayCrypto.network,
+                            coin: selectedEpayCrypto.coin,
+                          },
+                        )}
+                      </Text>
+                      {canSuggestEpayQuantity && onChangePurchaseQuantity && (
+                        <div>
+                          <Button
+                            size='small'
+                            theme='light'
+                            onClick={() =>
+                              onChangePurchaseQuantity(suggestedEpayQuantity)
+                            }
+                          >
+                            {t('调整为 {{count}} 份', {
+                              count: suggestedEpayQuantity,
+                            })}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  }
+                />
+              ) : (
+                hasEpay &&
+                selectedEpayCrypto && (
+                  <CryptoPaymentNotice
+                    method={selectedEpayMethodObj}
+                    locale={activeLocale}
+                  />
+                )
               )}
             </div>
           ) : (
