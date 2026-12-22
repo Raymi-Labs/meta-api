@@ -21,6 +21,9 @@ import (
 )
 
 type Adaptor struct {
+	// An additional HTTP attempt shares the channel lease, but needs its own RPM slot.
+	AcquireAdditionalRPM func(*gin.Context, *relaycommon.RelayInfo) *types.NewAPIError
+	versionedResponses   bool
 }
 
 func (a *Adaptor) ConvertGeminiRequest(*gin.Context, *relaycommon.RelayInfo, *dto.GeminiChatRequest) (any, error) {
@@ -59,7 +62,11 @@ func (a *Adaptor) Init(info *relaycommon.RelayInfo) {
 
 func (a *Adaptor) GetRequestURL(info *relaycommon.RelayInfo) (string, error) {
 	if info.RelayMode == constant.RelayModeResponses {
-		return strings.TrimRight(info.ChannelBaseUrl, "/") + "/responses", nil
+		base := strings.TrimRight(info.ChannelBaseUrl, "/")
+		if a.versionedResponses {
+			base += "/v1"
+		}
+		return base + "/responses", nil
 	}
 	fimBaseUrl := info.ChannelBaseUrl
 	switch info.RelayFormat {
@@ -194,11 +201,11 @@ func (a *Adaptor) ConvertOpenAIResponsesRequest(c *gin.Context, info *relaycommo
 
 func (a *Adaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, requestBody io.Reader) (any, error) {
 	if info.RelayMode == constant.RelayModeResponses {
-		var err error
-		requestBody, err = prepareResponsesRequestBody(requestBody, info)
+		body, err := prepareResponsesRequestBody(requestBody, info)
 		if err != nil {
 			return nil, err
 		}
+		return a.doResponsesRequest(c, info, body)
 	}
 	return channel.DoApiRequest(a, c, info, requestBody)
 }

@@ -16,7 +16,7 @@ import (
 // Validate the final payload, including pass-through bodies and parameter
 // overrides. DeepSeek silently ignores state references, which would otherwise
 // turn a continuation into a new conversation with missing history.
-func prepareResponsesRequestBody(body io.Reader, info *relaycommon.RelayInfo) (io.Reader, error) {
+func prepareResponsesRequestBody(body io.Reader, info *relaycommon.RelayInfo) (*bytes.Reader, error) {
 	var payload map[string]json.RawMessage
 	if err := common.DecodeJson(body, &payload); err != nil {
 		return nil, types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())

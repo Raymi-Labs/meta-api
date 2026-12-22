@@ -95,7 +95,7 @@ func GetAdaptor(apiType int) channel.Adaptor {
 	case constant.APITypeMistral:
 		return &mistral.Adaptor{}
 	case constant.APITypeDeepSeek:
-		return &deepseek.Adaptor{}
+		return &deepseek.Adaptor{AcquireAdditionalRPM: acquireAdditionalChannelRequestRpm}
 	case constant.APITypeMokaAI:
 		return &mokaai.Adaptor{}
 	case constant.APITypeVolcEngine:

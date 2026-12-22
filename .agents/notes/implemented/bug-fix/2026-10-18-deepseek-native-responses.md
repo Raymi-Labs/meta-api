@@ -16,7 +16,7 @@ DeepSeek 专用渠道声明支持 Responses，但转换函数返回 not implemen
 
 ## Decision
 
-- DeepSeek 渠道 Responses 路由使用配置基址追加 /responses，保留显式 /v1 前缀，去除尾斜杠。Chat、Messages、FIM 地址保持原行为。
+- DeepSeek 渠道 Responses 路由默认使用配置基址追加 /responses，保留显式 /v1 前缀，去除尾斜杠。自定义根地址直接返回 405 时的[路径选择](2026-12-22-deepseek-responses-path.md)仅在同一渠道尝试原生 Responses。Chat、Messages、FIM 地址保持原行为。
 - 实现原生请求转换，保留 input/tools/reasoning/max_output_tokens；模型后缀 none/low/max 与 DeepSeek 语义一致，deepseek-flash 与 deepseek-v4-* 共用解析且保留旧名称。Claude output_config 仅替换或移除 effort，其他字段用 RawMessage 保留，避免丢失结构化输出和大整数。独立 [Search/Fetch 路由及计费](../feature/2026-12-11-deepseek-web-tools.md) 有单独的协议与结算约定。
 - 复用现有 JSON/SSE 处理器，覆盖文本、推理和工具事件及末尾用量；Responses stream_options 声明改为不支持，并在最终出站体移除，覆盖透传与参数覆盖。
 - 官方 Responses 无状态：完整历史续接正常转发，非空 previous_response_id/conversation 明确返回 400 且禁止重试，防止被上游静默忽略。最终出站校验同时覆盖透传与参数覆盖；不增加会话存储。既有 Chat 转 Responses 会话优化对 DeepSeek 跳过存储和匹配，防止网关自行缩减完整历史。
