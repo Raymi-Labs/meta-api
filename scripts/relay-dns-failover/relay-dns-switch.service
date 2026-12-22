@@ -1,0 +1,38 @@
+[Unit]
+Description=Probe relay nodes and reconcile Cloudflare DNS
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/relay-dns-switch/config.json
+
+[Service]
+Type=oneshot
+User=relay-dns-switch
+Group=relay-dns-switch
+EnvironmentFile=/etc/relay-dns-switch/cloudflare.env
+ExecStart=/opt/relay-dns-failover/relay_dns_switch.py --config /etc/relay-dns-switch/config.json
+TimeoutStartSec=45s
+StateDirectory=relay-dns-switch
+StateDirectoryMode=0750
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectClock=true
+ProtectHostname=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

@@ -1,0 +1,11 @@
+[Unit]
+Description=Run relay DNS health check and schedule reconciliation every minute
+
+[Timer]
+OnCalendar=*:*:00
+AccuracySec=2s
+Persistent=false
+Unit=relay-dns-switch.service
+
+[Install]
+WantedBy=timers.target

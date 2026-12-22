@@ -1,0 +1,34 @@
+{
+  "timezone": "Asia/Shanghai",
+  "peak_start_hour": 9,
+  "peak_end_hour": 21,
+  "nodes": {
+    "peak": {
+      "ip": "68.166.252.187"
+    },
+    "offpeak": {
+      "ip": "155.103.118.155"
+    }
+  },
+  "domains": [
+    {
+      "name": "meta-api.com",
+      "zone": "meta-api.com"
+    },
+    {
+      "name": "meta-api.vip",
+      "zone": "meta-api.vip"
+    },
+    {
+      "name": "cn.meta-api.vip",
+      "zone": "meta-api.vip"
+    }
+  ],
+  "ttl": 60,
+  "fail_threshold": 2,
+  "recover_threshold": 3,
+  "schedule_healthy_threshold": 1,
+  "probe_timeout_seconds": 5.0,
+  "state_file": "/var/lib/relay-dns-switch/state.json",
+  "lock_file": "/var/lib/relay-dns-switch/state.json.lock"
+}
