@@ -35,6 +35,7 @@ import {
   renderNumber,
   renderQuota,
 } from '../../helpers/dashboardFormat';
+import { dashboardUsageDomain } from '../../helpers/dashboardMetrics';
 import UserBalanceTrendPanel from './UserBalanceTrendPanel';
 
 const VChart = lazy(() =>
@@ -42,6 +43,15 @@ const VChart = lazy(() =>
     default: module.VChart,
   })),
 );
+
+const fitUsageAxis = ({ chart }) => {
+  // VChart resolves fieldY to the stack ends after applying the legend filter.
+  const [series] = chart.getAllSeries();
+  if (!series) return;
+  const stats = series.getViewDataStatistics()?.latestData;
+  const domain = dashboardUsageDomain(stats?.[series.fieldY[0]]);
+  if (domain) series.getYAxisHelper().getScale(0).domain(domain);
+};
 
 const ChartFallback = ({ t }) => (
   <div className='h-full flex items-center justify-center text-gray-400 text-sm'>
@@ -326,11 +336,15 @@ const ChartsPanel = ({
               <div className='dashboard-chart-unavailable'>
                 {t('加载失败，请重试')}
               </div>
-            ) : (
+            ) : activeChartTab === '1' ? (
               <VChart
-                spec={activeChartTab === '1' ? spec_line : spec_rank_bar}
+                key='usage'
+                spec={spec_line}
                 option={CHART_CONFIG}
+                onLayoutStart={fitUsageAxis}
               />
+            ) : (
+              <VChart spec={spec_rank_bar} option={CHART_CONFIG} />
             ))}
           {activeChartTab === '5' && isAdminUser && (
             <VChart spec={spec_user_rank} option={CHART_CONFIG} />

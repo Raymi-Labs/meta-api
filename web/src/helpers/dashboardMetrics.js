@@ -17,6 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
+export function dashboardUsageDomain({ min, max } = {}) {
+  if (!Number.isFinite(min) || !Number.isFinite(max) || max <= 0) return;
+  return [Math.min(0, min), max * 1.3];
+}
+
 export function dashboardMetricValues(quota, tokens, requests, cacheRate) {
   const valid = (value) =>
     typeof value === 'number' && Number.isFinite(value) && value >= 0;

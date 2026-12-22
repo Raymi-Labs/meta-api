@@ -14,6 +14,8 @@ Status: implemented
 
 前三指标与综合单价复用 data 聚合；综合单价为汇总消费 / 汇总 token_used × 1,000,000，沿用站点币种，仅为已结算用量平均值，不当作模型报价。缓存命中率使用既有日志统计 cache_global_rate（缓存读取 Token / 全部输入 Token），不同于只统计命中请求的 cache_hit_rate。普通用户仅调用 self，管理员名称在应用筛选时统一去除首尾空白，日志查询带 name: 前缀以保持精确匹配（包括纯数字用户名）。缓存请求独立加载、15 秒超时、独立失败与重试，沿用请求版本保护，不阻塞其他卡片或图表。失败或缺失不补零，零 Token 时单价和缓存率显示破折号。
 
+「模型消耗分布」在[图表布局](../../../../web/src/components/dashboard/ChartsPanel.jsx)时读取 VChart 经图例筛选后的堆叠柱顶统计。[纵轴范围](../../../../web/src/helpers/dashboardMetrics.js)保留零线及负向退款，上限为最高正向柱的 130%，方便在柱顶上方悬停查看该时段总计。没有正向消耗时沿用自动范围。切换到调用次数排行时使用独立图表实例，原有金额与提示内容不变。
+
 ## Existing capabilities and notes audit
 
 已核对 dashboard → useDashboardData → router/api-router.go 的 data 与 log/stat 路由 → controller/usedata.go、controller/log.go → model/usedata.go、model/log.go、model/log_admin_query.go。data 有持久化聚合与缓存，缓存率来自 retained consume 日志；两者按相同查询范围过滤，但刷新延迟和日志清理可能导致覆盖不同，tooltip 明确来源，不新增后端或数据库契约。
@@ -24,12 +26,14 @@ Status: implemented
 
 ## Alternatives considered
 
+- VChart 的 `expand.max` 配置简单，但按最大值与最小值之差扩展。所有时段都有消耗时，峰值 100、最小堆叠端点 60 只能得到上限 112。按图例点击重建配置可以精确计算上限，但会重置图例页码，直接复用图表布局时的统计可保留当前页。
 - 直接套用整包最接近预览，但会修改侧栏、所有表单和系统设置，超出用户范围；只移植本页样式。
 - 为五卡重做统一后端聚合可统一日志保留和时间精度，但扩大到统计数据和数据库变更；复用已存在的服务端口径并明确统计来源。
 - 将缓存与 data 请求放在同一个 Promise.all 等待简单，但日志扫描可能很慢；保持独立加载和失败状态。
 
 ## Verification
 
+- 本地 Chrome 模拟普通用户与管理员的看板数据，验证最高柱 14,800 时纵轴上限为 19,240，在留白处悬停可读总计和分项。切换到近 7 天、单选模型、切出排行再返回均重新匹配峰值，74 个模型的图例在第二页选中后仍显示该页。
 - 31 项前端回归通过：五项指标计算、零/非法值、精确名称与 self 路由、主查询/缓存错误和加载的独立展示、周期栏、USD/CNY/自定义币种、既有查询和 17 语言资源。
 - 浏览器使用隔离本地 API fixture（不提交），核对 1440/820/390 宽度、浅色/深色、中文/英文、长路线/URL/问答无整页溢出；信息模块开关全部关闭时无空网格。
 - 普通用户只发送 data/self 与 log/self/stat，界面无管理员筛选或图表；管理员输入带空白的纯数字用户名，实际发出 username=12345 和 username=name:12345。筛选取消保留已应用条件，确认后周期和数据同步。

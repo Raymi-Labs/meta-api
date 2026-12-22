@@ -72,6 +72,7 @@ export const useDashboardCharts = (
     yField: 'Usage',
     seriesField: 'Model',
     stack: true,
+    axes: [{ orient: 'left', type: 'linear', nice: false }],
     legends: {
       visible: true,
       selectMode: 'single',

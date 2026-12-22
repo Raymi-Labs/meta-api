@@ -21,9 +21,22 @@ import assert from 'node:assert/strict';
 import { test } from 'bun:test';
 import {
   dashboardMetricValues,
+  dashboardUsageDomain,
   dashboardUsageSummary,
   dashboardCompactTokens,
 } from '../src/helpers/dashboardMetrics.js';
+
+test('usage axis leaves 30% above the visible stack peak even when every bucket has spend', () => {
+  assert.deepEqual(dashboardUsageDomain({ min: 60, max: 100 }), [0, 130]);
+  assert.deepEqual(dashboardUsageDomain({ min: 0, max: 14800 }), [0, 19240]);
+  assert.deepEqual(dashboardUsageDomain({ min: -50, max: 0.25 }), [-50, 0.325]);
+});
+
+test('empty, zero and refund-only usage keep automatic bounds', () => {
+  assert.equal(dashboardUsageDomain(), undefined);
+  assert.equal(dashboardUsageDomain({ min: 0, max: 0 }), undefined);
+  assert.equal(dashboardUsageDomain({ min: -10, max: -1 }), undefined);
+});
 
 test('unit cost uses weighted totals and handles missing or zero usage', () => {
   const stats = dashboardMetricValues(18500000, 28000000, 2680, 0.628);
