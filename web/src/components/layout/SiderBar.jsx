@@ -323,7 +323,7 @@ const SiderBar = ({
 
   // 根据当前路径设置选中的菜单项
   useEffect(() => {
-    const currentPath = location.pathname;
+    const currentPath = location.pathname.replace(/\/$/, '') || '/';
     const matchingKey = Object.keys(routerMap).find(
       (key) => routerMap[key] === currentPath,
     );

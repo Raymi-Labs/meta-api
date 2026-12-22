@@ -18,15 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React from 'react';
-import {
-  Button,
-  Input,
-  Typography,
-  Tabs,
-  TabPane,
-  Popover,
-  Modal,
-} from '@douyinfe/semi-ui';
+import { Button, Input, Typography, Popover, Modal } from '@douyinfe/semi-ui';
 import {
   IconMail,
   IconShield,
@@ -180,429 +172,403 @@ const AccountManagement = ({
     : t('尚未使用');
 
   return (
-    <section className='personal-panel'>
-      <h2 className='personal-heading'>
-        <UserPlus size={18} />
-        {t('账户管理')}
-      </h2>
-      <Tabs type='line' defaultActiveKey='binding'>
-        {/* 账户绑定 Tab */}
-        <TabPane
-          tab={
-            <div className='flex items-center'>
-              <UserPlus size={16} className='mr-2' />
-              {t('账户绑定')}
+    <>
+      <section
+        id='personal-section-binding'
+        className='personal-panel personal-section'
+      >
+        <header className='personal-section-head'>
+          <h2 className='personal-heading'>
+            <UserPlus size={18} />
+            {t('账户绑定')}
+          </h2>
+        </header>
+        <div className='personal-bindings'>
+          {/* 邮箱绑定 */}
+          <div className='personal-item-card'>
+            <div className='flex items-center justify-between gap-3'>
+              <div className='flex items-center flex-1 min-w-0'>
+                <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
+                  <IconMail
+                    size='default'
+                    className='text-[var(--semi-color-text-2)]'
+                  />
+                </div>
+                <div className='flex-1 min-w-0'>
+                  <div className='font-medium text-[var(--semi-color-text-0)]'>
+                    {t('邮箱')}
+                  </div>
+                  <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
+                    {renderAccountInfo(userState.user?.email, t('邮箱地址'))}
+                  </div>
+                </div>
+              </div>
+              <div className='flex-shrink-0'>
+                <Button
+                  type='primary'
+                  theme='outline'
+                  size='small'
+                  onClick={() => setShowEmailBindModal(true)}
+                >
+                  {isBound(userState.user?.email) ? t('修改绑定') : t('绑定')}
+                </Button>
+              </div>
             </div>
-          }
-          itemKey='binding'
-        >
-          <div className='py-4'>
-            <div className='personal-bindings'>
-              {/* 邮箱绑定 */}
-              <div className='personal-item-card'>
-                <div className='flex items-center justify-between gap-3'>
-                  <div className='flex items-center flex-1 min-w-0'>
-                    <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
-                      <IconMail
-                        size='default'
-                        className='text-[var(--semi-color-text-2)]'
-                      />
-                    </div>
-                    <div className='flex-1 min-w-0'>
-                      <div className='font-medium text-[var(--semi-color-text-0)]'>
-                        {t('邮箱')}
-                      </div>
-                      <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
-                        {renderAccountInfo(
-                          userState.user?.email,
-                          t('邮箱地址'),
-                        )}
-                      </div>
-                    </div>
+          </div>
+
+          {/* 微信绑定 */}
+          <div className='personal-item-card'>
+            <div className='flex items-center justify-between gap-3'>
+              <div className='flex items-center flex-1 min-w-0'>
+                <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
+                  <SiWechat
+                    size={20}
+                    className='text-[var(--semi-color-text-2)]'
+                  />
+                </div>
+                <div className='flex-1 min-w-0'>
+                  <div className='font-medium text-[var(--semi-color-text-0)]'>
+                    {t('微信')}
                   </div>
-                  <div className='flex-shrink-0'>
+                  <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
+                    {!status.wechat_login
+                      ? t('未启用')
+                      : isBound(userState.user?.wechat_id)
+                        ? t('已绑定')
+                        : t('未绑定')}
+                  </div>
+                </div>
+              </div>
+              <div className='flex-shrink-0'>
+                <Button
+                  type='primary'
+                  theme='outline'
+                  size='small'
+                  disabled={!status.wechat_login}
+                  onClick={() => setShowWeChatBindModal(true)}
+                >
+                  {isBound(userState.user?.wechat_id)
+                    ? t('修改绑定')
+                    : status.wechat_login
+                      ? t('绑定')
+                      : t('未启用')}
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {/* GitHub绑定 */}
+          <div className='personal-item-card'>
+            <div className='flex items-center justify-between gap-3'>
+              <div className='flex items-center flex-1 min-w-0'>
+                <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
+                  <IconGithubLogo
+                    size='default'
+                    className='text-[var(--semi-color-text-2)]'
+                  />
+                </div>
+                <div className='flex-1 min-w-0'>
+                  <div className='font-medium text-[var(--semi-color-text-0)]'>
+                    {t('GitHub')}
+                  </div>
+                  <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
+                    {renderAccountInfo(
+                      userState.user?.github_id,
+                      t('GitHub ID'),
+                    )}
+                  </div>
+                </div>
+              </div>
+              <div className='flex-shrink-0'>
+                <Button
+                  type='primary'
+                  theme='outline'
+                  size='small'
+                  onClick={() => onGitHubOAuthClicked(status.github_client_id)}
+                  disabled={
+                    isBound(userState.user?.github_id) || !status.github_oauth
+                  }
+                >
+                  {status.github_oauth ? t('绑定') : t('未启用')}
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {/* Discord绑定 */}
+          <div className='personal-item-card'>
+            <div className='flex items-center justify-between gap-3'>
+              <div className='flex items-center flex-1 min-w-0'>
+                <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
+                  <SiDiscord
+                    size={20}
+                    className='text-[var(--semi-color-text-2)]'
+                  />
+                </div>
+                <div className='flex-1 min-w-0'>
+                  <div className='font-medium text-[var(--semi-color-text-0)]'>
+                    {t('Discord')}
+                  </div>
+                  <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
+                    {renderAccountInfo(
+                      userState.user?.discord_id,
+                      t('Discord ID'),
+                    )}
+                  </div>
+                </div>
+              </div>
+              <div className='flex-shrink-0'>
+                <Button
+                  type='primary'
+                  theme='outline'
+                  size='small'
+                  onClick={() =>
+                    onDiscordOAuthClicked(status.discord_client_id)
+                  }
+                  disabled={
+                    isBound(userState.user?.discord_id) || !status.discord_oauth
+                  }
+                >
+                  {status.discord_oauth ? t('绑定') : t('未启用')}
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {/* OIDC绑定 */}
+          <div className='personal-item-card'>
+            <div className='flex items-center justify-between gap-3'>
+              <div className='flex items-center flex-1 min-w-0'>
+                <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
+                  <IconShield
+                    size='default'
+                    className='text-[var(--semi-color-text-2)]'
+                  />
+                </div>
+                <div className='flex-1 min-w-0'>
+                  <div className='font-medium text-[var(--semi-color-text-0)]'>
+                    {t('OIDC')}
+                  </div>
+                  <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
+                    {renderAccountInfo(userState.user?.oidc_id, t('OIDC ID'))}
+                  </div>
+                </div>
+              </div>
+              <div className='flex-shrink-0'>
+                <Button
+                  type='primary'
+                  theme='outline'
+                  size='small'
+                  onClick={() =>
+                    onOIDCClicked(
+                      status.oidc_authorization_endpoint,
+                      status.oidc_client_id,
+                    )
+                  }
+                  disabled={
+                    isBound(userState.user?.oidc_id) || !status.oidc_enabled
+                  }
+                >
+                  {status.oidc_enabled ? t('绑定') : t('未启用')}
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {/* Telegram绑定 */}
+          <div className='personal-item-card'>
+            <div className='flex items-center justify-between gap-3'>
+              <div className='flex items-center flex-1 min-w-0'>
+                <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
+                  <SiTelegram
+                    size={20}
+                    className='text-[var(--semi-color-text-2)]'
+                  />
+                </div>
+                <div className='flex-1 min-w-0'>
+                  <div className='font-medium text-[var(--semi-color-text-0)]'>
+                    {t('Telegram')}
+                  </div>
+                  <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
+                    {renderAccountInfo(
+                      userState.user?.telegram_id,
+                      t('Telegram ID'),
+                    )}
+                  </div>
+                </div>
+              </div>
+              <div className='flex-shrink-0'>
+                {status.telegram_oauth ? (
+                  isBound(userState.user?.telegram_id) ? (
+                    <Button
+                      disabled
+                      size='small'
+                      type='primary'
+                      theme='outline'
+                    >
+                      {t('已绑定')}
+                    </Button>
+                  ) : (
                     <Button
                       type='primary'
                       theme='outline'
                       size='small'
-                      onClick={() => setShowEmailBindModal(true)}
+                      onClick={() => setShowTelegramBindModal(true)}
                     >
-                      {isBound(userState.user?.email)
-                        ? t('修改绑定')
-                        : t('绑定')}
+                      {t('绑定')}
                     </Button>
+                  )
+                ) : (
+                  <Button disabled size='small' type='primary' theme='outline'>
+                    {t('未启用')}
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+          <Modal
+            title={t('绑定 Telegram')}
+            visible={showTelegramBindModal}
+            onCancel={() => setShowTelegramBindModal(false)}
+            footer={null}
+          >
+            <div className='my-3 text-sm text-[var(--semi-color-text-2)]'>
+              {t('点击下方按钮通过 Telegram 完成绑定')}
+            </div>
+            <div className='flex justify-center'>
+              <div className='scale-90'>
+                <TelegramLoginButton
+                  dataAuthUrl='/api/oauth/telegram/bind'
+                  botName={status.telegram_bot_name}
+                />
+              </div>
+            </div>
+          </Modal>
+
+          {/* LinuxDO绑定 */}
+          <div className='personal-item-card'>
+            <div className='flex items-center justify-between gap-3'>
+              <div className='flex items-center flex-1 min-w-0'>
+                <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
+                  <SiLinux
+                    size={20}
+                    className='text-[var(--semi-color-text-2)]'
+                  />
+                </div>
+                <div className='flex-1 min-w-0'>
+                  <div className='font-medium text-[var(--semi-color-text-0)]'>
+                    {t('LinuxDO')}
+                  </div>
+                  <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
+                    {renderAccountInfo(
+                      userState.user?.linux_do_id,
+                      t('LinuxDO ID'),
+                    )}
                   </div>
                 </div>
               </div>
+              <div className='flex-shrink-0'>
+                <Button
+                  type='primary'
+                  theme='outline'
+                  size='small'
+                  onClick={() =>
+                    onLinuxDOOAuthClicked(status.linuxdo_client_id)
+                  }
+                  disabled={
+                    isBound(userState.user?.linux_do_id) ||
+                    !status.linuxdo_oauth
+                  }
+                >
+                  {status.linuxdo_oauth ? t('绑定') : t('未启用')}
+                </Button>
+              </div>
+            </div>
+          </div>
 
-              {/* 微信绑定 */}
-              <div className='personal-item-card'>
-                <div className='flex items-center justify-between gap-3'>
-                  <div className='flex items-center flex-1 min-w-0'>
-                    <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
-                      <SiWechat
-                        size={20}
-                        className='text-[var(--semi-color-text-2)]'
-                      />
-                    </div>
-                    <div className='flex-1 min-w-0'>
-                      <div className='font-medium text-[var(--semi-color-text-0)]'>
-                        {t('微信')}
+          {/* 自定义 OAuth 提供商绑定 */}
+          {status.custom_oauth_providers &&
+            status.custom_oauth_providers.map((provider) => {
+              const bound = isCustomOAuthBound(provider.id);
+              const binding = getCustomOAuthBinding(provider.id);
+              return (
+                <div key={provider.slug} className='personal-item-card'>
+                  <div className='flex items-center justify-between gap-3'>
+                    <div className='flex items-center flex-1 min-w-0'>
+                      <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
+                        {getOAuthProviderIcon(
+                          provider.icon || binding?.provider_icon || '',
+                          20,
+                        )}
                       </div>
-                      <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
-                        {!status.wechat_login
-                          ? t('未启用')
-                          : isBound(userState.user?.wechat_id)
-                            ? t('已绑定')
+                      <div className='flex-1 min-w-0'>
+                        <div className='font-medium text-[var(--semi-color-text-0)]'>
+                          {provider.name}
+                        </div>
+                        <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
+                          {bound
+                            ? renderAccountInfo(
+                                binding?.provider_user_id,
+                                t('{{name}} ID', { name: provider.name }),
+                              )
                             : t('未绑定')}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <div className='flex-shrink-0'>
-                    <Button
-                      type='primary'
-                      theme='outline'
-                      size='small'
-                      disabled={!status.wechat_login}
-                      onClick={() => setShowWeChatBindModal(true)}
-                    >
-                      {isBound(userState.user?.wechat_id)
-                        ? t('修改绑定')
-                        : status.wechat_login
-                          ? t('绑定')
-                          : t('未启用')}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-
-              {/* GitHub绑定 */}
-              <div className='personal-item-card'>
-                <div className='flex items-center justify-between gap-3'>
-                  <div className='flex items-center flex-1 min-w-0'>
-                    <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
-                      <IconGithubLogo
-                        size='default'
-                        className='text-[var(--semi-color-text-2)]'
-                      />
-                    </div>
-                    <div className='flex-1 min-w-0'>
-                      <div className='font-medium text-[var(--semi-color-text-0)]'>
-                        {t('GitHub')}
-                      </div>
-                      <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
-                        {renderAccountInfo(
-                          userState.user?.github_id,
-                          t('GitHub ID'),
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  <div className='flex-shrink-0'>
-                    <Button
-                      type='primary'
-                      theme='outline'
-                      size='small'
-                      onClick={() =>
-                        onGitHubOAuthClicked(status.github_client_id)
-                      }
-                      disabled={
-                        isBound(userState.user?.github_id) ||
-                        !status.github_oauth
-                      }
-                    >
-                      {status.github_oauth ? t('绑定') : t('未启用')}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Discord绑定 */}
-              <div className='personal-item-card'>
-                <div className='flex items-center justify-between gap-3'>
-                  <div className='flex items-center flex-1 min-w-0'>
-                    <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
-                      <SiDiscord
-                        size={20}
-                        className='text-[var(--semi-color-text-2)]'
-                      />
-                    </div>
-                    <div className='flex-1 min-w-0'>
-                      <div className='font-medium text-[var(--semi-color-text-0)]'>
-                        {t('Discord')}
-                      </div>
-                      <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
-                        {renderAccountInfo(
-                          userState.user?.discord_id,
-                          t('Discord ID'),
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  <div className='flex-shrink-0'>
-                    <Button
-                      type='primary'
-                      theme='outline'
-                      size='small'
-                      onClick={() =>
-                        onDiscordOAuthClicked(status.discord_client_id)
-                      }
-                      disabled={
-                        isBound(userState.user?.discord_id) ||
-                        !status.discord_oauth
-                      }
-                    >
-                      {status.discord_oauth ? t('绑定') : t('未启用')}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-
-              {/* OIDC绑定 */}
-              <div className='personal-item-card'>
-                <div className='flex items-center justify-between gap-3'>
-                  <div className='flex items-center flex-1 min-w-0'>
-                    <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
-                      <IconShield
-                        size='default'
-                        className='text-[var(--semi-color-text-2)]'
-                      />
-                    </div>
-                    <div className='flex-1 min-w-0'>
-                      <div className='font-medium text-[var(--semi-color-text-0)]'>
-                        {t('OIDC')}
-                      </div>
-                      <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
-                        {renderAccountInfo(
-                          userState.user?.oidc_id,
-                          t('OIDC ID'),
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  <div className='flex-shrink-0'>
-                    <Button
-                      type='primary'
-                      theme='outline'
-                      size='small'
-                      onClick={() =>
-                        onOIDCClicked(
-                          status.oidc_authorization_endpoint,
-                          status.oidc_client_id,
-                        )
-                      }
-                      disabled={
-                        isBound(userState.user?.oidc_id) || !status.oidc_enabled
-                      }
-                    >
-                      {status.oidc_enabled ? t('绑定') : t('未启用')}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Telegram绑定 */}
-              <div className='personal-item-card'>
-                <div className='flex items-center justify-between gap-3'>
-                  <div className='flex items-center flex-1 min-w-0'>
-                    <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
-                      <SiTelegram
-                        size={20}
-                        className='text-[var(--semi-color-text-2)]'
-                      />
-                    </div>
-                    <div className='flex-1 min-w-0'>
-                      <div className='font-medium text-[var(--semi-color-text-0)]'>
-                        {t('Telegram')}
-                      </div>
-                      <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
-                        {renderAccountInfo(
-                          userState.user?.telegram_id,
-                          t('Telegram ID'),
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  <div className='flex-shrink-0'>
-                    {status.telegram_oauth ? (
-                      isBound(userState.user?.telegram_id) ? (
+                    <div className='flex-shrink-0'>
+                      {bound ? (
                         <Button
-                          disabled
-                          size='small'
-                          type='primary'
+                          type='danger'
                           theme='outline'
+                          size='small'
+                          loading={customOAuthLoading[provider.id]}
+                          onClick={() =>
+                            handleUnbindCustomOAuth(provider.id, provider.name)
+                          }
                         >
-                          {t('已绑定')}
+                          {t('解绑')}
                         </Button>
                       ) : (
                         <Button
                           type='primary'
                           theme='outline'
                           size='small'
-                          onClick={() => setShowTelegramBindModal(true)}
+                          onClick={() => handleBindCustomOAuth(provider)}
                         >
                           {t('绑定')}
                         </Button>
-                      )
-                    ) : (
-                      <Button
-                        disabled
-                        size='small'
-                        type='primary'
-                        theme='outline'
-                      >
-                        {t('未启用')}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </div>
-              <Modal
-                title={t('绑定 Telegram')}
-                visible={showTelegramBindModal}
-                onCancel={() => setShowTelegramBindModal(false)}
-                footer={null}
-              >
-                <div className='my-3 text-sm text-[var(--semi-color-text-2)]'>
-                  {t('点击下方按钮通过 Telegram 完成绑定')}
-                </div>
-                <div className='flex justify-center'>
-                  <div className='scale-90'>
-                    <TelegramLoginButton
-                      dataAuthUrl='/api/oauth/telegram/bind'
-                      botName={status.telegram_bot_name}
-                    />
-                  </div>
-                </div>
-              </Modal>
-
-              {/* LinuxDO绑定 */}
-              <div className='personal-item-card'>
-                <div className='flex items-center justify-between gap-3'>
-                  <div className='flex items-center flex-1 min-w-0'>
-                    <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
-                      <SiLinux
-                        size={20}
-                        className='text-[var(--semi-color-text-2)]'
-                      />
-                    </div>
-                    <div className='flex-1 min-w-0'>
-                      <div className='font-medium text-[var(--semi-color-text-0)]'>
-                        {t('LinuxDO')}
-                      </div>
-                      <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
-                        {renderAccountInfo(
-                          userState.user?.linux_do_id,
-                          t('LinuxDO ID'),
-                        )}
-                      </div>
+                      )}
                     </div>
                   </div>
-                  <div className='flex-shrink-0'>
-                    <Button
-                      type='primary'
-                      theme='outline'
-                      size='small'
-                      onClick={() =>
-                        onLinuxDOOAuthClicked(status.linuxdo_client_id)
-                      }
-                      disabled={
-                        isBound(userState.user?.linux_do_id) ||
-                        !status.linuxdo_oauth
-                      }
-                    >
-                      {status.linuxdo_oauth ? t('绑定') : t('未启用')}
-                    </Button>
-                  </div>
                 </div>
-              </div>
+              );
+            })}
+        </div>
+      </section>
 
-              {/* 自定义 OAuth 提供商绑定 */}
-              {status.custom_oauth_providers &&
-                status.custom_oauth_providers.map((provider) => {
-                  const bound = isCustomOAuthBound(provider.id);
-                  const binding = getCustomOAuthBinding(provider.id);
-                  return (
-                    <div key={provider.slug} className='personal-item-card'>
-                      <div className='flex items-center justify-between gap-3'>
-                        <div className='flex items-center flex-1 min-w-0'>
-                          <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
-                            {getOAuthProviderIcon(
-                              provider.icon || binding?.provider_icon || '',
-                              20,
-                            )}
-                          </div>
-                          <div className='flex-1 min-w-0'>
-                            <div className='font-medium text-[var(--semi-color-text-0)]'>
-                              {provider.name}
-                            </div>
-                            <div className='text-sm text-[var(--semi-color-text-2)] truncate'>
-                              {bound
-                                ? renderAccountInfo(
-                                    binding?.provider_user_id,
-                                    t('{{name}} ID', { name: provider.name }),
-                                  )
-                                : t('未绑定')}
-                            </div>
-                          </div>
-                        </div>
-                        <div className='flex-shrink-0'>
-                          {bound ? (
-                            <Button
-                              type='danger'
-                              theme='outline'
-                              size='small'
-                              loading={customOAuthLoading[provider.id]}
-                              onClick={() =>
-                                handleUnbindCustomOAuth(
-                                  provider.id,
-                                  provider.name,
-                                )
-                              }
-                            >
-                              {t('解绑')}
-                            </Button>
-                          ) : (
-                            <Button
-                              type='primary'
-                              theme='outline'
-                              size='small'
-                              onClick={() => handleBindCustomOAuth(provider)}
-                            >
-                              {t('绑定')}
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-            </div>
-          </div>
-        </TabPane>
-
-        {/* 安全设置 Tab */}
-        <TabPane
-          tab={
-            <div className='flex items-center'>
-              <ShieldCheck size={16} className='mr-2' />
-              {t('安全设置')}
-            </div>
-          }
-          itemKey='security'
-        >
-          <div className='personal-stack'>
+      <section
+        id='personal-section-security'
+        className='personal-panel personal-section'
+      >
+        <header className='personal-section-head'>
+          <h2 className='personal-heading'>
+            <ShieldCheck size={18} />
+            {t('安全设置')}
+          </h2>
+        </header>
+        <div className='personal-stack'>
+          <div className='personal-security-grid'>
             {/* 系统访问令牌 */}
             <div className='personal-item-card w-full'>
               <div className='flex flex-col sm:flex-row items-start sm:justify-between gap-4'>
-                <div className='flex items-start w-full sm:w-auto'>
-                  <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-4 flex-shrink-0'>
+                <div className='flex items-start flex-1 min-w-0 w-full sm:w-auto'>
+                  <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
                     <IconKey
                       size='large'
                       className='text-[var(--semi-color-text-2)]'
                     />
                   </div>
-                  <div className='flex-1'>
+                  <div className='flex-1 min-w-0 personal-security-desc'>
                     <Typography.Title heading={6} className='mb-1'>
                       {t('系统访问令牌')}
                     </Typography.Title>
@@ -626,7 +592,7 @@ const AccountManagement = ({
                   type='primary'
                   theme='light'
                   onClick={generateAccessToken}
-                  className='w-full sm:w-auto'
+                  className='w-full sm:w-auto flex-shrink-0'
                   icon={<IconKey />}
                 >
                   {systemToken ? t('重新生成') : t('生成令牌')}
@@ -637,14 +603,14 @@ const AccountManagement = ({
             {/* 密码管理 */}
             <div className='personal-item-card w-full'>
               <div className='flex flex-col sm:flex-row items-start sm:justify-between gap-4'>
-                <div className='flex items-start w-full sm:w-auto'>
-                  <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-4 flex-shrink-0'>
+                <div className='flex items-start flex-1 min-w-0 w-full sm:w-auto'>
+                  <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
                     <IconLock
                       size='large'
                       className='text-[var(--semi-color-text-2)]'
                     />
                   </div>
-                  <div>
+                  <div className='flex-1 min-w-0 personal-security-desc'>
                     <Typography.Title heading={6} className='mb-1'>
                       {t('密码管理')}
                     </Typography.Title>
@@ -657,7 +623,7 @@ const AccountManagement = ({
                   type='primary'
                   theme='light'
                   onClick={() => setShowChangePasswordModal(true)}
-                  className='w-full sm:w-auto'
+                  className='w-full sm:w-auto flex-shrink-0'
                   icon={<IconLock />}
                 >
                   {t('修改密码')}
@@ -668,14 +634,14 @@ const AccountManagement = ({
             {/* Passkey 设置 */}
             <div className='personal-item-card w-full'>
               <div className='flex flex-col sm:flex-row items-start sm:justify-between gap-4'>
-                <div className='flex items-start w-full sm:w-auto'>
-                  <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-4 flex-shrink-0'>
+                <div className='flex items-start flex-1 min-w-0 w-full sm:w-auto'>
+                  <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
                     <IconKey
                       size='large'
                       className='text-[var(--semi-color-text-2)]'
                     />
                   </div>
-                  <div>
+                  <div className='flex-1 min-w-0 personal-security-desc'>
                     <Typography.Title heading={6} className='mb-1'>
                       {t('Passkey 登录')}
                     </Typography.Title>
@@ -688,16 +654,6 @@ const AccountManagement = ({
                       <div>
                         {t('最后使用时间')}：{lastUsedLabel}
                       </div>
-                      {/*{passkeyEnabled && (*/}
-                      {/*  <div>*/}
-                      {/*    {t('备份支持')}：*/}
-                      {/*    {passkeyStatus?.backup_eligible*/}
-                      {/*      ? t('支持备份')*/}
-                      {/*      : t('不支持')}*/}
-                      {/*    ，{t('备份状态')}：*/}
-                      {/*    {passkeyStatus?.backup_state ? t('已备份') : t('未备份')}*/}
-                      {/*  </div>*/}
-                      {/*)}*/}
                       {!passkeySupported && (
                         <div className='text-[var(--semi-color-warning)]'>
                           {t('当前设备不支持 Passkey')}
@@ -725,7 +681,7 @@ const AccountManagement = ({
                         }
                       : onPasskeyRegister
                   }
-                  className='w-full sm:w-auto'
+                  className='w-full sm:w-auto flex-shrink-0'
                   icon={<IconKey />}
                   disabled={!passkeySupported && !passkeyEnabled}
                   loading={
@@ -741,44 +697,44 @@ const AccountManagement = ({
 
             {/* 两步验证设置 */}
             <TwoFASetting t={t} />
+          </div>
 
-            {/* 危险区域 */}
-            <div className='personal-danger-item'>
-              <div className='flex flex-col sm:flex-row items-start sm:justify-between gap-4'>
-                <div className='flex items-start w-full sm:w-auto'>
-                  <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-4 flex-shrink-0'>
-                    <IconDelete
-                      size='large'
-                      className='text-[var(--semi-color-text-2)]'
-                    />
-                  </div>
-                  <div>
-                    <Typography.Title
-                      heading={6}
-                      className='mb-1 text-[var(--semi-color-text-0)]'
-                    >
-                      {t('删除账户')}
-                    </Typography.Title>
-                    <Typography.Text type='tertiary' className='text-sm'>
-                      {t('此操作不可逆，所有数据将被永久删除')}
-                    </Typography.Text>
-                  </div>
+          {/* 危险区域 */}
+          <div className='personal-danger-item'>
+            <div className='flex flex-col sm:flex-row items-start sm:justify-between gap-4'>
+              <div className='flex items-start flex-1 min-w-0 w-full sm:w-auto'>
+                <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-bg-0)] flex items-center justify-center mr-3 flex-shrink-0'>
+                  <IconDelete
+                    size='large'
+                    className='text-[var(--semi-color-danger)]'
+                  />
                 </div>
-                <Button
-                  type='danger'
-                  theme='outline'
-                  onClick={() => setShowAccountDeleteModal(true)}
-                  className='w-full sm:w-auto'
-                  icon={<IconDelete />}
-                >
-                  {t('删除账户')}
-                </Button>
+                <div className='flex-1 min-w-0 personal-security-desc'>
+                  <Typography.Title
+                    heading={6}
+                    className='mb-1 text-[var(--semi-color-text-0)]'
+                  >
+                    {t('删除账户')}
+                  </Typography.Title>
+                  <Typography.Text type='tertiary' className='text-sm'>
+                    {t('此操作不可逆，所有数据将被永久删除')}
+                  </Typography.Text>
+                </div>
               </div>
+              <Button
+                type='danger'
+                theme='outline'
+                onClick={() => setShowAccountDeleteModal(true)}
+                className='w-full sm:w-auto flex-shrink-0'
+                icon={<IconDelete />}
+              >
+                {t('删除账户')}
+              </Button>
             </div>
           </div>
-        </TabPane>
-      </Tabs>
-    </section>
+        </div>
+      </section>
+    </>
   );
 };
 

@@ -19,7 +19,13 @@ For commercial licensing, please contact support@quantumnous.com
 
 import { clearStoredUser } from '../../helpers/storage';
 import './personal/personalSettings.css';
-import React, { useContext, useEffect, useState } from 'react';
+import React, {
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   API,
@@ -38,6 +44,7 @@ import { Modal } from '@douyinfe/semi-ui';
 import { useTranslation } from 'react-i18next';
 
 // 导入子组件
+import SettingsNavigation from './personal/components/SettingsNavigation';
 import UserInfoHeader from './personal/components/UserInfoHeader';
 import {
   applyFreshSiteStatus,
@@ -54,11 +61,89 @@ import AccountDeleteModal from './personal/modals/AccountDeleteModal';
 import ChangePasswordModal from './personal/modals/ChangePasswordModal';
 import SecureVerificationModal from '../common/modals/SecureVerificationModal';
 import { useSecureVerification } from '../../hooks/common/useSecureVerification';
+import { useUserPermissions } from '../../hooks/common/useUserPermissions';
+
+const DEFAULT_NOTIFICATION_SETTINGS = {
+  warningType: 'email',
+  quotaBlockedNotifyEnabled: true,
+  warningThreshold: 500000,
+  webhookUrl: '',
+  webhookSecret: '',
+  notificationEmail: '',
+  barkUrl: '',
+  gotifyUrl: '',
+  gotifyToken: '',
+  gotifyPriority: 5,
+  upstreamModelUpdateNotifyEnabled: false,
+  acceptUnsetModelRatioModel: false,
+  recordIpLog: false,
+};
+
+const NOTIFICATION_SECTION_FIELDS = {
+  notification: [
+    'warningType',
+    'quotaBlockedNotifyEnabled',
+    'warningThreshold',
+    'webhookUrl',
+    'webhookSecret',
+    'notificationEmail',
+    'barkUrl',
+    'gotifyUrl',
+    'gotifyToken',
+    'gotifyPriority',
+    'upstreamModelUpdateNotifyEnabled',
+  ],
+  pricing: ['acceptUnsetModelRatioModel'],
+  privacy: ['recordIpLog'],
+};
+
+const parseUserNotificationSettings = (rawSetting) => {
+  if (!rawSetting) return { ...DEFAULT_NOTIFICATION_SETTINGS };
+  try {
+    const settings =
+      typeof rawSetting === 'string' ? JSON.parse(rawSetting) : rawSetting;
+    if (!settings || typeof settings !== 'object') {
+      return { ...DEFAULT_NOTIFICATION_SETTINGS };
+    }
+    return {
+      warningType: settings.notify_type || 'email',
+      quotaBlockedNotifyEnabled:
+        settings.quota_blocked_notify_enabled !== false,
+      warningThreshold: settings.quota_warning_threshold || 500000,
+      webhookUrl: settings.webhook_url || '',
+      webhookSecret: settings.webhook_secret || '',
+      notificationEmail: settings.notification_email || '',
+      barkUrl: settings.bark_url || '',
+      gotifyUrl: settings.gotify_url || '',
+      gotifyToken: settings.gotify_token || '',
+      gotifyPriority:
+        settings.gotify_priority !== undefined ? settings.gotify_priority : 5,
+      upstreamModelUpdateNotifyEnabled:
+        settings.upstream_model_update_notify_enabled === true,
+      acceptUnsetModelRatioModel:
+        settings.accept_unset_model_ratio_model || false,
+      recordIpLog: settings.record_ip_log || false,
+    };
+  } catch {
+    return { ...DEFAULT_NOTIFICATION_SETTINGS };
+  }
+};
 
 const PersonalSetting = () => {
   const [userState, userDispatch] = useContext(UserContext);
   let navigate = useNavigate();
   const { t } = useTranslation();
+  const userPermissions = useUserPermissions();
+  const savedSettingsRef = useRef(
+    parseUserNotificationSettings(userState?.user?.setting),
+  );
+  const dirtyFieldsRef = useRef(new Set());
+  const fieldVersionRef = useRef({});
+  const settingsUserIdRef = useRef(userState?.user?.id ?? null);
+  const userFetchSeqRef = useRef(0);
+  const settingsMutationSeqRef = useRef(0);
+  const savingSettingRef = useRef(false);
+  const [savingSettingSection, setSavingSettingSection] = useState(null);
 
   const [inputs, setInputs] = useState({
     wechat_verification_code: '',
@@ -89,21 +174,9 @@ const PersonalSetting = () => {
     passkeyRequiredVerificationMethod,
     setPasskeyRequiredVerificationMethod,
   ] = useState(null);
-  const [notificationSettings, setNotificationSettings] = useState({
-    warningType: 'email',
-    quotaBlockedNotifyEnabled: true,
-    warningThreshold: 100000,
-    webhookUrl: '',
-    webhookSecret: '',
-    notificationEmail: '',
-    barkUrl: '',
-    gotifyUrl: '',
-    gotifyToken: '',
-    gotifyPriority: 5,
-    upstreamModelUpdateNotifyEnabled: false,
-    acceptUnsetModelRatioModel: false,
-    recordIpLog: false,
-  });
+  const [notificationSettings, setNotificationSettings] = useState(() =>
+    parseUserNotificationSettings(userState?.user?.setting),
+  );
 
   const {
     isModalVisible: isPasskeyVerificationModalVisible,
@@ -192,30 +265,38 @@ const PersonalSetting = () => {
     return () => clearInterval(countdownInterval); // Clean up on unmount
   }, [disableButton, countdown]);
 
+  const syncNotificationDraftFromServer = useCallback((rawSetting) => {
+    const parsed = parseUserNotificationSettings(rawSetting);
+    savedSettingsRef.current = parsed;
+    setNotificationSettings((prev) => {
+      if (dirtyFieldsRef.current.size === 0) return parsed;
+      const merged = { ...parsed };
+      for (const field of dirtyFieldsRef.current) {
+        merged[field] = prev[field];
+      }
+      return merged;
+    });
+  }, []);
+
   useEffect(() => {
-    if (userState?.user?.setting) {
-      const settings = JSON.parse(userState.user.setting);
-      setNotificationSettings({
-        warningType: settings.notify_type || 'email',
-        quotaBlockedNotifyEnabled:
-          settings.quota_blocked_notify_enabled !== false,
-        warningThreshold: settings.quota_warning_threshold || 500000,
-        webhookUrl: settings.webhook_url || '',
-        webhookSecret: settings.webhook_secret || '',
-        notificationEmail: settings.notification_email || '',
-        barkUrl: settings.bark_url || '',
-        gotifyUrl: settings.gotify_url || '',
-        gotifyToken: settings.gotify_token || '',
-        gotifyPriority:
-          settings.gotify_priority !== undefined ? settings.gotify_priority : 5,
-        upstreamModelUpdateNotifyEnabled:
-          settings.upstream_model_update_notify_enabled === true,
-        acceptUnsetModelRatioModel:
-          settings.accept_unset_model_ratio_model || false,
-        recordIpLog: settings.record_ip_log || false,
-      });
+    const currentUserId = userState?.user?.id ?? null;
+    if (settingsUserIdRef.current !== currentUserId) {
+      settingsUserIdRef.current = currentUserId;
+      dirtyFieldsRef.current.clear();
+      fieldVersionRef.current = {};
+      settingsMutationSeqRef.current = 0;
+      userFetchSeqRef.current += 1;
+      syncNotificationDraftFromServer(userState?.user?.setting);
+      return;
     }
-  }, [userState?.user?.setting]);
+    // 已有本地成功提交后，忽略外部迟到的旧 UserContext 刷新，防止旧 GET 覆盖已保存快照。
+    if (settingsMutationSeqRef.current > 0) return;
+    syncNotificationDraftFromServer(userState?.user?.setting);
+  }, [
+    syncNotificationDraftFromServer,
+    userState?.user?.id,
+    userState?.user?.setting,
+  ]);
 
   const handleInputChange = (name, value) => {
     setInputs((inputs) => ({ ...inputs, [name]: value }));
@@ -374,12 +455,26 @@ const PersonalSetting = () => {
     cancelPasskeyVerification();
   };
 
-  const getUserData = async () => {
-    let res = await API.get(`/api/user/self`);
+  const getUserData = async ({ force = false } = {}) => {
+    const seq = ++userFetchSeqRef.current;
+    const mutationAtStart = settingsMutationSeqRef.current;
+    const expectedUserId = settingsUserIdRef.current;
+    let res = await API.get(`/api/user/self`, {
+      disableDuplicate: true,
+      skipGlobalLoading: force,
+    });
+    if (
+      seq !== userFetchSeqRef.current ||
+      mutationAtStart !== settingsMutationSeqRef.current
+    ) {
+      return;
+    }
     const { success, message, data } = res.data;
     if (success) {
+      if (expectedUserId != null && data?.id !== expectedUserId) return;
       userDispatch({ type: 'login', payload: data });
       setUserData(data);
+      syncNotificationDraftFromServer(data?.setting);
       await loadPasskeyStatus();
     } else {
       showError(message);
@@ -513,57 +608,114 @@ const PersonalSetting = () => {
   };
 
   const handleNotificationSettingChange = (type, value) => {
+    const nextValue = value?.target
+      ? value.target.value !== undefined
+        ? value.target.value
+        : value.target.checked
+      : value; // handle checkbox properly
+    dirtyFieldsRef.current.add(type);
+    fieldVersionRef.current[type] = (fieldVersionRef.current[type] || 0) + 1;
     setNotificationSettings((prev) => ({
       ...prev,
-      [type]: value.target
-        ? value.target.value !== undefined
-          ? value.target.value
-          : value.target.checked
-        : value, // handle checkbox properly
+      [type]: nextValue,
     }));
   };
 
-  const saveNotificationSettings = async () => {
+  const saveNotificationSettings = async (section = null) => {
+    if (savingSettingRef.current) return;
+    savingSettingRef.current = true;
+    setSavingSettingSection(section || 'all');
+    const requestUserId = settingsUserIdRef.current;
+    const sectionFields = section ? NOTIFICATION_SECTION_FIELDS[section] : null;
+    const fieldsToTrack =
+      sectionFields || Object.keys(DEFAULT_NOTIFICATION_SETTINGS);
+    const submittedVersions = Object.fromEntries(
+      fieldsToTrack.map((field) => [
+        field,
+        fieldVersionRef.current[field] || 0,
+      ]),
+    );
+    const targetSettings = sectionFields
+      ? sectionFields.reduce(
+          (acc, field) => ({ ...acc, [field]: notificationSettings[field] }),
+          { ...savedSettingsRef.current },
+        )
+      : notificationSettings;
     try {
       const res = await API.put('/api/user/setting', {
-        notify_type: notificationSettings.warningType,
-        quota_blocked_notify_enabled:
-          notificationSettings.quotaBlockedNotifyEnabled,
-        quota_warning_threshold: parseFloat(
-          notificationSettings.warningThreshold,
-        ),
-        webhook_url: notificationSettings.webhookUrl,
-        webhook_secret: notificationSettings.webhookSecret,
-        notification_email: notificationSettings.notificationEmail,
-        bark_url: notificationSettings.barkUrl,
-        gotify_url: notificationSettings.gotifyUrl,
-        gotify_token: notificationSettings.gotifyToken,
+        notify_type: targetSettings.warningType,
+        quota_blocked_notify_enabled: targetSettings.quotaBlockedNotifyEnabled,
+        quota_warning_threshold: parseFloat(targetSettings.warningThreshold),
+        webhook_url: targetSettings.webhookUrl,
+        webhook_secret: targetSettings.webhookSecret,
+        notification_email: targetSettings.notificationEmail,
+        bark_url: targetSettings.barkUrl,
+        gotify_url: targetSettings.gotifyUrl,
+        gotify_token: targetSettings.gotifyToken,
         gotify_priority: (() => {
-          const parsed = parseInt(notificationSettings.gotifyPriority);
+          const parsed = parseInt(targetSettings.gotifyPriority, 10);
           return isNaN(parsed) ? 5 : parsed;
         })(),
         upstream_model_update_notify_enabled:
-          notificationSettings.upstreamModelUpdateNotifyEnabled === true,
+          targetSettings.upstreamModelUpdateNotifyEnabled === true,
         accept_unset_model_ratio_model:
-          notificationSettings.acceptUnsetModelRatioModel,
-        record_ip_log: notificationSettings.recordIpLog,
+          targetSettings.acceptUnsetModelRatioModel,
+        record_ip_log: targetSettings.recordIpLog,
       });
 
       if (res.data.success) {
+        if (settingsUserIdRef.current === requestUserId) {
+          settingsMutationSeqRef.current += 1;
+          userFetchSeqRef.current += 1;
+          savedSettingsRef.current = { ...targetSettings };
+          fieldsToTrack.forEach((field) => {
+            if (
+              (fieldVersionRef.current[field] || 0) === submittedVersions[field]
+            ) {
+              dirtyFieldsRef.current.delete(field);
+            }
+          });
+        }
         showSuccess(t('设置保存成功'));
-        await getUserData();
+        await getUserData({ force: true });
       } else {
         showError(res.data.message);
       }
     } catch (error) {
       showError(t('设置保存失败'));
+    } finally {
+      savingSettingRef.current = false;
+      setSavingSettingSection(null);
+    }
+  };
+
+  // 与通知/价格/隐私共享提交锁，避免后端读写同一份 user.setting 时并发覆盖。
+  const runSerializedSettingSave = async (section, action) => {
+    if (savingSettingRef.current) return false;
+    savingSettingRef.current = true;
+    setSavingSettingSection(section);
+    const requestUserId = settingsUserIdRef.current;
+    try {
+      const ok = await action();
+      if (ok && settingsUserIdRef.current === requestUserId) {
+        settingsMutationSeqRef.current += 1;
+        userFetchSeqRef.current += 1;
+        await getUserData({ force: true });
+      }
+      return ok;
+    } finally {
+      savingSettingRef.current = false;
+      setSavingSettingSection(null);
     }
   };
 
   return (
     <div className='personal-settings-page'>
-      {/* 顶部用户信息区域 */}
       <UserInfoHeader t={t} userState={userState} />
+      <SettingsNavigation
+        showSidebar={userPermissions.hasSidebarSettingsPermission()}
+        showCheckin={status?.checkin_enabled}
+      />
 
       {/* 签到日历 - 仅在启用时显示 */}
       {status?.checkin_enabled && (
@@ -575,39 +727,36 @@ const PersonalSetting = () => {
         />
       )}
 
-      {/* 账户管理和其他设置 */}
-      <div className='personal-columns'>
-        {/* 左侧：账户管理设置 */}
-        <div className='personal-stack'>
-          <AccountManagement
-            t={t}
-            userState={userState}
-            status={status}
-            systemToken={systemToken}
-            setShowEmailBindModal={setShowEmailBindModal}
-            setShowWeChatBindModal={setShowWeChatBindModal}
-            generateAccessToken={generateAccessToken}
-            handleSystemTokenClick={handleSystemTokenClick}
-            setShowChangePasswordModal={setShowChangePasswordModal}
-            setShowAccountDeleteModal={setShowAccountDeleteModal}
-            passkeyStatus={passkeyStatus}
-            passkeySupported={passkeySupported}
-            passkeyRegisterLoading={passkeyRegisterLoading}
-            passkeyDeleteLoading={passkeyDeleteLoading}
-            onPasskeyRegister={handleRegisterPasskey}
-            onPasskeyDelete={handleRemovePasskey}
-          />
+      <div className='personal-panel personal-settings-main'>
+        <AccountManagement
+          t={t}
+          userState={userState}
+          status={status}
+          systemToken={systemToken}
+          setShowEmailBindModal={setShowEmailBindModal}
+          setShowWeChatBindModal={setShowWeChatBindModal}
+          generateAccessToken={generateAccessToken}
+          handleSystemTokenClick={handleSystemTokenClick}
+          setShowChangePasswordModal={setShowChangePasswordModal}
+          setShowAccountDeleteModal={setShowAccountDeleteModal}
+          passkeyStatus={passkeyStatus}
+          passkeySupported={passkeySupported}
+          passkeyRegisterLoading={passkeyRegisterLoading}
+          passkeyDeleteLoading={passkeyDeleteLoading}
+          onPasskeyRegister={handleRegisterPasskey}
+          onPasskeyDelete={handleRemovePasskey}
+        />
 
-          {/* 偏好设置（语言等） */}
-          <PreferencesSettings t={t} />
-        </div>
+        <PreferencesSettings t={t} sectionId='personal-section-preferences' />
 
-        {/* 右侧：其他设置 */}
         <NotificationSettings
           t={t}
           notificationSettings={notificationSettings}
           handleNotificationSettingChange={handleNotificationSettingChange}
           saveNotificationSettings={saveNotificationSettings}
+          runSerializedSettingSave={runSerializedSettingSave}
+          savingSettingSection={savingSettingSection}
+          userPermissions={userPermissions}
         />
       </div>
 

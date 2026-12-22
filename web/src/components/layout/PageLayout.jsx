@@ -60,6 +60,9 @@ const PageLayout = () => {
   const { i18n } = useTranslation();
   const location = useLocation();
 
+  const isPersonalSettings = /^\/console\/personal\/?$/i.test(
+    location.pathname,
+  );
   const isConsoleRoute = /^\/console(?:\/|$)/i.test(location.pathname);
   const isDocsRoute = /^\/docs(?:\/|$)/i.test(location.pathname);
 
@@ -276,13 +279,17 @@ const PageLayout = () => {
         >
           <ContentSafetyNotice />
           <Content
+            className={
+              isPersonalSettings ? 'console-workspace-content' : undefined
+            }
             style={{
               flex: '1 0 auto',
               overflowY:
                 isMobile ||
                 isDocsRoute ||
                 isModelDetailPath(location.pathname) ||
-                location.pathname === '/compare'
+                location.pathname === '/compare' ||
+                isPersonalSettings
                   ? 'visible'
                   : 'hidden',
               WebkitOverflowScrolling: 'touch',

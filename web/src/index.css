@@ -99,6 +99,17 @@ html.dark .global-top-progress__bar {
   height: calc(100dvh - 64px);
 }
 
+.app-workspace > .semi-layout-content.console-workspace-content {
+  background: #f7f8fa;
+}
+
+html.dark .app-workspace > .semi-layout-content.console-workspace-content,
+body[theme-mode='dark']
+  .app-workspace
+  > .semi-layout-content.console-workspace-content {
+  background: var(--semi-color-bg-0);
+}
+
 code {
   font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
     monospace;
