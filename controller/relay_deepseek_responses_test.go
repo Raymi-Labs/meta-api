@@ -36,6 +36,13 @@ type deepSeekRelayFixture struct {
 
 func newDeepSeekRelayFixture(t *testing.T, handler func(http.ResponseWriter, []byte)) *deepSeekRelayFixture {
 	t.Helper()
+	return newDeepSeekPathFixture(t, func(w http.ResponseWriter, _ string, body []byte) {
+		handler(w, body)
+	})
+}
+
+func newDeepSeekPathFixture(t *testing.T, handler func(http.ResponseWriter, string, []byte)) *deepSeekRelayFixture {
+	t.Helper()
 	service.InitTokenEncoders()
 	db := useControllerCapacityTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Log{}, &model.ContentSafetyViolation{}))
@@ -70,7 +77,7 @@ func newDeepSeekRelayFixture(t *testing.T, handler func(http.ResponseWriter, []b
 			return
 		}
 		fixture.requests <- deepSeekCapturedRequest{path: r.URL.Path, auth: r.Header.Get("Authorization"), body: body}
-		handler(w, body)
+		handler(w, r.URL.Path, body)
 	}))
 	t.Cleanup(server.Close)
 	fixture.channel = &model.Channel{Id: 997801, Name: "deepseek-responses-fixture", Type: constant.ChannelTypeDeepSeek, Status: common.ChannelStatusEnabled, Key: "deepseek-fixture-key", BaseURL: &server.URL, AutoBan: common.GetPointer(0)}
@@ -257,7 +264,7 @@ func TestRelayDeepSeekResponsesStateAndErrors(t *testing.T) {
 	deepSeekClientOutput(t, w, true)
 	f.take(t)
 
-	for _, status := range []int{200, 400, 502} {
+	for _, status := range []int{200, 400, 401, 403, 404, 429, 502} {
 		t.Run(fmt.Sprintf("upstream_%d", status), func(t *testing.T) {
 			f := newDeepSeekRelayFixture(t, func(w http.ResponseWriter, body []byte) {
 				w.Header().Set("Content-Type", "application/json")
