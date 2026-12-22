@@ -29,6 +29,7 @@ const (
 
 type createInvoiceRequestPayload struct {
 	InvoiceType             string                                `json:"invoice_type"`
+	InvoiceContent          string                                `json:"invoice_content"`
 	TitleType               string                                `json:"title_type"`
 	Title                   string                                `json:"title"`
 	TaxNumber               string                                `json:"tax_number"`
@@ -107,6 +108,7 @@ func CreateInvoiceRequest(c *gin.Context) {
 	}
 	invoiceRequest, err := model.CreateInvoiceRequest(c.GetInt("id"), model.CreateInvoiceRequestInput{
 		InvoiceType:             req.InvoiceType,
+		InvoiceContent:          req.InvoiceContent,
 		TitleType:               req.TitleType,
 		Title:                   req.Title,
 		TaxNumber:               req.TaxNumber,

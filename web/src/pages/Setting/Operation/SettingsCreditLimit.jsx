@@ -17,19 +17,40 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useContext, useEffect, useState, useRef } from 'react';
 import { Button, Col, Form, Row, Spin } from '@douyinfe/semi-ui';
 import { useTranslation } from 'react-i18next';
 import {
   compareObjects,
   API,
+  setStatusData,
   showError,
   showSuccess,
   showWarning,
 } from '../../../helpers';
+import {
+  applyFreshSiteStatus,
+  captureSiteStatusSnapshot,
+  invalidateSiteStatusReads,
+  publishSiteStatusPatch,
+  readCurrentSiteStatus,
+} from '../../../helpers/siteStatusRequest';
+import { StatusContext } from '../../../context/Status';
+import {
+  DEFAULT_INVOICE_CONTENT_OPTIONS,
+  parseInvoiceContentOptionsForSave,
+  trimGoSpace,
+} from '../../../components/topup/modals/history/invoiceContentHelper';
 
 export default function SettingsCreditLimit(props) {
   const { t } = useTranslation();
+  const statusContext = useContext(StatusContext);
+  const statusState = Array.isArray(statusContext)
+    ? statusContext[0]
+    : statusContext?.state;
+  const statusDispatch = Array.isArray(statusContext)
+    ? statusContext[1]
+    : statusContext?.dispatch;
   const [loading, setLoading] = useState(false);
   const [inputs, setInputs] = useState({
     QuotaForNewUser: '',
@@ -41,6 +62,7 @@ export default function SettingsCreditLimit(props) {
     InviterRechargeSecondLevelCommissionRate: '',
     InviterCommissionDailyCap: '',
     InvoiceServiceFeeRate: '',
+    InvoiceContentOptions: '',
     'quota_setting.enable_free_model_pre_consume': true,
   });
   const refForm = useRef();
@@ -70,8 +92,41 @@ export default function SettingsCreditLimit(props) {
       })
     : '0';
 
+  const handleRestoreDefaultInvoiceContents = () => {
+    const defaultText = DEFAULT_INVOICE_CONTENT_OPTIONS.join('\n');
+    setInputs((prev) => ({
+      ...prev,
+      InvoiceContentOptions: defaultText,
+    }));
+    refForm.current?.setValue('InvoiceContentOptions', defaultText);
+  };
+
   async function onSubmit() {
     const updateArray = compareObjects(inputs, inputsRow);
+    const hasInvoiceContentChange = updateArray.some(
+      (item) => item.key === 'InvoiceContentOptions',
+    );
+    const hasInvoiceContentField =
+      props.options &&
+      Object.prototype.hasOwnProperty.call(
+        props.options,
+        'InvoiceContentOptions',
+      );
+    let parsedInvoiceContent = null;
+    if (
+      hasInvoiceContentChange ||
+      (hasInvoiceContentField &&
+        trimGoSpace(inputs.InvoiceContentOptions) === '')
+    ) {
+      const parsed = parseInvoiceContentOptionsForSave(
+        inputs.InvoiceContentOptions,
+      );
+      if (parsed.error) {
+        return showError(t(parsed.error));
+      }
+      parsedInvoiceContent = parsed;
+    }
+
     if (!updateArray.length) return showWarning(t('你似乎并没有修改什么'));
 
     const firstLevelRate = Number(inputs.InviterRechargeCommissionRate);
@@ -92,16 +147,75 @@ export default function SettingsCreditLimit(props) {
       );
     }
 
+    const submittedInputs = { ...inputs };
+    let nonInvoiceSucceededCount = 0;
+
+    const triggerBackgroundStatusRefresh = () => {
+      void (async () => {
+        try {
+          const snapshot = await captureSiteStatusSnapshot();
+          const statusRes = await readCurrentSiteStatus(() =>
+            API.get('/api/status', {
+              disableDuplicate: true,
+              skipGlobalLoading: true,
+              skipErrorHandler: true,
+            }),
+          );
+          if (!statusRes) {
+            await applyFreshSiteStatus(null, snapshot, statusDispatch, {
+              persistStatusData: setStatusData,
+              requireCanonical: true,
+            });
+            return;
+          }
+          const statusData = statusRes?.data?.data;
+          if (statusRes?.data?.success && statusData) {
+            await applyFreshSiteStatus(statusData, snapshot, statusDispatch, {
+              persistStatusData: setStatusData,
+              requireCanonical: true,
+            });
+          }
+        } catch {
+          // 静默忽略后台状态刷新异常，不覆盖已落地的配置缓存
+        }
+      })();
+    };
+
+    const syncSavedInvoiceContentOptions = async (parsedContent) => {
+      const canonicalText = parsedContent.canonicalText;
+      setInputs((prev) => ({
+        ...prev,
+        InvoiceContentOptions: canonicalText,
+      }));
+      setInputsRow((prev) => ({
+        ...prev,
+        InvoiceContentOptions: canonicalText,
+      }));
+      refForm.current?.setValue('InvoiceContentOptions', canonicalText);
+
+      await publishSiteStatusPatch(
+        { invoice_content_options: [...parsedContent.options] },
+        statusState?.status,
+        statusDispatch,
+        setStatusData,
+      );
+      triggerBackgroundStatusRefresh();
+    };
+
     const rateKeys = new Set([
       'InviterRechargeCommissionRate',
       'InviterRechargeSecondLevelCommissionRate',
     ]);
     const makeRequest = async (item) => {
+      const isInvoiceContentItem =
+        item.key === 'InvoiceContentOptions' && parsedInvoiceContent !== null;
       let value = '';
-      if (typeof inputs[item.key] === 'boolean') {
-        value = String(inputs[item.key]);
+      if (isInvoiceContentItem) {
+        value = parsedInvoiceContent.canonicalText;
+      } else if (typeof submittedInputs[item.key] === 'boolean') {
+        value = String(submittedInputs[item.key]);
       } else {
-        value = inputs[item.key];
+        value = submittedInputs[item.key];
       }
       const response = await API.put('/api/option/', {
         key: item.key,
@@ -110,6 +224,15 @@ export default function SettingsCreditLimit(props) {
       if (!response?.data?.success) {
         throw new Error(response?.data?.message || t('保存失败，请重试'));
       }
+      if (isInvoiceContentItem) {
+        await syncSavedInvoiceContentOptions(parsedInvoiceContent);
+      } else {
+        setInputsRow((prev) => ({
+          ...prev,
+          [item.key]: submittedInputs[item.key],
+        }));
+        nonInvoiceSucceededCount += 1;
+      }
       return response;
     };
     // 当一级下降、二级上升（或反向）时先保存下降项，避免中间态短暂超过 100%。
@@ -117,22 +240,46 @@ export default function SettingsCreditLimit(props) {
       .filter((item) => rateKeys.has(item.key))
       .sort((left, right) => {
         const leftDelta =
-          Number(inputs[left.key]) - Number(inputsRow[left.key] || 0);
+          Number(submittedInputs[left.key]) - Number(inputsRow[left.key] || 0);
         const rightDelta =
-          Number(inputs[right.key]) - Number(inputsRow[right.key] || 0);
+          Number(submittedInputs[right.key]) -
+          Number(inputsRow[right.key] || 0);
         return leftDelta - rightDelta;
       });
     const otherUpdates = updateArray.filter((item) => !rateKeys.has(item.key));
-    setLoading(true);
-    try {
+    const runRateUpdates = async () => {
       for (const item of rateUpdates) {
         await makeRequest(item);
       }
-      await Promise.all(otherUpdates.map(makeRequest));
+    };
+    setLoading(true);
+    try {
+      const settled = await Promise.allSettled([
+        ...(rateUpdates.length > 0 ? [runRateUpdates()] : []),
+        ...otherUpdates.map((item) => makeRequest(item)),
+      ]);
+      if (nonInvoiceSucceededCount > 0) {
+        invalidateSiteStatusReads();
+        triggerBackgroundStatusRefresh();
+      }
+      const firstRejected = settled.find(
+        (entry) => entry.status === 'rejected',
+      );
+      if (firstRejected) {
+        const error = firstRejected.reason;
+        const rawMessage =
+          error?.response?.data?.message ||
+          error?.message ||
+          '保存失败，请重试';
+        showError(t(rawMessage));
+        return;
+      }
       showSuccess(t('保存成功'));
-      props.refresh();
+      props.refresh?.();
     } catch (error) {
-      showError(error?.message || t('保存失败，请重试'));
+      const rawMessage =
+        error?.response?.data?.message || error?.message || '保存失败，请重试';
+      showError(t(rawMessage));
     } finally {
       setLoading(false);
     }
@@ -148,9 +295,12 @@ export default function SettingsCreditLimit(props) {
     if (currentInputs.InviterRechargeSecondLevelCommissionRate === undefined) {
       currentInputs.InviterRechargeSecondLevelCommissionRate = '0';
     }
+    if (currentInputs.InvoiceContentOptions === undefined) {
+      currentInputs.InvoiceContentOptions = '';
+    }
     setInputs(currentInputs);
     setInputsRow(structuredClone(currentInputs));
-    refForm.current.setValues(currentInputs);
+    refForm.current?.setValues(currentInputs);
   }, [props.options]);
   return (
     <>
@@ -171,10 +321,10 @@ export default function SettingsCreditLimit(props) {
                   suffix={'Token'}
                   placeholder={''}
                   onChange={(value) =>
-                    setInputs({
-                      ...inputs,
+                    setInputs((prev) => ({
+                      ...prev,
                       QuotaForNewUser: String(value),
-                    })
+                    }))
                   }
                 />
               </Col>
@@ -188,10 +338,10 @@ export default function SettingsCreditLimit(props) {
                   extraText={t('请求结束后多退少补')}
                   placeholder={''}
                   onChange={(value) =>
-                    setInputs({
-                      ...inputs,
+                    setInputs((prev) => ({
+                      ...prev,
                       PreConsumedQuota: String(value),
-                    })
+                    }))
                   }
                 />
               </Col>
@@ -205,10 +355,10 @@ export default function SettingsCreditLimit(props) {
                   extraText={''}
                   placeholder={t('例如：2000')}
                   onChange={(value) =>
-                    setInputs({
-                      ...inputs,
+                    setInputs((prev) => ({
+                      ...prev,
                       QuotaForInviter: String(value),
-                    })
+                    }))
                   }
                 />
               </Col>
@@ -224,10 +374,10 @@ export default function SettingsCreditLimit(props) {
                   extraText={''}
                   placeholder={t('例如：1000')}
                   onChange={(value) =>
-                    setInputs({
-                      ...inputs,
+                    setInputs((prev) => ({
+                      ...prev,
                       QuotaForInvitee: String(value),
-                    })
+                    }))
                   }
                 />
               </Col>
@@ -246,10 +396,10 @@ export default function SettingsCreditLimit(props) {
                   )}
                   placeholder={t('例如：0.1')}
                   onChange={(value) =>
-                    setInputs({
-                      ...inputs,
+                    setInputs((prev) => ({
+                      ...prev,
                       InviterRechargeCommissionRate: String(value),
-                    })
+                    }))
                   }
                 />
               </Col>
@@ -268,10 +418,10 @@ export default function SettingsCreditLimit(props) {
                   )}
                   placeholder={t('例如：0.05')}
                   onChange={(value) =>
-                    setInputs({
-                      ...inputs,
+                    setInputs((prev) => ({
+                      ...prev,
                       InviterRechargeSecondLevelCommissionRate: String(value),
-                    })
+                    }))
                   }
                 />
               </Col>
@@ -285,10 +435,10 @@ export default function SettingsCreditLimit(props) {
                   extraText={t('0 表示不限制')}
                   placeholder={t('例如：500000')}
                   onChange={(value) =>
-                    setInputs({
-                      ...inputs,
+                    setInputs((prev) => ({
+                      ...prev,
                       InviterCommissionDailyCap: String(value),
-                    })
+                    }))
                   }
                 />
               </Col>
@@ -307,12 +457,40 @@ export default function SettingsCreditLimit(props) {
                   )}
                   placeholder={t('例如：0.01')}
                   onChange={(value) =>
-                    setInputs({
-                      ...inputs,
+                    setInputs((prev) => ({
+                      ...prev,
                       InvoiceServiceFeeRate: String(value),
-                    })
+                    }))
                   }
                 />
+              </Col>
+            </Row>
+            <Row gutter={16}>
+              <Col span={24}>
+                <Form.TextArea
+                  label={t('可选开票类目')}
+                  field={'InvoiceContentOptions'}
+                  autosize={{ minRows: 3, maxRows: 8 }}
+                  placeholder={DEFAULT_INVOICE_CONTENT_OPTIONS.join('\n')}
+                  extraText={t(
+                    '每行一项，第一行为默认选中项；保存时自动去空去重，至少保留 1 项',
+                  )}
+                  onChange={(value) =>
+                    setInputs((prev) => ({
+                      ...prev,
+                      InvoiceContentOptions: String(value ?? ''),
+                    }))
+                  }
+                />
+                <div style={{ marginBottom: 12 }}>
+                  <Button
+                    size='small'
+                    theme='outline'
+                    onClick={handleRestoreDefaultInvoiceContents}
+                  >
+                    {t('恢复默认类目')}
+                  </Button>
+                </div>
               </Col>
             </Row>
             <Row>
@@ -322,10 +500,10 @@ export default function SettingsCreditLimit(props) {
                   field={'InviterCommissionEnabled'}
                   extraText={t('仅统计成功充值订单，注册赠送额度不计入返佣')}
                   onChange={(value) =>
-                    setInputs({
-                      ...inputs,
+                    setInputs((prev) => ({
+                      ...prev,
                       InviterCommissionEnabled: value,
-                    })
+                    }))
                   }
                 />
               </Col>
@@ -339,10 +517,10 @@ export default function SettingsCreditLimit(props) {
                     '开启后，对免费模型（倍率为0，或者价格为0）的模型也会预消耗额度',
                   )}
                   onChange={(value) =>
-                    setInputs({
-                      ...inputs,
+                    setInputs((prev) => ({
+                      ...prev,
                       'quota_setting.enable_free_model_pre_consume': value,
-                    })
+                    }))
                   }
                 />
               </Col>

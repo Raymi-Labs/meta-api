@@ -12,6 +12,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -47,6 +48,7 @@ func TestSyncInvoicePaymentRefs_IdempotentAndRedactsWarnings(t *testing.T) {
 	topup := &model.TopUp{UserId: user.Id, Amount: 100, Money: 88, PaidMoney: 88, PaidCurrency: "CNY", TradeNo: "REF-ADMIN-001", PaymentMethod: "alipay", PaymentProvider: model.PaymentProviderEpay, Status: common.TopUpStatusSuccess}
 	require.NoError(t, topup.Insert())
 	request, err := model.CreateInvoiceRequest(user.Id, model.CreateInvoiceRequestInput{
+		InvoiceContent: operation_setting.DefaultInvoiceContentOptions()[0],
 		TitleType:      model.InvoiceTitleTypeCompany,
 		Title:          "测试公司",
 		TaxNumber:      "TAX-REF",
@@ -156,6 +158,7 @@ func TestSyncInvoicePaymentRefs_PartialFailureWarningIsSafe(t *testing.T) {
 	require.NoError(t, good.Insert())
 	require.NoError(t, bad.Insert())
 	request, err := model.CreateInvoiceRequest(user.Id, model.CreateInvoiceRequestInput{
+		InvoiceContent: operation_setting.DefaultInvoiceContentOptions()[0],
 		TitleType:      model.InvoiceTitleTypeCompany,
 		Title:          "测试公司",
 		TaxNumber:      "TAX-PARTIAL",
@@ -190,7 +193,8 @@ func TestSyncInvoicePaymentRefs_ManualTransferWarning(t *testing.T) {
 	require.NoError(t, model.DB.AutoMigrate(&model.InvoiceRequest{}, &model.InvoiceRequestItem{}, &model.InvoiceRequestProductItem{}))
 	user := createTopupCallbackTestUser(t, "invoice-ref-manual")
 	request, err := model.CreateInvoiceRequest(user.Id, model.CreateInvoiceRequestInput{
-		TitleType: model.InvoiceTitleTypeCompany, Title: "测试公司", TaxNumber: "TAX-MANUAL", Email: "manual@example.com", NeedDetailBill: true,
+		InvoiceContent: operation_setting.DefaultInvoiceContentOptions()[0],
+		TitleType:      model.InvoiceTitleTypeCompany, Title: "测试公司", TaxNumber: "TAX-MANUAL", Email: "manual@example.com", NeedDetailBill: true,
 		ManualTransactions: []model.InvoiceManualTransactionInput{{TradeNo: "BANK-MANUAL", PayerName: "付款方", PayeeName: model.InvoiceManualTransferPayeeName, TransferBankName: "银行", Money: 100, PaidAt: common.GetTimestamp() - 1}},
 	})
 	require.NoError(t, err)

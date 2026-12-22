@@ -82,6 +82,7 @@ type InvoiceRequest struct {
 	Id                      int     `json:"id"`
 	UserId                  int     `json:"user_id" gorm:"index;not null"`
 	InvoiceType             string  `json:"invoice_type" gorm:"type:varchar(16);not null;default:'normal'"`
+	InvoiceContent          string  `json:"invoice_content" gorm:"type:varchar(128);not null;default:''"`
 	TitleType               string  `json:"title_type" gorm:"type:varchar(16);not null;default:'personal'"`
 	Title                   string  `json:"title" gorm:"type:varchar(128);not null;default:''"`
 	TaxNumber               string  `json:"tax_number" gorm:"type:varchar(64);not null;default:''"`
@@ -192,6 +193,7 @@ type InvoiceProductItemInput struct {
 
 type CreateInvoiceRequestInput struct {
 	InvoiceType             string
+	InvoiceContent          string
 	TitleType               string
 	Title                   string
 	TaxNumber               string
@@ -384,6 +386,7 @@ func CreateInvoiceRequest(userID int, input CreateInvoiceRequestInput) (*Invoice
 		request = InvoiceRequest{
 			UserId:                  userID,
 			InvoiceType:             input.InvoiceType,
+			InvoiceContent:          input.InvoiceContent,
 			TitleType:               input.TitleType,
 			Title:                   input.Title,
 			TaxNumber:               input.TaxNumber,
@@ -591,6 +594,7 @@ func RejectInvoiceRequest(id int, reviewerUserID int, adminRemark string) (*Invo
 
 func normalizeCreateInvoiceInput(input CreateInvoiceRequestInput) CreateInvoiceRequestInput {
 	input.InvoiceType = normalizeInvoiceType(input.InvoiceType)
+	input.InvoiceContent = strings.TrimSpace(input.InvoiceContent)
 	input.TitleType = normalizeInvoiceTitleType(input.TitleType)
 	if input.InvoiceType == InvoiceTypeSpecial {
 		input.TitleType = InvoiceTitleTypeCompany
@@ -625,6 +629,12 @@ func normalizeCreateInvoiceInput(input CreateInvoiceRequestInput) CreateInvoiceR
 }
 
 func validateCreateInvoiceInput(input CreateInvoiceRequestInput) error {
+	if input.InvoiceContent == "" {
+		return errors.New("请选择开票类目")
+	}
+	if !operation_setting.IsAllowedInvoiceContent(input.InvoiceContent) {
+		return errors.New("所选开票类目无效或已停用，请刷新后重新选择")
+	}
 	hasOrders := len(input.Orders) > 0
 	hasManualTransfers := len(input.ManualTransactions) > 0
 	if !hasOrders && !hasManualTransfers {

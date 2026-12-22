@@ -263,3 +263,14 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+.invoice-content-tag,
+.invoice-content-tag .semi-tag-content {
+  white-space: normal;
+  height: auto;
+  max-width: 100%;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.4;
+}

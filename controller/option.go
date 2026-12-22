@@ -145,6 +145,7 @@ func UpdateOption(c *gin.Context) {
 		})
 		return
 	}
+	rawValue := option.Value
 	switch option.Value.(type) {
 	case bool:
 		option.Value = common.Interface2String(option.Value.(bool))
@@ -238,6 +239,18 @@ func UpdateOption(c *gin.Context) {
 		}
 	}
 	switch option.Key {
+	case operation_setting.InvoiceContentOptionsKey:
+		raw, ok := rawValue.(string)
+		if !ok {
+			common.ApiErrorMsg(c, "开票类目配置必须是文本")
+			return
+		}
+		_, canonical, err := operation_setting.ParseAndValidateInvoiceContentOptions(raw)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		option.Value = canonical
 	case "GitHubOAuthEnabled":
 		if option.Value == "true" && common.GitHubClientId == "" {
 			c.JSON(http.StatusOK, gin.H{

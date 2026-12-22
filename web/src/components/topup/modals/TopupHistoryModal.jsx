@@ -33,9 +33,16 @@ import {
   IllustrationNoResult,
   IllustrationNoResultDark,
 } from '@douyinfe/semi-illustrations';
-import { API, renderQuota } from '../../../helpers';
+import { API, renderQuota, setStatusData } from '../../../helpers';
+import {
+  applyFreshSiteStatus,
+  captureSiteStatusSnapshot,
+  parseCachedSiteStatus,
+  readRawSiteStatus,
+} from '../../../helpers/siteStatusRequest';
 import { isAdmin } from '../../../helpers/utils';
 import { getQuotaPerUnit } from '../../../helpers/quota';
+import { StatusContext } from '../../../context/Status';
 import {
   openInvoicePdf,
   renderInvoicePdf,
@@ -80,6 +87,17 @@ import RiskCasesTab from './history/RiskCasesTab';
 import WithdrawalsTab from './history/WithdrawalsTab';
 import InvoiceDetailModal from './history/InvoiceDetailModal';
 import InvoiceApplyModal from './history/InvoiceApplyModal';
+import {
+  DEFAULT_INVOICE_CONTENT_OPTIONS,
+  MAX_TICKET_DESIRED_CATEGORY_RUNES,
+  MAX_TICKET_SCENARIO_RUNES,
+  buildInvoiceCategoryTicketPayload,
+  normalizeInvoiceContentOptions,
+  sanitizeMultiLineBody,
+  sanitizeSingleLine,
+  sliceRunes,
+  trimGoSpace,
+} from './history/invoiceContentHelper';
 import {
   InvoiceReviewModal,
   InvoiceResendModal,
@@ -196,10 +214,32 @@ function createManualInvoiceTransaction() {
   };
 }
 
-function createEmptyInvoiceForm() {
+function resolveCachedInvoiceContentOptions(contextStatus) {
+  const cached = parseCachedSiteStatus();
+  if (
+    Array.isArray(cached?.invoice_content_options) &&
+    cached.invoice_content_options.length
+  ) {
+    return normalizeInvoiceContentOptions(cached.invoice_content_options);
+  }
+  if (
+    Array.isArray(contextStatus?.invoice_content_options) &&
+    contextStatus.invoice_content_options.length > 0
+  ) {
+    return normalizeInvoiceContentOptions(
+      contextStatus.invoice_content_options,
+    );
+  }
+  return [...DEFAULT_INVOICE_CONTENT_OPTIONS];
+}
+
+function createEmptyInvoiceForm(
+  defaultInvoiceContent = DEFAULT_INVOICE_CONTENT_OPTIONS[0],
+) {
   return {
     sourceType: 'system_order',
     invoiceType: 'normal',
+    invoiceContent: defaultInvoiceContent || DEFAULT_INVOICE_CONTENT_OPTIONS[0],
     titleType: 'company',
     title: '',
     taxNumber: '',
@@ -273,12 +313,19 @@ function getInvoiceTypeLabel(invoiceType) {
 }
 
 function buildInvoiceTitleCopyText(record) {
-  return [
+  const invoiceContent = trimGoSpace(record?.invoice_content);
+  const lines = [
     invoiceText`发票类型：${getInvoiceTypeLabel(record?.invoice_type)}`,
+  ];
+  if (invoiceContent) {
+    lines.push(invoiceText`开票类目：${invoiceContent}`);
+  }
+  lines.push(
     invoiceText`单位名称：${record?.title || '-'}`,
     invoiceText`税号：${record?.tax_number || '-'}`,
     invoiceText`申请金额：${formatMoney(record?.total_money)}`,
-  ].join('\n');
+  );
+  return lines.join('\n');
 }
 
 function getInvoicePaymentLabel(paymentMethod) {
@@ -941,6 +988,13 @@ const TopupHistoryModal = ({
   initialTab = 'records',
 }) => {
   const [userState] = useContext(UserContext);
+  const statusContext = useContext(StatusContext);
+  const statusState = Array.isArray(statusContext)
+    ? statusContext[0]
+    : statusContext?.state;
+  const statusDispatch = Array.isArray(statusContext)
+    ? statusContext[1]
+    : statusContext?.dispatch;
   const eligibleRequest = useLatestRequestGuard();
   const preferredInvoiceOrder = useRef(null);
   const dashboardRequest = useLatestRequestGuard();
@@ -974,7 +1028,33 @@ const TopupHistoryModal = ({
   const [eligibleInvoiceLoading, setEligibleInvoiceLoading] = useState(false);
   const [eligibleInvoiceError, setEligibleInvoiceError] = useState(false);
   const [selectedInvoiceOrderKeys, setSelectedInvoiceOrderKeys] = useState([]);
-  const [invoiceForm, setInvoiceForm] = useState(createEmptyInvoiceForm);
+  const [invoiceContentOptions, setInvoiceContentOptions] = useState(() =>
+    resolveCachedInvoiceContentOptions(statusState?.status),
+  );
+  const invoiceContentOptionsRef = useRef(invoiceContentOptions);
+  invoiceContentOptionsRef.current = invoiceContentOptions;
+  const statusRefreshRef = useRef(null);
+  const lastStatusRawRef = useRef(null);
+  const invoiceContentTouchedRef = useRef(false);
+  const invoiceApplyVisibleRef = useRef(false);
+  invoiceApplyVisibleRef.current = invoiceApplyVisible;
+  const [invoiceContentInvalidated, setInvoiceContentInvalidated] =
+    useState(false);
+  const categoryTicketReqSeqRef = useRef(0);
+  const [categoryTicketVisible, setCategoryTicketVisible] = useState(false);
+  const [categoryTicketSubmitting, setCategoryTicketSubmitting] =
+    useState(false);
+  const [categoryTicketError, setCategoryTicketError] = useState('');
+  const [createdCategoryTicket, setCreatedCategoryTicket] = useState(null);
+  const [categoryTicketForm, setCategoryTicketForm] = useState({
+    desiredCategory: '',
+    scenarioDescription: '',
+  });
+  const [invoiceForm, setInvoiceForm] = useState(() =>
+    createEmptyInvoiceForm(invoiceContentOptions[0]),
+  );
+  const invoiceContentValueRef = useRef(invoiceForm.invoiceContent);
+  invoiceContentValueRef.current = invoiceForm.invoiceContent;
   const [invoiceSubmitting, setInvoiceSubmitting] = useState(false);
   const [invoiceReviewState, setInvoiceReviewState] = useState({
     visible: false,
@@ -1107,6 +1187,8 @@ const TopupHistoryModal = ({
     invoiceMounted.current = true;
     return () => {
       invoiceMounted.current = false;
+      statusRefreshRef.current?.controller.abort();
+      statusRefreshRef.current = null;
       for (const poller of pollers.values()) window.clearTimeout(poller.timer);
       pollers.clear();
       const toastIds = [...notices.values()].map((notice) => notice.toastId);
@@ -1490,25 +1572,199 @@ const TopupHistoryModal = ({
     }
   };
 
+  const reconcileInvoiceContentWithOptions = (nextOptions) => {
+    const fallback = nextOptions[0] || DEFAULT_INVOICE_CONTENT_OPTIONS[0];
+    if (!invoiceContentTouchedRef.current) {
+      invoiceContentValueRef.current = fallback;
+      setInvoiceContentInvalidated(false);
+      setInvoiceForm((prev) =>
+        prev.invoiceContent === fallback
+          ? prev
+          : { ...prev, invoiceContent: fallback },
+      );
+      return;
+    }
+
+    const current = invoiceContentValueRef.current;
+    if (current && nextOptions.includes(current)) {
+      return;
+    }
+    if (current && !nextOptions.includes(current)) {
+      invoiceContentValueRef.current = '';
+      setInvoiceForm((prev) =>
+        prev.invoiceContent === '' ? prev : { ...prev, invoiceContent: '' },
+      );
+      if (invoiceApplyVisibleRef.current) {
+        setInvoiceContentInvalidated(true);
+        Toast.warning({
+          content: t('原选开票类目已停用，请重新选择开票类目'),
+        });
+      }
+    }
+  };
+
+  const applyNextInvoiceContentOptions = (nextOptions) => {
+    invoiceContentOptionsRef.current = nextOptions;
+    setInvoiceContentOptions(nextOptions);
+    reconcileInvoiceContentWithOptions(nextOptions);
+  };
+
+  // The storage event is asynchronous. Read the current value again just
+  // before posting, including when a fee confirmation has been open for a while.
+  const syncCachedInvoiceOptions = () => {
+    const raw = readRawSiteStatus();
+    if (raw === lastStatusRawRef.current) return false;
+    lastStatusRawRef.current = raw;
+    const options = parseCachedSiteStatus(raw)?.invoice_content_options;
+    if (!Array.isArray(options) || !options.length) return false;
+    const next = normalizeInvoiceContentOptions(options);
+    if (
+      JSON.stringify(next) === JSON.stringify(invoiceContentOptionsRef.current)
+    )
+      return false;
+    applyNextInvoiceContentOptions(next);
+    return true;
+  };
+
+  useEffect(() => {
+    const ctxOptions = statusState?.status?.invoice_content_options;
+    if (Array.isArray(ctxOptions) && ctxOptions.length > 0) {
+      applyNextInvoiceContentOptions(
+        normalizeInvoiceContentOptions(ctxOptions),
+      );
+    }
+  }, [statusState?.status?.invoice_content_options]);
+
+  useEffect(() => {
+    if (!invoiceApplyVisible) return;
+    const onStorage = (event) => {
+      if (event.key === 'status') syncCachedInvoiceOptions();
+    };
+    window.addEventListener('storage', onStorage);
+    syncCachedInvoiceOptions();
+    return () => window.removeEventListener('storage', onStorage);
+  }, [invoiceApplyVisible]);
+
+  const refreshInvoiceContentOptions = () => {
+    statusRefreshRef.current?.controller.abort();
+    const controller = new AbortController();
+    const { signal } = controller;
+    const refresh = { controller, failed: false };
+    statusRefreshRef.current = refresh;
+    // Wake waiters even if an adapter never settles its aborted request.
+    const cancelled = new Promise((resolve) => {
+      signal.addEventListener('abort', () => resolve(null), { once: true });
+    });
+    const load = async () => {
+      try {
+        const snapshot = await captureSiteStatusSnapshot();
+        if (signal.aborted) return;
+        const res = await API.get('/api/status', {
+          disableDuplicate: true,
+          skipGlobalLoading: true,
+          skipErrorHandler: true,
+          signal,
+          timeout: 15000,
+        });
+        if (signal.aborted) return;
+        if (!res?.data?.success || !res.data.data) {
+          throw new Error(res?.data?.message || '');
+        }
+        const outcome = await applyFreshSiteStatus(
+          res.data.data,
+          snapshot,
+          statusDispatch,
+          {
+            persistStatusData: setStatusData,
+            requireCanonical: true,
+            signal,
+          },
+        );
+        if (signal.aborted) return;
+        const options = outcome.status?.invoice_content_options;
+        if (!Array.isArray(options) || !options.length) throw new Error();
+        lastStatusRawRef.current = readRawSiteStatus();
+        applyNextInvoiceContentOptions(normalizeInvoiceContentOptions(options));
+        return { ok: true };
+      } catch (error) {
+        if (signal.aborted) return;
+        refresh.failed = true;
+        return {
+          ok: false,
+          message: error?.response?.data?.message || error?.message,
+        };
+      }
+    };
+    refresh.result = Promise.race([load(), cancelled]);
+    return refresh;
+  };
+
   const openInvoiceApplyModal = async (record = null) => {
     preferredInvoiceOrder.current = record;
-    setInvoiceForm(createEmptyInvoiceForm());
+    invoiceContentTouchedRef.current = false;
+    lastStatusRawRef.current = readRawSiteStatus();
+    categoryTicketReqSeqRef.current += 1;
+    const initialOptions = resolveCachedInvoiceContentOptions(
+      statusState?.status,
+    );
+    invoiceContentOptionsRef.current = initialOptions;
+    setInvoiceContentOptions(initialOptions);
+    setInvoiceContentInvalidated(false);
+    setCategoryTicketVisible(false);
+    setCategoryTicketSubmitting(false);
+    setCategoryTicketError('');
+    setCreatedCategoryTicket(null);
+    setCategoryTicketForm({
+      desiredCategory: '',
+      scenarioDescription: '',
+    });
+    const initialForm = createEmptyInvoiceForm(initialOptions[0]);
+    invoiceContentValueRef.current = initialForm.invoiceContent;
+    setInvoiceForm(initialForm);
     setSelectedInvoiceOrderKeys(record ? [getInvoiceOrderKey(record)] : []);
+    invoiceApplyVisibleRef.current = true;
     setInvoiceApplyVisible(true);
+    refreshInvoiceContentOptions();
     await loadEligibleInvoiceOrders();
   };
 
   const closeInvoiceApplyModal = () => {
     eligibleRequest.createRequestId();
+    statusRefreshRef.current?.controller.abort();
+    statusRefreshRef.current = null;
+    categoryTicketReqSeqRef.current += 1;
+    invoiceContentTouchedRef.current = false;
+    invoiceApplyVisibleRef.current = false;
     preferredInvoiceOrder.current = null;
+    setInvoiceContentInvalidated(false);
+    setCategoryTicketVisible(false);
+    setCategoryTicketSubmitting(false);
+    setCategoryTicketError('');
+    setCreatedCategoryTicket(null);
+    setCategoryTicketForm({
+      desiredCategory: '',
+      scenarioDescription: '',
+    });
     setInvoiceApplyVisible(false);
     setSelectedInvoiceOrderKeys([]);
     setEligibleInvoiceOrders([]);
-    setInvoiceForm(createEmptyInvoiceForm());
+    const resetForm = createEmptyInvoiceForm(
+      invoiceContentOptionsRef.current[0],
+    );
+    invoiceContentValueRef.current = resetForm.invoiceContent;
+    setInvoiceForm(resetForm);
   };
 
   const handleInvoiceFormChange = (key, value) => {
+    if (key === 'invoiceContent') {
+      invoiceContentTouchedRef.current = true;
+      invoiceContentValueRef.current = value;
+      setInvoiceContentInvalidated(false);
+    }
     setInvoiceForm((prev) => {
+      if (key === 'invoiceContent' && prev.invoiceContent === value) {
+        return prev;
+      }
       const next = {
         ...prev,
         [key]: value,
@@ -1518,6 +1774,181 @@ const TopupHistoryModal = ({
       }
       return next;
     });
+  };
+
+  const handleInvoiceContentSelect = (value) => {
+    handleInvoiceFormChange('invoiceContent', value);
+  };
+
+  const openCategoryTicketModal = () => {
+    setCategoryTicketError('');
+    setCategoryTicketVisible(true);
+  };
+
+  const closeCategoryTicketModal = () => {
+    if (categoryTicketSubmitting) return;
+    categoryTicketReqSeqRef.current += 1;
+    setCategoryTicketVisible(false);
+    setCategoryTicketError('');
+    setCategoryTicketForm({
+      desiredCategory: '',
+      scenarioDescription: '',
+    });
+  };
+
+  const handleCategoryTicketFieldChange = (field, value) => {
+    setCategoryTicketError('');
+    setCategoryTicketForm((prev) => ({
+      ...prev,
+      [field]: value,
+    }));
+  };
+
+  const submitCategoryTicket = async () => {
+    if (categoryTicketSubmitting) return;
+    const sanitizedDesired = sanitizeSingleLine(
+      categoryTicketForm.desiredCategory,
+    );
+    const cleanScenario = sliceRunes(
+      sanitizeMultiLineBody(categoryTicketForm.scenarioDescription),
+      MAX_TICKET_SCENARIO_RUNES,
+    );
+    if (!sanitizedDesired) {
+      const msg = t('请填写期望开票类目');
+      setCategoryTicketError(msg);
+      Toast.error({ content: msg });
+      return;
+    }
+    if (
+      Array.from(sanitizedDesired).length > MAX_TICKET_DESIRED_CATEGORY_RUNES
+    ) {
+      const msg = t('单个开票类目不能超过 128 个字符');
+      setCategoryTicketError(msg);
+      Toast.error({ content: msg });
+      return;
+    }
+    const cleanDesired = sanitizedDesired;
+
+    const reqSeq = ++categoryTicketReqSeqRef.current;
+    if (statusRefreshRef.current?.failed) refreshInvoiceContentOptions();
+    setCategoryTicketSubmitting(true);
+    setCategoryTicketError('');
+    while (statusRefreshRef.current) {
+      const refresh = statusRefreshRef.current;
+      const result = await refresh.result;
+      if (!invoiceMounted.current || reqSeq !== categoryTicketReqSeqRef.current)
+        return;
+      if (refresh !== statusRefreshRef.current) continue;
+      if (!result?.ok) {
+        const message = t(result?.message || '刷新开票类目失败，请稍后重试');
+        setCategoryTicketError(message);
+        setCategoryTicketSubmitting(false);
+        Toast.error({ content: message });
+        return;
+      }
+      break;
+    }
+
+    syncCachedInvoiceOptions();
+    const latestOptions = invoiceContentOptionsRef.current;
+    if (latestOptions.includes(cleanDesired)) {
+      invoiceContentTouchedRef.current = true;
+      invoiceContentValueRef.current = cleanDesired;
+      setInvoiceContentInvalidated(false);
+      setInvoiceForm((prev) => ({
+        ...prev,
+        invoiceContent: cleanDesired,
+      }));
+      setCategoryTicketSubmitting(false);
+      setCategoryTicketVisible(false);
+      setCategoryTicketError('');
+      setCategoryTicketForm({
+        desiredCategory: '',
+        scenarioDescription: '',
+      });
+      Toast.info({
+        content: t('该开票类目已在可选列表中，已为您直接选中'),
+      });
+      return;
+    }
+
+    if (!cleanScenario) {
+      setCategoryTicketSubmitting(false);
+      const msg = t('请填写报销或使用场景说明');
+      setCategoryTicketError(msg);
+      Toast.error({ content: msg });
+      return;
+    }
+
+    const isManual = invoiceForm.sourceType === 'manual_transfer';
+    const currentFormSnapshot = {
+      ...invoiceForm,
+      invoiceContent: invoiceContentValueRef.current,
+    };
+    const payload = buildInvoiceCategoryTicketPayload({
+      desiredCategory: cleanDesired,
+      scenarioDescription: cleanScenario,
+      invoiceForm: currentFormSnapshot,
+      selectedOrderCount: isManual
+        ? invoiceForm.manualTransactions.length
+        : selectedInvoiceOrders.length,
+      totalMoneyText: formatMoney(invoiceApplySummary.money),
+      invoiceTypeLabel: invoiceForm.invoiceType === 'special' ? '专票' : '普票',
+      titleTypeLabel: invoiceForm.titleType === 'personal' ? '个人' : '企业',
+      sourceTypeLabel: isManual ? '转账' : '平台订单',
+    });
+
+    try {
+      const res = await API.post('/api/ticket', payload, {
+        skipErrorHandler: true,
+      });
+      if (
+        !invoiceMounted.current ||
+        reqSeq !== categoryTicketReqSeqRef.current
+      ) {
+        return;
+      }
+      const { success, message, data } = res?.data || {};
+      if (!success) {
+        const rawMessage = message || '创建工单失败，请稍后重试';
+        const displayMessage = t(rawMessage);
+        setCategoryTicketError(displayMessage);
+        Toast.error({ content: displayMessage });
+        return;
+      }
+      setCreatedCategoryTicket({
+        id: data?.id,
+        categoryName: cleanDesired,
+      });
+      setCategoryTicketVisible(false);
+      setCategoryTicketError('');
+      setCategoryTicketForm({
+        desiredCategory: '',
+        scenarioDescription: '',
+      });
+      Toast.success({ content: t('新增开票类目申请已提交') });
+    } catch (error) {
+      if (
+        !invoiceMounted.current ||
+        reqSeq !== categoryTicketReqSeqRef.current
+      ) {
+        return;
+      }
+      const rawMessage =
+        error?.response?.data?.message ||
+        error?.message ||
+        '创建工单失败，请稍后重试';
+      const displayMessage = t(rawMessage);
+      setCategoryTicketError(displayMessage);
+      Toast.error({ content: displayMessage });
+    } finally {
+      if (
+        invoiceMounted.current &&
+        reqSeq === categoryTicketReqSeqRef.current
+      ) {
+        setCategoryTicketSubmitting(false);
+      }
+    }
   };
 
   const handleInvoiceSourceChange = (value) => {
@@ -1609,21 +2040,32 @@ const TopupHistoryModal = ({
   const invoiceServiceFeeRate = useMemo(() => {
     try {
       const status = JSON.parse(localStorage.getItem('status') || '{}');
-      const rate = Number(status?.invoice_service_fee_rate || 0);
+      const raw =
+        status?.invoice_service_fee_rate ??
+        statusState?.status?.invoice_service_fee_rate ??
+        0;
+      const rate = Number(raw);
       return Number.isFinite(rate) && rate > 0 ? rate : 0;
     } catch {
-      return 0;
+      const rate = Number(statusState?.status?.invoice_service_fee_rate || 0);
+      return Number.isFinite(rate) && rate > 0 ? rate : 0;
     }
-  }, [visible]);
+  }, [
+    visible,
+    invoiceApplyVisible,
+    statusState?.status?.invoice_service_fee_rate,
+  ]);
   const invoicePrice = useMemo(() => {
     try {
       const status = JSON.parse(localStorage.getItem('status') || '{}');
-      const p = Number(status?.price || 0);
+      const raw = status?.price ?? statusState?.status?.price ?? 0;
+      const p = Number(raw);
       return Number.isFinite(p) && p > 0 ? p : 0;
     } catch {
-      return 0;
+      const p = Number(statusState?.status?.price || 0);
+      return Number.isFinite(p) && p > 0 ? p : 0;
     }
-  }, [visible]);
+  }, [visible, invoiceApplyVisible, statusState?.status?.price]);
   const estimatedInvoiceFeeQuota = useMemo(() => {
     if (
       invoiceServiceFeeRate <= 0 ||
@@ -1643,6 +2085,10 @@ const TopupHistoryModal = ({
   const submitInvoiceRequest = async () => {
     const form = {
       invoiceType: invoiceForm.invoiceType || 'normal',
+      invoiceContent:
+        typeof invoiceForm.invoiceContent === 'string'
+          ? invoiceForm.invoiceContent
+          : '',
       titleType: invoiceForm.titleType,
       title: invoiceForm.title.trim(),
       taxNumber: invoiceForm.taxNumber.trim(),
@@ -1661,6 +2107,23 @@ const TopupHistoryModal = ({
     }
     if (invoiceAmountBelowMinimum) {
       Toast.error({ content: t('每次发票申请金额合计最低为人民币 20 元') });
+      return;
+    }
+    if (!form.invoiceContent) {
+      Toast.error({
+        content: t(
+          invoiceContentInvalidated
+            ? '原选开票类目已停用，请重新选择开票类目'
+            : '请选择开票类目',
+        ),
+      });
+      return;
+    }
+    if (!invoiceContentOptionsRef.current.includes(form.invoiceContent)) {
+      Toast.error({
+        content: t('所选开票类目无效或已停用，请刷新后重新选择'),
+      });
+      refreshInvoiceContentOptions();
       return;
     }
     const manualTransactions = invoiceForm.manualTransactions.map((item) => ({
@@ -1718,10 +2181,44 @@ const TopupHistoryModal = ({
     }
 
     const doSubmit = async () => {
+      if (!invoiceMounted.current || !invoiceApplyVisibleRef.current) {
+        return;
+      }
+      if (syncCachedInvoiceOptions() && !invoiceContentValueRef.current) return;
+      const latestContent =
+        typeof invoiceContentValueRef.current === 'string'
+          ? invoiceContentValueRef.current
+          : '';
+      const latestAllowedOptions = invoiceContentOptionsRef.current;
+      if (
+        !latestContent ||
+        latestContent !== form.invoiceContent ||
+        !Array.isArray(latestAllowedOptions) ||
+        !latestAllowedOptions.includes(form.invoiceContent)
+      ) {
+        if (
+          latestContent &&
+          (!Array.isArray(latestAllowedOptions) ||
+            !latestAllowedOptions.includes(latestContent) ||
+            latestContent !== form.invoiceContent)
+        ) {
+          invoiceContentTouchedRef.current = true;
+          invoiceContentValueRef.current = '';
+          setInvoiceForm((prev) =>
+            prev.invoiceContent === '' ? prev : { ...prev, invoiceContent: '' },
+          );
+        }
+        setInvoiceContentInvalidated(true);
+        Toast.warning({
+          content: t('原选开票类目已停用，请重新选择开票类目'),
+        });
+        return;
+      }
       setInvoiceSubmitting(true);
       try {
         const res = await API.post('/api/user/invoices', {
           invoice_type: form.invoiceType,
+          invoice_content: form.invoiceContent,
           title_type: form.titleType,
           title: form.title,
           tax_number: form.taxNumber,
@@ -1748,6 +2245,7 @@ const TopupHistoryModal = ({
         const { success, message, data } = res.data || {};
         if (!success) {
           Toast.error({ content: t(message || '提交发票申请失败') });
+          refreshInvoiceContentOptions();
           return;
         }
         Toast.success({ content: t('发票申请已提交') });
@@ -1768,6 +2266,7 @@ const TopupHistoryModal = ({
               '提交发票申请失败',
           ),
         });
+        refreshInvoiceContentOptions();
       } finally {
         setInvoiceSubmitting(false);
       }
@@ -1775,6 +2274,7 @@ const TopupHistoryModal = ({
 
     // 有手续费时先二次确认，明确告知将从钱包额度扣除多少，用户点确定后才真正提交扣费
     if (estimatedInvoiceFeeQuota > 0) {
+      invoiceContentTouchedRef.current = true;
       Modal.confirm({
         title: t('确认提交发票申请'),
         content: (
@@ -2895,6 +3395,7 @@ const TopupHistoryModal = ({
   // Semi 在 document 上为每个弹窗监听 Esc，只让最上层响应。
   const childOpen =
     invoiceApplyVisible ||
+    categoryTicketVisible ||
     invoiceDetailVisible ||
     invoiceReviewState.visible ||
     invoiceEmailState.visible ||
@@ -3086,6 +3587,7 @@ const TopupHistoryModal = ({
         invoiceForm={invoiceForm}
         handleInvoiceSourceChange={handleInvoiceSourceChange}
         handleInvoiceFormChange={handleInvoiceFormChange}
+        handleInvoiceContentSelect={handleInvoiceContentSelect}
         removeManualInvoiceTransaction={removeManualInvoiceTransaction}
         updateManualInvoiceTransaction={updateManualInvoiceTransaction}
         addManualInvoiceTransaction={addManualInvoiceTransaction}
@@ -3102,6 +3604,17 @@ const TopupHistoryModal = ({
         selectedInvoiceOrderKeys={selectedInvoiceOrderKeys}
         setSelectedInvoiceOrderKeys={setSelectedInvoiceOrderKeys}
         buildTableEmpty={buildTableEmpty}
+        invoiceContentOptions={invoiceContentOptions}
+        invoiceContentInvalidated={invoiceContentInvalidated}
+        categoryTicketVisible={categoryTicketVisible}
+        categoryTicketSubmitting={categoryTicketSubmitting}
+        categoryTicketError={categoryTicketError}
+        categoryTicketForm={categoryTicketForm}
+        createdCategoryTicket={createdCategoryTicket}
+        openCategoryTicketModal={openCategoryTicketModal}
+        closeCategoryTicketModal={closeCategoryTicketModal}
+        handleCategoryTicketFieldChange={handleCategoryTicketFieldChange}
+        submitCategoryTicket={submitCategoryTicket}
       />
 
       <InvoiceReviewModal

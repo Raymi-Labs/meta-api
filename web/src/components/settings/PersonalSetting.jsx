@@ -39,6 +39,11 @@ import { useTranslation } from 'react-i18next';
 
 // 导入子组件
 import UserInfoHeader from './personal/components/UserInfoHeader';
+import {
+  applyFreshSiteStatus,
+  captureSiteStatusSnapshot,
+  parseCachedSiteStatus,
+} from '../../helpers/siteStatusRequest';
 import AccountManagement from './personal/cards/AccountManagement';
 import NotificationSettings from './personal/cards/NotificationSettings';
 import PreferencesSettings from './personal/cards/PreferencesSettings';
@@ -129,9 +134,8 @@ const PersonalSetting = () => {
     : passkeyVerificationMethods;
 
   useEffect(() => {
-    let saved = localStorage.getItem('status');
-    if (saved) {
-      const parsed = JSON.parse(saved);
+    const parsed = parseCachedSiteStatus();
+    if (parsed) {
       setStatus(parsed);
       if (parsed.turnstile_check) {
         setTurnstileEnabled(true);
@@ -144,11 +148,17 @@ const PersonalSetting = () => {
     // Always refresh status from server to avoid stale flags (e.g., admin just enabled OAuth)
     (async () => {
       try {
-        const res = await API.get('/api/status');
-        const { success, data } = res.data;
-        if (success && data) {
+        const snapshot = await captureSiteStatusSnapshot();
+        const res = await API.get('/api/status', { disableDuplicate: true });
+        if (res.data?.success && res.data.data) {
+          const { status: data } = await applyFreshSiteStatus(
+            res.data.data,
+            snapshot,
+            null,
+            { persistStatusData: setStatusData },
+          );
+          if (!data) return;
           setStatus(data);
-          setStatusData(data);
           if (data.turnstile_check) {
             setTurnstileEnabled(true);
             setTurnstileSiteKey(data.turnstile_site_key);

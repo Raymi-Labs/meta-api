@@ -18,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Option struct {
@@ -35,6 +36,12 @@ var inviteTierOptionMutex sync.Mutex
 // Without it, two concurrent saves can commit in one order and publish in the
 // opposite order, leaving the process with a snapshot different from the DB.
 var tieredBillingOptionMutex sync.Mutex
+
+// Serialize invoice option saves with reloads so an older DB read cannot
+// publish its list after a newer save. Readers only take the snapshot lock.
+var invoiceContentOptionMutex sync.Mutex
+
+var errInvoiceContentOptionKey = fmt.Errorf("开票类目配置键必须为 %s", operation_setting.InvoiceContentOptionsKey)
 
 func AllOption() ([]*Option, error) {
 	var options []*Option
@@ -175,6 +182,7 @@ func InitOptionMap() {
 	common.OptionMap["WalletRedemptionReviewSmallQuotaLimit"] = strconv.Itoa(common.WalletRedemptionReviewSmallQuotaLimit)
 	common.OptionMap["WalletRedemptionAutoBindMaxAgeHours"] = strconv.Itoa(common.WalletRedemptionAutoBindMaxAgeHours)
 	common.OptionMap["InvoiceServiceFeeRate"] = strconv.FormatFloat(common.InvoiceServiceFeeRate, 'f', -1, 64)
+	common.OptionMap[operation_setting.InvoiceContentOptionsKey] = operation_setting.LoadInvoiceContentOptionsFromDB("")
 	common.OptionMap["QuotaRemindThreshold"] = strconv.Itoa(common.QuotaRemindThreshold)
 	common.OptionMap["PreConsumedQuota"] = strconv.Itoa(common.PreConsumedQuota)
 	common.OptionMap["QuotaStabilityEnabled"] = strconv.FormatBool(common.QuotaStabilityEnabled)
@@ -249,6 +257,8 @@ func InitOptionMap() {
 }
 
 func loadOptionsFromDatabase() {
+	invoiceContentOptionMutex.Lock()
+	defer invoiceContentOptionMutex.Unlock()
 	groupOptionsMutex.Lock()
 	defer groupOptionsMutex.Unlock()
 	pulseConfigOptionMutex.Lock()
@@ -329,6 +339,27 @@ func isGroupGroupRatioOption(key string) bool {
 }
 
 func UpdateOption(key string, value string) error {
+	if strings.EqualFold(strings.TrimSpace(key), operation_setting.InvoiceContentOptionsKey) {
+		if key != operation_setting.InvoiceContentOptionsKey {
+			return errInvoiceContentOptionKey
+		}
+		_, canonical, err := operation_setting.ParseAndValidateInvoiceContentOptions(value)
+		if err != nil {
+			return err
+		}
+		invoiceContentOptionMutex.Lock()
+		defer invoiceContentOptionMutex.Unlock()
+		// A case-insensitive DB may already have a differently spelled primary
+		// key. Save both the canonical key and value in the same statement.
+		option := Option{Key: key, Value: canonical}
+		if err := DB.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "key"}},
+			DoUpdates: clause.AssignmentColumns([]string{"key", "value"}),
+		}).Create(&option).Error; err != nil {
+			return err
+		}
+		return updateOptionMap(key, canonical)
+	}
 	if key == "InviteTierSettings" {
 		inviteTierOptionMutex.Lock()
 		defer inviteTierOptionMutex.Unlock()
@@ -423,6 +454,9 @@ func UpdateOption(key string, value string) error {
 			return err
 		}
 		// SQL collations may match aliases that Go does not (case, accents, padding).
+		if option.Key == operation_setting.InvoiceContentOptionsKey {
+			return errInvoiceContentOptionKey
+		}
 		// Do not let a generic write bypass the protected group configuration path.
 		switch strings.ToLower(strings.TrimSpace(option.Key)) {
 		case "groupratio", "group_ratio_setting.group_ratio", "usergroups":
@@ -544,6 +578,9 @@ func updateOptionMapUnlocked(key string, value string) (err error) {
 	}
 	common.OptionMapRWMutex.Lock()
 	defer common.OptionMapRWMutex.Unlock()
+	if common.OptionMap == nil {
+		common.OptionMap = make(map[string]string)
+	}
 	// Both legacy and namespaced keys must bypass the generic pointer loader:
 	// it clears maps before decoding and can publish a partial invalid value.
 	if isGroupGroupRatioOption(key) {
@@ -880,6 +917,8 @@ func updateOptionMapUnlocked(key string, value string) (err error) {
 	case "InvoiceServiceFeeRate":
 		// 发票手续费费率，使用小数表达（例如 0.01 表示 1%）。
 		common.InvoiceServiceFeeRate, _ = strconv.ParseFloat(value, 64)
+	case operation_setting.InvoiceContentOptionsKey:
+		common.OptionMap[key] = operation_setting.LoadInvoiceContentOptionsFromDB(value)
 	case "QuotaRemindThreshold":
 		common.QuotaRemindThreshold, _ = strconv.Atoi(value)
 	case "PreConsumedQuota":

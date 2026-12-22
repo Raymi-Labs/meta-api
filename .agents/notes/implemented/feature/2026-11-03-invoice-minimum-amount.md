@@ -14,6 +14,8 @@ Status: implemented
 
 系统订单通过金额校验后，申请快照也记录该订单已有的支付单号。旧申请补录单号仅写支付元数据。见[发票支付单号](../bug-fix/2026-12-09-invoice-payment-trade-refs.md)。
 
+两种申请来源共用的开票类目校验及历史快照约定见[开票类目决策](./2026-12-17-invoice-content-options.md)。
+
 ## Alternatives considered
 
 - 仅前端限制改动更少，但直接请求接口可绕过，不能保证提交规则。

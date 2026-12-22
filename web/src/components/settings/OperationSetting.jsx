@@ -42,6 +42,7 @@ const OperationSetting = () => {
     InviterRechargeCommissionRate: 0,
     InviterCommissionDailyCap: 0,
     InvoiceServiceFeeRate: 0,
+    InvoiceContentOptions: '',
     'quota_setting.enable_free_model_pre_consume': true,
 
     /* 通用设置 */

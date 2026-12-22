@@ -181,6 +181,7 @@ func invoiceMIMEAttachments(t *testing.T, messages <-chan []byte) map[string]str
 
 func TestInvoiceAttachmentsApproveAndResendReuseExactPDFs(t *testing.T) {
 	request := setupInvoiceAttachmentTest(t)
+	require.Empty(t, request.InvoiceContent, "historical application inserted directly without a category")
 	messages := captureInvoiceSMTP(t)
 	fields := map[string]string{"send_email": "true", "send_detail_bill": "true", "send_service_confirmation": "true"}
 	files := map[string]string{"invoice_file": "%PDF-1.4 original invoice", "detail_bill_file": "%PDF-1.4 original detail", "service_confirmation_file": "%PDF-1.4 original products"}
@@ -189,6 +190,7 @@ func TestInvoiceAttachmentsApproveAndResendReuseExactPDFs(t *testing.T) {
 	success, message, response := invoiceAttachmentResponse(t, recorder)
 	require.True(t, success, message)
 	require.Equal(t, model.InvoiceSendStatusSent, response.InvoiceSendStatus)
+	require.Empty(t, response.InvoiceContent)
 	want := map[string]string{"invoice_file.pdf": files["invoice_file"], "detail_bill_file.pdf": files["detail_bill_file"], "service_confirmation_file.pdf": files["service_confirmation_file"]}
 	require.Equal(t, want, invoiceMIMEAttachments(t, messages))
 	stored, err := model.GetInvoiceRequestDetail(request.Id)
@@ -206,6 +208,7 @@ func TestInvoiceAttachmentsApproveAndResendReuseExactPDFs(t *testing.T) {
 	require.Equal(t, model.InvoiceSendStatusSent, response.InvoiceSendStatus)
 	require.Equal(t, want, invoiceMIMEAttachments(t, messages))
 	require.Equal(t, stored.ReviewedAt, response.ReviewedAt)
+	require.Empty(t, response.InvoiceContent)
 	require.Equal(t, stored.ServiceFeeQuota, response.ServiceFeeQuota)
 
 	// Selecting neither attachment sends only the invoice and keeps both saved.
@@ -346,14 +349,17 @@ func TestInvoiceAttachmentsMigrateExistingRecord(t *testing.T) {
 	request := setupInvoiceAttachmentTest(t)
 	// Model the previous schema, then rerun the same AutoMigrate used at startup.
 	for _, column := range []string{
+		"invoice_content",
 		"detail_bill_file_name", "detail_bill_file_path", "service_confirmation_file_name", "service_confirmation_file_path",
 		"invoice_send_detail_bill", "invoice_send_service_confirmation", "invoice_send_attempt", "invoice_send_started_at",
 	} {
 		require.NoError(t, model.DB.Migrator().DropColumn(&model.InvoiceRequest{}, column))
 	}
 	require.NoError(t, model.DB.AutoMigrate(&model.InvoiceRequest{}))
+	require.True(t, model.DB.Migrator().HasColumn(&model.InvoiceRequest{}, "invoice_content"))
 	stored, err := model.GetInvoiceRequestDetail(request.Id)
 	require.NoError(t, err)
+	require.Empty(t, stored.InvoiceContent)
 	require.Empty(t, stored.InvoiceEmailAttachments)
 	require.Empty(t, stored.InvoiceEmailSelection)
 	require.Zero(t, stored.InvoiceSendAttempt)

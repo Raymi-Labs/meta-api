@@ -49,6 +49,7 @@ func createInvoiceTestSubscriptionTopUp(t *testing.T, userID int, tradeNo string
 
 func createInvoiceRequestInput(orderType string, orderID int) CreateInvoiceRequestInput {
 	return CreateInvoiceRequestInput{
+		InvoiceContent: operation_setting.DefaultInvoiceContentOptions()[0],
 		TitleType:      InvoiceTitleTypeCompany,
 		Title:          "测试公司",
 		TaxNumber:      "TAX123456",
@@ -64,6 +65,7 @@ func createInvoiceRequestInput(orderType string, orderID int) CreateInvoiceReque
 
 func createManualInvoiceRequestInput(tradeNo string) CreateInvoiceRequestInput {
 	return CreateInvoiceRequestInput{
+		InvoiceContent: operation_setting.DefaultInvoiceContentOptions()[0],
 		TitleType:      InvoiceTitleTypeCompany,
 		Title:          "测试公司",
 		TaxNumber:      "TAX123456",

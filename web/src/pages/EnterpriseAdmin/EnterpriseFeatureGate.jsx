@@ -31,8 +31,9 @@ import { enterpriseRequest } from '../../helpers/enterprise';
 import { isRoot } from '../../helpers/storage';
 import { showError } from '../../helpers/toast';
 import {
-  readCurrentSiteStatus,
-  invalidateSiteStatusReads,
+  applyFreshSiteStatus,
+  captureSiteStatusSnapshot,
+  publishSiteStatusPatch,
 } from '../../helpers/siteStatusRequest';
 import { refreshEnterpriseSelf } from '../../hooks/enterprise/useEnterpriseSelf';
 
@@ -47,33 +48,23 @@ export default function EnterpriseFeatureGate({ children }) {
   const submitting = useRef(false);
   const root = isRoot();
 
-  const publish = useCallback(
-    (value) => {
-      setStatus(value);
-      dispatch({ type: 'set', payload: value });
-      try {
-        localStorage.setItem('status', JSON.stringify(value));
-      } catch {
-        /* private browsing */
-      }
-    },
-    [dispatch],
-  );
-
   const load = useCallback(async () => {
     const id = ++sequence.current;
     setError(false);
     try {
-      const value = await readCurrentSiteStatus(() =>
-        enterpriseRequest('get', '/api/status'),
-      );
-      if (!value && id !== sequence.current) return;
+      const snapshot = await captureSiteStatusSnapshot();
+      const value = await enterpriseRequest('get', '/api/status');
+      if (id !== sequence.current) return;
       if (typeof value?.enterprise_enabled !== 'boolean') throw new Error();
-      if (id === sequence.current) publish(value);
+      const result = await applyFreshSiteStatus(value, snapshot, dispatch);
+      if (id !== sequence.current) return;
+      if (typeof result.status?.enterprise_enabled !== 'boolean')
+        throw new Error();
+      setStatus(result.status);
     } catch {
       if (id === sequence.current) setError(true);
     }
-  }, [publish]);
+  }, [dispatch]);
 
   useEffect(() => {
     load();
@@ -92,9 +83,13 @@ export default function EnterpriseFeatureGate({ children }) {
         key: 'EnterpriseEnabled',
         value: String(enabled),
       });
-      invalidateSiteStatusReads();
-      publish({ ...status, enterprise_enabled: enabled });
+      const next = await publishSiteStatusPatch(
+        { enterprise_enabled: enabled },
+        status,
+        dispatch,
+      );
       if (id !== sequence.current) return;
+      setStatus(next);
       setConfirmClose(false);
       if (enabled) refreshEnterpriseSelf();
     } catch (e) {

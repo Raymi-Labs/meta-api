@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 
 import React, { useEffect, useMemo, useState } from 'react';
 import BillingRecords from './BillingRecords';
+import { trimGoSpace } from './invoiceContentHelper';
 import {
   Avatar,
   Button,
@@ -152,60 +153,84 @@ export default function InvoicesTab({
       key: 'title',
       renderSummary: (record) => <Text strong>{record.title || '-'}</Text>,
       width,
-      render: (_, record) => (
-        <div className='flex flex-col gap-1' style={wrapStyle}>
-          <Space wrap spacing={4}>
-            <Tag
-              shape='circle'
-              size='small'
-              color={record?.invoice_type === 'special' ? 'red' : 'green'}
-            >
-              {t(getInvoiceTypeLabel(record?.invoice_type))}
-            </Tag>
-            <Tag shape='circle' size='small' color='blue'>
-              {t(record?.title_type === 'company' ? '企业' : '个人')}
-            </Tag>
-            <Tag
-              shape='circle'
-              size='small'
-              color={
-                record?.source_type === 'manual_transfer' ? 'orange' : 'grey'
-              }
-            >
-              {t(
-                record?.source_type === 'manual_transfer' ? '转账' : '平台订单',
-              )}
-            </Tag>
-          </Space>
-          <Text
-            strong
-            style={wrapStyle}
-            copyable={{ content: buildInvoiceTitleCopyText(record) }}
-          >
-            {record?.title || '-'}
-          </Text>
-          {record?.need_detail_bill !== false ? (
-            <Tag shape='circle' size='small' color='cyan'>
-              {t('已申请明细账单')}
-            </Tag>
-          ) : null}
-          {record?.need_service_confirmation ? (
-            <Tag shape='circle' size='small' color='purple'>
-              {t('已申请产品明细清单')}
-            </Tag>
-          ) : null}
-          {record?.tax_number ? (
+      render: (_, record) => {
+        const invoiceContent = trimGoSpace(record?.invoice_content);
+        return (
+          <div className='flex flex-col gap-1' style={wrapStyle}>
+            <Space wrap spacing={4}>
+              <Tag
+                shape='circle'
+                size='small'
+                color={record?.invoice_type === 'special' ? 'red' : 'green'}
+              >
+                {t(getInvoiceTypeLabel(record?.invoice_type))}
+              </Tag>
+              <Tag shape='circle' size='small' color='blue'>
+                {t(record?.title_type === 'company' ? '企业' : '个人')}
+              </Tag>
+              <Tag
+                shape='circle'
+                size='small'
+                color={
+                  record?.source_type === 'manual_transfer' ? 'orange' : 'grey'
+                }
+              >
+                {t(
+                  record?.source_type === 'manual_transfer'
+                    ? '转账'
+                    : '平台订单',
+                )}
+              </Tag>
+            </Space>
+            {invoiceContent ? (
+              <div>
+                <Tag
+                  className='invoice-content-tag'
+                  size='small'
+                  color='amber'
+                  style={{
+                    whiteSpace: 'normal',
+                    height: 'auto',
+                    maxWidth: '100%',
+                    overflowWrap: 'anywhere',
+                    lineHeight: 1.4,
+                    paddingBlock: 2,
+                  }}
+                >
+                  {invoiceContent}
+                </Tag>
+              </div>
+            ) : null}
             <Text
-              type='tertiary'
-              size='small'
+              strong
               style={wrapStyle}
               copyable={{ content: buildInvoiceTitleCopyText(record) }}
             >
-              {record.tax_number}
+              {record?.title || '-'}
             </Text>
-          ) : null}
-        </div>
-      ),
+            {record?.need_detail_bill !== false ? (
+              <Tag shape='circle' size='small' color='cyan'>
+                {t('已申请明细账单')}
+              </Tag>
+            ) : null}
+            {record?.need_service_confirmation ? (
+              <Tag shape='circle' size='small' color='purple'>
+                {t('已申请产品明细清单')}
+              </Tag>
+            ) : null}
+            {record?.tax_number ? (
+              <Text
+                type='tertiary'
+                size='small'
+                style={wrapStyle}
+                copyable={{ content: buildInvoiceTitleCopyText(record) }}
+              >
+                {record.tax_number}
+              </Text>
+            ) : null}
+          </div>
+        );
+      },
     });
 
     const totalColumn = (width) => ({
@@ -320,9 +345,10 @@ export default function InvoicesTab({
       render: (_, record) => {
         const links = renderInvoiceLinks(record);
         const receipt = renderSendReceipt(record);
-        const remark = record?.admin_remark || record?.remark;
+        const userRemark = String(record?.remark || '').trim();
+        const adminRemark = String(record?.admin_remark || '').trim();
         const time = showTime && record?.created_at;
-        if (!links && !receipt && !remark && !time) {
+        if (!links && !receipt && !userRemark && !adminRemark && !time) {
           return <Text type='tertiary'>-</Text>;
         }
         return (
@@ -334,9 +360,14 @@ export default function InvoicesTab({
                 {t('提交时间')}：{timestamp2string(record.created_at)}
               </Text>
             ) : null}
-            {remark ? (
+            {userRemark ? (
               <Text type='tertiary' size='small' style={wrapStyle}>
-                {t('备注')}：{remark}
+                {t('用户备注')}：{userRemark}
+              </Text>
+            ) : null}
+            {adminRemark ? (
+              <Text type='tertiary' size='small' style={wrapStyle}>
+                {t('管理员备注')}：{adminRemark}
               </Text>
             ) : null}
           </div>
@@ -473,7 +504,27 @@ export default function InvoicesTab({
       {
         title: t('备注'),
         key: 'remark',
-        render: (_, record) => record?.admin_remark || record?.remark || '-',
+        render: (_, record) => {
+          const userRemark = String(record?.remark || '').trim();
+          const adminRemark = String(record?.admin_remark || '').trim();
+          if (!userRemark && !adminRemark) {
+            return <Text type='tertiary'>-</Text>;
+          }
+          return (
+            <div className='flex flex-col gap-1' style={wrapStyle}>
+              {userRemark ? (
+                <Text type='tertiary' size='small' style={wrapStyle}>
+                  {t('用户备注')}：{userRemark}
+                </Text>
+              ) : null}
+              {adminRemark ? (
+                <Text type='tertiary' size='small' style={wrapStyle}>
+                  {t('管理员备注')}：{adminRemark}
+                </Text>
+              ) : null}
+            </div>
+          );
+        },
       },
       {
         title: t('操作'),
@@ -490,6 +541,8 @@ export default function InvoicesTab({
     t,
     renderInvoiceStatusTag,
     renderInvoiceSendStatusTag,
+    getInvoiceTypeLabel,
+    buildInvoiceTitleCopyText,
     getInvoiceFileUrl,
     viewInvoicePdf,
     openInvoiceDetail,

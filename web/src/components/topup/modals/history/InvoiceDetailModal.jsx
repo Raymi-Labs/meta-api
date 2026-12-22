@@ -488,6 +488,7 @@ export default function InvoiceDetailModal({
               '抬头类型',
               t(detail?.title_type === 'company' ? '企业' : '个人'),
             )}
+            {renderInvoiceDetailValue('开票类目', detail?.invoice_content, true)}
             {renderInvoiceDetailValue(
               detail?.invoice_type === 'special' ? '单位名称' : '抬头名称',
               <Text copyable={{ content: buildInvoiceTitleCopyText(detail) }}>

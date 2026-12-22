@@ -35,7 +35,11 @@ import { useNotifications } from '../../hooks/common/useNotifications';
 import { useTranslation } from 'react-i18next';
 import { API } from '../../helpers/apiCore';
 import { setStatusData, setUserData } from '../../helpers/data';
-import { readCurrentSiteStatus } from '../../helpers/siteStatusRequest';
+import {
+  applyFreshSiteStatus,
+  captureSiteStatusSnapshot,
+  readCurrentSiteStatus,
+} from '../../helpers/siteStatusRequest';
 import { getLogo, getSystemName } from '../../helpers/storage';
 import { showError } from '../../helpers/toast';
 import { UserContext } from '../../context/User';
@@ -132,15 +136,22 @@ const PageLayout = () => {
   };
 
   const loadStatus = async () => {
+    const snapshot = await captureSiteStatusSnapshot();
     try {
       const res = await readCurrentSiteStatus(() =>
         API.get('/api/status', { disableDuplicate: true }),
       );
-      if (!res) return;
-      const { success, data } = res.data;
+      if (!res) {
+        await applyFreshSiteStatus(null, snapshot, statusDispatch, {
+          persistStatusData: setStatusData,
+        });
+        return;
+      }
+      const { success, data } = res.data || {};
       if (success) {
-        statusDispatch({ type: 'set', payload: data });
-        setStatusData(data);
+        await applyFreshSiteStatus(data, snapshot, statusDispatch, {
+          persistStatusData: setStatusData,
+        });
       } else {
         showError('Unable to connect to server');
       }

@@ -53,6 +53,7 @@ func TestInvoicePaymentRefsDetailAndSyncContract(t *testing.T) {
 		require.True(t, ok)
 		require.EqualValues(t, invoice.Id, detail["id"])
 		require.Equal(t, model.InvoiceStatusInvoiced, detail["status"])
+		require.Equal(t, "", detail["invoice_content"], "historical detail and payment sync must preserve the empty snapshot")
 		items, ok := detail["items"].([]any)
 		require.True(t, ok)
 		require.Len(t, items, 1)
