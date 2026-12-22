@@ -1,6 +1,8 @@
 # 功能地图
 
-[个人设置](../web/src/components/settings/PersonalSetting.jsx)集中管理身份绑定、安全、语言和通知偏好，可从身份栏进入钱包或个人总览。[我的工单](../web/src/pages/Ticket/index.jsx)使用当前界面语言显示分类和创建时间，`/console/ticket` 携带查询参数跳转至 `/console/tickets`；手机创建表单标签置顶，[工单详情与回复](../web/src/pages/Ticket/TicketDetail.jsx)按视口限宽。[任务日志](../web/src/components/table/task-logs/index.jsx)提供时间和任务 ID 查询、列设置及桌面紧凑模式，管理员可按渠道 ID 查询。[Midjourney 绘图日志](../web/src/components/table/mj-logs/index.jsx)采用同一工具栏，重置后立即查询默认时间范围的第一页，旧请求返回时保留最新筛选结果。三类日志共用[时间范围](../web/src/components/common/ui/LogDateRange.jsx)和[列设置](../web/src/components/common/ui/LogColumnSelector.jsx)：窄屏可滑动选择两个月及起止时间，手机确认日期后再查询；按当前角色的可选列计算全选，取消不保存列与计费显示修改。
+[个人设置](../web/src/components/settings/PersonalSetting.jsx)在身份栏下使用[吸顶横栏](../web/src/components/settings/personal/components/SettingsNavigation.jsx)，可定位账户绑定、安全、偏好、通知、价格、隐私和按权限显示的边栏设置。手机支持横向滑动。通知、价格、隐私和边栏分别保存，保留其他分区草稿。身份栏可进入钱包或个人总览。见[个人设置导航决策](../.agents/notes/implemented/architecture/2026-12-22-personal-settings-navigation.md)。
+
+[我的工单](../web/src/pages/Ticket/index.jsx)使用当前界面语言显示分类和创建时间，`/console/ticket` 携带查询参数跳转至 `/console/tickets`；手机创建表单标签置顶，[工单详情与回复](../web/src/pages/Ticket/TicketDetail.jsx)按视口限宽。[任务日志](../web/src/components/table/task-logs/index.jsx)提供时间和任务 ID 查询、列设置及桌面紧凑模式，管理员可按渠道 ID 查询。[Midjourney 绘图日志](../web/src/components/table/mj-logs/index.jsx)采用同一工具栏，重置后立即查询默认时间范围的第一页，旧请求返回时保留最新筛选结果。三类日志共用[时间范围](../web/src/components/common/ui/LogDateRange.jsx)和[列设置](../web/src/components/common/ui/LogColumnSelector.jsx)：窄屏可滑动选择两个月及起止时间，手机确认日期后再查询；按当前角色的可选列计算全选，取消不保存列与计费显示修改。
 
 H3 下游系统快速受理（2026-12-03）：[联调手册](handbook/api/h3-downstream-integration.md) → [令牌路由](../router/video-router.go) → [回执与恢复](../controller/video_submission.go)、[原生 H3 派发](../relay/h3_dispatch.go)、[事务记录](../model/video_submission.go)。同一令牌、付款身份与业务单号找回原任务，按现有鉴权接口查进度和下载。见[设计和验证](../.agents/notes/implemented/bug-fix/2026-12-03-h3-video-receipts.md)。
 

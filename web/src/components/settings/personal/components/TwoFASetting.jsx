@@ -365,17 +365,17 @@ const TwoFASetting = ({ t }) => {
 
   return (
     <>
-      <div className='personal-item-card'>
+      <div className='personal-item-card w-full'>
         <div className='flex flex-col sm:flex-row items-start sm:justify-between gap-4'>
-          <div className='flex items-start w-full sm:w-auto'>
-            <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-4 flex-shrink-0'>
+          <div className='flex items-start flex-1 min-w-0 w-full sm:w-auto'>
+            <div className='w-8 h-8 rounded-lg bg-[var(--semi-color-fill-0)] flex items-center justify-center mr-3 flex-shrink-0'>
               <IconShield
                 size='large'
                 className='text-[var(--semi-color-text-2)]'
               />
             </div>
-            <div className='flex-1'>
-              <div className='flex items-center gap-2 mb-1'>
+            <div className='flex-1 min-w-0 personal-security-desc'>
+              <div className='flex items-center flex-wrap gap-2 mb-1'>
                 <Typography.Title heading={6} className='mb-0'>
                   {t('两步验证设置')}
                 </Typography.Title>
@@ -410,7 +410,7 @@ const TwoFASetting = ({ t }) => {
               )}
             </div>
           </div>
-          <div className='flex flex-col space-y-2 w-full sm:w-auto'>
+          <div className='flex flex-col space-y-2 w-full sm:w-auto flex-shrink-0'>
             {!status.enabled ? (
               <Button
                 type='primary'

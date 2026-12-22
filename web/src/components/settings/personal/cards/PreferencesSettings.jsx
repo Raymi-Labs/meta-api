@@ -28,7 +28,7 @@ const languageOptions = SITE_LANGUAGES.map(([value, label]) => ({
   label,
 }));
 
-const PreferencesSettings = ({ t }) => {
+const PreferencesSettings = ({ t, sectionId }) => {
   const {
     language,
     pending,
@@ -54,11 +54,13 @@ const PreferencesSettings = ({ t }) => {
   const hasError = Boolean(error || accountError || storageError);
 
   return (
-    <section className='personal-panel'>
-      <h2 className='personal-heading'>
-        <Languages size={18} />
-        {t('偏好设置')}
-      </h2>
+    <section id={sectionId} className='personal-panel personal-section'>
+      <header className='personal-section-head'>
+        <h2 className='personal-heading'>
+          <Languages size={18} />
+          {t('偏好设置')}
+        </h2>
+      </header>
       <div className='personal-preference'>
         <div>
           <Typography.Title heading={6} className='mb-1'>

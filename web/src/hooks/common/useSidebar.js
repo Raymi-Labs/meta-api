@@ -113,6 +113,7 @@ export const useSidebar = () => {
   const [loading, setLoading] = useState(false);
   const instanceIdRef = useRef(null);
   const hasLoadedOnceRef = useRef(false);
+  const loadSeqRef = useRef(0);
 
   if (!instanceIdRef.current) {
     const randomPart = Math.random().toString(16).slice(2);
@@ -133,17 +134,22 @@ export const useSidebar = () => {
   }, [statusState?.status?.SidebarModulesAdmin]);
 
   // 加载用户配置的通用方法
-  const loadUserConfig = async ({ withLoading } = {}) => {
+  const loadUserConfig = async ({ withLoading, force = false } = {}) => {
     // 默认不显示骨架屏：finalConfig 已有基于 adminConfig 的兜底，
     // user/self 在后台异步刷新即可。仅当显式传 withLoading:true 时（如手动刷新）才展示。
     const shouldShowLoader = withLoading === true;
+    const seq = ++loadSeqRef.current;
 
     try {
       if (shouldShowLoader) {
         setLoading(true);
       }
 
-      const res = await API.get('/api/user/self');
+      const res = await API.get(
+        '/api/user/self',
+        force ? { disableDuplicate: true } : undefined,
+      );
+      if (seq !== loadSeqRef.current) return;
       if (res.data.success && res.data.data.sidebar_modules) {
         let config;
         // 检查sidebar_modules是字符串还是对象
@@ -174,6 +180,7 @@ export const useSidebar = () => {
         setUserConfig(defaultUserConfig);
       }
     } catch (error) {
+      if (seq !== loadSeqRef.current) return;
       // 出错时也生成默认配置，而不是设置为空对象
       const defaultUserConfig = {};
       Object.keys(adminConfig).forEach((sectionKey) => {
@@ -188,23 +195,27 @@ export const useSidebar = () => {
       });
       setUserConfig(defaultUserConfig);
     } finally {
-      if (shouldShowLoader) {
+      if (seq === loadSeqRef.current) {
         setLoading(false);
+        hasLoadedOnceRef.current = true;
       }
-      hasLoadedOnceRef.current = true;
     }
   };
 
   // 刷新用户配置的方法（供外部调用）
   const refreshUserConfig = async () => {
     if (Object.keys(adminConfig).length > 0) {
-      await loadUserConfig({ withLoading: false });
+      await loadUserConfig({ withLoading: false, force: true });
     }
 
     // 触发全局刷新事件，通知所有useSidebar实例更新
     sidebarEventTarget.dispatchEvent(
       new CustomEvent(SIDEBAR_REFRESH_EVENT, {
-        detail: { sourceId: instanceIdRef.current, skipLoader: true },
+        detail: {
+          sourceId: instanceIdRef.current,
+          skipLoader: true,
+          force: true,
+        },
       }),
     );
   };
@@ -228,6 +239,7 @@ export const useSidebar = () => {
       if (Object.keys(adminConfig).length > 0) {
         loadUserConfig({
           withLoading: event?.detail?.skipLoader ? false : undefined,
+          force: Boolean(event?.detail?.force),
         });
       }
     };
