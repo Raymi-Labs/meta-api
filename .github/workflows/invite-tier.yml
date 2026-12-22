@@ -11,7 +11,10 @@ on:
   pull_request:
     paths:
       - 'model/invite*'
+      - 'model/aff_withdrawal*'
       - 'common/invite_tier*'
+      - 'controller/invite_tier*'
+      - 'router/invite*'
       - '.github/workflows/invite-tier.yml'
   workflow_dispatch:
 permissions:

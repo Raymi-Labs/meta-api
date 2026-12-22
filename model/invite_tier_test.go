@@ -37,9 +37,10 @@ func TestInviteTierMatrixAndReplay(t *testing.T) {
 				for _, u := range []int{first.Id, second.Id} {
 					require.NoError(t, DB.Create(&DepartmentMember{UserId: u, DepartmentId: dept.Id}).Error)
 				}
+				completedAt := time.Now().Unix()
 				run := func(trade string) error {
 					return DB.Transaction(func(tx *gorm.DB) error {
-						return enqueueTierBasedCommission(tx, trade, buyer.Id, time.Now().Unix(), 100000, decimal.NewFromInt(100))
+						return enqueueTierBasedCommission(tx, trade, buyer.Id, completedAt, 100000, decimal.NewFromInt(100))
 					})
 				}
 				require.NoError(t, run("matrix"))
@@ -82,9 +83,10 @@ func TestInviteTierMonthlyBaseAndBonusGuard(t *testing.T) {
 	first := createInviteCommissionTestUser(t, "first_cap", second.Id)
 	buyer := createInviteCommissionTestUser(t, "buyer_cap", first.Id)
 	require.NoError(t, DB.Create(&PromoterProfile{UserId: first.Id, ManualTier: 3}).Error)
+	completedAt := time.Now().Unix()
 	for i := 0; i < 3; i++ {
 		require.NoError(t, DB.Transaction(func(tx *gorm.DB) error {
-			return enqueueTierBasedCommission(tx, fmt.Sprintf("cap%d", i), buyer.Id, time.Now().Unix(), 150000, decimal.NewFromInt(150))
+			return enqueueTierBasedCommission(tx, fmt.Sprintf("cap%d", i), buyer.Id, completedAt, 150000, decimal.NewFromInt(150))
 		}))
 	}
 	var rows []InviteCommissionLedger
@@ -117,8 +119,9 @@ func TestInviteTierReversalReleasesBaseOnce(t *testing.T) {
 	first := createInviteCommissionTestUser(t, "first_reverse", second.Id)
 	buyer := createInviteCommissionTestUser(t, "buyer_reverse", first.Id)
 	require.NoError(t, DB.Create(&PromoterProfile{UserId: first.Id, ManualTier: 3}).Error)
+	completedAt := time.Now().Unix()
 	require.NoError(t, DB.Transaction(func(tx *gorm.DB) error {
-		return enqueueTierBasedCommission(tx, "reverse", buyer.Id, time.Now().Unix(), 200000, decimal.NewFromInt(200))
+		return enqueueTierBasedCommission(tx, "reverse", buyer.Id, completedAt, 200000, decimal.NewFromInt(200))
 	}))
 	for i := 0; i < 2; i++ {
 		require.NoError(t, DB.Transaction(func(tx *gorm.DB) error { _, err := reverseInviteCommissionsByTradeNoTx(tx, "reverse"); return err }))
@@ -130,7 +133,7 @@ func TestInviteTierReversalReleasesBaseOnce(t *testing.T) {
 	require.NoError(t, DB.Model(&QualifiedBonusOnceGuard{}).Count(&guards).Error)
 	require.Zero(t, guards)
 	require.NoError(t, DB.Transaction(func(tx *gorm.DB) error {
-		return enqueueTierBasedCommission(tx, "after_reverse", buyer.Id, time.Now().Unix(), 200000, decimal.NewFromInt(200))
+		return enqueueTierBasedCommission(tx, "after_reverse", buyer.Id, completedAt, 200000, decimal.NewFromInt(200))
 	}))
 	require.NoError(t, DB.First(&usage).Error)
 	require.Equal(t, int64(20000), usage.UsedBaseCents)
@@ -337,11 +340,12 @@ func TestInviteTierCrossDatabase(t *testing.T) {
 			first := createInviteCommissionTestUser(t, "cross_first", second.Id)
 			buyer := createInviteCommissionTestUser(t, "cross_buyer", first.Id)
 			require.NoError(t, db.Create(&PromoterProfile{UserId: first.Id, ManualTier: 3}).Error)
+			completedAt := time.Now().Unix()
 			errors := make(chan error, 8)
 			for i := 0; i < 8; i++ {
 				go func() {
 					errors <- db.Transaction(func(tx *gorm.DB) error {
-						return enqueueTierBasedCommission(tx, "concurrent", buyer.Id, time.Now().Unix(), 5000000000, decimal.NewFromInt(100))
+						return enqueueTierBasedCommission(tx, "concurrent", buyer.Id, completedAt, 5000000000, decimal.NewFromInt(100))
 					})
 				}()
 			}
@@ -361,7 +365,7 @@ func TestInviteTierCrossDatabase(t *testing.T) {
 			for i := 0; i < 8; i++ {
 				go func(i int) {
 					errors <- db.Transaction(func(tx *gorm.DB) error {
-						return enqueueTierBasedCommission(tx, fmt.Sprintf("different_%d", i), buyer.Id, time.Now().Unix(), 100000, decimal.NewFromInt(100))
+						return enqueueTierBasedCommission(tx, fmt.Sprintf("different_%d", i), buyer.Id, completedAt, 100000, decimal.NewFromInt(100))
 					})
 				}(i)
 			}
