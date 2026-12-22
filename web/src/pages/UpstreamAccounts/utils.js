@@ -369,6 +369,19 @@ export const formatUpstreamSubscriptionRemaining = (account, status, t) => {
   return formatMoney(account?.subscription_remaining_quota_usd, status);
 };
 
+// 默认模式按快照隐藏空订阅。显式只看订阅时保留状态，避免整张卡片没有指标。
+export const shouldShowUpstreamAccountSubscription = (account) => {
+  if (!account) return false;
+  const mode = normalizeUpstreamAccountResourceDisplayMode(
+    account.resource_display_mode,
+    account.account_type,
+  );
+  return (
+    mode === 'subscription' ||
+    (mode === 'both' && !!account.has_subscription_data)
+  );
+};
+
 export const buildAccountResourceMetrics = (
   account,
   status,
@@ -391,8 +404,7 @@ export const buildAccountResourceMetrics = (
   );
   const showWallet =
     resourceDisplayMode === 'both' || resourceDisplayMode === 'wallet';
-  const showSubscription =
-    resourceDisplayMode === 'both' || resourceDisplayMode === 'subscription';
+  const showSubscription = shouldShowUpstreamAccountSubscription(account);
 
   const buildWalletMetric = (risk, overrides = {}) => {
     const tone = getResourceRiskTone(risk?.level);

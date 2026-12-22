@@ -27,6 +27,7 @@ import {
   normalizeUpstreamAccountBaseUrl,
   normalizeUpstreamAccountType,
   prepareUpstreamAccountDraftForSave,
+  shouldShowUpstreamAccountSubscription,
   DEFAULT_BALANCE_ALERT_THRESHOLD_USD,
 } from '../utils';
 
@@ -123,46 +124,49 @@ export const useUpstreamAccounts = () => {
     setEditingAccountId(nextAccount?.id || 0);
   }, [accounts, editingAccountId]);
 
-  const loadAccountTrend = useCallback(async (accountId) => {
-    if (!accountId) {
-      setAccountTrend(null);
-      return;
-    }
-    setAccountTrend(null);
-    setAccountTrendLoading(true);
-    try {
-      const end = Math.floor(Date.now() / 1000);
-      const start = end - 7 * 24 * 60 * 60;
-      const res = await API.get(`${UPSTREAM_ACCOUNTS_API}/${accountId}/trend`, {
-        params: {
-          start_timestamp: start,
-          end_timestamp: end,
-          granularity: 'day',
-        },
-      });
-      if (!res.data.success) return showError(res.data.message);
-      setAccountTrend(res.data.data || null);
-    } catch (error) {
-      showError(error);
-    } finally {
-      setAccountTrendLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    if (!detailSideSheetVisible || !editingAccountId) {
-      setAccountTrend(null);
+    setAccountTrend(null);
+    if (
+      !detailSideSheetVisible ||
+      !shouldShowUpstreamAccountSubscription(editingAccount)
+    ) {
+      setAccountTrendLoading(false);
       return;
     }
-    const currentAccount = accounts.find(
-      (item) => item.id === Number(editingAccountId || 0),
-    );
-    if (currentAccount?.resource_display_mode === 'wallet') {
-      setAccountTrend(null);
-      return;
-    }
-    loadAccountTrend(editingAccountId);
-  }, [accounts, detailSideSheetVisible, editingAccountId, loadAccountTrend]);
+
+    // 关闭抽屉、切换账户或刷新快照后，旧请求不能覆盖当前明细或加载状态。
+    let active = true;
+    const loadAccountTrend = async () => {
+      setAccountTrendLoading(true);
+      try {
+        const end = Math.floor(Date.now() / 1000);
+        const res = await API.get(
+          `${UPSTREAM_ACCOUNTS_API}/${editingAccount.id}/trend`,
+          {
+            params: {
+              start_timestamp: end - 7 * 24 * 60 * 60,
+              end_timestamp: end,
+              granularity: 'day',
+            },
+            disableDuplicate: true,
+            skipErrorHandler: true,
+            skipGlobalLoading: true,
+          },
+        );
+        if (!active) return;
+        if (!res.data.success) return showError(res.data.message);
+        setAccountTrend(res.data.data || null);
+      } catch (error) {
+        if (active) showError(error);
+      } finally {
+        if (active) setAccountTrendLoading(false);
+      }
+    };
+    loadAccountTrend();
+    return () => {
+      active = false;
+    };
+  }, [detailSideSheetVisible, editingAccount]);
 
   const resetAccountDraftUiState = useCallback(() => {
     setAccountDraftTouched({});
@@ -332,7 +336,6 @@ export const useUpstreamAccounts = () => {
           showSuccess('账户数据已刷新');
         }
         await loadAccounts();
-        await loadAccountTrend(accountId);
         return syncedStatus !== 'failed';
       } catch (error) {
         showError(error);
@@ -341,7 +344,7 @@ export const useUpstreamAccounts = () => {
         setSyncingAccountId(0);
       }
     },
-    [loadAccountTrend, loadAccounts],
+    [loadAccounts],
   );
 
   const saveAccount = useCallback(async () => {
@@ -369,7 +372,6 @@ export const useUpstreamAccounts = () => {
         showSuccess('上游账户已更新');
         await loadAccounts();
         setEditingAccountId(preparedDraft.id);
-        await loadAccountTrend(preparedDraft.id);
       } else {
         const createdAccountId = res.data.data?.id || 0;
         showSuccess('上游账户已创建，正在自动同步');
@@ -390,7 +392,6 @@ export const useUpstreamAccounts = () => {
   }, [
     accountDraft,
     accountNameManuallyEdited,
-    loadAccountTrend,
     loadAccounts,
     resetAccountDraft,
     syncAccountInternal,
@@ -410,13 +411,12 @@ export const useUpstreamAccounts = () => {
       if (!res.data.success) return showError(res.data.message);
       showSuccess('全部账户已刷新');
       await loadAccounts();
-      if (editingAccountId) await loadAccountTrend(editingAccountId);
     } catch (error) {
       showError(error);
     } finally {
       setSyncingAllAccounts(false);
     }
-  }, [editingAccountId, loadAccountTrend, loadAccounts]);
+  }, [loadAccounts]);
 
   const deleteAccount = useCallback(
     async (accountId) => {
@@ -506,7 +506,6 @@ export const useUpstreamAccounts = () => {
     deleteAccount,
     resetAccountDraft,
     loadAccounts,
-    loadAccountTrend,
     openCreateSideSheet,
     openEditSideSheet,
     closeSideSheet,

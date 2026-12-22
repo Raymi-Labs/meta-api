@@ -26,7 +26,6 @@ import {
   formatMoney as defaultFormatMoney,
   formatUpstreamExpiryDate,
   getUpstreamAccountSuggestedName,
-  normalizeUpstreamAccountResourceDisplayMode,
   resolveAccountBalanceAlertThreshold,
 } from '../utils';
 
@@ -126,17 +125,12 @@ const AccountDetailSideSheet = ({
     typeof formatMoneyProp === 'function'
       ? formatMoneyProp
       : defaultFormatMoney;
-  const subscriptions = accountTrend?.subscriptions || [];
+  const subscriptions =
+    !accountTrend?.account?.id || accountTrend.account.id === account?.id
+      ? accountTrend?.subscriptions || []
+      : [];
   const isMobile = useIsMobile();
   const domainLabel = getUpstreamAccountSuggestedName(account?.base_url);
-  const resourceDisplayMode = normalizeUpstreamAccountResourceDisplayMode(
-    account?.resource_display_mode,
-    account?.account_type,
-  );
-  const showWallet =
-    resourceDisplayMode === 'both' || resourceDisplayMode === 'wallet';
-  const showSubscription =
-    resourceDisplayMode === 'both' || resourceDisplayMode === 'subscription';
   // 与卡片共用同一套展示结论：失败 / 停用 / 待同步时钱包显示 -- 或中性色
   const { metrics } = account
     ? buildAccountResourceMetrics(account, status, t, {
@@ -147,6 +141,8 @@ const AccountDetailSideSheet = ({
   const subscriptionMetric = metrics.find(
     (item) => item.key === 'subscription',
   );
+  const showWallet = !!walletMetric;
+  const showSubscription = !!subscriptionMetric;
   const groupName = String(account?.group_name || '').trim();
 
   return (
@@ -156,7 +152,7 @@ const AccountDetailSideSheet = ({
       width={isMobile ? '100%' : 720}
       title={account?.name || t('账户详情')}
     >
-      <Spin spinning={accountTrendLoading}>
+      <Spin spinning={showSubscription && accountTrendLoading}>
         {account ? (
           <div className='space-y-4' data-testid='upstream-account-detail'>
             <div className='rounded-2xl border border-semi-color-border bg-semi-color-bg-1 p-4'>
@@ -202,7 +198,13 @@ const AccountDetailSideSheet = ({
                   </Text>
                 ) : null}
               </div>
-              <div className='grid gap-3 md:grid-cols-2 xl:grid-cols-4'>
+              <div
+                className={
+                  showWallet && showSubscription
+                    ? 'grid gap-3 md:grid-cols-2 xl:grid-cols-4'
+                    : 'grid gap-3 md:grid-cols-2'
+                }
+              >
                 {showWallet ? (
                   <SummaryItem
                     label={t('钱包剩余')}
@@ -226,10 +228,14 @@ const AccountDetailSideSheet = ({
                 {showSubscription ? (
                   <SummaryItem
                     label={t('最早到期')}
-                    value={formatUpstreamExpiryDate(
-                      account.subscription_earliest_expire_at,
-                      t,
-                    )}
+                    value={
+                      account.has_subscription_data
+                        ? formatUpstreamExpiryDate(
+                            account.subscription_earliest_expire_at,
+                            t,
+                          )
+                        : '--'
+                    }
                   />
                 ) : null}
               </div>

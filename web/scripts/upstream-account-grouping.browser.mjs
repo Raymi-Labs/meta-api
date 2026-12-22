@@ -84,7 +84,8 @@ let accounts = [
     base_url: 'https://relay-low.example.com',
     group_name: '备用中转',
     wallet_balance_usd: 12.5,
-    resource_display_mode: 'wallet',
+    resource_display_mode: 'both',
+    has_subscription_data: false,
     last_synced_at: now + 200,
   },
   {
@@ -115,7 +116,11 @@ let accounts = [
     base_url: 'https://direct-big.example.com',
     group_name: '',
     wallet_balance_usd: 320,
-    resource_display_mode: 'wallet',
+    resource_display_mode: 'both',
+    has_subscription_data: true,
+    subscription_remaining_quota_usd: 120,
+    subscription_used_quota_usd: 30,
+    subscription_earliest_expire_at: now + 45 * 86400,
     last_synced_at: now + 50,
   },
   {
@@ -141,7 +146,8 @@ let accounts = [
     status: 'failed',
     error_message: '远端 502',
     wallet_balance_usd: 0,
-    resource_display_mode: 'wallet',
+    resource_display_mode: 'both',
+    has_subscription_data: false,
     last_synced_at: now + 600,
   },
   {
@@ -153,7 +159,8 @@ let accounts = [
     enabled: false,
     status: 'disabled',
     wallet_balance_usd: 0,
-    resource_display_mode: 'wallet',
+    resource_display_mode: 'both',
+    has_subscription_data: false,
     last_synced_at: now + 700,
   },
 ];
@@ -161,6 +168,8 @@ let accounts = [
 const initialAccounts = structuredClone(accounts);
 let settings = { default_balance_alert_threshold_usd: 50 };
 let holdSettingsGet = null;
+let holdMonthlyTrend = null;
+const trendRequests = [];
 const accountPuts = [];
 const settingsPuts = [];
 const pageErrors = [];
@@ -201,26 +210,35 @@ async function handle(request) {
     return ok(snapshot);
   }
   if (p === '/api/upstream_accounts' && method === 'GET') return ok(accounts);
+  if (p === '/api/upstream_accounts/2/sync' && method === 'POST')
+    return ok(accounts.find((item) => item.id === 2));
+  if (p === '/api/upstream_accounts/sync_all' && method === 'POST')
+    return ok(accounts);
   const trend = p.match(/^\/api\/upstream_accounts\/(\d+)\/trend$/);
   if (trend) {
     const id = Number(trend[1]);
+    trendRequests.push(id);
+    if (id === 6 && holdMonthlyTrend) await holdMonthlyTrend;
+    const account = accounts.find((item) => item.id === id);
     return ok({
-      subscriptions:
-        id === 6
-          ? [
-              {
-                subscription_id: 61,
-                plan_id: 3,
-                status: 'active',
-                has_unlimited: false,
-                remaining_quota_usd: 60,
-                used_quota_usd: 40,
-                total_quota_usd: 100,
-                start_time: now - 86400,
-                end_time: now + 30 * 86400,
-              },
-            ]
-          : [],
+      account,
+      subscriptions: account.has_subscription_data
+        ? [
+            {
+              subscription_id: id * 10 + 1,
+              plan_id: id === 5 ? 2 : 3,
+              status: 'active',
+              has_unlimited: false,
+              remaining_quota_usd: account.subscription_remaining_quota_usd,
+              used_quota_usd: account.subscription_used_quota_usd,
+              total_quota_usd:
+                account.subscription_remaining_quota_usd +
+                account.subscription_used_quota_usd,
+              start_time: now - 86400,
+              end_time: account.subscription_earliest_expire_at,
+            },
+          ]
+        : [],
     });
   }
   const single = p.match(/^\/api\/upstream_accounts\/(\d+)$/);
@@ -692,6 +710,30 @@ try {
     ),
     'flat view selected by default',
   );
+  // 默认「同时显示钱包和订阅」但未配置订阅数据的账户不得展示空白订阅占位块；有订阅数据时正常展示
+  for (const id of [2, 7, 8]) {
+    const text = await desktop.$eval(
+      `[data-upstream-account-card="${id}"]`,
+      (el) => el.innerText,
+    );
+    assert.ok(
+      !text.includes('订阅剩余'),
+      `card ${id} hides empty subscription`,
+    );
+    assert.ok(
+      !text.includes('未获取到订阅数据'),
+      `card ${id} hides empty text`,
+    );
+    assert.ok(!text.includes('未获取'), `card ${id} hides unfetched badge`);
+  }
+  const bothWithSubText = await desktop.$eval(
+    '[data-upstream-account-card="5"]',
+    (el) => el.innerText,
+  );
+  assert.ok(bothWithSubText.includes('钱包余额'), 'card 5 shows wallet');
+  assert.ok(bothWithSubText.includes('订阅剩余'), 'card 5 shows subscription');
+  assert.ok(bothWithSubText.includes('$120.000'), 'card 5 subscription amount');
+
   // 纯订阅与已停用账户不得被误判为低余额
   for (const id of [6, 7, 8]) {
     const text = await desktop.$eval(
@@ -838,6 +880,40 @@ try {
   );
   assert.ok(detailFailed.includes('--'), 'failed wallet shows --');
   assert.ok(detailFailed.includes('继承全局 $50.000'), detailFailed);
+  assert.ok(
+    !detailFailed.includes('订阅明细') &&
+      !detailFailed.includes('未获取到订阅数据') &&
+      !detailFailed.includes('订阅剩余'),
+    `failed both without subscription hides subscription detail: ${detailFailed}`,
+  );
+  await closeSideSheets(desktop);
+
+  // 让纯订阅账户的明细晚于新打开的账户返回。
+  let releaseMonthlyTrend;
+  holdMonthlyTrend = new Promise((resolve) => (releaseMonthlyTrend = resolve));
+  await clickButton(desktop, '详情', '[data-upstream-account-card="6"]');
+  await waitForSideSheet(desktop, '纯订阅包月');
+  assert.deepEqual(trendRequests, [6]);
+  await closeSideSheets(desktop);
+
+  await clickButton(desktop, '详情', '[data-upstream-account-card="2"]');
+  await waitForSideSheet(desktop, '中转-低额');
+  const detailBothNoSub = await desktop.$eval(
+    '[data-testid="upstream-account-detail"]',
+    (el) => el.innerText,
+  );
+  assert.ok(detailBothNoSub.includes('$12.500'), detailBothNoSub);
+  assert.ok(
+    !detailBothNoSub.includes('订阅明细') &&
+      !detailBothNoSub.includes('未获取到订阅数据') &&
+      !detailBothNoSub.includes('订阅剩余'),
+    `normal both without subscription hides subscription detail: ${detailBothNoSub}`,
+  );
+  assert.equal(
+    await desktop.$('.semi-sidesheet .semi-spin-wrapper'),
+    null,
+    'wallet summary never waits for the previous account',
+  );
   await closeSideSheets(desktop);
 
   await clickButton(desktop, '详情', '[data-upstream-account-card="5"]');
@@ -848,6 +924,27 @@ try {
     ),
     '未分组',
   );
+  await desktop.waitForFunction(() =>
+    document
+      .querySelector('[data-testid="upstream-account-detail"]')
+      ?.innerText.includes('订阅 #51'),
+  );
+  const monthlyResponse = desktop.waitForResponse((response) =>
+    response.url().includes('/api/upstream_accounts/6/trend'),
+  );
+  releaseMonthlyTrend();
+  await (await monthlyResponse).text();
+  await settle(desktop);
+  const detailBothWithSub = await desktop.$eval(
+    '[data-testid="upstream-account-detail"]',
+    (el) => el.innerText,
+  );
+  assert.ok(detailBothWithSub.includes('订阅剩余'), detailBothWithSub);
+  assert.ok(detailBothWithSub.includes('$120.000'), detailBothWithSub);
+  assert.ok(detailBothWithSub.includes('订阅明细'), detailBothWithSub);
+  assert.ok(detailBothWithSub.includes('订阅 #51'), detailBothWithSub);
+  assert.ok(!detailBothWithSub.includes('订阅 #61'), detailBothWithSub);
+  assert.deepEqual(trendRequests, [6, 5]);
   await closeSideSheets(desktop);
 
   // ── 按分组视图：跨组预警置顶区 + 其余分组不重复 ──
@@ -1088,6 +1185,28 @@ try {
   await clickButton(desktop, '重置筛选');
   await waitForCards(desktop, 8);
   await assertNoHorizontalOverflow(desktop, 'desktop after edits');
+
+  // 同步后按最新快照增减订阅，零余额仍是有效订阅。关闭详情时无需请求明细。
+  const lowBalanceAccount = accounts.find((item) => item.id === 2);
+  lowBalanceAccount.has_subscription_data = true;
+  lowBalanceAccount.subscription_used_quota_usd = 30;
+  await desktop.click(
+    '[data-upstream-account-card="2"] button[aria-label="同步账户"]',
+  );
+  await desktop.waitForFunction(() =>
+    document
+      .querySelector('[data-upstream-account-card="2"]')
+      ?.innerText.includes('订阅剩余'),
+  );
+  lowBalanceAccount.has_subscription_data = false;
+  lowBalanceAccount.subscription_used_quota_usd = 0;
+  await clickButton(desktop, '全部同步');
+  await desktop.waitForFunction(() => {
+    const card = document.querySelector('[data-upstream-account-card="2"]');
+    return card && !card.innerText.includes('订阅剩余');
+  });
+  await settle(desktop);
+  assert.deepEqual(trendRequests, [6, 5], 'save and sync skip detail requests');
   await desktop.close();
 
   // ── 迟到的初始设置读取不得覆盖刚保存的新值 ──

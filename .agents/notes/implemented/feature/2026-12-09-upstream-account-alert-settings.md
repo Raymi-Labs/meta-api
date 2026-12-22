@@ -25,6 +25,8 @@ Status: implemented
   3. Tier 2（启用但不参与钱包余额判断）：依次为同步失败 → 待同步 → 纯订阅模式。
   4. Tier 3（已停用 / 未配置）：一律沉底。
 - 币种换算：前端按站点当前显示币种（`getDisplayCurrency`）展示和输入警戒线，输入期间保持本地原始输入不反向回写汇率以避免浮点抖动，保存时单向折算为 USD；全局警戒线读写使用版本号隔离异步竞态。
+- 默认「同时显示钱包和订阅」的账户按最近成功快照的 `has_subscription_data` 决定是否展示订阅。卡片与详情沿用同一组指标。余额为零或不限额的订阅仍有数据。仅展示一类资源时，桌面端摘要占满两列。
+- 只有详情抽屉打开且 `shouldShowUpstreamAccountSubscription` 为真时才请求 `/trend`。保存、单个同步和全部同步只刷新账户列表。切换账户、关闭抽屉或更新快照时，旧请求的结果、错误和加载状态一并失效。
 
 ## Existing notes audit
 
@@ -37,9 +39,12 @@ Status: implemented
 - **新建独立账户分组表或告警配置表**：可独立版本化，但引入额外表迁移、关联维护与独立分组管理页；当前只需轻量分组名称与全局默认阈值，复用账户表与 `options` 表更简洁。
 - **纯前端 `localStorage` 存分组与警戒线**：无需后端改动，但换设备或其他管理员打开会丢失运营分组与全局阈值；改为分组与阈值落库，仅将个人浏览偏好（平铺/按分组、排序）留在 `localStorage`。
 - **全局默认只读进程内 `OptionMap`**：多副本部署下其他实例更新无法及时生效；改为直接查库并在写入后同步缓存。
+- **将新账户默认设为只显示钱包**能省去新账户的空白区，但存量账户仍会显示空订阅，后续开通订阅还要手动改设置。
+- **所有模式都隐藏空订阅**能统一展示规则，但主动选择「只显示订阅」的账户会失去唯一的指标。因此该模式保留订阅状态提示。
 
 ## Consequences
 
 - **收益**：管理员打开「上游账户」即可默认看到余额最少且低于警戒线的活跃账户，支持按分组巡检与跨组低余额置顶，高消耗主力号可单独抬高警戒线，且纯订阅、同步失败、待同步和已停用账户不会以 `$0` 误触发低余额预警。
 - **代价与边界**：`profit_board_upstream_accounts` 增加两列（向后兼容，可空/默认值安全）；MySQL 与 PostgreSQL 依赖 GORM `AutoMigrate`（本轮在 SQLite 实机跑通补列与回归测试，MySQL/PG 语法与类型兼容性经静态审查确认）；余额警戒线仅覆盖「上游账户」页签的 `newapi` / `sub2api` 账户，不涉及 OpenRouter/CRS/CPA 页签、告警推送或自动路由切换。
-- **验证**：后端 `model` / `controller` / `router` `-race` 单元测试全过（含 SQLite 补列、`NULL` 写回、旧表单省略保留与 `AdminAuth` 鉴权）并经独立只读审查通过；前端 46 个单元测试、36 项语言资源检查（17 语言全同步）、`bun run build` 与自包含 Puppeteer 浏览器验收脚本（`web/scripts/upstream-account-grouping.browser.mjs`，`pageerror=0`、`console.error=0`，桌面 1440×900 与移动 390×844 截图核验）全过并经独立技术复审通过。
+- 订阅可见性随列表快照更新。未配置、尚未同步和没有成功快照时，默认模式均隐藏订阅，管理员仍能从账户状态查看同步失败原因。
+- 后端验证覆盖 `model` / `controller` / `router` 的 SQLite 补列、`NULL` 写回、旧表单省略保留与 `AdminAuth` 鉴权。前端在 `web/` 下运行 `bun test src/pages/UpstreamAccounts/utils.test.js`、`bun run build` 和 `node scripts/upstream-account-grouping.browser.mjs`。浏览器验收覆盖桌面和移动布局、分组预警、同步后订阅增减、按需请求及账户切换时的延迟响应。

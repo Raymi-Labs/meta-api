@@ -36,6 +36,7 @@ import {
   prepareUpstreamAccountDraftForSave,
   resolveAccountBalanceAlertThreshold,
   shouldAccountParticipateInWalletAlert,
+  shouldShowUpstreamAccountSubscription,
   usdToDisplayThreshold,
 } from './utils';
 
@@ -659,6 +660,140 @@ describe('buildAccountResourceMetrics / getAccountResourceSummaryTones consisten
         (item) => item.value,
       ),
     ).toContain('已关闭');
+  });
+
+  it('hides the unconfigured subscription metric in default both mode across statuses', () => {
+    const [normal, , , , , , failed, disabled] = fixtureAccounts();
+    const unsynced = {
+      ...synced,
+      id: 9,
+      last_success_at: 0,
+      snapshot_count: 0,
+      has_subscription_data: false,
+    };
+    for (const account of [normal, unsynced, failed, disabled]) {
+      const { metrics } = buildAccountResourceMetrics(
+        {
+          ...account,
+          resource_display_mode: 'both',
+          has_subscription_data: false,
+        },
+        USD,
+        identityT,
+        { defaultAlertThresholdUSD: 50 },
+      );
+      expect(metrics.map((item) => item.key)).toEqual(['wallet']);
+    }
+  });
+
+  it('shows subscription metric in both mode once subscription data exists', () => {
+    const account = {
+      ...synced,
+      id: 10,
+      name: '钱包加订阅',
+      wallet_balance_usd: 120,
+      resource_display_mode: 'both',
+      has_subscription_data: true,
+      subscription_remaining_quota_usd: 45,
+      subscription_used_quota_usd: 15,
+      subscription_earliest_expire_at:
+        Math.floor(Date.now() / 1000) + 30 * 86400,
+    };
+    const { metrics } = buildAccountResourceMetrics(account, USD, identityT, {
+      defaultAlertThresholdUSD: 50,
+    });
+    expect(metrics.map((item) => item.key)).toEqual(['wallet', 'subscription']);
+    expect(metrics[1].value).toBe('$45.000');
+
+    const failedWithSub = { ...account, status: 'failed' };
+    const failedMetrics = buildAccountResourceMetrics(
+      failedWithSub,
+      USD,
+      identityT,
+      { defaultAlertThresholdUSD: 50 },
+    ).metrics;
+    expect(failedMetrics.map((item) => item.key)).toEqual([
+      'wallet',
+      'subscription',
+    ]);
+    expect(failedMetrics[1].statusLabel).toBe('同步失败');
+  });
+
+  it('keeps the subscription metric for explicit subscription-only mode even without data', () => {
+    const subOnlyEmpty = {
+      ...synced,
+      id: 11,
+      resource_display_mode: 'subscription',
+      has_subscription_data: false,
+    };
+    const { metrics } = buildAccountResourceMetrics(
+      subOnlyEmpty,
+      USD,
+      identityT,
+      { defaultAlertThresholdUSD: 50 },
+    );
+    expect(metrics.map((item) => item.key)).toEqual(['subscription']);
+    expect(metrics[0].value).toBe('--');
+    expect(metrics[0].statusLabel).toBe('未获取');
+  });
+
+  it('keeps exhausted and unlimited subscriptions when the snapshot contains data', () => {
+    for (const unlimited of [false, true]) {
+      const { metrics } = buildAccountResourceMetrics(
+        {
+          ...synced,
+          has_subscription_data: true,
+          subscription_remaining_quota_usd: 0,
+          subscription_has_unlimited: unlimited,
+        },
+        USD,
+        identityT,
+      );
+      expect(metrics.find((item) => item.key === 'subscription')?.value).toBe(
+        unlimited ? '不限额' : '$0.000',
+      );
+    }
+  });
+});
+
+describe('shouldShowUpstreamAccountSubscription', () => {
+  it('follows display mode and subscription availability', () => {
+    expect(shouldShowUpstreamAccountSubscription(null)).toBe(false);
+    expect(
+      shouldShowUpstreamAccountSubscription({
+        account_type: 'newapi',
+        resource_display_mode: 'both',
+        has_subscription_data: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowUpstreamAccountSubscription({
+        account_type: 'newapi',
+        resource_display_mode: 'both',
+        has_subscription_data: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowUpstreamAccountSubscription({
+        account_type: 'newapi',
+        resource_display_mode: 'wallet',
+        has_subscription_data: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowUpstreamAccountSubscription({
+        account_type: 'newapi',
+        resource_display_mode: 'subscription',
+        has_subscription_data: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowUpstreamAccountSubscription({
+        account_type: 'sub2api',
+        resource_display_mode: 'both',
+        has_subscription_data: true,
+      }),
+    ).toBe(false);
   });
 });
 
