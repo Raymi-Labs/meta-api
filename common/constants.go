@@ -200,6 +200,10 @@ var SyncFrequency int // unit is second
 var BatchUpdateEnabled = false
 var BatchUpdateInterval int
 
+const DefaultNonStreamRetryBudget = 25 * time.Minute
+
+var NonStreamRetryBudget = DefaultNonStreamRetryBudget
+
 var RelayTimeout int         // unit is second
 var RelayIdleConnTimeout int // unit is second
 

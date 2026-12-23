@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -41,6 +42,30 @@ func TestNormalizeClientCancellation(t *testing.T) {
 				require.False(t, ShouldRetryChannelError(ctx, result, 3))
 			})
 		}
+	}
+}
+
+func TestNormalizeBadResponseBodyRequiresBothCancellationSignals(t *testing.T) {
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	requestCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil).WithContext(requestCtx)
+	readErr := types.NewError(fmt.Errorf("read interrupted: %w", context.Canceled), types.ErrorCodeBadResponseBody)
+	require.Same(t, readErr, NormalizeClientCancellation(ctx, readErr))
+	cancel()
+	canceled := NormalizeClientCancellation(ctx, readErr)
+	require.Equal(t, types.StatusClientClosedRequest, canceled.StatusCode)
+	require.True(t, types.IsSkipRetryError(canceled))
+
+	upstream := types.NewError(context.Canceled, types.ErrorCodeBadResponseBody)
+	upstream.UpstreamStatusCode = http.StatusBadGateway
+	for _, original := range []*types.NewAPIError{
+		upstream,
+		types.NewError(errors.New("invalid JSON"), types.ErrorCodeBadResponseBody),
+		types.NewError(context.DeadlineExceeded, types.ErrorCodeBadResponseBody),
+		types.WithClaudeError(types.ClaudeError{Type: "bad_response_body", Message: "context canceled"}, 500),
+	} {
+		require.Same(t, original, NormalizeClientCancellation(ctx, original))
 	}
 }
 

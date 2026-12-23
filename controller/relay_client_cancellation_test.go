@@ -22,6 +22,7 @@ import (
 type cancelResponseTransport struct {
 	cancel context.CancelFunc
 	calls  int
+	prefix string
 }
 
 func (t *cancelResponseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -29,7 +30,12 @@ func (t *cancelResponseTransport) RoundTrip(req *http.Request) (*http.Response, 
 	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: t, Request: req}, nil
 }
 
-func (t *cancelResponseTransport) Read([]byte) (int, error) {
+func (t *cancelResponseTransport) Read(p []byte) (int, error) {
+	if t.prefix != "" {
+		n := copy(p, t.prefix)
+		t.prefix = t.prefix[n:]
+		return n, nil
+	}
 	t.cancel()
 	return 0, context.Canceled
 }
@@ -37,8 +43,17 @@ func (t *cancelResponseTransport) Read([]byte) (int, error) {
 func (t *cancelResponseTransport) Close() error { return nil }
 
 func TestRelayDeepSeekCanceledResponseDoesNotFailover(t *testing.T) {
+	testRelayCanceledResponse(t, constant.ChannelTypeDeepSeek, types.RelayFormatOpenAI, "/v1/chat/completions", "")
+}
+
+func TestRelayClaudeCanceledResponseDoesNotFailover(t *testing.T) {
+	testRelayCanceledResponse(t, constant.ChannelTypeAnthropic, types.RelayFormatClaude, "/v1/messages", `{"type":"message",`)
+}
+
+func testRelayCanceledResponse(t *testing.T, channelType int, format types.RelayFormat, path, prefix string) {
+	t.Helper()
 	db := useControllerCapacityTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.User{}, &model.ContentSafetyViolation{}))
+	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.User{}, &model.ContentSafetyViolation{}, &model.Model{}, &model.Ability{}))
 	oldLog, oldRedis, oldCount, oldRetry := constant.ErrorLogEnabled, common.RedisEnabled, constant.CountToken, common.RetryTimes
 	constant.ErrorLogEnabled, common.RedisEnabled, constant.CountToken, common.RetryTimes = true, false, false, 3
 	t.Cleanup(func() {
@@ -58,38 +73,46 @@ func TestRelayDeepSeekCanceledResponseDoesNotFailover(t *testing.T) {
 	}
 	client := service.GetHttpClient()
 	oldTransport := client.Transport
-	transport := &cancelResponseTransport{cancel: cancel}
+	transport := &cancelResponseTransport{cancel: cancel, prefix: prefix}
 	client.Transport = transport
 	t.Cleanup(func() { client.Transport = oldTransport })
-	channel := &model.Channel{Id: 993499, Name: "cancellation-test", Type: constant.ChannelTypeDeepSeek, Status: common.ChannelStatusEnabled, Key: "test-key"}
+	channel := &model.Channel{Id: 993499, Name: "cancellation-test", Type: channelType, Status: common.ChannelStatusEnabled, Key: "test-key"}
 	require.NoError(t, db.Create(channel).Error)
 	r := gin.New()
 	r.Use(middleware.RequestFailureLog(), middleware.RouteTag("relay"))
-	r.POST("/v1/chat/completions", func(c *gin.Context) {
+	r.POST(path, func(c *gin.Context) {
 		c.Set("id", 7312)
-		c.Set(common.RequestIdKey, "req-deepseek-canceled")
+		c.Set(common.RequestIdKey, "req-body-canceled")
 		require.Nil(t, middleware.SetupContextForSelectedChannel(c, channel, "test-client-cancel"))
-		Relay(c, types.RelayFormatOpenAI)
+		Relay(c, format)
 		require.Equal(t, []string{"993499"}, c.GetStringSlice("use_channel"))
 	})
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"test-client-cancel","messages":[{"role":"user","content":"test"}],"stream":false}`)).WithContext(requestCtx)
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"model":"test-client-cancel","messages":[{"role":"user","content":"test"}],"stream":false,"max_tokens":1024}`)).WithContext(requestCtx)
 	req.Header.Set("Content-Type", "application/json")
 	r.ServeHTTP(w, req)
 	require.Equal(t, 1, transport.calls)
 	require.Equal(t, types.StatusClientClosedRequest, w.Code, w.Body.String())
 	var row model.Log
-	require.NoError(t, db.Where("request_id = ?", "req-deepseek-canceled").First(&row).Error)
+	require.NoError(t, db.Where("request_id = ?", "req-body-canceled").First(&row).Error)
 	require.Equal(t, "客户端连接中断", row.Content)
 	require.Zero(t, row.Quota)
 	details, err := common.StrToMap(row.Other)
 	require.NoError(t, err)
 	require.Equal(t, "client_canceled", details["failure_class"])
+	require.Equal(t, "client_canceled", details["error_code"])
+	require.EqualValues(t, 499, details["status_code"])
+	require.EqualValues(t, 499, details["http_status"])
 	diagnostics := details["admin_info"].(map[string]interface{})["cancellation"].(map[string]interface{})
-	require.Equal(t, "waiting_body", diagnostics["phase"])
-	require.Equal(t, false, diagnostics["upstream_response_started"])
+	phase := "waiting_body"
+	if prefix != "" {
+		phase = "receiving_body"
+	}
+	require.Equal(t, phase, diagnostics["phase"])
+	require.Equal(t, prefix != "", diagnostics["upstream_response_started"])
 	require.GreaterOrEqual(t, diagnostics["duration_ms"].(float64), float64(0))
 	attempts := details["admin_info"].(map[string]interface{})["attempts"].([]interface{})
 	require.Len(t, attempts, 1)
 	require.Equal(t, "client_canceled", attempts[0].(map[string]interface{})["error_code"])
+	require.EqualValues(t, 499, attempts[0].(map[string]interface{})["status_code"])
 }

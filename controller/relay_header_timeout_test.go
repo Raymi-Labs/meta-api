@@ -36,10 +36,15 @@ func TestRelayResponseHeaderTimeoutFailover(t *testing.T) {
 		ping, allFail, fixed, restricted, native bool
 		fallback500, http504, streamStall        bool
 		badCount                                 int
-		rejection                                string
+		rejection, budgetCase                    string
 		calls                                    int
 		success                                  bool
 	}{
+		{name: "budget_elapsed_before_retry", retries: 3, native: true, calls: 1, budgetCase: "spent"},
+		{name: "budget_during_response_body", retries: 3, native: true, calls: 2, budgetCase: "body"},
+		{name: "budget_during_response_headers", retries: 3, calls: 2, budgetCase: "headers"},
+		{name: "budget_wrapped_timeout_success", retries: 3, native: true, calls: 2, budgetCase: "success", success: true},
+		{name: "budget_disabled", retries: 3, native: true, calls: 2, budgetCase: "disabled", success: true},
 		{name: "http504_rebind", retries: 1, http504: true, native: true, calls: 2, success: true},
 		{name: "http504_all_fail", retries: 1, http504: true, native: true, allFail: true, calls: 2},
 		{name: "stream_stall_refund", retries: 3, streamStall: true, native: true, calls: 1},
@@ -81,6 +86,14 @@ func TestRelayResponseHeaderTimeoutFailover(t *testing.T) {
 			oldTransport := client.Transport
 			transport := oldTransport.(*http.Transport).Clone()
 			transport.ResponseHeaderTimeout = 40 * time.Millisecond
+			if tc.budgetCase != "" {
+				transport.ResponseHeaderTimeout = 4 * time.Second
+				oldBudget := common.NonStreamRetryBudget
+				t.Cleanup(func() { common.NonStreamRetryBudget = oldBudget })
+				if tc.budgetCase == "disabled" {
+					common.NonStreamRetryBudget = 0
+				}
+			}
 			if tc.ping {
 				transport.ResponseHeaderTimeout = 1100 * time.Millisecond
 			}
@@ -95,6 +108,11 @@ func TestRelayResponseHeaderTimeoutFailover(t *testing.T) {
 			bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
 				io.Copy(io.Discard, r.Body)
+				if tc.budgetCase != "" {
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprint(w, `{"type":"error","error":{"type":"timeout_error","message":"bad response status code 504"}}`)
+					return
+				}
 				if tc.http504 {
 					w.WriteHeader(http.StatusGatewayTimeout)
 					fmt.Fprint(w, `{"error":{"type":"api_error","message":"fixture upstream gateway timeout"}}`)
@@ -136,6 +154,24 @@ func TestRelayResponseHeaderTimeoutFailover(t *testing.T) {
 				calls.Add(1)
 				body, _ := io.ReadAll(r.Body)
 				require.Contains(t, string(body), "look at screenshots")
+				switch tc.budgetCase {
+				case "headers", "body":
+					if tc.budgetCase == "body" {
+						w.Header().Set("Content-Type", "application/json")
+						fmt.Fprint(w, `{"type":"message",`)
+						w.(http.Flusher).Flush()
+					}
+					select {
+					case <-r.Context().Done():
+					case <-time.After(3 * time.Second):
+						t.Error("retry did not cancel the upstream HTTP request")
+					}
+					return
+				case "success", "disabled":
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprint(w, `{"id":"msg_fixture","type":"message","role":"assistant","model":"claude-timeout-fixture","content":[{"type":"text","text":"OK"}],"stop_reason":"end_turn","usage":{"input_tokens":100,"output_tokens":20}}`)
+					return
+				}
 				if tc.fallback500 {
 					w.WriteHeader(500)
 					fmt.Fprint(w, `{"error":{"type":"api_error","message":"fixture unavailable"}}`)
@@ -187,7 +223,7 @@ func TestRelayResponseHeaderTimeoutFailover(t *testing.T) {
 				path = "/v1/messages"
 				format = types.RelayFormatClaude
 			}
-			body := fmt.Sprintf(`{"model":"claude-timeout-fixture","max_tokens":100,"messages":[{"role":"user","content":"look at screenshots"}],"metadata":{"user_id":%q},"stream":true}`, tc.name)
+			body := fmt.Sprintf(`{"model":"claude-timeout-fixture","max_tokens":100,"messages":[{"role":"user","content":"look at screenshots"}],"metadata":{"user_id":%q},"stream":%t}`, tc.name, tc.budgetCase == "")
 			affinity := tc.http504 || tc.streamStall
 			binding := func() (*gin.Context, int) {
 				ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
@@ -233,7 +269,14 @@ func TestRelayResponseHeaderTimeoutFailover(t *testing.T) {
 				r.Use(middleware.Distribute())
 			}
 			r.POST(path, func(c *gin.Context) {
+				switch tc.budgetCase {
+				case "spent", "disabled":
+					common.SetContextKey(c, constant.ContextKeyRequestStartTime, time.Now().Add(-30*time.Minute))
+				case "headers", "body":
+					common.SetContextKey(c, constant.ContextKeyRequestStartTime, time.Now().Add(-common.NonStreamRetryBudget+500*time.Millisecond))
+				}
 				Relay(c, format)
+				require.NoError(t, c.Request.Context().Err(), "gateway timeout must not cancel the caller")
 				require.Equal(t, tc.success, service.RequestSucceeded(c))
 			})
 			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
@@ -262,7 +305,10 @@ func TestRelayResponseHeaderTimeoutFailover(t *testing.T) {
 			require.NoError(t, common.UnmarshalJsonStr(log.Other, &details))
 			attempts := details["admin_info"].(map[string]interface{})["attempts"].([]interface{})
 			expectedFirst := 504
-			if tc.rejection != "" {
+			if tc.budgetCase != "" {
+				expectedFirst = 500
+				require.Equal(t, "timeout_error", attempts[0].(map[string]interface{})["error_code"])
+			} else if tc.rejection != "" {
 				expectedFirst = 400
 			} else if tc.fallback500 && tc.calls > 5 {
 				expectedFirst = 500
@@ -288,7 +334,22 @@ func TestRelayResponseHeaderTimeoutFailover(t *testing.T) {
 			} else {
 				require.Equal(t, model.LogTypeError, log.Type)
 				require.Zero(t, log.Quota)
-				if tc.fallback500 {
+				if tc.budgetCase != "" {
+					require.Equal(t, 504, w.Code, w.Body.String())
+					require.EqualValues(t, 504, details["status_code"])
+					require.Equal(t, "timeout", details["failure_category"])
+					require.Equal(t, "retry_budget_exceeded", details["error_code"])
+					require.Zero(t, log.ChannelId)
+					admin := details["admin_info"].(map[string]interface{})
+					require.Len(t, admin["use_channel"], tc.calls)
+					require.NotContains(t, admin, "channel_name")
+					require.EqualValues(t, 1500, admin["retry_budget_seconds"])
+					require.Len(t, attempts, tc.calls)
+					require.NotContains(t, details["admin_info"], "cancellation")
+					if tc.calls > 1 {
+						require.Equal(t, "retry_budget_exceeded", attempts[1].(map[string]interface{})["error_code"])
+					}
+				} else if tc.fallback500 {
 					require.Contains(t, w.Body.String(), "fixture unavailable")
 					require.EqualValues(t, 500, details["status_code"])
 				} else if tc.streamStall {

@@ -112,6 +112,9 @@ func selectChannelWithConcurrency(
 	}()
 
 	for {
+		if relaycommon.RetryBudgetExceeded(c) {
+			return nil, nil, relaycommon.RetryBudgetError(), true
+		}
 		candidates, selectGroup, chErr := getChannelCapacityCandidates(c, info, retryParam)
 
 		needWait := false
@@ -218,8 +221,12 @@ func selectChannelWithConcurrency(
 		}
 		timer := time.NewTimer(wait)
 		select {
-		case <-c.Request.Context().Done():
+		case <-relaycommon.UpstreamContext(c).Done():
 			timer.Stop()
+			if relaycommon.RetryBudgetExceeded(c) {
+				middleware.RecordChannelWaitTimeout()
+				return nil, nil, relaycommon.RetryBudgetError(), true
+			}
 			middleware.RecordChannelWaitCancel()
 			return nil, nil, buildClientCanceledError(), true
 		case <-timer.C:
@@ -567,8 +574,12 @@ func tryStickToAffinityChannel(
 		}
 		timer := time.NewTimer(wait)
 		select {
-		case <-c.Request.Context().Done():
+		case <-relaycommon.UpstreamContext(c).Done():
 			timer.Stop()
+			if relaycommon.RetryBudgetExceeded(c) {
+				middleware.RecordChannelWaitTimeout()
+				return nil, nil, affinityStickDegrade
+			}
 			middleware.RecordChannelWaitCancel()
 			return nil, nil, affinityStickClientGone
 		case <-timer.C:

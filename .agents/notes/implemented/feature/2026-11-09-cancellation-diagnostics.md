@@ -8,6 +8,8 @@ Status: implemented
 
 ## Decision
 
+正文读取取消的 499 双重证据与重试时限 504 分开记录。详见[非流式对话重试](../bug-fix/2026-12-23-nonstream-retry-budget.md)。
+
 复用 RequestFailureLog 和管理员 admin_info，在请求上下文取消时冻结观察时间及当前 HTTP 尝试阶段。共用 HTTP 出站记录请求开始、响应头、第一次正文读取；不缓存正文。管理员展开详情显示断开耗时、上游正文是否开始与阶段，未覆盖的 SDK/WebSocket/历史日志保持未知。原 client_canceled 归因及健康/重试/计费规则不变；文案用连接中断，不凭时长断言主动停止或客户端超时。
 
 ## Existing capability review

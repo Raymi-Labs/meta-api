@@ -159,6 +159,8 @@ func describeRequestFailure(err *types.NewAPIError, upstream bool) (category, re
 	rejectedSampling := RejectedSamplingParameter(err.Error())
 	upstreamError := err.ToOpenAIError()
 	switch {
+	case err.GetErrorType() == types.ErrorTypeNewAPIError && err.GetErrorCode() == types.ErrorCodeRetryBudgetExceeded:
+		return "timeout", "非流式对话重试已达累计时限", "请尝试流式请求，或携带请求 ID 联系管理员核对重试时限。"
 	case code == "context_length_exceeded":
 		return "context_length", "请求上下文超过模型上限", "请缩短历史消息或减少附件后重试；重复发送相同请求通常无法解决。"
 	case code == "upstream_stream_break":
@@ -341,7 +343,13 @@ func RecordFinalRequestFailure(c *gin.Context, elapsed time.Duration) {
 	}
 	adminInfo := map[string]interface{}{"error_message": requestLogMessage(apiErr), "error_type": apiErr.GetErrorType(), "use_channel": c.GetStringSlice("use_channel")}
 	channelID := c.GetInt("channel_id")
-	if category == model.LocalFailureCategory && channelID > 0 {
+	budgetExceeded := apiErr.GetErrorType() == types.ErrorTypeNewAPIError && apiErr.GetErrorCode() == types.ErrorCodeRetryBudgetExceeded
+	if budgetExceeded {
+		// The shared deadline can expire while selecting a candidate. Only
+		// use_channel and attempts describe the providers actually contacted.
+		adminInfo["retry_budget_seconds"] = common.NonStreamRetryBudget.Seconds()
+		channelID = 0
+	} else if category == model.LocalFailureCategory && channelID > 0 {
 		adminInfo["preselected_channel_id"] = channelID
 		channelID = 0
 	}
@@ -352,11 +360,13 @@ func RecordFinalRequestFailure(c *gin.Context, elapsed time.Duration) {
 		adminInfo["upstream_status_code"] = apiErr.UpstreamStatusCode
 	}
 	appendCancellationDiagnostics(c, apiErr, adminInfo, elapsed)
-	adminInfo["channel_name"] = c.GetString("channel_name")
-	adminInfo["channel_type"] = c.GetInt("channel_type")
-	if common.GetContextKeyBool(c, constant.ContextKeyChannelIsMultiKey) {
-		adminInfo["is_multi_key"] = true
-		adminInfo["multi_key_index"] = common.GetContextKeyInt(c, constant.ContextKeyChannelMultiKeyIndex)
+	if !budgetExceeded {
+		adminInfo["channel_name"] = c.GetString("channel_name")
+		adminInfo["channel_type"] = c.GetInt("channel_type")
+		if common.GetContextKeyBool(c, constant.ContextKeyChannelIsMultiKey) {
+			adminInfo["is_multi_key"] = true
+			adminInfo["multi_key_index"] = common.GetContextKeyInt(c, constant.ContextKeyChannelMultiKeyIndex)
+		}
 	}
 	if attempts != nil {
 		adminInfo["attempts"] = attempts

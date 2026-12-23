@@ -19,7 +19,12 @@ func NormalizeClientCancellation(c *gin.Context, err *types.NewAPIError) *types.
 	switch err.GetErrorCode() {
 	case types.ErrorCodeDoRequestFailed, types.ErrorCodeReadResponseBodyFailed, types.ErrorCodeReadRequestBodyFailed:
 		return types.NewClientCanceledError()
-	default:
-		return err
+	case types.ErrorCodeBadResponseBody:
+		// Claude also uses this code for malformed JSON and invalid usage.
+		// Only a canceled read retains the transport's cancellation cause.
+		if err.GetErrorType() == types.ErrorTypeNewAPIError && errors.Is(err, context.Canceled) {
+			return types.NewClientCanceledError()
+		}
 	}
+	return err
 }

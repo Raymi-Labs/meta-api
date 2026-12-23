@@ -311,6 +311,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	vmCapacityRetries := 0
 	refusalRetries := 0
 	safeFailureRetry := false
+	retryDeadline := nonStreamRetryDeadline(c, relayInfo)
+	retryBudgetStarted := false
 
 	// A delivered Claude frame commits this message. All special retry paths
 	// return here, after the normal failure diagnostics and before replay.
@@ -322,10 +324,30 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = service.NormalizeClientCancellation(c, types.NewError(c.Request.Context().Err(), types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry()))
 			break
 		}
+		// Some failovers reset the retry index. Count elapsed time from the
+		// original request even when the candidate group or key changes.
+		if lastRelayError != nil && !retryDeadline.IsZero() {
+			if !time.Now().Before(retryDeadline) {
+				newAPIError = relaycommon.RetryBudgetError()
+				break
+			}
+			if !retryBudgetStarted {
+				cancel := relaycommon.StartRetryBudget(c, retryDeadline)
+				defer cancel()
+				retryBudgetStarted = true
+			}
+		}
 		// Header access during preparation joins the previous heartbeat. Resume
 		// it for selection/retry gaps; business output still forbids replay.
 		startRequestKeepAlive()
 		channel, releaseSlot, channelErr, overloadControl := selectChannelWithConcurrency(c, relayInfo, retryParam)
+		if retryBudgetStarted && relaycommon.RetryBudgetExceeded(c) {
+			if releaseSlot != nil {
+				releaseSlot()
+			}
+			newAPIError = relaycommon.RetryBudgetError()
+			break
+		}
 		if channelErr != nil {
 			healthRequest.ObserveFailure(relayInfo.UsingGroup, channelErr)
 			logger.LogError(c, channelErr.Error())
@@ -396,6 +418,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		// before that observation; a subsequent attempt resumes keepalive.
 		helper.StopStreamKeepAlive(c)
 		if breakLoop {
+			break
+		}
+		if retryBudgetStarted && retryBudgetInterrupted(c, relayInfo, newAPIError) {
+			// A deadline shared across channels cannot establish a failure of
+			// the last provider. Keep the attempt, but do not open its circuit.
+			newAPIError = relaycommon.RetryBudgetError()
+			service.AppendRequestFailureAttempt(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, "", channel.GetAutoBan()), newAPIError)
 			break
 		}
 		newAPIError = service.NormalizeClientCancellation(c, newAPIError)
@@ -533,7 +562,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		// A provider may remap a 504 or attach a quota/overload/model error. Only
 		// the bounded pre-output gate below may replay a gateway timeout.
 		gatewayTimeout := newAPIError.StatusCode == http.StatusGatewayTimeout || newAPIError.UpstreamStatusCode == http.StatusGatewayTimeout
-		if !gatewayTimeout && !chatErrorAfterWrite && service.IsChannelModelMismatchError(newAPIError) {
+		wrappedTimeout := isConversationPath(c) && service.IsWrappedUpstreamTimeout(newAPIError)
+		if !gatewayTimeout && !wrappedTimeout && !chatErrorAfterWrite && service.IsChannelModelMismatchError(newAPIError) {
 			if _, ok := c.Get("specific_channel_id"); ok {
 				break
 			}
@@ -552,6 +582,17 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			service.RecordChannelModelCircuitFailure(channel, relayInfo.OriginModelName, newAPIError)
 		}
 		processRelayChannelError(c, channel, newAPIError, modelLimited)
+
+		// A wrapped timeout must satisfy both the existing HTTP retry policy
+		// and the same delivery/state checks as a real upstream 504.
+		if wrappedTimeout && !gatewayTimeout {
+			if chatErrorAfterWrite || !canRetryWrappedTimeout(c, relayInfo, newAPIError, common.RetryTimes-retryParam.GetRetry()) {
+				break
+			}
+			service.ApplyChannelFailureRetryExclusion(retryParam, channel, newAPIError)
+			safeFailureRetry = true
+			continue
+		}
 
 		if chatErrorAfterWrite {
 			if !service.IsRetryableChatStreamOverload(newAPIError) || !canReplayConversationBeforeOutput(c, relayInfo) ||

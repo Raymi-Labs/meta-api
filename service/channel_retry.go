@@ -164,12 +164,39 @@ func IsGatewayFailure(err *types.NewAPIError) bool {
 	return err.ResponseHeaderTimeout || isGateway(err.StatusCode) || isGateway(err.UpstreamStatusCode)
 }
 
+// IsWrappedUpstreamTimeout recognizes a typed provider timeout without changing
+// its HTTP status or granting permission to replay. A message mentioning 504
+// can also be a quote from a request and is not evidence on its own.
+func IsWrappedUpstreamTimeout(err *types.NewAPIError) bool {
+	if err == nil {
+		return false
+	}
+	isTimeout := func(value string) bool {
+		return strings.EqualFold(strings.TrimSpace(value), "timeout_error")
+	}
+	switch detail := err.RelayError.(type) {
+	case types.ClaudeError:
+		// The native adapter parses errors inside HTTP 200 as ClaudeError.
+		// These have no non-2xx UpstreamStatusCode.
+		return err.GetErrorType() == types.ErrorTypeClaudeError && isTimeout(detail.Type)
+	case types.OpenAIError:
+		// RelayErrorHandler preserves the original HTTP status even after
+		// channel mapping. Local return_error rules lack this evidence.
+		if err.UpstreamStatusCode != http.StatusInternalServerError || err.GetErrorType() != types.ErrorTypeOpenAIError {
+			return false
+		}
+		code, _ := detail.Code.(string)
+		return isTimeout(detail.Type) || isTimeout(code)
+	}
+	return false
+}
+
 func ApplyChannelFailureRetryExclusion(param *RetryParam, channel *model.Channel, err *types.NewAPIError) {
 	if param == nil || channel == nil {
 		return
 	}
 
-	if IsGatewayFailure(err) {
+	if IsGatewayFailure(err) || IsWrappedUpstreamTimeout(err) {
 		if origin := channelRetryOrigin(channel); origin != "" {
 			if param.AvoidBaseURLs == nil {
 				param.AvoidBaseURLs = make(map[string]bool)

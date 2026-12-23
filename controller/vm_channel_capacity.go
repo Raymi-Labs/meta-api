@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -51,7 +52,7 @@ func acquireRelayChannelCapacity(c *gin.Context, ch *model.Channel, modelName st
 		if !middleware.ChannelConcurrencyEnabled() {
 			return middleware.ChannelAdmissionResult{Reason: middleware.ChannelAdmissionUpstreamCapacity, RetryAfter: time.Second}
 		}
-		ctx := c.Request.Context()
+		ctx := relaycommon.UpstreamContext(c)
 		if value, ok := c.Get(vmCapacityDeadlineKey); ok {
 			var cancel context.CancelFunc
 			ctx, cancel = context.WithDeadline(ctx, value.(time.Time))
@@ -72,7 +73,7 @@ func rankRelayChannels(c *gin.Context, channels []*model.Channel, modelName stri
 	var ready, blocked []*model.Channel
 	for _, ch := range channels {
 		if service.VMCapacityEnabled(ch) {
-			s, err := service.GetVMChannelCapacity(c.Request.Context(), ch, modelName)
+			s, err := service.GetVMChannelCapacity(relaycommon.UpstreamContext(c), ch, modelName)
 			if err != nil || s.AvailableNow <= 0 || s.EffectiveAdmissionLimit <= 0 {
 				blocked = append(blocked, ch)
 				continue
@@ -96,7 +97,7 @@ func waitVMChannelCapacity(c *gin.Context, ch *model.Channel, modelName, group s
 		}
 	}()
 	for {
-		if c.Request.Context().Err() != nil {
+		if relaycommon.UpstreamContext(c).Err() != nil {
 			return middleware.ChannelAdmissionResult{Reason: middleware.ChannelAdmissionUpstreamCapacity}
 		}
 		if time.Until(deadline) <= 0 {
@@ -141,7 +142,7 @@ func waitVMChannelCapacity(c *gin.Context, ch *model.Channel, modelName, group s
 		// A stale health snapshot must not cause a 50ms storm of upstream queries.
 		timer := time.NewTimer(min(time.Until(deadline), time.Duration(setting.NormalizedPollIntervalMs())*time.Millisecond))
 		select {
-		case <-c.Request.Context().Done():
+		case <-relaycommon.UpstreamContext(c).Done():
 			timer.Stop()
 			middleware.RecordChannelWaitCancel()
 			return admission

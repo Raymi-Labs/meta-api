@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
@@ -45,6 +46,47 @@ func TestGatewayRetryOriginExclusion(t *testing.T) {
 		ApplyChannelFailureRetryExclusion(p, &model.Channel{Id: 8, Type: constant.ChannelTypeOpenAI, BaseURL: base}, e)
 		require.Empty(t, p.AvoidBaseURLs)
 		require.Equal(t, []int{8}, p.ExcludeChannels)
+	}
+}
+
+func TestWrappedUpstreamTimeoutOrigin(t *testing.T) {
+	parse := func(status int, body string) *types.NewAPIError {
+		w := httptest.NewRecorder()
+		w.WriteHeader(status)
+		_, _ = w.WriteString(body)
+		return RelayErrorHandler(t.Context(), w.Result(), false)
+	}
+	const body = `{"type":"error","error":{"type":"timeout_error","message":"bad response status code 504"}}`
+	mapped := parse(500, body)
+	ResetStatusCode(mapped, `{"500":400}`)
+	require.Equal(t, 400, mapped.StatusCode)
+	local := relaycommon.NewAPIErrorFromParamOverride(&relaycommon.ParamOverrideReturnError{
+		StatusCode: 500, Type: "timeout_error", Code: "timeout_error", Message: "bad response status code 504",
+	})
+	for _, tc := range []struct {
+		name string
+		err  *types.NewAPIError
+		want bool
+	}{
+		{"native_claude", types.WithClaudeError(types.ClaudeError{Type: "timeout_error", Message: "bad response status code 504"}, 500), true},
+		{"upstream_http_500", parse(500, body), true},
+		{"mapped_http_500", mapped, true},
+		{"structured_code", parse(500, `{"error":{"code":"timeout_error","message":"timeout"}}`), true},
+		{"quoted_message", parse(500, `{"error":{"type":"api_error","message":"timeout_error: bad response status code 504"}}`), false},
+		{"unrelated_type", parse(500, `{"error":{"type":"not_timeout_error","message":"bad response status code 504"}}`), false},
+		{"bad_request", parse(400, body), false},
+		{"local_override", local, false},
+		{"local_timeout", types.NewError(errors.New("bad response status code 504"), "timeout_error"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &RetryParam{}
+			before := *tc.err
+			require.Equal(t, tc.want, IsWrappedUpstreamTimeout(tc.err))
+			ApplyChannelFailureRetryExclusion(p, &model.Channel{Id: 7, BaseURL: common.GetPointer("https://proxy.example/")}, tc.err)
+			require.Equal(t, tc.want, p.AvoidBaseURLs["https://proxy.example"])
+			require.Equal(t, []int{7}, p.ExcludeChannels)
+			require.Equal(t, before, *tc.err)
+		})
 	}
 }
 
@@ -86,7 +128,9 @@ func TestGatewayRetryOriginStaysInAuthorizedGroup(t *testing.T) {
 						c, _ := gin.CreateTestContext(httptest.NewRecorder())
 						c.Request = httptest.NewRequest("POST", "/v1/messages", nil)
 						common.SetContextKey(c, constant.ContextKeyUserGroup, "member")
-						p := &RetryParam{Ctx: c, TokenGroup: "primary", ModelName: name, AllowedChannels: allowed, ExcludeChannels: []int{1}, AvoidBaseURLs: map[string]bool{"https://a.example": true}}
+						p := &RetryParam{Ctx: c, TokenGroup: "primary", ModelName: name, AllowedChannels: allowed}
+						timeout := types.WithClaudeError(types.ClaudeError{Type: "timeout_error", Message: "bad response status code 504"}, 500)
+						ApplyChannelFailureRetryExclusion(p, &model.Channel{Id: 1, BaseURL: common.GetPointer("https://a.example")}, timeout)
 						switch mode {
 						case "auto":
 							p.TokenGroup = "auto"

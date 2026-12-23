@@ -29,6 +29,15 @@ func printHelp() {
 	fmt.Println("Usage: newapi [--port <port>] [--log-dir <log directory>] [--version] [--help]")
 }
 
+func nonStreamRetryBudgetFromEnv() time.Duration {
+	seconds := GetEnvOrDefault("NONSTREAM_RETRY_BUDGET_SECONDS", int(DefaultNonStreamRetryBudget/time.Second))
+	if seconds < 0 || int64(seconds) > (1<<63-1)/int64(time.Second) {
+		SysError("invalid NONSTREAM_RETRY_BUDGET_SECONDS, using default")
+		return DefaultNonStreamRetryBudget
+	}
+	return time.Duration(seconds) * time.Second
+}
+
 func InitEnv() {
 	flag.Parse()
 
@@ -120,6 +129,7 @@ func InitEnv() {
 	SyncFrequency = GetEnvOrDefault("SYNC_FREQUENCY", 60)
 	BatchUpdateInterval = GetEnvOrDefault("BATCH_UPDATE_INTERVAL", 5)
 	RelayTimeout = GetEnvOrDefault("RELAY_TIMEOUT", 0)
+	NonStreamRetryBudget = nonStreamRetryBudgetFromEnv()
 	RelayIdleConnTimeout = GetEnvOrDefault("RELAY_IDLE_CONN_TIMEOUT", 90)
 	// RelayResponseHeaderTimeout / RelayImageResponseHeaderTimeout 现由 performance_setting 管理（可通过管理后台 UI 修改）。
 	RelayMaxIdleConns = GetEnvOrDefault("RELAY_MAX_IDLE_CONNS", 500)
