@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/gin-gonic/gin"
 )
 
@@ -30,11 +32,27 @@ var headerOverrides = struct {
 // WithResponseHeaderTimeout preserves all client policies and proxy/TLS options.
 // Never mutate a shared Transport: a concurrent streaming request uses the base.
 func WithResponseHeaderTimeout(base *http.Client, wait time.Duration) (*http.Client, error) {
-	if base == nil {
-		return nil, fmt.Errorf("relay HTTP client is not initialized")
-	}
 	if wait <= 0 || wait > 600*time.Second {
 		return nil, fmt.Errorf("invalid response header timeout")
+	}
+	return withHeaderTimeout(base, wait)
+}
+
+// WithLongOutputTimeout only extends an inherited, shorter header timer.
+// The request context covers queueing and the body, even for unlimited clients.
+func WithLongOutputTimeout(base *http.Client, wait time.Duration) (*http.Client, error) {
+	if base == nil || wait <= 0 || wait > common.MaxClaudeOpusLongTimeout {
+		return nil, fmt.Errorf("invalid long output timeout or client")
+	}
+	if current := responseHeaderTimeout(base); current == 0 || current >= wait {
+		return base, nil
+	}
+	return withHeaderTimeout(base, wait)
+}
+
+func withHeaderTimeout(base *http.Client, wait time.Duration) (*http.Client, error) {
+	if base == nil {
+		return nil, fmt.Errorf("relay HTTP client is not initialized")
 	}
 	transport, ok := base.Transport.(*http.Transport)
 	if !ok || transport == nil {
@@ -87,6 +105,9 @@ func RecordRelayHTTPTimeout(c *gin.Context, client *http.Client, nonstreamOverri
 func AppendRelayHTTPTimeout(c *gin.Context, adminInfo map[string]interface{}) {
 	if c == nil {
 		return
+	}
+	if wait := c.GetDuration(relaycommon.LongOutputTimeoutKey); wait > 0 {
+		adminInfo["long_output_timeout_seconds"] = wait.Seconds()
 	}
 	if value, ok := c.Get(relayHTTPTimeoutContextKey); ok {
 		adminInfo[relayHTTPTimeoutContextKey] = value

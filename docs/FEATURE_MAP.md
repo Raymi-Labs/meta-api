@@ -19,6 +19,8 @@ H3 下游系统快速受理（2026-12-03）：[联调手册](handbook/api/h3-dow
 
 Claude Messages 渠道兼容性（2026-12-23）由[分发](../middleware/distributor.go)、[并发候选](../controller/channel_concurrency_relay.go)和[中继](../controller/relay.go)共用[输入能力检查](../service/input_capability.go)。11 类旧适配器缺少转换能力时，优先选择授权范围内的兼容渠道，无法选择时返回 400。中继同步异常由[计费会话](../service/billing_session.go)释放未结算预扣，按[调用失败日志](REQUEST_FAILURE_LOGS.md)的本地错误口径记录。[适配器与异常收尾说明](../.agents/notes/implemented/bug-fix/2026-12-23-relay-adapter-panic.md)
 
+非流式 Claude Opus 长输出（2026-12-24）在 [Messages 和 Chat 中继](../controller/relay.go)按原始模型和输出上限选用[专用时限](CHANNEL_NONSTREAM_TIMEOUT.md#非流式-claude-opus-长输出)。[出站请求](../relay/channel/api_request.go)保留渠道显式设置和客户端取消，生成结果不明时停止重放。[调用失败日志](REQUEST_FAILURE_LOGS.md)区分总时限、渠道超时和下游断连，管理员可核对实际时限。[决策与验证](../.agents/notes/implemented/bug-fix/2026-12-24-opus-long-output-timeout.md)
+
 非流式对话重试（2026-12-23）支持[累计时限](CHANNEL_NONSTREAM_TIMEOUT.md#非流式对话的累计重试时限)。[中继](../controller/relay.go)在 Chat 和 Messages 发生重试时按原始起点限制等待，[组内避让](../service/channel_retry.go)识别结构化上游超时。[断连归因](../service/client_cancellation.go)与[失败日志](REQUEST_FAILURE_LOGS.md)区分下游取消 499 和累计时限 504。管理员可查尝试链和时限，普通用户仅查看本人的公开原因。[决策与验证](../.agents/notes/implemented/bug-fix/2026-12-23-nonstream-retry-budget.md)
 
 会话故障恢复（2026-12-09）：上游 502/503/504 或响应头超时触发组内异源优先。Chat/Messages 的 HTTP 504 经正文交付检查后才可有界换渠。已开流的 Claude、Chat、Responses 及桥接按有效增量计时，超时进入退款、路由健康统计和当前会话亲和释放。管理员从 `/api/route_insight/channels` 读取生效秒数，Root 经 `/api/option/` 修改。[组内选路](../service/channel_select.go) · [安全重试](../controller/relay_header_timeout.go) · [共用流扫描器](../relay/helper/stream_scanner.go) · [会话亲和](../service/channel_affinity.go) · [配置与日志](REQUEST_FAILURE_LOGS.md) · [决策与验证](../.agents/notes/implemented/feature/2026-12-09-resilient-retry-stream-stall-routing.md)

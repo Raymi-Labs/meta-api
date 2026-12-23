@@ -5,11 +5,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -212,4 +215,47 @@ func TestShouldUseImageHTTPClientKeepsTextResponsesOnDefaultClient(t *testing.T)
 	}
 
 	require.False(t, shouldUseImageHTTPClient(info))
+}
+
+func TestDoRequestStopsBeforeDispatch(t *testing.T) {
+	if service.GetHttpClient() == nil {
+		service.InitHttpClient()
+	}
+	var sent atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent.Add(1)
+		w.WriteHeader(200)
+	}))
+	defer server.Close()
+	for _, cause := range []string{"deadline", "cancel", "failed_repair"} {
+		t.Run(cause, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest("POST", "/v1/messages", nil)
+			c.Set(relaycommon.LongOutputTimeoutKey, 28*time.Minute)
+			expected := types.ErrorCodeDoRequestFailed
+			switch cause {
+			case "deadline":
+				cancel := relaycommon.StartRetryBudget(c, time.Now().Add(-time.Second))
+				defer cancel()
+				expected = types.ErrorCodeRetryBudgetExceeded
+			case "cancel":
+				ctx, cancel := context.WithCancel(c.Request.Context())
+				c.Request = c.Request.WithContext(ctx)
+				cancel()
+				expected = types.ErrorCodeClientCanceled
+			case "failed_repair":
+				c.Set(relaycommon.LongOutputTransportErrorKey, types.NewError(errors.New("transport ended"), expected))
+			}
+			// Simulate an adapter with an independent request context.
+			req, err := http.NewRequest("POST", server.URL, http.NoBody)
+			require.NoError(t, err)
+			resp, err := doRequest(c, req, &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}})
+			require.Nil(t, resp)
+			var apiErr *types.NewAPIError
+			require.ErrorAs(t, err, &apiErr)
+			require.Equal(t, expected, apiErr.GetErrorCode())
+			require.Same(t, apiErr, relaycommon.LongOutputTransportError(c))
+			require.Zero(t, sent.Load())
+		})
+	}
 }

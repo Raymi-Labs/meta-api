@@ -331,6 +331,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	refusalRetries := 0
 	safeFailureRetry := false
 	retryDeadline := nonStreamRetryDeadline(c, relayInfo)
+	longOutput := opusLongOutput(c, relayInfo, priceData.RequestedMaxTokens)
+	if longOutput {
+		c.Set(relaycommon.LongOutputTimeoutKey, common.ClaudeOpusLongTimeout)
+		retryDeadline = relayInfo.StartTime.Add(common.ClaudeOpusLongTimeout)
+	}
 	retryBudgetStarted := false
 
 	// A delivered Claude frame commits this message. All special retry paths
@@ -345,9 +350,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 		// Some failovers reset the retry index. Count elapsed time from the
 		// original request even when the candidate group or key changes.
-		if lastRelayError != nil && !retryDeadline.IsZero() {
+		if (longOutput || lastRelayError != nil) && !retryDeadline.IsZero() {
 			if !time.Now().Before(retryDeadline) {
-				newAPIError = relaycommon.RetryBudgetError()
+				newAPIError = relayDeadlineError(longOutput)
 				break
 			}
 			if !retryBudgetStarted {
@@ -364,7 +369,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			if releaseSlot != nil {
 				releaseSlot()
 			}
-			newAPIError = relaycommon.RetryBudgetError()
+			newAPIError = relayDeadlineError(longOutput)
 			break
 		}
 		if channelErr != nil {
@@ -442,10 +447,15 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if breakLoop {
 			break
 		}
+		if longOutput && newAPIError != nil {
+			if transportErr := relaycommon.LongOutputTransportError(c); transportErr != nil {
+				newAPIError = transportErr
+			}
+		}
 		if retryBudgetStarted && retryBudgetInterrupted(c, relayInfo, newAPIError) {
 			// A deadline shared across channels cannot establish a failure of
 			// the last provider. Keep the attempt, but do not open its circuit.
-			newAPIError = relaycommon.RetryBudgetError()
+			newAPIError = relayDeadlineError(longOutput)
 			service.AppendRequestFailureAttempt(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, "", channel.GetAutoBan()), newAPIError)
 			break
 		}
@@ -589,7 +599,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		// the bounded pre-output gate below may replay a gateway timeout.
 		gatewayTimeout := newAPIError.StatusCode == http.StatusGatewayTimeout || newAPIError.UpstreamStatusCode == http.StatusGatewayTimeout
 		wrappedTimeout := isConversationPath(c) && service.IsWrappedUpstreamTimeout(newAPIError)
-		if !gatewayTimeout && !wrappedTimeout && !chatErrorAfterWrite && service.IsChannelModelMismatchError(newAPIError) {
+		stopReplay := longOutput && !canRetryLongOutput(c, relayInfo, newAPIError)
+		if !stopReplay && !gatewayTimeout && !wrappedTimeout && !chatErrorAfterWrite && service.IsChannelModelMismatchError(newAPIError) {
 			if _, ok := c.Get("specific_channel_id"); ok {
 				break
 			}
@@ -608,6 +619,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			service.RecordChannelModelCircuitFailure(channel, relayInfo.OriginModelName, newAPIError)
 		}
 		processRelayChannelError(c, channel, newAPIError, modelLimited)
+		if stopReplay {
+			break
+		}
 
 		// A wrapped timeout must satisfy both the existing HTTP retry policy
 		// and the same delivery/state checks as a real upstream 504.

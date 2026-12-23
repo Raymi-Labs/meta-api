@@ -242,3 +242,28 @@ func TestHeaderOverrideSOCKSCancellationDuringHandshake(t *testing.T) {
 		t.Fatal("cancellation ignored during SOCKS handshake")
 	}
 }
+
+func TestLongOutputHeaderOverrideSharesCacheAndPreservesLimits(t *testing.T) {
+	t.Cleanup(resetHeaderOverrideClients)
+	base := newRelayHttpClient(600 * time.Second)
+	base.Timeout = 9 * time.Minute
+	wait := common.DefaultClaudeOpusLongTimeout
+	_, err := WithResponseHeaderTimeout(base, wait)
+	require.Error(t, err)
+	first, err := WithLongOutputTimeout(base, wait)
+	require.NoError(t, err)
+	require.Equal(t, wait, responseHeaderTimeout(first))
+	require.Equal(t, base.Timeout, first.Timeout)
+	require.Equal(t, 600*time.Second, responseHeaderTimeout(base))
+	second, err := WithLongOutputTimeout(base, wait)
+	require.NoError(t, err)
+	require.Same(t, first, second)
+	for _, current := range []time.Duration{0, wait, 35 * time.Minute} {
+		client := newRelayHttpClient(current)
+		same, err := WithLongOutputTimeout(client, wait)
+		require.NoError(t, err)
+		require.Same(t, client, same)
+	}
+	_, err = WithLongOutputTimeout(base, common.MaxClaudeOpusLongTimeout+time.Second)
+	require.Error(t, err)
+}

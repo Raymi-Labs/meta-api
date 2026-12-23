@@ -102,11 +102,11 @@ func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFai
 	}()
 
 	responseBody, err := io.ReadAll(resp.Body)
+	CloseResponseBodyGracefully(resp)
 	if err != nil {
 		return
 	}
 	upstreamDiagnostics.ResponseLength = int64(len(responseBody))
-	CloseResponseBodyGracefully(resp)
 	var errResponse dto.GeneralErrorResponse
 	buildErrWithBody := func(message string) error {
 		if message == "" {

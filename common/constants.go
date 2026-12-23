@@ -210,6 +210,11 @@ const DefaultNonStreamRetryBudget = 25 * time.Minute
 
 var NonStreamRetryBudget = DefaultNonStreamRetryBudget
 
+const DefaultClaudeOpusLongTimeout = 28 * time.Minute
+const MaxClaudeOpusLongTimeout = time.Hour
+
+var ClaudeOpusLongTimeout = DefaultClaudeOpusLongTimeout
+
 var RelayTimeout int         // unit is second
 var RelayIdleConnTimeout int // unit is second
 

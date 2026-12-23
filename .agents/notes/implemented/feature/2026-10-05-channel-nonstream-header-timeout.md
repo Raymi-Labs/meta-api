@@ -24,6 +24,8 @@ Grok 渠道非流式调用在默认60秒响应头等待处失败，而43/57秒�
 
 ## Existing notes audit
 
+[非流式 Claude Opus 长输出](../bug-fix/2026-12-24-opus-long-output-timeout.md)扩展原生 Messages 的显式覆盖，并单独处理继承的短等待。
+
 检索活跃笔记的超时/HTTP客户端关键词；Kimi流完整性笔记部分相关但不持有HTTP响应头配置，本次保留其取消与失败不重试边界，不改Kimi实现。
 
 ## Verification

@@ -38,6 +38,15 @@ func nonStreamRetryBudgetFromEnv() time.Duration {
 	return time.Duration(seconds) * time.Second
 }
 
+func claudeOpusLongTimeoutFromEnv() time.Duration {
+	seconds := GetEnvOrDefault("CLAUDE_OPUS_LONG_TIMEOUT_SECONDS", int(DefaultClaudeOpusLongTimeout/time.Second))
+	if seconds < 0 || seconds > int(MaxClaudeOpusLongTimeout/time.Second) {
+		SysError("invalid CLAUDE_OPUS_LONG_TIMEOUT_SECONDS, using default")
+		return DefaultClaudeOpusLongTimeout
+	}
+	return time.Duration(seconds) * time.Second
+}
+
 func InitEnv() {
 	flag.Parse()
 
@@ -130,6 +139,7 @@ func InitEnv() {
 	BatchUpdateInterval = GetEnvOrDefault("BATCH_UPDATE_INTERVAL", 5)
 	RelayTimeout = GetEnvOrDefault("RELAY_TIMEOUT", 0)
 	NonStreamRetryBudget = nonStreamRetryBudgetFromEnv()
+	ClaudeOpusLongTimeout = claudeOpusLongTimeoutFromEnv()
 	ClaudeRefusalRetryEnabled = GetEnvOrDefaultBool("CLAUDE_REFUSAL_RETRY_ENABLED", defaultClaudeRefusalRetryEnabled)
 	RelayIdleConnTimeout = GetEnvOrDefault("RELAY_IDLE_CONN_TIMEOUT", 90)
 	// RelayResponseHeaderTimeout / RelayImageResponseHeaderTimeout 现由 performance_setting 管理（可通过管理后台 UI 修改）。

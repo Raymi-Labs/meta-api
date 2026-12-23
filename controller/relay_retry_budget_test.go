@@ -89,3 +89,52 @@ func TestWrappedTimeoutReplayGuards(t *testing.T) {
 	_, _ = c.Writer.Write([]byte("delivered"))
 	require.False(t, canRetryWrappedTimeout(c, info, timeout, 2))
 }
+
+func TestOpusLongOutputScope(t *testing.T) {
+	old := common.ClaudeOpusLongTimeout
+	t.Cleanup(func() { common.ClaudeOpusLongTimeout = old })
+	common.ClaudeOpusLongTimeout = 28 * time.Minute
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/messages", nil)
+	info := &relaycommon.RelayInfo{OriginModelName: "claude-opus-5-5", RelayFormat: types.RelayFormatClaude}
+	require.True(t, opusLongOutput(c, info, 65536))
+	require.False(t, opusLongOutput(c, info, 65535))
+	info.OriginModelName = "claude-sonnet-5-6"
+	require.False(t, opusLongOutput(c, info, 128000))
+	info.OriginModelName = "claude-opus-5-5"
+	info.IsChannelTest = true
+	require.False(t, opusLongOutput(c, info, 128000))
+	info.IsChannelTest, info.IsStream = false, true
+	require.False(t, opusLongOutput(c, info, 128000))
+	info.IsStream = false
+	c.Request.URL.Path = "/v1/chat/completions"
+	require.False(t, opusLongOutput(c, info, 128000))
+	info.RelayFormat = types.RelayFormatOpenAI
+	require.True(t, opusLongOutput(c, info, 128000))
+	c.Request.URL.Path = "/v1/responses"
+	require.False(t, opusLongOutput(c, info, 128000))
+	c.Request.URL.Path = "/v1/chat/completions"
+	common.ClaudeOpusLongTimeout = 0
+	require.False(t, opusLongOutput(c, info, 128000))
+}
+
+func TestLongOutputRetryRequiresConfirmedRejection(t *testing.T) {
+	old := common.RetryTimes
+	common.RetryTimes = 2
+	t.Cleanup(func() { common.RetryTimes = old })
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/messages", nil)
+	c.Set("use_channel", []string{"1"})
+	info := &relaycommon.RelayInfo{RelayFormat: types.RelayFormatClaude, Request: &dto.ClaudeRequest{}}
+	apiErr := types.WithClaudeError(types.ClaudeError{Type: "invalid_request_error"}, 400)
+	apiErr.UpstreamStatusCode = 400
+	require.True(t, canRetryLongOutput(c, info, apiErr))
+	for _, code := range []int{0, 200, 408, 500, 502, 503, 504} {
+		apiErr.UpstreamStatusCode = code
+		require.False(t, canRetryLongOutput(c, info, apiErr))
+	}
+	apiErr.UpstreamStatusCode = 429
+	require.True(t, canRetryLongOutput(c, info, apiErr))
+	c.Set("specific_channel_id", 1)
+	require.False(t, canRetryLongOutput(c, info, apiErr))
+}

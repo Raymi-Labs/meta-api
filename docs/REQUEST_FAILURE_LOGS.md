@@ -18,7 +18,9 @@
 
 Claude 正文读取报错时，如果下游上下文和读取错误链都确认取消，新日志将记录 `499 / client_canceled`。坏 JSON、已确认的上游错误和网关时限仍分别记录。连接已断开时，日志中的状态码不能证明客户端收到过该 HTTP 响应。
 
-非流式 Chat 和 Messages 耗尽[累计重试时限](CHANNEL_NONSTREAM_TIMEOUT.md#非流式对话的累计重试时限)时，失败状态为 `504`，错误码为 `retry_budget_exceeded`，分类为 `timeout`。这笔失败归到整个请求，`channel_id` 为 0。管理员可从 `admin_info.retry_budget_seconds` 核对配置，从 `use_channel` 和 `attempts` 核对实际尝试。重试时限不会生成下游取消快照。历史记录保持原样。
+[非流式 Claude Opus 长输出](CHANNEL_NONSTREAM_TIMEOUT.md#非流式-claude-opus-长输出)从首次尝试开始共用时限。网关总时限耗尽时记录 `504 / long_output_timeout`，分类为 `timeout`，渠道 ID 为 0。管理员可查 `admin_info.long_output_timeout_seconds`、尝试链和响应头设置。先触发渠道响应头超时或收到上游 504 时，保留实际渠道及原始错误证据。调用方可使用流式请求，避免在上游可能还在生成时立即重发。
+
+普通非流式 Chat 和 Messages 耗尽[累计重试时限](CHANNEL_NONSTREAM_TIMEOUT.md#非流式对话的累计重试时限)时，失败状态为 `504`，错误码为 `retry_budget_exceeded`，分类为 `timeout`。这笔失败归到整个请求，`channel_id` 为 0。管理员可从 `admin_info.retry_budget_seconds` 核对配置，从 `use_channel` 和 `attempts` 核对实际尝试。重试时限不会生成下游取消快照。历史记录保持原样。
 
 ### 预选渠道后的本地 500
 

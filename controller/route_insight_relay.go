@@ -16,7 +16,7 @@ import (
 // Use the original output ceiling, never the reserved quota or a later
 // adapter's stream flag. Lower budgets and other endpoints keep their odds.
 func isLongMessage(c *gin.Context, info *relaycommon.RelayInfo, maxTokens int) bool {
-	return maxTokens >= 65536 && !info.IsStream && !info.IsChannelTest &&
+	return isLongOutput(info, maxTokens) &&
 		info.RelayFormat == types.RelayFormatClaude && c.Request.URL.Path == "/v1/messages" &&
 		strings.HasPrefix(info.OriginModelName, "claude-") && service.LongMessageRoutingEnabled()
 }

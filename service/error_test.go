@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/QuantumNous/new-api/types"
@@ -58,6 +59,44 @@ func TestResetStatusCode(t *testing.T) {
 			}
 			ResetStatusCode(newAPIError, tc.statusCodeConfig)
 			require.Equal(t, tc.expectedCode, newAPIError.StatusCode)
+		})
+	}
+}
+
+type relayErrorBody struct {
+	io.Reader
+	closeCount int
+}
+
+func (b *relayErrorBody) Close() error {
+	b.closeCount++
+	return nil
+}
+
+func TestRelayErrorHandlerClosesBodyOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body io.Reader
+	}{
+		{"complete", strings.NewReader(`{"error":{"message":"gateway timeout"}}`)},
+		{"interrupted", io.MultiReader(strings.NewReader(`{"error":`), iotest.ErrReader(io.ErrUnexpectedEOF))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := &relayErrorBody{Reader: tc.body}
+			resp := &http.Response{
+				StatusCode: http.StatusGatewayTimeout,
+				Header:     http.Header{"Retry-After": {"7"}, "X-Request-Id": {"upstream-123"}},
+				Body:       body,
+			}
+
+			apiErr := RelayErrorHandler(t.Context(), resp, false)
+			require.Equal(t, 1, body.closeCount)
+			require.NotNil(t, apiErr)
+			require.Equal(t, http.StatusGatewayTimeout, apiErr.StatusCode)
+			require.Equal(t, http.StatusGatewayTimeout, apiErr.UpstreamStatusCode)
+			require.Equal(t, 7*time.Second, apiErr.RetryAfter)
+			require.NotNil(t, apiErr.Upstream)
+			require.Equal(t, "upstream-123", apiErr.Upstream.RequestID)
 		})
 	}
 }

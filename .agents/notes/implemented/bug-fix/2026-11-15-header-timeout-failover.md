@@ -14,6 +14,8 @@ Status: implemented
 
 ## Existing notes audit
 
+[非流式 Claude Opus 长输出](2026-12-24-opus-long-output-timeout.md)在响应头超时等结果不明时停止重放。
+
 [流式交付生命周期](2026-10-24-stream-delivery-lifecycle.md)和[DeepSeek保活调整](2026-10-25-deepseek-heartbeat-adjustment.md)部分重叠：复用停止并join及失败负证据，原DeepSeek入口继续限Claude。[上游能力拒绝切换](2026-10-12-upstream-capability-failover.md)和[渠道非流式等待覆盖](../feature/2026-10-05-channel-nonstream-header-timeout.md)部分重叠：保持原规则，本篇仅覆盖已识别响应头超时。Claude终态保护保持，流读取超时不重放。无完全吸收或过时提案。
 
 上游 HTTP 504 的正文交付检查、同组选源及开流超时的退款规则见[代理源软避让与流停滞](../feature/2026-12-09-resilient-retry-stream-stall-routing.md)。

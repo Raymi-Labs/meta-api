@@ -532,15 +532,19 @@ func channelNonStreamHeaderTimeout(info *common.RelayInfo) time.Duration {
 	if info == nil || info.ChannelMeta == nil || info.IsStream || shouldUseImageHTTPClient(info) {
 		return 0
 	}
+	switch info.RelayMode {
+	case constant.RelayModeChatCompletions, constant.RelayModeCompletions, constant.RelayModeResponses, constant.RelayModeVideoSubmit:
+		return configuredNonStreamHeaderTimeout(info)
+	}
+	return 0
+}
+
+func configuredNonStreamHeaderTimeout(info *common.RelayInfo) time.Duration {
 	seconds := info.ChannelSetting.NonStreamResponseHeaderTimeoutSec
 	if seconds <= 0 || seconds > 600 {
 		return 0
 	}
-	switch info.RelayMode {
-	case constant.RelayModeChatCompletions, constant.RelayModeCompletions, constant.RelayModeResponses, constant.RelayModeVideoSubmit:
-		return time.Duration(seconds) * time.Second
-	}
-	return 0
+	return time.Duration(seconds) * time.Second
 }
 
 // channelResponseHeaderTimeout preserves the legacy nonstream setting's scope.
@@ -581,11 +585,19 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		client = service.GetHttpClient()
 	}
 	wait := channelResponseHeaderTimeout(info)
+	longTimeout := c.GetDuration(common.LongOutputTimeoutKey)
+	longNonStream := longTimeout > 0 && !info.IsStream && !isImageRequest
+	if longNonStream {
+		// Native Messages can reach this point with RelayModeUnknown.
+		wait = configuredNonStreamHeaderTimeout(info)
+	}
 	if wait > 0 {
 		client, err = service.WithResponseHeaderTimeout(client, wait)
-		if err != nil {
-			return nil, fmt.Errorf("configure channel header timeout: %w", err)
-		}
+	} else if longNonStream {
+		client, err = service.WithLongOutputTimeout(client, longTimeout)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("configure channel header timeout: %w", err)
 	}
 	service.RecordRelayHTTPTimeout(c, client, wait > 0 && !info.IsStream, wait > 0 && info.IsStream)
 
@@ -604,13 +616,31 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	if info.TaskRelayInfo != nil {
 		client = taskHeaderOverrideHTTPClient(client, info)
 	}
+	// Same-channel parameter repairs can run outside the controller retry loop.
+	if longTimeout > 0 {
+		if previous := common.LongOutputTransportError(c); previous != nil {
+			return nil, previous
+		}
+	}
+	transportFailure := func(err error) *types.NewAPIError {
+		var failure *types.NewAPIError
+		if common.RetryBudgetExceeded(c) {
+			failure = common.RetryBudgetError()
+		} else {
+			failure = newDoRequestError(c, err)
+		}
+		if longTimeout > 0 {
+			c.Set(common.LongOutputTransportErrorKey, failure)
+		}
+		return failure
+	}
+	if ctxErr := common.UpstreamContext(c).Err(); ctxErr != nil {
+		return nil, transportFailure(ctxErr)
+	}
 	service.BeginCancellationHTTPAttempt(c)
 	resp, err := client.Do(req)
 	if err != nil {
-		if common.RetryBudgetExceeded(c) {
-			return nil, common.RetryBudgetError()
-		}
-		return nil, newDoRequestError(c, err)
+		return nil, transportFailure(err)
 	}
 	if resp == nil {
 		return nil, errors.New("resp is nil")

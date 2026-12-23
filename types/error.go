@@ -54,6 +54,7 @@ const (
 	ErrorCodeDoRequestFailed                   ErrorCode = "do_request_failed"
 	ErrorCodeRelayPanic                        ErrorCode = "new_api_panic"
 	ErrorCodeRetryBudgetExceeded               ErrorCode = "retry_budget_exceeded"
+	ErrorCodeLongOutputTimeout                 ErrorCode = "long_output_timeout"
 	ErrorCodeClientCanceled                    ErrorCode = "client_canceled"
 	ErrorCodeGetChannelFailed                  ErrorCode = "get_channel_failed"
 	ErrorCodeGenRelayInfoFailed                ErrorCode = "gen_relay_info_failed"

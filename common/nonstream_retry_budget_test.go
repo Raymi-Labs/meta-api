@@ -19,3 +19,18 @@ func TestNonStreamRetryBudgetFromEnv(t *testing.T) {
 		}
 	}
 }
+
+func TestClaudeOpusLongTimeoutFromEnv(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want time.Duration
+	}{
+		{"", 28 * time.Minute}, {"0", 0}, {"1", time.Second}, {"3600", time.Hour},
+		{"-1", 28 * time.Minute}, {"3601", 28 * time.Minute}, {"invalid", 28 * time.Minute},
+	} {
+		t.Setenv("CLAUDE_OPUS_LONG_TIMEOUT_SECONDS", tc.raw)
+		if got := claudeOpusLongTimeoutFromEnv(); got != tc.want {
+			t.Fatalf("value %q: got %v, want %v", tc.raw, got, tc.want)
+		}
+	}
+}

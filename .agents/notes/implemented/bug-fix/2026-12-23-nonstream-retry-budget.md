@@ -15,6 +15,8 @@ Status: implemented
 
 ## Existing notes audit
 
+[非流式 Claude Opus 长输出](2026-12-24-opus-long-output-timeout.md)改为从首轮共用专用总时限，其余请求保留本文规则。
+
 [同组代理避让](../../implemented/feature/2026-12-09-resilient-retry-stream-stall-routing.md)、[响应头重放](../../implemented/bug-fix/2026-11-15-header-timeout-failover.md)、[取消诊断](../../implemented/feature/2026-11-09-cancellation-diagnostics.md)分别维护分组回退、交付判断和诊断证据。本篇补充请求跨渠道的耗时限制。[非流式响应头设置](../../implemented/feature/2026-10-05-channel-nonstream-header-timeout.md)保留每个渠道的等待设置。流停滞、任务提交与本次无关。无过期提案或完全替代的记录。
 
 ## Alternatives considered

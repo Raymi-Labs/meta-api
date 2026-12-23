@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 )
@@ -164,6 +165,8 @@ func describeRequestFailure(err *types.NewAPIError, upstream bool) (category, re
 	rejectedSampling := RejectedSamplingParameter(err.Error())
 	upstreamError := err.ToOpenAIError()
 	switch {
+	case err.GetErrorType() == types.ErrorTypeNewAPIError && err.GetErrorCode() == types.ErrorCodeLongOutputTimeout:
+		return "timeout", "非流式长输出已达总时限", "建议使用流式请求（stream=true），或按需降低输出上限。"
 	case err.GetErrorType() == types.ErrorTypeNewAPIError && err.GetErrorCode() == types.ErrorCodeRetryBudgetExceeded:
 		return "timeout", "非流式对话重试已达累计时限", "请尝试流式请求，或携带请求 ID 联系管理员核对重试时限。"
 	case code == "context_length_exceeded":
@@ -314,6 +317,10 @@ func RecordFinalRequestFailure(c *gin.Context, elapsed time.Duration) {
 	attempts, _ := c.Get(requestFailureAttemptsKey)
 	upstream := apiErr.UpstreamStatusCode > 0 || apiErr.GetErrorType() == types.ErrorTypeOpenAIError || apiErr.GetErrorType() == types.ErrorTypeClaudeError || attempts != nil
 	category, reason, hint := describeRequestFailure(apiErr, upstream)
+	longTimeout := c.GetDuration(relaycommon.LongOutputTimeoutKey)
+	if longTimeout > 0 && (apiErr.ResponseHeaderTimeout || apiErr.UpstreamStatusCode == http.StatusGatewayTimeout || IsWrappedUpstreamTimeout(apiErr)) {
+		category, reason, hint = "timeout", "非流式长输出等待上游超时", "上游可能仍在生成，请避免立即重复发送。长输出建议使用流式请求（stream=true）。"
+	}
 	if !upstream && (category == "upstream_error" || category == "timeout") && localDataFailureBeforeAttempt(c, apiErr) {
 		category, reason, hint = model.LocalFailureCategory, model.LocalFailureReason, model.LocalFailureHint
 	}
@@ -348,11 +355,14 @@ func RecordFinalRequestFailure(c *gin.Context, elapsed time.Duration) {
 	}
 	adminInfo := map[string]interface{}{"error_message": requestLogMessage(apiErr), "error_type": apiErr.GetErrorType(), "use_channel": c.GetStringSlice("use_channel")}
 	channelID := c.GetInt("channel_id")
-	budgetExceeded := apiErr.GetErrorType() == types.ErrorTypeNewAPIError && apiErr.GetErrorCode() == types.ErrorCodeRetryBudgetExceeded
+	budgetExceeded := apiErr.GetErrorType() == types.ErrorTypeNewAPIError &&
+		(apiErr.GetErrorCode() == types.ErrorCodeRetryBudgetExceeded || apiErr.GetErrorCode() == types.ErrorCodeLongOutputTimeout)
 	if budgetExceeded {
 		// The shared deadline can expire while selecting a candidate. Only
 		// use_channel and attempts describe the providers actually contacted.
-		adminInfo["retry_budget_seconds"] = common.NonStreamRetryBudget.Seconds()
+		if apiErr.GetErrorCode() == types.ErrorCodeRetryBudgetExceeded {
+			adminInfo["retry_budget_seconds"] = common.NonStreamRetryBudget.Seconds()
+		}
 		channelID = 0
 	} else if category == model.LocalFailureCategory && channelID > 0 {
 		adminInfo["preselected_channel_id"] = channelID
