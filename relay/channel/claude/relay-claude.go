@@ -1088,6 +1088,8 @@ func HandleStreamFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, clau
 	return nil
 }
 
+var pureClaudePing = regexp.MustCompile(`^\{[ \t]*"type"[ \t]*:[ \t]*"ping"[ \t]*\}$`)
+
 func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (*dto.Usage, *types.NewAPIError) {
 	claudeInfo := &ClaudeResponseInfo{
 		ResponseId:         helper.GetResponseID(c),
@@ -1101,14 +1103,33 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 		claudeInfo.StartRefusalHold()
 	}
 	var err *types.NewAPIError
+	// Even a held message_start or tool frame means generation has begun.
+	// Track the upstream event order independently of downstream writes.
+	beforeMessage := info.RelayFormat == types.RelayFormatClaude && info.ChannelMeta != nil &&
+		info.ChannelType == constant.ChannelTypeAnthropic && !info.ChannelSetting.PassThroughBodyEnabled &&
+		!model_setting.GetGlobalSettings().PassThroughRequestEnabled
 	helper.StreamScannerWithOptions(c, resp, info, helper.StreamScannerOptions{
 		EffectiveOutput: isEffectiveClaudeStreamData,
 	}, func(data string) bool {
 		info.StreamStatus.RequireTerminal()
+		initialPing := beforeMessage && len(data) <= 64 && pureClaudePing.MatchString(data)
+		if initialPing && !claudeInfo.refusalHold {
+			// Use the same checked write/flush path as the gateway heartbeat.
+			if writeErr := helper.StreamPing(c, info.RelayFormat); writeErr != nil {
+				err = newClaudeDeliveryError(c, writeErr)
+				return false
+			}
+			return true
+		}
 		err = HandleStreamResponseData(c, info, claudeInfo, data, resp.StatusCode)
 		if err != nil {
+			if beforeMessage && len(data) <= 4096 && err.GetErrorType() == types.ErrorTypeClaudeError &&
+				err.StatusCode == http.StatusBadRequest && service.IsClaudeInvalidThinkingSignature(err.Error()) {
+				info.StreamStatus.InitialClaudeError = data
+			}
 			return false
 		}
+		beforeMessage = initialPing
 		if claudeInfo.MessageStopped {
 			if !claudeInfo.MessageStarted {
 				return false

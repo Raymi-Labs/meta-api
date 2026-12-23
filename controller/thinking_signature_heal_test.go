@@ -42,6 +42,9 @@ func TestRelayClaudeThinkingSignatureHeal(t *testing.T) {
 		errorType        string
 		errorCode        string
 		errorMessage     string
+		rejectionStatus  int
+		beforeError      string
+		wantWireStream   bool
 		alwaysFail       bool
 		passthrough      bool
 		thinkingOnly     bool
@@ -60,6 +63,64 @@ func TestRelayClaudeThinkingSignatureHeal(t *testing.T) {
 	)
 
 	cases := []testCase{
+		{
+			name: "non_stream/legacy_masked_unknown_error", errorType: "<nil>",
+			errorMessage: maskedSigMsg, wantCalls: 2, wantHealed: true, wantSuccess: true,
+		},
+		{
+			name: "non_stream/wrapped_invalid_request", errorType: "invalid_request_error",
+			rejectionStatus: 500, errorMessage: relaySigMsg, wantCalls: 2, wantHealed: true, wantSuccess: true,
+		},
+		{
+			name: "stream/initial_rejection", stream: true, errorType: "invalid_request_error",
+			rejectionStatus: 200, errorMessage: maskedSigMsg, wantCalls: 2, wantHealed: true, wantSuccess: true,
+		},
+		{
+			name: "stream/rejection_after_gateway_ping", stream: true, errorType: "invalid_request_error",
+			rejectionStatus: 200, waitPingOnCall: 1, errorMessage: maskedSigMsg, wantCalls: 2, wantHealed: true, wantSuccess: true,
+			wantHeaderOmit: true, wantAfterPing: true,
+		},
+		{
+			name: "stream/rejection_after_upstream_ping", stream: true, errorType: "invalid_request_error",
+			rejectionStatus: 200, beforeError: `{"type": "ping"}`, errorMessage: relaySigMsg,
+			wantCalls: 2, wantHealed: true, wantSuccess: true, wantHeaderOmit: true, wantAfterPing: true,
+		},
+		{
+			name: "stream/no_retry_after_message_start", stream: true, errorType: "invalid_request_error",
+			rejectionStatus: 200, beforeError: `{"type":"message_start","message":{"id":"msg_first","usage":{"input_tokens":1}}}`,
+			errorMessage: maskedSigMsg, wantCalls: 1, wantWireStream: true,
+		},
+		{
+			name: "stream/no_retry_after_text", stream: true, errorType: "invalid_request_error",
+			rejectionStatus: 200, beforeError: `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"visible"}}`,
+			errorMessage: maskedSigMsg, wantCalls: 1, wantWireStream: true,
+		},
+		{
+			name: "stream/no_retry_after_tool_start", stream: true, errorType: "invalid_request_error",
+			rejectionStatus: 200, beforeError: `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"tool_1","name":"read","input":{}}}`,
+			errorMessage: maskedSigMsg, wantCalls: 1, wantWireStream: true,
+		},
+		{
+			name: "stream/no_retry_on_conflicting_error_code", stream: true, errorType: "invalid_request_error",
+			rejectionStatus: 200, errorCode: "invalid_api_key", errorMessage: maskedSigMsg, wantCalls: 1,
+		},
+		{
+			name: "stream/no_retry_without_signed_history", stream: true, errorType: "invalid_request_error",
+			rejectionStatus: 200, errorMessage: "messages.2.content.0: Invalid `signature` in `thinking` block", wantCalls: 1,
+		},
+		{
+			name: "stream/rejection_twice", stream: true, errorType: "invalid_request_error",
+			rejectionStatus: 200, errorMessage: maskedSigMsg, alwaysFail: true, wantCalls: 2, wantHealed: true,
+		},
+		{
+			name: "stream/rejection_twice_after_ping", stream: true, errorType: "invalid_request_error",
+			rejectionStatus: 200, waitPingOnCall: 1, errorMessage: maskedSigMsg, alwaysFail: true, wantCalls: 2, wantHealed: true,
+			wantWireStream: true, wantHeaderOmit: true, wantAfterPing: true,
+		},
+		{
+			name: "stream/passthrough", stream: true, errorType: "invalid_request_error",
+			rejectionStatus: 200, errorMessage: maskedSigMsg, passthrough: true, wantCalls: 1,
+		},
 		{
 			name:         "non_stream/relay_healed",
 			stream:       false,
@@ -155,7 +216,7 @@ func TestRelayClaudeThinkingSignatureHeal(t *testing.T) {
 				constant.ErrorLogEnabled, common.RedisEnabled, constant.CountToken, common.RetryTimes, common.BatchUpdateEnabled, common.LogConsumeEnabled, common.UsingSQLite = oldError, oldRedis, oldCount, oldRetry, oldBatch, oldConsume, oldSQLite
 			})
 
-			withPing := tc.waitPingOnCall > 0
+			withPing := tc.waitPingOnCall > 0 || tc.beforeError != ""
 			general := operation_setting.GetGeneralSetting()
 			oldPing, oldInterval := general.PingIntervalEnabled, general.PingIntervalSeconds
 			general.PingIntervalEnabled, general.PingIntervalSeconds = withPing, 1
@@ -198,15 +259,28 @@ func TestRelayClaudeThinkingSignatureHeal(t *testing.T) {
 
 				w.Header().Set(common.RequestIdKey, fmt.Sprintf("sig-upstream-fixture-%d", callNum))
 				if callNum == 1 || tc.alwaysFail {
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusBadRequest)
 					payload, _ := common.Marshal(map[string]any{
+						"type": "error",
 						"error": map[string]any{
 							"type":    tc.errorType,
 							"code":    tc.errorCode,
 							"message": tc.errorMessage,
 						},
 					})
+					if tc.rejectionStatus == http.StatusOK {
+						w.Header().Set("Content-Type", "text/event-stream")
+						if tc.beforeError != "" {
+							fmt.Fprintf(w, "data: %s\n\n", tc.beforeError)
+						}
+						fmt.Fprintf(w, "event: error\ndata: %s\n\n", payload)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					status := tc.rejectionStatus
+					if status == 0 {
+						status = http.StatusBadRequest
+					}
+					w.WriteHeader(status)
 					_, _ = w.Write(payload)
 					return
 				}
@@ -299,8 +373,10 @@ func TestRelayClaudeThinkingSignatureHeal(t *testing.T) {
 
 			require.NotEmpty(t, requestID)
 			require.Len(t, gotRequests, tc.wantCalls)
+			require.Equal(t, "sig-bad", gjson.Get(gotRequests[0], "messages.1.content.0.signature").String())
 
 			if tc.wantHealed {
+				require.JSONEq(t, gjson.Get(gotRequests[0], "thinking").Raw, gjson.Get(gotRequests[1], "thinking").Raw)
 				require.Equal(t, 1, int(gjson.Get(gotRequests[1], "messages.1.content.#").Int()))
 				require.Equal(t, "text", gjson.Get(gotRequests[1], "messages.1.content.0.type").String())
 				require.Equal(t, "prior answer", gjson.Get(gotRequests[1], "messages.1.content.0.text").String())
@@ -320,8 +396,13 @@ func TestRelayClaudeThinkingSignatureHeal(t *testing.T) {
 				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 				require.Contains(t, w.Body.String(), "OK")
 				if tc.stream {
-					require.Contains(t, w.Body.String(), "message_stop")
+					require.Equal(t, 1, strings.Count(w.Body.String(), "event: message_stop"))
+					require.NotContains(t, w.Body.String(), "event: error")
 				}
+			} else if tc.wantWireStream {
+				require.Equal(t, http.StatusOK, w.Code)
+				require.Equal(t, 1, strings.Count(w.Body.String(), "event: error"))
+				require.NotContains(t, w.Body.String(), "message_stop")
 			} else {
 				require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 			}
@@ -343,6 +424,7 @@ func TestRelayClaudeThinkingSignatureHeal(t *testing.T) {
 
 			if tc.wantSuccess {
 				require.Equal(t, model.LogTypeConsume, logs[0].Type)
+				require.False(t, gjson.Get(logs[0].Other, "admin_info.claude_stream_diagnostics").Exists())
 			} else {
 				require.Equal(t, model.LogTypeError, logs[0].Type)
 				if tc.wantFailCategory != "" {
@@ -358,6 +440,10 @@ func TestRelayClaudeThinkingSignatureHeal(t *testing.T) {
 				require.Equal(t, tc.wantAfterPing, attempts[0].Get("after_keepalive").Bool())
 				require.Equal(t, tc.wantHeaderOmit, attempts[0].Get("adjustment_header_not_delivered").Bool())
 				require.Equal(t, "sig-upstream-fixture-1", attempts[0].Get("upstream.request_id").String())
+				if tc.rejectionStatus != 0 {
+					require.EqualValues(t, tc.rejectionStatus, attempts[0].Get("upstream_status_code").Int())
+					require.EqualValues(t, 400, attempts[0].Get("status_code").Int())
+				}
 				if tc.wantSuccess {
 					require.Len(t, attempts, 1)
 				} else {

@@ -14,7 +14,15 @@
 
 明确的本地或上游选渠失败（包括返回 `model_not_found` 的 distributor 错误）向用户显示“当前模型服务暂不可用”及本站请求 ID，不返回内部分组或供应商请求 ID。真正的模型不存在仍按原错误返回。本规则不扩展跨渠道重试，也不能保证无备用时请求成功。
 
-原生 Claude Messages 返回明确的历史思考签名拒绝，且对应 assistant 历史确有签名块时，最终失败为 400 / `invalid_request_error`。如果已经开流，HTTP 仍为 200，只在流内返回错误；`status_code` 与 `http_status` 不必相同。用户可以新建会话后重试；管理员在 `admin_info.upstream_status_code` 和尝试记录中核对原始 HTTP 状态。这不是“所有 500 转 400”，不会回改历史。
+### Claude 历史思考签名无效
+
+首次发送完整历史。非透传 Anthropic 渠道明确拒绝思考签名时，网关核对出站请求中的助手消息和签名位置。能保留非空助手内容时，网关会在同一渠道去掉历史思考块重发一次，保留正文、工具调用和本轮思考设置。已收到回答开头、工具事件或其他业务帧时不会重发，即使网关还在暂存这些帧。
+
+除了 HTTP 400，原生 Messages 还可处理上游包装成 HTTP 500 或放入 HTTP 200 事件流的 `invalid_request_error`。这两种情况要求标准错误结构，且无参数覆盖或生效的状态映射。流内拒绝须为首个非心跳事件。普通服务错误、鉴权错误和限流不触发这项补救。
+
+成功只结算一次。管理员可在 `admin_info.attempts` 中查找 `adjustment=claude_thinking_signature_stripped`，其中 `upstream_status_code` 记录上游传输状态，`status_code=400` 表示参数拒绝。已经发送保活时，`after_keepalive` 和 `adjustment_header_not_delivered` 说明发送时机与响应头交付情况。统计时以请求最终结果为准，尝试中出现签名报错可能已经恢复。
+
+原始历史已核实且最终仍被归类为签名拒绝时，用户收到 400 / `invalid_request_error` 和本站请求号。已开流时 HTTP 保持 200，在流内返回错误。可以新建会话后重试，避免继续提交相同的无效历史。
 
 ## 请求未传完和模型过载
 

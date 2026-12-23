@@ -55,6 +55,42 @@ func TestClaudeFrameDeliveryCommitsOnlyActualWrites(t *testing.T) {
 	}
 }
 
+func TestClaudeInitialErrorRequiresOnlyPingsEvenDuringRefusalHold(t *testing.T) {
+	const rejection = `{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid ` + "`signature` in `thinking` block" + `"}}`
+	for _, tc := range []struct {
+		name, prefix string
+		want         bool
+	}{
+		{"no_events", "", true},
+		{"pure_ping", `{"type":"ping"}`, true},
+		{"ping_with_extra_fields", `{"type":"ping","usage":{"input_tokens":1}}`, false},
+		{"held_message_start", usageStart, false},
+		{"held_thinking_start", `{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`, false},
+		{"held_signature_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"fixture"}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+			common.SetContextKey(c, constant.ContextKeyClaudeRefusalRetryAllowed, true)
+			info := &relaycommon.RelayInfo{
+				RelayFormat: types.RelayFormatClaude, IsStream: true,
+				ChannelMeta: &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeAnthropic},
+			}
+			data := "data: " + tc.prefix + "\n\n: keepalive\n\nevent: error\ndata: " + rejection + "\n\n"
+			resp := &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data))}
+			_, err := ClaudeStreamHandler(c, resp, info)
+			require.NotNil(t, err)
+			require.Equal(t, 400, err.StatusCode)
+			require.Empty(t, w.Body.String(), "all prefix frames must still be held")
+			require.Equal(t, tc.want, info.StreamStatus.InitialClaudeError != "")
+			encoded, marshalErr := common.Marshal(info.StreamStatus)
+			require.NoError(t, marshalErr)
+			require.NotContains(t, string(encoded), "signature")
+		})
+	}
+}
+
 func TestClaudeStreamIncompleteReturnsFailure(t *testing.T) {
 	for _, format := range []types.RelayFormat{types.RelayFormatClaude, types.RelayFormatOpenAI} {
 		for _, suffix := range []string{"", `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":20}}`, "[DONE]"} {

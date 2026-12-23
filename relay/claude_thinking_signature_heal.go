@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -26,6 +27,7 @@ const claudeThinkingSignatureAdjustment = "claude_thinking_signature_stripped"
 var errStripThinkingLeavesEmptyContent = errors.New("stripping thinking blocks would leave an empty assistant message")
 
 type claudeThinkingSignatureHealError struct {
+	Type  string `json:"type"`
 	Error struct {
 		Type    string `json:"type"`
 		Code    any    `json:"code"`
@@ -33,19 +35,33 @@ type claudeThinkingSignatureHealError struct {
 	} `json:"error"`
 }
 
-func claudeThinkingSignatureHealMessage(body []byte) string {
+func claudeThinkingSignatureHealMessage(body []byte, status int) string {
 	var response claudeThinkingSignatureHealError
 	if common.Unmarshal(body, &response) != nil {
 		return ""
 	}
-	if !signatureEnvelope(response.Error.Type) {
+	code, ok := response.Error.Code.(string)
+	if response.Error.Code != nil && !ok {
 		return ""
 	}
-	if response.Error.Code != nil {
-		code, ok := response.Error.Code.(string)
-		if !ok || !signatureEnvelope(code) {
+	if status == http.StatusBadRequest {
+		if !signatureErrorType(response.Error.Type, status) || !signatureEnvelope(code) {
 			return ""
 		}
+		return strings.TrimPrefix(response.Error.Message, "status_code=400, ")
+	}
+	// The transport does not establish a request rejection here. Require
+	// a native error envelope without any adjacent output or usage.
+	if response.Type != "error" || response.Error.Type != "invalid_request_error" || (code != "" && code != "invalid_request_error") {
+		return ""
+	}
+	onlyError := true
+	gjson.ParseBytes(body).ForEach(func(key, _ gjson.Result) bool {
+		onlyError = key.Str == "type" || key.Str == "error" || key.Str == "request_id"
+		return onlyError
+	})
+	if !onlyError {
+		return ""
 	}
 	return response.Error.Message
 }
@@ -159,10 +175,9 @@ func canAdjustClaudeThinkingSignature(c *gin.Context, info *relaycommon.RelayInf
 	return !c.Writer.Written()
 }
 
-// tryHealClaudeInvalidThinkingSignature intercepts the upstream 400 that
-// Anthropic (or a relay in front of Anthropic) returns when a historical
-// thinking block carries an unverifiable signature, strips all thinking blocks
-// from assistant history, and retries the request once.
+// A native Messages relay can report the same rejection as HTTP 400, an
+// invalid_request_error wrapped in HTTP 500, or the first event of a 200
+// stream. All three share the same history checks and one adjustment budget.
 func tryHealClaudeInvalidThinkingSignature(
 	c *gin.Context,
 	info *relaycommon.RelayInfo,
@@ -176,8 +191,24 @@ func tryHealClaudeInvalidThinkingSignature(
 	if info.ChannelType != constant.ChannelTypeAnthropic {
 		return resp, false
 	}
-	if resp.StatusCode != http.StatusBadRequest {
+	if resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusInternalServerError && resp.StatusCode != http.StatusOK {
 		return resp, false
+	}
+	if resp.StatusCode != http.StatusBadRequest {
+		if info.RelayFormat != types.RelayFormatClaude || info.ApiType != constant.APITypeAnthropic ||
+			len(info.ParamOverride) > 0 || info.ClaudeStreamFrameDelivered {
+			return resp, false
+		}
+		// An effective explicit status mapping wins over wrapped refusals.
+		status := resp.StatusCode
+		if status == http.StatusOK {
+			status = http.StatusBadRequest // SSE invalid_request_error
+		}
+		mapped := &types.NewAPIError{StatusCode: status}
+		service.ResetStatusCode(mapped, c.GetString("status_code_mapping"))
+		if mapped.StatusCode != status {
+			return resp, false
+		}
 	}
 	if model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled {
 		return resp, false
@@ -189,31 +220,52 @@ func tryHealClaudeInvalidThinkingSignature(
 		return resp, false
 	}
 
-	body, ok := peekClaudeHealError(resp)
-	if !ok || !canAdjustClaudeThinkingSignature(c, info) {
-		return resp, false
+	var body []byte
+	if resp.StatusCode == http.StatusOK {
+		// The scanner has closed the stream and joined its reader. Never
+		// re-read a 200 body or infer eligibility from a normalized status.
+		if !info.IsStream || info.StreamStatus == nil || info.StreamStatus.EndReason != relaycommon.StreamEndReasonHandlerStop ||
+			info.StreamStatus.InitialClaudeError == "" {
+			return resp, false
+		}
+		body = []byte(info.StreamStatus.InitialClaudeError)
+	} else {
+		var ok bool
+		body, ok = peekClaudeHealError(resp)
+		if !ok {
+			return resp, false
+		}
 	}
-	message := claudeThinkingSignatureHealMessage(body)
+	message := claudeThinkingSignatureHealMessage(body, resp.StatusCode)
 	msgIdx, hasMsgIdx, contentIdx, matched := service.ParseClaudeInvalidThinkingSignature(message)
 	if !matched {
 		return resp, false
 	}
 	if !hasSignedThinkingInRequestJSON(requestJSON, msgIdx, hasMsgIdx, contentIdx) {
+		logger.LogWarn(c, "thinking signature adjustment skipped: no signed assistant block at the rejected position")
 		return resp, false
 	}
 
 	adjusted, err := stripThinkingSignatures(requestJSON)
-	if err != nil || bytes.Equal(adjusted, requestJSON) {
+	if errors.Is(err, errStripThinkingLeavesEmptyContent) {
+		logger.LogWarn(c, "thinking signature adjustment skipped: would leave empty assistant content")
+		return resp, false
+	}
+	if err != nil || bytes.Equal(adjusted, requestJSON) || !canAdjustClaudeThinkingSignature(c, info) {
 		return resp, false
 	}
 
 	c.Set(claudeThinkingSignatureHealDoneKey, true)
 	recordClaudeAdjustment(c, info, resp, body, claudeThinkingSignatureAdjustment)
-	if c.Writer.Written() {
-		if value, exists := c.Get("request_failure_attempts"); exists {
-			if attempts, ok := value.([]map[string]interface{}); ok && len(attempts) > 0 {
-				attempts[len(attempts)-1]["after_keepalive"] = true
-			}
+	value, _ := c.Get("request_failure_attempts")
+	attempts, _ := value.([]map[string]interface{})
+	var attempt map[string]interface{}
+	if len(attempts) > 0 && attempts[len(attempts)-1]["adjustment"] == claudeThinkingSignatureAdjustment {
+		attempt = attempts[len(attempts)-1]
+		attempt["upstream_status_code"] = resp.StatusCode
+		attempt["status_code"] = http.StatusBadRequest
+		if c.Writer.Written() {
+			attempt["after_keepalive"] = true
 		}
 	}
 	logger.LogWarn(c, fmt.Sprintf(
@@ -223,26 +275,26 @@ func tryHealClaudeInvalidThinkingSignature(
 
 	retry, retryErr := adaptor.DoRequest(c, info, bytes.NewReader(adjusted))
 	if retryErr != nil {
-		logger.LogWarn(c, fmt.Sprintf("thinking signature adjustment retry failed, preserving original 400: %v", retryErr))
+		logger.LogWarn(c, fmt.Sprintf("thinking signature adjustment retry failed, preserving original rejection: %v", retryErr))
 		return resp, false
 	}
 	healed, ok := retry.(*http.Response)
 	if !ok || healed == nil {
 		return resp, false
 	}
-	if healed != resp && resp.Body != nil {
+	if resp.StatusCode == http.StatusOK {
+		info.StreamStatus = nil
+		info.ReceivedResponseCount = 0
+		info.ResetFirstResponseTime()
+		service.ClearClaudeStreamFailure(c)
+	} else if healed != resp && resp.Body != nil {
 		_ = resp.Body.Close()
 	}
 	helper.StopStreamKeepAlive(c)
 	if !c.Writer.Written() {
 		c.Header("X-Request-Adjusted", claudeThinkingSignatureAdjustment)
-	} else if value, exists := c.Get("request_failure_attempts"); exists {
-		if attempts, ok := value.([]map[string]interface{}); ok && len(attempts) > 0 {
-			attempt := attempts[len(attempts)-1]
-			if attempt["adjustment"] == claudeThinkingSignatureAdjustment {
-				attempt["adjustment_header_not_delivered"] = true
-			}
-		}
+	} else if attempt != nil {
+		attempt["adjustment_header_not_delivered"] = true
 	}
 	return healed, true
 }

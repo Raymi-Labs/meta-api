@@ -56,12 +56,18 @@ func CaptureClaudeStreamFailure(c *gin.Context, status *relaycommon.StreamStatus
 	c.Set("claude_stream_diagnostics", diagnostics)
 }
 
+// The rejected stream remains in the adjustment attempts. Its end reason
+// must not describe the replacement response in a success or failure log.
+func ClearClaudeStreamFailure(c *gin.Context) {
+	c.Set("claude_stream_diagnostics", nil)
+}
+
 func AppendClaudeStreamDiagnostics(c *gin.Context, admin map[string]interface{}) {
 	if c == nil || admin == nil {
 		return
 	}
 	for _, key := range []string{"claude_requested_settings", "claude_stream_diagnostics"} {
-		if value, ok := c.Get(key); ok {
+		if value, ok := c.Get(key); ok && value != nil {
 			admin[key] = value
 		}
 	}

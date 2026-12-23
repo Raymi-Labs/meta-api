@@ -57,7 +57,7 @@ func nativeThinkingSignatureRejected(info *relaycommon.RelayInfo, resp *http.Res
 	default:
 		return false
 	}
-	if len(msg) > 512 || !signatureEnvelope(typ) || !signatureEnvelope(code) {
+	if len(msg) > 512 || !signatureErrorType(typ, resp.StatusCode) || !signatureEnvelope(code) {
 		return false
 	}
 	m := rejectedThinkingBlock.FindStringSubmatch(msg)
@@ -98,6 +98,12 @@ func hasSignedThinkingAt(msg dto.ClaudeMessage, ci int) bool {
 		return ci < len(c) && c[ci].Type == "thinking" && c[ci].Signature != ""
 	}
 	return false
+}
+
+// Older Messages relays formatted a missing code as the literal "<nil>".
+// Accept this only as an error type on a real 400, never as an error code.
+func signatureErrorType(typ string, status int) bool {
+	return signatureEnvelope(typ) || status == http.StatusBadRequest && (typ == "<nil>" || typ == "invalid_request")
 }
 
 func signatureEnvelope(s string) bool {
