@@ -227,19 +227,29 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 				originalHistory = false
 			}
 		}
-		info.IsStream = info.IsStream || strings.HasPrefix(httpResp.Header.Get("Content-Type"), "text/event-stream")
-		if httpResp.StatusCode != http.StatusOK {
-			newAPIError = service.RelayErrorHandler(c.Request.Context(), httpResp, false)
-			// reset status code 重置状态码
-			setClaudeFinalErrorStatus(info, httpResp, newAPIError, statusCodeMappingStr, originalHistory)
-			return newAPIError
-		}
 	}
 
-	usage, newAPIError := adaptor.DoResponse(c, httpResp, info)
-	//log.Printf("usage: %v", usage)
-	if newAPIError != nil {
-		// reset status code 重置状态码
+	var usage any
+	for {
+		if httpResp != nil {
+			info.IsStream = info.IsStream || strings.HasPrefix(httpResp.Header.Get("Content-Type"), "text/event-stream")
+			if httpResp.StatusCode != http.StatusOK {
+				newAPIError = service.RelayErrorHandler(c.Request.Context(), httpResp, false)
+				setClaudeFinalErrorStatus(info, httpResp, newAPIError, statusCodeMappingStr, originalHistory)
+				return newAPIError
+			}
+		}
+		usage, newAPIError = adaptor.DoResponse(c, httpResp, info)
+		if newAPIError == nil {
+			break
+		}
+		// Never rebuild from the original JSON after a different adjustment.
+		if originalHistory && info.StreamStatus != nil && info.StreamStatus.InitialClaudeError != "" {
+			if healedResp, healed := tryHealClaudeInvalidThinkingSignature(c, info, adaptor, healRequestJSON, httpResp); healed {
+				httpResp, originalHistory = healedResp, false
+				continue
+			}
+		}
 		setClaudeFinalErrorStatus(info, httpResp, newAPIError, statusCodeMappingStr, originalHistory)
 		return newAPIError
 	}

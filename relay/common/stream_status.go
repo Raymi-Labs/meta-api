@@ -43,6 +43,9 @@ type StreamStatus struct {
 	endOnce   sync.Once
 
 	ChatErrorAfterWrite bool `json:"-"`
+	// Bounded first error event for the Messages handler. Never serialize it:
+	// the parsed ClaudeError alone loses conflicting error codes and usage.
+	InitialClaudeError string `json:"-"`
 
 	mu                  sync.Mutex
 	Errors              []StreamErrorEntry

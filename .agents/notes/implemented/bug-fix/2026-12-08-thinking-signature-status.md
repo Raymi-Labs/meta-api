@@ -2,6 +2,8 @@
 
 Status: implemented
 
+后续的[签名补救](2026-12-23-claude-initial-signature-rejection.md)在最终归类前单独核对原始拒绝和输出证据。仅有归类结果不能触发重发。
+
 ## Problem
 
 同一类历史思考签名拒绝可能被包装成 500；已提交的 SSE 还可能是 HTTP 200。错误状态、调用方能做什么和供应商的 HTTP 状态不能混为一谈。

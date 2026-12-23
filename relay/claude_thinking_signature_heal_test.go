@@ -164,6 +164,19 @@ func TestStripThinkingSignatures(t *testing.T) {
 	}
 }
 
+func TestStripThinkingSignaturesPreservesToolHistory(t *testing.T) {
+	const call = `{"type":"tool_use","id":"tool_one","name":"lookup","input":{"n":9007199254740993,"label":"thinking"}}`
+	const result = `{"type":"tool_result","tool_use_id":"tool_one","content":"ok"}`
+	const block = `{"type":"thinking","thinking":"","signature":"rejected"},`
+	const request = `{"thinking":{"type":"adaptive"},"messages":[{"role":"assistant","content":[` + block + call + `]},` +
+		`{"role":"user","content":[` + result + `] }]}`
+	input := []byte(request)
+	got, err := stripThinkingSignatures(input)
+	require.NoError(t, err)
+	require.Equal(t, strings.Replace(request, block, "", 1), string(got))
+	require.Equal(t, request, string(input))
+}
+
 func TestTryHealClaudeInvalidThinkingSignatureBoundaries(t *testing.T) {
 	oldPass := model_setting.GetGlobalSettings().PassThroughRequestEnabled
 	model_setting.GetGlobalSettings().PassThroughRequestEnabled = false
@@ -181,7 +194,7 @@ func TestTryHealClaudeInvalidThinkingSignatureBoundaries(t *testing.T) {
 	const blockBindingMsg = `messages.1.content.0: Invalid ` + "`signature`" + ` in ` + "`thinking`" + ` block. The block is bound to a different conversation. Remove the block, or set ` + "`thinking.block_binding.prefix_mismatch_behavior`" + ` to \"drop_block\". (request id: synthetic-request-A001)`
 
 	for _, tc := range []struct {
-		name, body, request, format                             string
+		name, body, request, format, mapping                    string
 		status, channelType                                     int
 		keepalivePing, written, canceled, twice, transportError bool
 		pass, globalPass                                        bool
@@ -202,6 +215,57 @@ func TestTryHealClaudeInvalidThinkingSignatureBoundaries(t *testing.T) {
 			name: "relay_upstream_error_masked_index",
 			body: `{"error":{"type":"upstream_error","message":"***.***.content.0: Invalid ` + "`signature`" + ` in ` + "`thinking`" + ` block (request id: synthetic-request-A001)"}}`,
 			want: true,
+		},
+		{
+			name: "legacy_escaped_nil_type",
+			body: `{"type":"error","error":{"type":"\u003cnil\u003e","message":"***.***.content.0: Invalid ` + "`signature` in `thinking` block" + ` (request id: hop-1)"}}`,
+			want: true,
+		},
+		{
+			name: "explicit_400_prefix",
+			body: `{"type":"error","error":{"type":"invalid_request","message":"status_code=400, ***.***.content.0: Invalid ` + "`signature` in `thinking` block" + ` (request id: hop-1) (request id: hop-2)"}}`,
+			want: true,
+		},
+		{
+			name: "conflicting_prefix",
+			body: `{"error":{"type":"invalid_request_error","message":"status_code=500, ***.***.content.0: Invalid ` + "`signature` in `thinking` block" + `"}}`,
+		},
+		{
+			name: "placeholder_does_not_override_auth",
+			body: `{"error":{"type":"<nil>","code":"invalid_api_key","message":"***.***.content.0: Invalid ` + "`signature` in `thinking` block" + `"}}`,
+		},
+		{
+			name:   "wrapped_native_invalid_request",
+			status: http.StatusInternalServerError,
+			body:   `{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid ` + "`signature` in `thinking` block" + `"}}`,
+			want:   true,
+		},
+		{
+			name:    "wrapped_explicit_mapping",
+			status:  http.StatusInternalServerError,
+			mapping: `{"500":"502"}`,
+			body:    `{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid ` + "`signature` in `thinking` block" + `"}}`,
+		},
+		{
+			name:   "wrapped_server_error_is_not_a_request_rejection",
+			status: http.StatusInternalServerError,
+			body:   `{"type":"error","error":{"type":"api_error","message":"messages.1.content.0: Invalid ` + "`signature` in `thinking` block" + `"}}`,
+		},
+		{
+			name:   "wrapped_invalid_request_with_conflicting_code",
+			status: http.StatusInternalServerError,
+			body:   `{"type":"error","error":{"type":"invalid_request_error","code":"rate_limit_error","message":"messages.1.content.0: Invalid ` + "`signature` in `thinking` block" + `"}}`,
+		},
+		{
+			name:   "wrapped_request_with_output",
+			status: http.StatusInternalServerError,
+			body:   `{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid ` + "`signature` in `thinking` block" + `"},"usage":{"output_tokens":1}}`,
+		},
+		{
+			name:   "wrapped_not_native",
+			status: http.StatusInternalServerError,
+			format: string(types.RelayFormatOpenAI),
+			body:   `{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid ` + "`signature` in `thinking` block" + `"}}`,
 		},
 		{
 			name: "anthropic_block_binding_hint",
@@ -313,6 +377,7 @@ func TestTryHealClaudeInvalidThinkingSignatureBoundaries(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil).WithContext(ctx)
+			c.Set("status_code_mapping", tc.mapping)
 			if tc.canceled {
 				cancel()
 			}
@@ -355,6 +420,7 @@ func TestTryHealClaudeInvalidThinkingSignatureBoundaries(t *testing.T) {
 				RelayFormat: format,
 				ChannelMeta: &relaycommon.ChannelMeta{
 					ChannelType:       chType,
+					ApiType:           constant.APITypeAnthropic,
 					ChannelId:         90102,
 					UpstreamModelName: "claude-sonnet-5-5",
 				},
