@@ -270,17 +270,20 @@ curl -sS "$NAN_BASE_URL/v1/images/generations" \
 
 ### 3.5 Grok 图片模型
 
-当前 `grok-imagine-image` 使用 Responses 协议：
+使用 `grok-imagine-image` 生成图片时，请调用 `/v1/images/generations`。
 
 ```bash
-curl -sS "$NAN_BASE_URL/v1/responses" \
+curl -sS "$NAN_BASE_URL/v1/images/generations" \
   -H "Authorization: Bearer $NAN_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "grok-imagine-image",
-    "input": "一座漂浮在云海上的未来图书馆，日出，宽银幕构图"
+    "prompt": "一座漂浮在云海上的未来图书馆，日出，宽银幕构图",
+    "n": 1
   }'
 ```
+
+如果聊天接口返回 `400 unsupported_endpoint`，请改用上面的生成接口。图片编辑接口 `/v1/images/edits` 和 `/v1/responses` 的可用性取决于渠道。
 
 模型与协议可能随渠道调整。正式接入前，请先查看 [模型请求样例](./NAN_API_EXAMPLES.md)，或通过 `/api/pricing` 检查模型的 `supported_endpoint_types`。
 

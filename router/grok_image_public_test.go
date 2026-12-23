@@ -9,10 +9,45 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/stretchr/testify/require"
 )
+
+func TestGrokImageChatRejectedBeforeRelayAndBilling(t *testing.T) {
+	api := setupEnterpriseAPI(t, false)
+	calls := api.relayTo(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	const name = "grok-imagine-image"
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 1).Updates(map[string]any{"type": constant.ChannelTypeXai, "models": name}).Error)
+	require.NoError(t, model.DB.Create(&model.Ability{Group: "default", Model: name, ChannelId: 1, Enabled: true}).Error)
+	u := api.user("mock-chat-user")
+	require.NoError(t, model.DB.Model(u).Update("quota", 100000).Error)
+	token := api.token(u, "probe-chat", model.TokenPayerPersonal, map[string]any{"unlimited_quota": false, "remain_quota": 100000})
+	before := api.personalQuota(u)
+	for _, stream := range []string{"false", "true"} {
+		w := api.relayCall(token, "POST", "/v1/chat/completions", `{"model":"grok-imagine-image","stream":`+stream+`,"messages":[{"role":"user","content":"hello"}]}`)
+		require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+		require.Contains(t, w.Body.String(), `"code":"unsupported_endpoint"`)
+		require.Contains(t, w.Body.String(), "/v1/images/generations")
+		require.Contains(t, w.Body.String(), "/v1/images/edits")
+		require.NotContains(t, w.Body.String(), "local-test-channel")
+	}
+	require.Zero(t, calls.Load())
+	require.Equal(t, before, api.personalQuota(u))
+	var fresh model.Token
+	require.NoError(t, model.DB.First(&fresh, token.Id).Error)
+	require.Equal(t, token.RemainQuota, fresh.RemainQuota)
+	var consumed int64
+	require.NoError(t, model.LOG_DB.Model(&model.Log{}).Where("user_id = ? AND type = ?", u.Id, model.LogTypeConsume).Count(&consumed).Error)
+	require.Zero(t, consumed)
+	var ch model.Channel
+	require.NoError(t, model.DB.First(&ch, 1).Error)
+	require.Equal(t, common.ChannelStatusEnabled, ch.Status)
+	require.False(t, service.IsChannelModelCircuitOpen(&ch, name))
+}
 
 func TestGrokImagePublicResponsePreservesSettlement(t *testing.T) {
 	for _, scenario := range []string{"success", "meta", "stream", "typed", "429"} {

@@ -29,25 +29,34 @@ func ResolveChannelUpstreamModel(channel *model.Channel, requestedModel string) 
 	if strings.HasSuffix(current, ratio_setting.CompactModelSuffix) {
 		current = strings.TrimSuffix(current, ratio_setting.CompactModelSuffix)
 	}
+	resolved, _ := resolveChannelModelMapping(channel, current)
+	return resolved
+}
+
+// Circuit keys tolerate a best-effort name. Endpoint checks need a valid
+// mapping and must keep literal suffixes on non-compact requests.
+func resolveChannelModelMapping(channel *model.Channel, current string) (string, bool) {
 	if channel == nil || current == "" {
-		return current
+		return current, true
 	}
 	raw := strings.TrimSpace(channel.GetModelMapping())
 	if raw == "" || raw == "{}" {
-		return current
+		return current, true
 	}
 	mapping := make(map[string]string)
 	if err := common.Unmarshal([]byte(raw), &mapping); err != nil {
-		return current
+		return current, false
 	}
 	visited := map[string]struct{}{current: {}}
+	exact := true
 	for {
 		next := strings.TrimSpace(mapping[current])
+		exact = exact && next == mapping[current]
 		if next == "" || next == current {
-			return current
+			return current, exact
 		}
 		if _, exists := visited[next]; exists {
-			return current
+			return current, false
 		}
 		visited[next] = struct{}{}
 		current = next

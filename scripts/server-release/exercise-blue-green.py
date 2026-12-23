@@ -16,15 +16,42 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-FIXTURE = """import json, os, signal, threading, time
+FIXTURE = """import json, os, signal, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 slot = os.environ['SLOT']
 stop = threading.Event()
+pending = threading.Event()
+switched = threading.Event()
 class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get('Content-Length', '0')))
+        if self.path == '/v1/messages':
+            pending.set()
+            # Stay headerless beyond cutover, even after the streams finish.
+            # A premature SIGTERM closes the socket and yields a real 502.
+            if not switched.wait(60) or stop.wait(3):
+                return
+            body = json.dumps({'slot': slot, 'complete': True}).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path == '/fixture/ready':
+            if not pending.wait(5):
+                return self.send_error(408)
+        elif self.path == '/fixture/switched':
+            switched.set()
+        else:
+            return self.send_error(404)
+        self.send_response(204)
+        self.end_headers()
+
     def do_GET(self):
         if self.path == '/api/status':
             body = json.dumps({'success': True, 'slot': slot}).encode()
@@ -39,9 +66,8 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(f'data: {slot}\\n\\n'.encode())
             self.wfile.flush()
-            if stop.wait(45):
-                time.sleep(.25)
-                self.wfile.write(b'data: SIGTERM\\n\\ndata: [DONE]\\n\\n')
+            if switched.wait(60) and not stop.wait(.25):
+                self.wfile.write(b'data: [DONE]\\n\\n')
                 self.wfile.flush()
         else: self.send_error(404)
     def log_message(self, *args): pass
@@ -51,6 +77,7 @@ server = Server(('0.0.0.0', 3000), Handler)
 def drain(signum,frame):
     print('fixture received SIGTERM', flush=True)
     stop.set()
+    switched.set()
     threading.Thread(target=server.shutdown).start()
 signal.signal(signal.SIGTERM, drain)
 with server: server.serve_forever(poll_interval=.05)
@@ -86,51 +113,86 @@ def request(port):
 
 
 def stream(port, source, opened):
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=55)
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=65)
     try:
         connection.request("GET", "/stream")
         response = connection.getresponse()
         if response.status != 200 or response.readline() != f"data: {source}\n".encode():
             raise ValueError("stream did not begin on the source slot")
         opened.set()
-        if response.read() != b"\ndata: SIGTERM\n\ndata: [DONE]\n\n":
+        if response.read() != b"\ndata: [DONE]\n\n":
             raise ValueError("in-flight stream incomplete")
     finally:
         connection.close()
 
 
-def exercise_switch(invoke, gateway, source, target, command):
+def delayed_message(port, source):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=65)
+    try:
+        connection.request("POST", "/v1/messages", b"{}", {"Content-Type": "application/json"})
+        response = connection.getresponse()
+        if response.status != 200 or json.loads(response.read()) != {"slot": source, "complete": True}:
+            raise ValueError(f"delayed POST did not complete on {source}: HTTP {response.status}")
+    finally:
+        connection.close()
+
+
+def notify_source(port, event):
+    # Control the original slot directly, independently of the new Nginx route.
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=7)
+    try:
+        connection.request("POST", "/fixture/" + event)
+        if connection.getresponse().status != 204:
+            raise ValueError(f"source did not confirm {event}")
+    finally:
+        connection.close()
+
+
+def exercise_switch(invoke, gateway, source_port, source, target, command):
     stopped = threading.Event()
     seen = []
     errors = []
 
     def probe():
+        switched = False
         while not stopped.is_set():
             try:
                 seen.append(request(gateway))
+                if seen[-1] == target and not switched:
+                    switched = True
+                    notify_source(source_port, "switched")
             except (OSError, http.client.HTTPException, ValueError, KeyError) as exc:
                 errors.append(repr(exc))
             stopped.wait(0.03)
 
-    with ThreadPoolExecutor(max_workers=4) as workers:
+    with ThreadPoolExecutor(max_workers=5) as workers:
         opened = [threading.Event() for _ in range(3)]
         streams = [workers.submit(stream, gateway, source, ev) for ev in opened]
+        message = workers.submit(delayed_message, gateway, source)
         monitor = workers.submit(probe)
         try:
             if not all(ev.wait(5) for ev in opened):
                 raise RuntimeError("three SSE streams did not open before cutover")
-            invoke(*command)
+            notify_source(source_port, "ready")
+            result = invoke(*command)
+            message.result(timeout=5)
             for future in streams:
                 future.result(timeout=5)
+            if "old slot drained:" not in result:
+                raise AssertionError(f"old slot did not drain within the configured window: {result}")
             seen.append(request(gateway))
         finally:
             stopped.set()
+            if not message.done() or any(not future.done() for future in streams):
+                # A pre-cutover error must not leave the executor blocked on the fixture.
+                with suppress(OSError, http.client.HTTPException, ValueError):
+                    notify_source(source_port, "switched")
         monitor.result()
     if errors or {source, target} != set(seen):
         raise AssertionError(f"short request observations={set(seen)}, errors={errors[:5]}")
     print(
         f"{command[0]} {source} -> {target}: {len(seen)} successful short requests, "
-        "0 failures, 3/3 in-flight streams completed after SIGTERM",
+        "0 failures, 3/3 SSE streams and 1/1 delayed POST completed before SIGTERM",
         flush=True,
     )
 
@@ -230,7 +292,7 @@ def exercise(fixture):
         config = root / "nginx.conf"
         config.write_text(
             f'pid "{root}/nginx.pid";\nerror_log "{root}/nginx.log";\nworker_processes 1;\n'
-            f"worker_shutdown_timeout 20s;\nevents {{}}\nhttp {{ access_log off;\n{private_paths}\n{template}\n}}\n"
+            f"worker_shutdown_timeout 90s;\nevents {{}}\nhttp {{ access_log off;\n{private_paths}\n{template}\n}}\n"
         )
         bins = root / "bin"
         bins.mkdir()
@@ -276,7 +338,7 @@ os.execv({docker!r},[{docker!r},*a])
         (root / "release.conf").write_text(
             f"NEWAPI_IMAGE_REPOSITORY={project}/fixture\nNEWAPI_GITHUB_REPOSITORY=fixture/test\n"
             f"NEWAPI_DEPLOY_MODE=blue-green\nNEWAPI_BLUE_PORT={blue}\nNEWAPI_GREEN_PORT={green}\n"
-            f"NEWAPI_NGINX_UPSTREAM_SNIPPET={snippet}\nNEWAPI_DRAIN_TIMEOUT=12\n"
+            f"NEWAPI_NGINX_UPSTREAM_SNIPPET={snippet}\nNEWAPI_INFLIGHT_TIMEOUT=15\nNEWAPI_DRAIN_TIMEOUT=12\n"
         )
         driver = """source "$ENGINE"
 # No application/SQL server in this transport fixture. Real schema and financial guards have separate tests.
@@ -315,8 +377,8 @@ main "$@"
             else:
                 raise RuntimeError("isolated gateway did not become ready")
             invoke("init")
-            exercise_switch(invoke, gateway, "blue", "green", ["update", refs[1]])
-            exercise_switch(invoke, gateway, "green", "blue", ["rollback"])
+            exercise_switch(invoke, gateway, blue, "blue", "green", ["update", refs[1]])
+            exercise_switch(invoke, gateway, green, "green", "blue", ["rollback"])
 
 
 def main():

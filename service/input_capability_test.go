@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	grouphealth "github.com/QuantumNous/new-api/pkg/group_health"
 	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
@@ -55,6 +56,67 @@ func TestInputCapabilityStructuredBlocksAndAdapters(t *testing.T) {
 			model_setting.GetGlobalSettings().PassThroughRequestEnabled = true
 			require.Nil(t, ChannelInputCapabilityError(c, ch, tc.model))
 			model_setting.GetGlobalSettings().PassThroughRequestEnabled = false
+		})
+	}
+}
+
+func TestGrokImageChatEndpointUsesEffectiveModelAndProtocol(t *testing.T) {
+	const chat, image = "/v1/chat/completions", "grok-imagine-image"
+	const toImage = `{"alias":"next","next":"grok-imagine-image"}`
+	const toChat = `{"grok-imagine-image":"grok-4"}`
+	const raw = `{"pass_through_body_enabled":true}`
+	settings := model_setting.GetGlobalSettings()
+	oldPass, oldPolicy := settings.PassThroughRequestEnabled, settings.ChatCompletionsToResponsesPolicy
+	t.Cleanup(func() {
+		settings.PassThroughRequestEnabled, settings.ChatCompletionsToResponsesPolicy = oldPass, oldPolicy
+	})
+	settings.ChatCompletionsToResponsesPolicy = model_setting.ChatCompletionsToResponsesPolicy{
+		Enabled: true, AllChannels: true, ModelPatterns: []string{"^bridge-alias$"},
+	}
+	for _, tc := range []struct {
+		name, path, model, mapping, setting, override string
+		globalPass, reject                            bool
+	}{
+		{"image", chat, image, "", "", "", false, true},
+		{"chain", "/pg/chat/completions", "alias", toImage, "", "", false, true},
+		{"mapped away", chat, image, toChat, "", "", false, false},
+		{"invalid mapping", chat, image, "{", "", "", false, false},
+		{"ambiguous mapping", chat, "alias", `{"alias":"grok-imagine-image "}`, "", "", false, false},
+		{"cycle", chat, "alias", `{"alias":"grok-imagine-image","grok-imagine-image":"alias"}`, "", "", false, false},
+		{"different version", chat, image + "-pro", "", "", "", false, false},
+		{"literal compact suffix", chat, image + "-openai-compact", "", "", "", false, false},
+		{"regular chat", chat, "grok-4", "", "", "", false, false},
+		{"responses", "/v1/responses", image, "", "", "", false, false},
+		{"generate", "/v1/images/generations", image, "", "", "", false, false},
+		{"edit", "/v1/images/edits", image, "", "", "", false, false},
+		{"forced bridge", chat, image, "", `{"chat_completions_to_responses_mode":"enabled"}`, "", false, false},
+		{"inherited bridge", chat, "bridge-alias", `{"bridge-alias":"grok-imagine-image"}`, "", "", false, false},
+		{"raw alias", chat, "alias", toImage, raw, "", false, false},
+		{"raw original", chat, image, toChat, raw, "", false, true},
+		{"global raw original", chat, image, toChat, "", `{"model":"grok-4"}`, true, true},
+		{"global raw alias", chat, "alias", toImage, "", "", true, false},
+		{"overridden to chat", chat, image, "", "", `{"model":"grok-4"}`, false, false},
+		{"overridden to image", chat, "alias", "", "", `{"model":"grok-imagine-image"}`, false, true},
+		{"conditional override", chat, image, "", "", `{"operations":[{"mode":"set","path":"model","value":"grok-4"}]}`, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings.PassThroughRequestEnabled = tc.globalPass
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest("POST", tc.path, nil)
+			ch := &model.Channel{Type: constant.ChannelTypeXai, ModelMapping: &tc.mapping, Setting: &tc.setting, ParamOverride: &tc.override}
+			err := ChannelInputCapabilityError(c, ch, tc.model)
+			if !tc.reject {
+				require.Nil(t, err)
+				return
+			}
+			require.NotNil(t, err)
+			require.Equal(t, "unsupported_endpoint", string(err.GetErrorCode()))
+			require.Equal(t, 400, err.StatusCode)
+			require.True(t, types.IsSkipRetryError(err))
+			require.Equal(t, grouphealth.OutcomeBadRequest, grouphealth.OutcomeForError(err))
+			require.Contains(t, err.Error(), "/v1/images/generations")
+			require.Contains(t, err.Error(), "/v1/images/edits")
+			require.NotContains(t, err.Error(), image)
 		})
 	}
 }

@@ -27,6 +27,7 @@ BLUE_PORT="${NEWAPI_BLUE_PORT:-3001}"
 GREEN_PORT="${NEWAPI_GREEN_PORT:-3002}"
 NGINX_UPSTREAM_SNIPPET="${NEWAPI_NGINX_UPSTREAM_SNIPPET:-/etc/nginx/snippets/newapi-upstream-server.conf}"
 DRAIN_TIMEOUT="${NEWAPI_DRAIN_TIMEOUT:-315}"
+INFLIGHT_TIMEOUT="${NEWAPI_INFLIGHT_TIMEOUT:-1800}"
 BLUE_SERVICE="${NEWAPI_BLUE_SERVICE:-new-api-blue}"
 GREEN_SERVICE="${NEWAPI_GREEN_SERVICE:-new-api-green}"
 BLUE_CONTAINER="${NEWAPI_BLUE_CONTAINER:-new-api-blue}"
@@ -56,7 +57,10 @@ PREFLIGHT_CONTAINER=""
 PREFLIGHT_WORK_DIR=""
 RECOVERY_REQUIRED=0
 BG_CUTOVER_COMMITTED=0
+BG_INFLIGHT_DEADLINE=0
+BG_INFLIGHT_DONE=0
 BG_SNIPPET_TOUCHED=0
+BG_RELOAD_ATTEMPTED=0
 BG_STANDBY_TOUCHED=0
 BG_STATE_WRITTEN=0
 BG_RECORD_UPDATE=0
@@ -138,8 +142,9 @@ patterns = {'NEWAPI_IMAGE_REPOSITORY': r'[a-z0-9.-]+(?::[0-9]+)?(?:/[a-z0-9._-]+
             'NEWAPI_GITHUB_REPOSITORY': r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',
             'NEWAPI_DEPLOY_MODE': r'single|blue-green', 'NEWAPI_BLUE_PORT': r'[0-9]{1,5}',
             'NEWAPI_GREEN_PORT': r'[0-9]{1,5}', 'NEWAPI_NGINX_UPSTREAM_SNIPPET': r'/[A-Za-z0-9._/-]+\.conf',
-            'NEWAPI_DRAIN_TIMEOUT': r'[0-9]{1,4}'}
-bounds = {'NEWAPI_BLUE_PORT': (1024,65535), 'NEWAPI_GREEN_PORT': (1024,65535), 'NEWAPI_DRAIN_TIMEOUT': (1,3660)}
+            'NEWAPI_DRAIN_TIMEOUT': r'[0-9]{1,4}', 'NEWAPI_INFLIGHT_TIMEOUT': r'[0-9]{1,4}'}
+bounds = {'NEWAPI_BLUE_PORT': (1024,65535), 'NEWAPI_GREEN_PORT': (1024,65535),
+          'NEWAPI_DRAIN_TIMEOUT': (1,3660), 'NEWAPI_INFLIGHT_TIMEOUT': (1,3600)}
 try:
     p=Path(sys.argv[1]); data={}
     if os.path.lexists(p):
@@ -158,7 +163,7 @@ try:
             validate(key,value); data[key]=value
         if not {'NEWAPI_IMAGE_REPOSITORY','NEWAPI_GITHUB_REPOSITORY'} <= data.keys(): raise ValueError('missing repository')
     elif os.environ.get('NEWAPI_RELEASE_CONFIG'): raise ValueError('configuration does not exist')
-    defaults = [*sys.argv[2:4], 'single', '3001', '3002', '/etc/nginx/snippets/newapi-upstream-server.conf', '315']
+    defaults = [*sys.argv[2:4], 'single', '3001', '3002', '/etc/nginx/snippets/newapi-upstream-server.conf', '315', '1800']
     for k, default in zip(patterns, defaults):
         v = os.environ.get(k, data.get(k, default)); validate(k,v)
         data[k] = str(int(v)) if k in bounds else v
@@ -170,7 +175,7 @@ except (OSError,ValueError) as e:
     sys.exit(f'unsafe or invalid release source configuration: {e}')
 PY_SOURCE_CFG
 )" || die "cannot load release source configuration: $config"
-  IFS=$'\t' read -r IMAGE_REPOSITORY GITHUB_REPOSITORY DEPLOY_MODE BLUE_PORT GREEN_PORT NGINX_UPSTREAM_SNIPPET DRAIN_TIMEOUT <<<"$values"
+  IFS=$'\t' read -r IMAGE_REPOSITORY GITHUB_REPOSITORY DEPLOY_MODE BLUE_PORT GREEN_PORT NGINX_UPSTREAM_SNIPPET DRAIN_TIMEOUT INFLIGHT_TIMEOUT <<<"$values"
   if [ "$DEPLOY_MODE" = blue-green ]; then
     local name
     for name in "$BLUE_SERVICE" "$GREEN_SERVICE" "$BLUE_CONTAINER" "$GREEN_CONTAINER"; do
@@ -302,11 +307,16 @@ wait_for_bg_gateway() {
   done
 }
 
+bg_slot_running() {
+  local snapshot
+  snapshot="$(timeout --kill-after=2 8 docker inspect -f '{{.State.Status}} {{.Image}} {{.RestartCount}}' "$1")" || return 1
+  [[ "$snapshot" = "running $2 0" ]]
+}
+
 wait_for_slot_health() {
-  local container="$1" expected="$2" url="$3" deadline=$((SECONDS + HEALTH_TIMEOUT)) stable=0 snapshot
+  local container="$1" expected="$2" url="$3" deadline=$((SECONDS + HEALTH_TIMEOUT)) stable=0
   while :; do
-    snapshot="$(timeout --kill-after=2 8 docker inspect -f '{{.State.Status}} {{.Image}} {{.RestartCount}}' "$container")" || return 1
-    [[ "$snapshot" = "running $expected 0" ]] || return 1
+    bg_slot_running "$container" "$expected" || return 1
     # Consume the entire stream (no early grep/SIGPIPE false negatives); a
     # log read error also fails closed. This container was just recreated.
     timeout --kill-after=2 10 docker logs "$container" 2>&1 | awk 'tolower($0) ~ /error 1091|drop foreign key|\[fatal\]|panic detected/ { bad=1 } END { exit bad }' || return 1
@@ -558,15 +568,21 @@ migration_container_snapshot() {
   timeout --kill-after=5 10 docker inspect -f '{{.Id}} {{.Image}} {{.State.Status}}' "$CONTAINER_NAME" 2>/dev/null
 }
 
-require_migration_drained() {
+application_connections() {
   local expected_container="$1" connections
-  # Check both address families in the application network namespace. Only
-  # established connections whose LOCAL port is 3000 are incoming requests.
-  connections="$(timeout --kill-after=2 10 docker exec "$expected_container" sh -c '
+  # Count inbound TCP connections (including idle keepalives) in the slot's
+  # network namespace. Outbound database and upstream calls do not count.
+  connections="$(timeout --kill-after=2 "${2:-10}" docker exec "$expected_container" sh -c '
     test -r /proc/net/tcp && test -r /proc/net/tcp6 || exit 1
     awk '\''$4 == "01" && toupper($2) ~ /:0BB8$/ { count++ } END { print count+0 }'\'' /proc/net/tcp /proc/net/tcp6
-  ' 2>/dev/null)" || die "cannot verify application connections; migration stop refused"
-  [[ "$connections" =~ ^[0-9]+$ ]] || die "unrecognized application connection count"
+  ' 2>/dev/null)" || return 1
+  [[ "$connections" =~ ^[0-9]+$ ]] || return 1
+  printf '%s\n' "$connections"
+}
+
+require_migration_drained() {
+  local connections
+  connections="$(application_connections "$1")" || die "cannot verify application connections; migration stop refused"
   [ "$connections" -eq 0 ] || die "application still has $connections established inbound connections; keep ingress frozen and wait"
 }
 
@@ -1318,8 +1334,71 @@ bg_timeout_flag() {
   esac
 }
 
+# A reload starts the OLD workers' deadline, before gateway confirmation.
+# nginx -T reports disk configuration only. Operators must have reloaded the
+# longer limit separately before this switch. Never print the config dump.
+bg_check_drain_source() {
+  local minimum=$((10#$HEALTH_TIMEOUT + INFLIGHT_TIMEOUT + DRAIN_TIMEOUT + 30))
+  timeout --kill-after=2 10 "$NGINX_BIN" -T 2>/dev/null | python3 -c '
+import re, sys
+config = re.sub(r"#[^\n]*", "", sys.stdin.read())
+if not config.strip():
+    sys.exit("empty nginx configuration dump")
+limits = re.findall(r"(?:^|[;}])\s*worker_shutdown_timeout\s+([^;]+);", config, re.M)
+units = {"ms":1, "":1000, "s":1000, "m":60000, "h":3600000, "d":86400000, "w":604800000}
+for value in limits:
+    value = value.strip().strip("\x22\x27")
+    if not re.fullmatch(r"(?:[0-9]+(?:ms|[smhdw])\s*)*[0-9]+(?:ms|[smhdw])?", value):
+        sys.exit("cannot verify nginx worker_shutdown_timeout")
+    ms = sum(int(n) * units[u] for n, u in re.findall(r"([0-9]+)(ms|[smhdw])?", value))
+    if 0 < ms < int(sys.argv[1]) * 1000:
+        sys.exit(f"worker_shutdown_timeout too short, need >= {sys.argv[1]}s. Test and reload nginx before switching slots.")
+' "$minimum" || die 'cannot confirm nginx worker drain budget; no cutover performed'
+  application_connections "$1" >/dev/null || die 'cannot verify application connections; cutover refused'
+}
+
+# Keep the old listener alive until existing requests (including those still
+# waiting for response headers) finish. A post-commit recovery shares the same
+# deadline and cannot skip the wait or restart its budget.
+bg_wait_inflight() {
+  local id="$1" connections=unknown empty=0 next_report=0 remaining probe_timeout
+  [ "$BG_INFLIGHT_DONE" = 0 ] || return 0
+  if [ "$BG_INFLIGHT_DEADLINE" = 0 ]; then BG_INFLIGHT_DEADLINE=$((SECONDS + INFLIGHT_TIMEOUT)); fi
+  while (( SECONDS < BG_INFLIGHT_DEADLINE )); do
+    remaining=$((BG_INFLIGHT_DEADLINE - SECONDS))
+    [ "$remaining" -gt 0 ] || break
+    probe_timeout=$((remaining < 10 ? remaining : 10))
+    if ! connections="$(application_connections "$id" "$probe_timeout")"; then
+      connections=unknown
+      # Never infer zero from a failed probe. Avoid waiting for an exited slot.
+      if [ "$(timeout --kill-after=2 5 docker inspect -f '{{.State.Status}}' "$id")" = exited ]; then
+        log "old slot exited during drain: $id" >&2
+        return 1
+      fi
+    fi
+    if [ "$connections" = 0 ]; then
+      empty=$((empty + 1))
+      if [ "$empty" -ge 2 ]; then
+        BG_INFLIGHT_DONE=1
+        log "old slot drained: $id"
+        return 0
+      fi
+    else
+      empty=0
+    fi
+    if (( SECONDS >= next_report )); then
+      log "waiting for old slot $id: inbound=$connections, up to ${remaining}s before SIGTERM"
+      next_report=$((SECONDS + 30))
+    fi
+    if (( SECONDS < BG_INFLIGHT_DEADLINE )); then sleep 1; fi
+  done
+  BG_INFLIGHT_DONE=1
+  log "WARNING: old slot still not confirmed idle after ${INFLIGHT_TIMEOUT}s (inbound=$connections); starting graceful shutdown" >&2
+  append_history inflight "$RECOVERY_IMAGE" "$TARGET_IMAGE" timeout "$ACTIVE_BACKUP_DIR" || :
+}
+
 bg_stop_container() {
-  local id="$1" disable="$2" state result flag
+  local id="$1" disable="$2" state result flag stop_started=""
   flag="$(bg_timeout_flag stop)" || return 1
   if [ "$disable" = yes ]; then
     timeout --kill-after=2 10 docker update --restart=no "$id" >/dev/null || return 1
@@ -1331,9 +1410,19 @@ bg_stop_container() {
     running|restarting) ;;
     *) return 1 ;;
   esac
+  if [ "${3:-0}" = 1 ]; then
+    bg_wait_inflight "$id" || return 1
+    stop_started="$(timestamp_iso)" || return 1
+  fi
   timeout --kill-after=10 "$((DRAIN_TIMEOUT + 20))" docker stop "$flag" "$DRAIN_TIMEOUT" "$id" >/dev/null || return 1
   result="$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}' "$id")" || return 1
   [ "$result" = 'exited 0 false' ] || { log "drain not graceful: $id ($result)" >&2; return 1; }
+  # Older application versions exit 0 even when http.Server.Shutdown times out.
+  if [ -n "$stop_started" ]; then
+    timeout --kill-after=2 10 docker logs --since "$stop_started" "$id" 2>&1 |
+      awk '/^\[SYS\] .* \| HTTP shutdown exceeded grace period:/ { bad=1 } END { exit bad }' \
+      || { log "HTTP shutdown exceeded grace period or logs unavailable: $id" >&2; return 1; }
+  fi
 }
 
 bg_stop_both() {
@@ -1398,15 +1487,25 @@ deploy_target_blue_green() {
   BG_STANDBY_TOUCHED=1
   docker compose -f "$COMPOSE_FILE" up -d --no-deps --force-recreate "$NEW_SERVICE"
   wait_for_slot_health "$NEW_CONTAINER" "$TARGET_ID" "http://127.0.0.1:$NEW_PORT/api/status" || die 'standby failed direct health checks'
+  if [ "$BG_OLD_STATE" = running ]; then
+    bg_check_drain_source "$OLD_CONTAINER_ID"
+  fi
   BG_SNIPPET_TOUCHED=1 # arm before rename: a signal may arrive before the next shell command
   write_nginx_upstream_snippet "$NEW_PORT"
-  "$NGINX_BIN" -t && "$NGINX_BIN" -s reload || die 'new upstream failed nginx test or reload'
+  "$NGINX_BIN" -t || die 'new upstream failed nginx test'
+  BG_RELOAD_ATTEMPTED=1
+  "$NGINX_BIN" -s reload || die 'new upstream failed nginx reload'
   wait_for_bg_gateway "$NEW_PORT" || die 'gateway did not confirm the new healthy peer'
   BG_CUTOVER_COMMITTED=1
   trap '' HUP
   bg_write_committed_state || die 'cutover committed but state write failed'
   RECOVERY_REQUIRED=0
-  bg_stop_container "$OLD_CONTAINER_ID" yes || die 'cutover committed but old slot drain failed'
+  bg_stop_container "$OLD_CONTAINER_ID" yes 1 || die 'cutover committed but old slot drain failed'
+  # Draining may take minutes. Recheck the serving slot without rereading
+  # the entire traffic log accumulated since startup.
+  bg_slot_running "$NEW_CONTAINER" "$TARGET_ID" &&
+    bg_health_response "http://127.0.0.1:$NEW_PORT/api/status" &&
+    wait_for_bg_gateway "$NEW_PORT" || die 'serving slot or gateway unhealthy after drain; inspect the committed route'
 }
 
 bg_diagnostics() {
@@ -1424,7 +1523,7 @@ bg_recover() {
   if [ "$BG_CUTOVER_COMMITTED" = 1 ]; then
     log 'cutover already committed; retaining the new slot and retrying old-slot stop' >&2
     if [ "$BG_STATE_WRITTEN" != 1 ]; then bg_write_committed_state || log 'CRITICAL: repair state with init after inspection' >&2; fi
-    bg_stop_container "$OLD_CONTAINER_ID" yes || log "CRITICAL: verify restart policy and state of $OLD_CONTAINER_ID" >&2
+    bg_stop_container "$OLD_CONTAINER_ID" yes 1 || log "CRITICAL: verify restart policy and state of $OLD_CONTAINER_ID" >&2
     append_history drain "$RECOVERY_IMAGE" "$TARGET_IMAGE" failed "$ACTIVE_BACKUP_DIR" || :
     return
   fi
@@ -1436,11 +1535,14 @@ bg_recover() {
     log 'CRITICAL: previous nginx route could not be confirmed' >&2
     result=1
   fi
-  if [ "$BG_STANDBY_TOUCHED" = 1 ]; then
+  if [[ "$BG_RELOAD_ATTEMPTED" = 1 && "$restored" != 1 ]]; then
+    log "CRITICAL: retaining $NEW_CONTAINER because it may still serve traffic" >&2
+  elif [ "$BG_STANDBY_TOUCHED" = 1 ]; then
     if snapshot="$(bg_container_snapshot "$NEW_CONTAINER")"; then
       read -r id image state <<<"$snapshot"
       if [ "$state" != missing ]; then
-        bg_verify_compose_identity "$NEW_SERVICE" "$id" && [ "$id" != "$OLD_CONTAINER_ID" ] && bg_stop_container "$id" yes || result=1
+        bg_verify_compose_identity "$NEW_SERVICE" "$id" && [ "$id" != "$OLD_CONTAINER_ID" ] &&
+          bg_stop_container "$id" yes "$BG_RELOAD_ATTEMPTED" || result=1
       fi
     else result=1; fi
   fi
@@ -1675,6 +1777,7 @@ command_update() {
   if [[ "$DEPLOY_MODE" = blue-green && -f "$STATE_FILE" ]]; then
     load_state; bg_state_aligned || die 'slot differs from initialized state; inspect and run init before switching'
   fi
+  if [ "$DEPLOY_MODE" = blue-green ]; then bg_check_drain_source "$CONTAINER_NAME"; fi
   [ "$DRY_RUN" -eq 0 ] || {
     log "dry run completed; no changes made"
     return 0
@@ -1734,6 +1837,11 @@ command_rollback() {
 
   log "current:  $current_image ($current_version)"
   log "rollback: $PREVIOUS_IMAGE (${PREVIOUS_VERSION:-unknown})"
+  if [ "$DEPLOY_MODE" = blue-green ]; then
+    local snapshot
+    snapshot="$(bg_container_snapshot "$CONTAINER_NAME")" || die 'cannot identify rollback source'
+    if [[ "$snapshot" = *" running" ]]; then bg_check_drain_source "$CONTAINER_NAME"; fi
+  fi
   [ "$DRY_RUN" -eq 0 ] || {
     log "dry run completed; no changes made"
     return 0

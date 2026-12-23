@@ -41,11 +41,15 @@ func TestDistributeInputCapabilityPreservesScopeAndBody(t *testing.T) {
 		{Id: 1, Name: "unsupported", Type: constant.ChannelTypeAnthropic, Priority: common.GetPointer[int64](10), Status: common.ChannelStatusEnabled, Key: "test", Models: "alias,messages-alias", Group: "public"},
 		{Id: 2, Name: "compatible", Type: constant.ChannelTypeOpenAI, Priority: common.GetPointer[int64](0), Status: common.ChannelStatusEnabled, Key: "test", Models: "alias", Group: "public"},
 		{Id: 3, Name: "private", Type: constant.ChannelTypeOpenAI, Priority: common.GetPointer[int64](0), Status: common.ChannelStatusEnabled, Key: "test", Models: "private-alias,messages-alias", Group: "private"},
+		{Id: 4, Name: "xai", Type: constant.ChannelTypeXai, Priority: common.GetPointer[int64](10), Status: common.ChannelStatusEnabled, Key: "test", Models: "grok-imagine-image", Group: "public"},
+		{Id: 5, Name: "compatible chat", Type: constant.ChannelTypeOpenAI, Priority: common.GetPointer[int64](0), Status: common.ChannelStatusEnabled, Key: "test", Models: "grok-imagine-image", Group: "public"},
 	}
 	abilities := []model.Ability{
 		{Group: "public", Model: "alias", ChannelId: 1, Enabled: true, Priority: common.GetPointer[int64](10), Weight: 100},
 		{Group: "public", Model: "alias", ChannelId: 2, Enabled: true, Priority: common.GetPointer[int64](0), Weight: 100},
 		{Group: "private", Model: "alias", ChannelId: 3, Enabled: true, Priority: common.GetPointer[int64](20), Weight: 100},
+		{Group: "public", Model: "grok-imagine-image", ChannelId: 4, Enabled: true, Priority: common.GetPointer[int64](10), Weight: 100},
+		{Group: "public", Model: "grok-imagine-image", ChannelId: 5, Enabled: true, Priority: common.GetPointer[int64](0), Weight: 100},
 		{Group: "public", Model: "messages-alias", ChannelId: 1, Enabled: true, Priority: common.GetPointer[int64](10), Weight: 100},
 		{Group: "private", Model: "messages-alias", ChannelId: 3, Enabled: true, Priority: common.GetPointer[int64](30), Weight: 100},
 	}
@@ -65,6 +69,7 @@ func TestDistributeInputCapabilityPreservesScopeAndBody(t *testing.T) {
 	require.NoError(t, db.Create(&abilities).Error)
 	messagesBody := `{"model":"messages-alias","max_tokens":10,"messages":[{"role":"user","content":"hello"}]}`
 	videoBody := `{"model":"alias","stream":true,"messages":[{"role":"user","content":[{"type":"video_url","video_url":{"url":"https://example.test/secret.mp4"}}]}]}`
+	grokBody := `{"model":"grok-imagine-image","messages":[{"role":"user","content":"hello"}]}`
 	for _, cached := range []bool{false, true} {
 		common.MemoryCacheEnabled = cached
 		if cached {
@@ -84,6 +89,10 @@ func TestDistributeInputCapabilityPreservesScopeAndBody(t *testing.T) {
 			{"pinned rejects", "/v1/chat/completions", videoBody, "unsupported_video_input", "1", nil, 0},
 			{"responses chooses compatible", "/v1/responses", `{"model":"alias","input":"test"}`, "", "", nil, 2},
 			{"responses no compatible", "/v1/responses", `{"model":"alias","input":"test"}`, "unsupported_endpoint", "", []int{1}, 0},
+			{"grok chooses compatible", "/v1/chat/completions", grokBody, "", "", nil, 5},
+			{"grok whitelist", "/v1/chat/completions", grokBody, "unsupported_endpoint", "", []int{4}, 0},
+			{"grok pinned", "/v1/chat/completions", grokBody, "unsupported_endpoint", "4", nil, 0},
+			{"grok responses", "/v1/responses", `{"model":"grok-imagine-image","input":"hello"}`, "", "", nil, 4},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				engine := gin.New()

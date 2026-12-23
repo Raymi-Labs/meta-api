@@ -52,7 +52,7 @@ func isChatInputPath(path string) bool {
 	return path == "/v1/chat/completions" || path == "/pg/chat/completions"
 }
 
-// ChannelInputCapabilityError describes known local adapter restrictions only.
+// ChannelInputCapabilityError describes known adapter and endpoint restrictions.
 // Catalog modalities are display metadata, not evidence about a channel.
 func ChannelInputCapabilityError(c *gin.Context, ch *model.Channel, requestedModel string) *types.NewAPIError {
 	if c == nil || c.Request == nil || ch == nil {
@@ -63,6 +63,10 @@ func ChannelInputCapabilityError(c *gin.Context, ch *model.Channel, requestedMod
 	}
 	path := c.Request.URL.Path
 	switch ch.Type {
+	case constant.ChannelTypeXai:
+		if !isChatInputPath(path) {
+			return nil
+		}
 	case constant.ChannelTypeCohere, constant.ChannelTypeBaidu, constant.ChannelTypeMokaAI,
 		constant.ChannelTypePaLM, constant.ChannelTypeTencent, constant.ChannelTypeZhipu,
 		constant.ChannelTypeXunfei, constant.ChannelCloudflare, constant.ChannelTypeJina,
@@ -77,15 +81,20 @@ func ChannelInputCapabilityError(c *gin.Context, ch *model.Channel, requestedMod
 	default:
 		return nil
 	}
-	if model_setting.GetGlobalSettings().PassThroughRequestEnabled {
-		return nil
-	}
 	// Preflight must not modify cached channels or persist invalid settings.
 	var settings dto.ChannelSettings
-	if ch.Setting != nil && *ch.Setting != "" && common.UnmarshalJsonStr(*ch.Setting, &settings) != nil {
+	valid := ch.Setting == nil || *ch.Setting == "" || common.UnmarshalJsonStr(*ch.Setting, &settings) == nil
+	if ch.Type == constant.ChannelTypeXai {
+		if valid && sendsGrokImageToChat(ch, requestedModel, settings) {
+			return types.NewErrorWithStatusCode(errors.New("当前图片模型不支持 Chat Completions。生成图片请使用 /v1/images/generations，编辑图片请使用支持 /v1/images/edits 的渠道。"),
+				"unsupported_endpoint", http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		}
+		return nil
+	}
+	if !valid {
 		settings = dto.ChannelSettings{}
 	}
-	if settings.PassThroughBodyEnabled {
+	if model_setting.GetGlobalSettings().PassThroughRequestEnabled || settings.PassThroughBodyEnabled {
 		return nil
 	}
 	if path == "/v1/messages" {
@@ -109,6 +118,32 @@ func ChannelInputCapabilityError(c *gin.Context, ch *model.Channel, requestedMod
 		return inputCapabilityError("unsupported_video_input")
 	}
 	return nil
+}
+
+func sendsGrokImageToChat(ch *model.Channel, requestedModel string, setting dto.ChannelSettings) bool {
+	const imageModel = "grok-imagine-image"
+	// TextHelper forwards the original body on pass-through, before overrides.
+	if model_setting.GetGlobalSettings().PassThroughRequestEnabled || setting.PassThroughBodyEnabled {
+		return requestedModel == imageModel
+	}
+	upstream, valid := resolveChannelModelMapping(ch, requestedModel)
+	if !valid {
+		return false
+	}
+	if ch.ParamOverride != nil && *ch.ParamOverride != "" {
+		var override map[string]any
+		if common.UnmarshalJsonStr(*ch.ParamOverride, &override) != nil {
+			return false
+		}
+		// Conditional operations can rewrite the model after routing.
+		if _, ok := override["operations"]; ok {
+			return false
+		}
+		if name, ok := override["model"]; ok {
+			upstream, _ = name.(string)
+		}
+	}
+	return upstream == imageModel && !ShouldChatCompletionsUseResponsesWithChannelSetting(setting, ch.Id, ch.Type, requestedModel)
 }
 
 func inputCapabilityError(code string) *types.NewAPIError {

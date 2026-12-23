@@ -31,7 +31,11 @@ preflight_target() { event preflight; [[ "$FAIL" != preflight ]]; }
 nginx() {
   local port; port="$(read_nginx_upstream_port)" || return 1
   event "nginx:$*:$port"
-  case "$FAIL:$1:$port" in initial-test:-t:3001|test:-t:3002|reload:-s:3002) return 99 ;; esac
+  if [ "$1" = -T ]; then
+    [[ "$FAIL" != nginx-dump ]] || return 1
+    printf '# worker_shutdown_timeout 1s;\npid /test.pid; worker_shutdown_timeout %s;\n' "${WORKER_TIMEOUT:-40m}"
+  fi
+  case "$FAIL:$1:$port" in initial-test:-t:3001|test:-t:3002|reload:-s:3002|restore:-s:3001) return 99 ;; esac
   if [ "$1" = -s ]; then
     if [[ "$FAIL" != stale-peer || "$port" != 3002 ]]; then echo "$port" > "$APP_DIR/gateway"; fi
     if [[ "$FAIL" == before-* && "$port" = 3002 ]]; then kill -"${FAIL#before-}" "$$"; fi
@@ -46,7 +50,8 @@ curl() {
   esac
   local name=new-api-blue; [[ "$port" != 3002 ]] || name=new-api-green
   [ -f "$APP_DIR/slots/$name" ] && grep -q ' running ' "$APP_DIR/slots/$name" || return 22
-  case "$FAIL:$gateway:$port" in health:0:3002|gateway:1:3002) response=false ;; http201:0:3002) code=201 ;; esac
+  case "$FAIL:$gateway:$port" in health:0:3002|gateway:1:3002|restore:1:3002) response=false ;; http201:0:3002) code=201 ;; esac
+  if [[ "$FAIL:$gateway:$port" = late-gateway:1:3002 ]] && grep -q '^stop:new-api-blue' "$APP_DIR/events"; then response=false; fi
   if [[ " $* " == *' -sSi '* ]]; then
     printf 'HTTP/1.1 %s ok\r\n' "$code"
     if [ "$gateway" = 1 ]; then printf 'X-Newapi-Upstream: 127.0.0.1:%s\r\n' "$port"; fi
@@ -77,9 +82,14 @@ docker() {
           fmt="${fmt//\{\{.State.StartedAt\}\}/fixture-start}"; fmt="${fmt//\{\{.State.ExitCode\}\}/$exitcode}"
           fmt="${fmt//\{\{.State.OOMKilled\}\}/false}"; fmt="${fmt//\{\{.HostConfig.RestartPolicy.Name\}\}/$policy}"
           n=0; [[ "$FAIL:$name" != restarts:new-api-green ]] || n=2
+          if [[ "$FAIL:$name" = late-restart:new-api-green ]] && grep -q '^stop:new-api-blue' "$APP_DIR/events"; then n=1; fi
           fmt="${fmt//\{\{.RestartCount\}\}/$n}"; n=false; [[ "$state" != running ]] || n=true
           echo "${fmt//\{\{.State.Running\}\}/$n}" ;;
-        logs) if [[ "$FAIL:$name" = fatal:new-api-green ]]; then echo '[FATAL] startup'; else echo "logs:$name"; fi ;;
+        logs) case "$FAIL:$name" in
+                fatal:new-api-green) echo '[FATAL] startup' ;;
+                http-timeout:new-api-blue) echo '[SYS] 2026/12/23 - 19:03:40 | HTTP shutdown exceeded grace period: context deadline exceeded' ;;
+                *) echo "logs:$name" ;;
+              esac ;;
         *) event "$op:$name";
            case "$op" in
              start|restart) state=running ;;
@@ -94,7 +104,22 @@ docker() {
            esac
            echo "$id $ref $state $policy $exitcode" > "$file" ;;
       esac ;;
-    exec) case "$*" in *mysqldump*) event dump; [[ "$FAIL" != backup ]] || return 42; echo 'fixture sql';;
+    exec) case "$*" in *'/proc/net/tcp6'*)
+            [[ "$FAIL" != probe ]] || return 12
+            [[ "$FAIL" != malformed ]] || { echo '?'; return; }
+            if ! grep -q " running no " "$APP_DIR/slots/${1#id-}"; then echo 0; return; fi
+            n="$(grep -c "^inbound:$1:" "$APP_DIR/events" || :)"
+            local count=0
+            case "$FAIL:$n" in
+              fluctuating:0|interrupted:0) count=10 ;;
+              fluctuating:2|interrupted:2|busy:*) count=1 ;;
+              fluctuating:4) count=unknown ;;
+            esac
+            event "inbound:$1:$count"
+            if [[ "$FAIL:$n" = interrupted:0 ]]; then kill -TERM "$$"; fi
+            [[ "$count" != unknown ]] || return 12
+            echo "$count" ;;
+          *mysqldump*) event dump; [[ "$FAIL" != backup ]] || return 42; echo 'fixture sql';;
                           *CAPABILITY_DB*) [[ "$FAIL" != incompatible ]] || return 43; echo 0 ;; *) echo 0 ;; esac ;;
     pull) event "pull:$1" ;;
     compose)
@@ -205,6 +230,8 @@ class BlueGreenTests(unittest.TestCase):
             ("BLUE_PORT", "3000"),
             ("DRAIN_TIMEOUT", "0"),
             ("DRAIN_TIMEOUT", "3661"),
+            ("INFLIGHT_TIMEOUT", "0"),
+            ("INFLIGHT_TIMEOUT", "3601"),
             ("NGINX_UPSTREAM_SNIPPET", "/tmp/../x.conf"),
             ("NGINX_UPSTREAM_SNIPPET", "relative.conf"),
         ]:
@@ -281,8 +308,69 @@ class BlueGreenTests(unittest.TestCase):
             self.assertIn("logs:new-api-" + target, (backup / "deploy-success.log").read_text())
             self.assertIn("nginx-upstream-before.conf", (backup / "SHA256SUMS").read_text())
 
+    def test_worker_deadline_checked_before_backup_and_on_dry_run(self):
+        # 2s health + 1800s wait + 3s stop + 30s margin.
+        for duration in ("310s", "1834999ms", "30m34s"):
+            for args in ([], ["--dry-run"]):
+                result = self.shell(HARNESS, "update", NEW, *args, WORKER_TIMEOUT=duration)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("worker_shutdown_timeout", result.stderr)
+                self.assertNotIn("dump", self.events())
+        for duration in ("1835", "30m35s", "0", "1h"):
+            result = self.shell(HARNESS, "update", NEW, "--dry-run", WORKER_TIMEOUT=duration)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_inflight_requires_two_consecutive_idle_samples(self):
+        for action, slot, args in (("update", "blue", [NEW]), ("rollback", "green", [])):
+            self.invoke(action, *args, fail="fluctuating")
+            events = self.events()
+            start = events.index(f"update:new-api-{slot}")
+            stop = events.index(f"stop:new-api-{slot}")
+            self.assertEqual(events[start + 1:stop], [
+                f"inbound:id-new-api-{slot}:{n}" for n in (10, 0, 1, 0, "unknown", 0, 0)
+            ])
+
+    def test_recovery_also_waits_for_old_connections(self):
+        self.invoke("update", NEW, fail="interrupted", expected=143)
+        self.assertIn("ACTIVE_SLOT=green", self.state.read_text())
+        events = self.events()
+        counts = [e.split(":")[-1] for e in events if e.startswith("inbound:")]
+        self.assertEqual(counts, ["10", "0", "1", "0", "0"])
+        self.assertEqual(events[-1], "stop:new-api-blue")
+
+    def test_failed_confirmation_drains_candidate_only_after_verified_restore(self):
+        self.invoke("update", NEW, fail="gateway", expected=None)
+        events = self.events()
+        stop = events.index("stop:new-api-green")
+        self.assertEqual(events[stop - 2:stop], ["inbound:id-new-api-green:0"] * 2)
+        self.assertLess(events.index("nginx:-s reload:3001"), stop - 2)
+        self.reset()
+        failed = self.invoke("update", NEW, fail="restore", expected=None)
+        self.assertIn("may still serve traffic", failed.stderr)
+        self.assertNotIn("stop:new-api-green", self.events())
+        self.assertIn("running always", (self.slots / "new-api-green").read_text())
+
+    def test_dry_run_refuses_unverifiable_connections(self):
+        self.invoke("update", NEW, "--dry-run", fail="probe", expected=None)
+        self.assertNotIn("dump", self.events())
+        self.invoke("update", NEW)
+        self.invoke("rollback", "--dry-run", fail="malformed", expected=None)
+        self.assertIn("ACTIVE_SLOT=green", self.state.read_text())
+
+    def test_pre_drain_timeout_still_allows_normal_grace(self):
+        with self.config.open("a") as config:
+            config.write("NEWAPI_INFLIGHT_TIMEOUT=2\n")
+        result = self.invoke("update", NEW, fail="busy")
+        self.assertIn("after 2s (inbound=1)", result.stderr)
+        history = (self.state.parent / "history.tsv").read_text()
+        self.assertRegex(history, r"\tinflight\t.*\ttimeout\t")
+        self.assertIn("exited no 0", (self.slots / "new-api-blue").read_text())
+
     def test_precommit_failures_never_recreate_source(self):
         for failure in (
+            "nginx-dump",
+            "probe",
+            "malformed",
             "backup",
             "preflight",
             "initial-test",
@@ -335,6 +423,9 @@ class BlueGreenTests(unittest.TestCase):
             ("after-TERM", 143),
             ("drain", None),
             ("killed", None),
+            ("http-timeout", None),
+            ("late-restart", None),
+            ("late-gateway", None),
         ):
             with self.subTest(failure=failure):
                 self.reset()
