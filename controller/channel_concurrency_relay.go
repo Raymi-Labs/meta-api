@@ -129,7 +129,7 @@ func selectChannelWithConcurrency(
 		default:
 			// 同优先级且有容量的候选按配置权重随机排列，快照已满的渠道后置。
 			// 快照只负责排序，最终由原子准入裁决，防止读取后容量变化导致超发。
-			candidates = rankRelayChannels(c, candidates, info.OriginModelName)
+			candidates = rankRelayChannels(c, candidates, info.OriginModelName, retryParam.LongMessageLoadModel())
 			for _, channel := range candidates {
 				if service.VMCapacityEnabled(channel) {
 					deadline = capacityDeadline(c, channel, waitTimeout)

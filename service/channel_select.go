@@ -20,6 +20,7 @@ type RetryParam struct {
 	ModelName       string
 	Retry           *int
 	resetNextTry    bool
+	LongMessage     bool            // Original request classification, fixed before any adapter or retry.
 	AllowedChannels []int           // token 允许使用的渠道白名单；为空表示不限制
 	ExcludeChannels []int           // 需要排除的渠道 ID（重试时跳过已失败的渠道）
 	AvoidBaseURLs   map[string]bool // 不排空当前组：只在有异源备选时避让

@@ -39,6 +39,24 @@ func routeProbeDraw(param *RetryParam) float64 {
 	return draw
 }
 
+// LongMessageRoutingEnabled follows the same switches as capacity admission
+// and ordered routing. Tracking can start while a fresh snapshot is loading.
+func LongMessageRoutingEnabled() bool {
+	return healthRoutingActive() && operation_setting.GetChannelConcurrencySetting().Enabled
+}
+
+// LongMessageLoadModel shares the probe draw with ordered health routing.
+// Probes must retain the original odds even during prolonged pressure.
+func (p *RetryParam) LongMessageLoadModel() string {
+	if p == nil || !p.LongMessage || p.Ctx == nil || !LongMessageRoutingEnabled() {
+		return ""
+	}
+	if _, _, fresh := routeinsight.SnapshotState(); !fresh || routeProbeDraw(p) < float64(operation_setting.GetRouteRoutingSetting().ProbePercent)/100 {
+		return ""
+	}
+	return p.ModelName
+}
+
 type deferredRouteGroup struct {
 	model, group string
 }

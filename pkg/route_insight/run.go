@@ -293,6 +293,7 @@ func run() {
 			}
 		case now := <-snapshotTicker.C:
 			pruneStreamPressure(now)
+			pruneLongMessages(now)
 			refresh(now)
 		}
 	}

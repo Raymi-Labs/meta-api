@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/model"
@@ -8,7 +10,38 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/types"
+	"github.com/gin-gonic/gin"
 )
+
+// Use the original output ceiling, never the reserved quota or a later
+// adapter's stream flag. Lower budgets and other endpoints keep their odds.
+func isLongMessage(c *gin.Context, info *relaycommon.RelayInfo, maxTokens int) bool {
+	return maxTokens >= 65536 && !info.IsStream && !info.IsChannelTest &&
+		info.RelayFormat == types.RelayFormatClaude && c.Request.URL.Path == "/v1/messages" &&
+		strings.HasPrefix(info.OriginModelName, "claude-") && service.LongMessageRoutingEnabled()
+}
+
+// The relay has already excluded interrupted retry budgets, local delivery
+// errors, capacity refusals and canceled requests before calling this method.
+func (t *routeAttemptTracker) observeLongMessage(info *relaycommon.RelayInfo, err *types.NewAPIError, delivered bool) {
+	if t == nil || t.actual == nil {
+		return
+	}
+	var output int64
+	if err != nil {
+		if !err.ResponseHeaderTimeout && err.UpstreamStatusCode != http.StatusGatewayTimeout && !service.IsWrappedUpstreamTimeout(err) {
+			return
+		}
+	} else {
+		if !delivered || !info.StreamStatus.IsSuccessful() {
+			return
+		}
+		if usage := info.GroupHealthTokenUsage; usage != nil {
+			output = usage.OutputTokens
+		}
+	}
+	routeinsight.RecordLongMessage(t.actual.ChannelID, t.model, err != nil, output, time.Since(t.start))
+}
 
 // routeAttemptTracker owns route telemetry for one relay request. It only
 // observes; it never alters the channel the production scheduler picked.

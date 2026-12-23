@@ -68,7 +68,7 @@ func acquireRelayChannelCapacity(c *gin.Context, ch *model.Channel, modelName st
 	return middleware.AcquireChannelCapacityWithMetric(ch.Id, limit, middleware.ResolveChannelRpmLimit(ch), time.Duration(setting.NormalizedRpmWindowSeconds())*time.Second, c.GetString(common.RequestIdKey))
 }
 
-func rankRelayChannels(c *gin.Context, channels []*model.Channel, modelName string) []*model.Channel {
+func rankRelayChannels(c *gin.Context, channels []*model.Channel, modelName, longModel string) []*model.Channel {
 	limits := map[int]int{}
 	var ready, blocked []*model.Channel
 	for _, ch := range channels {
@@ -82,7 +82,7 @@ func rankRelayChannels(c *gin.Context, channels []*model.Channel, modelName stri
 		}
 		ready = append(ready, ch)
 	}
-	return append(middleware.RankChannelsByCapacityAndWeightWithLimits(ready, limits), blocked...)
+	return append(middleware.RankChannelsWithLoad(ready, limits, longModel), blocked...)
 }
 
 // Wait only in the caller goroutine, without holding a lease or resetting the request deadline.

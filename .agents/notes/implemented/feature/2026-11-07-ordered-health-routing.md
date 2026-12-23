@@ -2,6 +2,8 @@
 
 Status: implemented
 
+[高输出预算 Messages](../feature/2026-12-23-long-message-load-routing.md)在智能路由和并发控制开启时，按实时负载调整同一可用档内的正权重抽样。其他请求保留原权重比例。
+
 [并发流停滞避让](../bug-fix/2026-12-23-live-stream-route-pressure.md)补充在途等待信号，保留已有候选顺序、授权和探测规则。
 
 后续[低流量健康证据闭环](../bug-fix/2026-11-20-routing-health-recovery.md)部分替代不足10次一律未知的规则，接入24小时历史与精确型号测试；本篇有序选路、权限及探测语义保持。

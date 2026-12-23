@@ -11,6 +11,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	routeinsight "github.com/QuantumNous/new-api/pkg/route_insight"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/go-redis/redis/v8"
@@ -388,6 +389,12 @@ func RankChannelsByCapacityAndWeight(channels []*model.Channel) []*model.Channel
 // Limits are advisory dynamic ceilings; an explicit zero means unavailable.
 // The caller must recheck capacity before atomic admission.
 func RankChannelsByCapacityAndWeightWithLimits(channels []*model.Channel, limits map[int]int) []*model.Channel {
+	return RankChannelsWithLoad(channels, limits, "")
+}
+
+// RankChannelsWithLoad optionally considers live long-message pressure after
+// separating full channels. An empty model preserves ordinary weighted routing.
+func RankChannelsWithLoad(channels []*model.Channel, limits map[int]int, longModel string) []*model.Channel {
 	if len(channels) <= 1 {
 		if len(channels) == 1 && channels[0] == nil {
 			return nil
@@ -404,11 +411,12 @@ func RankChannelsByCapacityAndWeightWithLimits(channels []*model.Channel, limits
 	usageByChannel, err := QueryChannelCapacityUsages(channelIDs, rpmWindow)
 	if err != nil {
 		usageByChannel = nil
+		longModel = "" // Without a capacity snapshot, retain the original odds.
 	}
-	return rankChannelsByCapacityAndWeight(channels, limits, usageByChannel, rand.ExpFloat64)
+	return rankChannelsByCapacityAndWeight(channels, limits, usageByChannel, rand.ExpFloat64, longModel)
 }
 
-func rankChannelsByCapacityAndWeight(channels []*model.Channel, limits map[int]int, usageByChannel map[int]ChannelCapacityUsage, draw func() float64) []*model.Channel {
+func rankChannelsByCapacityAndWeight(channels []*model.Channel, limits map[int]int, usageByChannel map[int]ChannelCapacityUsage, draw func() float64, longModel string) []*model.Channel {
 	seen := make(map[int]struct{}, len(channels))
 	var available, full []*model.Channel
 	for _, channel := range channels {
@@ -438,11 +446,9 @@ func rankChannelsByCapacityAndWeight(channels []*model.Channel, limits map[int]i
 		}
 	}
 
-	// Capacity availability wins first. Within each availability tier, positive
-	// weights keep their configured proportions and zero-weight channels remain
-	// as fallbacks for stale snapshots or failed atomic admission.
+	// Never promote a backup or a full channel above an available positive weight.
 	ranked := make([]*model.Channel, 0, len(seen))
-	for _, tier := range [][]*model.Channel{available, full} {
+	for tierIndex, tier := range [][]*model.Channel{available, full} {
 		if len(tier) <= 1 {
 			ranked = append(ranked, tier...)
 			continue
@@ -453,7 +459,11 @@ func rankChannelsByCapacityAndWeight(channels []*model.Channel, limits map[int]i
 				weights[i] = *channel.Weight
 			}
 		}
-		for _, i := range model.RankWeightedIndices(weights, draw) {
+		var penalties []float64
+		if tierIndex == 0 && longModel != "" {
+			penalties = routeinsight.LongMessagePenalties(tier, longModel)
+		}
+		for _, i := range model.RankWeightedIndicesWithPenalty(weights, penalties, draw) {
 			ranked = append(ranked, tier[i])
 		}
 	}

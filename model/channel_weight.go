@@ -31,12 +31,21 @@ func (w weightedIndex) before(other weightedIndex) bool {
 // RankWeightedIndices samples without replacement. Zero weights are shuffled
 // uniformly after positive weights, including when the whole tier is zero.
 func RankWeightedIndices(weights []uint, draw func() float64) []int {
+	return RankWeightedIndicesWithPenalty(weights, nil, draw)
+}
+
+// RankWeightedIndicesWithPenalty scales exponential scores without rounding
+// positive weights down to zero. A nil slice preserves the configured odds.
+func RankWeightedIndicesWithPenalty(weights []uint, penalties []float64, draw func() float64) []int {
 	if draw == nil {
 		draw = rand.ExpFloat64
 	}
 	values := make([]weightedIndex, len(weights))
 	for i, weight := range weights {
 		values[i] = channelDraw(i, weight, draw)
+		if weight > 0 && i < len(penalties) && penalties[i] > 1 {
+			values[i].score *= penalties[i]
+		}
 	}
 	sort.SliceStable(values, func(i, j int) bool { return values[i].before(values[j]) })
 	ordered := make([]int, len(values))

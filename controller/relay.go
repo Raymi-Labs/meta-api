@@ -18,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	grouphealth "github.com/QuantumNous/new-api/pkg/group_health"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
+	routeinsight "github.com/QuantumNous/new-api/pkg/route_insight"
 	"github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -316,6 +317,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	billingReady = true
 
 	retryParam := &service.RetryParam{
+		LongMessage:     isLongMessage(c, relayInfo, priceData.RequestedMaxTokens),
 		Ctx:             c,
 		TokenGroup:      relayInfo.TokenGroup,
 		ModelName:       relayInfo.OriginModelName,
@@ -418,6 +420,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			// Pre-authorize Claude refusal retry for this attempt
 			common.SetContextKey(c, constant.ContextKeyClaudeRefusalRetryAllowed, claudeRefusalRetryAllowed(c, relayInfo, retryParam, channel, refusalRetries))
 
+			if retryParam.LongMessage {
+				defer routeinsight.BeginLongMessage(channel.Id, retryParam.ModelName)()
+			}
 			switch relayFormat {
 			case types.RelayFormatOpenAIRealtime:
 				newAPIError = relay.WssHelper(c, relayInfo)
@@ -465,6 +470,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			healthRequest.ObserveResult(relayInfo, healthErr, healthWriter.delivered(), time.Now())
 		}
 		routeTracker.finishAttempt(relayInfo, healthErr, healthWriter.delivered(), downstreamWrite, capacityRejected)
+		if retryParam.LongMessage && c.Request.Context().Err() == nil && !downstreamWrite && !capacityRejected {
+			routeTracker.observeLongMessage(relayInfo, healthErr, healthWriter.delivered())
+		}
 
 		if newAPIError == nil {
 			service.ClearUserScopedCircuit(c, channel)

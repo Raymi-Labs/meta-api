@@ -3,10 +3,12 @@ package middleware
 import (
 	"math/rand"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	routeinsight "github.com/QuantumNous/new-api/pkg/route_insight"
 	"github.com/stretchr/testify/require"
 )
 
@@ -46,7 +48,7 @@ func TestCapacityRoutingWeightedShareAcrossNonFullPressure(t *testing.T) {
 			const trials = 12000
 			first := 0
 			for i := 0; i < trials; i++ {
-				ranked := rankChannelsByCapacityAndWeight(channels, nil, tc.usage, rng.ExpFloat64)
+				ranked := rankChannelsByCapacityAndWeight(channels, nil, tc.usage, rng.ExpFloat64, "")
 				require.Len(t, ranked, 2)
 				require.NotEqual(t, ranked[0].Id, ranked[1].Id)
 				if ranked[0].Id == 1 {
@@ -78,7 +80,7 @@ func TestCapacityRoutingCapacityPrecedesWeight(t *testing.T) {
 		{"dynamic cannot raise static", ChannelCapacityUsage{Inflight: 10}, map[int]int{1: 20}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ranked := rankChannelsByCapacityAndWeight(channels, tc.limits, map[int]ChannelCapacityUsage{1: tc.usage}, func() float64 { return 1 })
+			ranked := rankChannelsByCapacityAndWeight(channels, tc.limits, map[int]ChannelCapacityUsage{1: tc.usage}, func() float64 { return 1 }, "")
 			require.Equal(t, 2, ranked[0].Id)
 			require.Equal(t, 1, ranked[1].Id, "快照已满也保留候选，让原子准入复核新释放的容量")
 		})
@@ -109,7 +111,7 @@ func TestCapacityRoutingFallbackAfterAtomicRejection(t *testing.T) {
 		value := draws[drawIndex]
 		drawIndex++
 		return value
-	})
+	}, "")
 	busy := TryAcquireChannelCapacity(channels[0].Id, 1, 10, time.Minute, "racer")
 	require.True(t, busy.Acquired)
 	t.Cleanup(busy.Release)
@@ -136,11 +138,78 @@ func TestCapacityRoutingDeduplicatesCandidates(t *testing.T) {
 		value := draws[next]
 		next++
 		return value
-	})
+	}, "")
 	require.Len(t, ranked, 2)
 	require.Equal(t, positiveWeight.Id, ranked[0].Id)
 	require.Equal(t, zeroWeight.Id, ranked[1].Id)
 	forceMemoryMode(t)
 	require.Empty(t, RankChannelsByCapacityAndWeight([]*model.Channel{nil}))
 	require.Equal(t, ranked, RankChannelsByCapacityAndWeight([]*model.Channel{nil, zeroWeight, positiveWeight, positiveWeight}))
+}
+
+// Compare identical random draws and arrival patterns. A round represents a
+// burst admitted before the first completion. No upstream capacity is assumed.
+func TestLongMessageBurstDistribution(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const rounds, size = 1000, 16
+		const name = "claude-burst"
+		var peers []*model.Channel
+		for id := 1; id <= 4; id++ {
+			peers = append(peers, &model.Channel{Id: id, Weight: common.GetPointer(uint(1))})
+		}
+		simulate := func(loadModel string) int {
+			rng := rand.New(rand.NewSource(123))
+			peaks := 0
+			for range rounds {
+				var counts [5]int
+				var release [size]func()
+				for i := range size {
+					ranked := rankChannelsByCapacityAndWeight(peers, nil, nil, rng.ExpFloat64, loadModel)
+					first := ranked[0].Id
+					counts[first]++
+					release[i] = routeinsight.BeginLongMessage(first, name)
+				}
+				peaks += max(counts[1], counts[2], counts[3], counts[4])
+				for _, end := range release {
+					end()
+				}
+			}
+			return peaks
+		}
+		base, adjusted := simulate(""), simulate(name)
+		t.Logf("mean maximum requests per channel across %d bursts of %d: static %.3f, load-aware %.3f", rounds, size, float64(base)/rounds, float64(adjusted)/rounds)
+		require.Less(t, adjusted, base)
+	})
+}
+
+func TestLongMessagePressureRespectsCapacityAndWeights(t *testing.T) {
+	const name = "claude-capacity"
+	cfg := `{"max_concurrency":100,"rpm_limit":100}`
+	peers := []*model.Channel{
+		{Id: 1231, Setting: &cfg, Weight: common.GetPointer(uint(5))},
+		{Id: 1232, Setting: &cfg, Weight: common.GetPointer(uint(1))},
+		{Id: 1233, Setting: &cfg, Weight: common.GetPointer(uint(0))},
+	}
+	draw := func() float64 { return 1 }
+	rank := func(modelName string, usage map[int]ChannelCapacityUsage) []*model.Channel {
+		return rankChannelsByCapacityAndWeight(peers, nil, usage, draw, modelName)
+	}
+	require.Equal(t, peers, rank(name, nil))
+	var release []func()
+	for range 12 {
+		end := routeinsight.BeginLongMessage(1231, name)
+		defer end()
+		release = append(release, end)
+	}
+	require.Equal(t, 1232, rank(name, nil)[0].Id)
+	require.Equal(t, 1233, rank(name, nil)[2].Id)
+	require.Equal(t, peers, rank("", nil))
+	require.Equal(t, peers, rank("claude-other", nil))
+	require.Equal(t, 1231, rank(name, map[int]ChannelCapacityUsage{1232: {RpmUsed: 100}})[0].Id)
+	require.Equal(t, 1233, rank(name, map[int]ChannelCapacityUsage{1232: {RpmUsed: 100}, 1231: {Inflight: 100}})[0].Id)
+	require.Equal(t, uint(5), *peers[0].Weight)
+	for _, end := range release {
+		end()
+	}
+	require.Equal(t, peers, rank(name, nil))
 }
