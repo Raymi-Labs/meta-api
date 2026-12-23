@@ -1,0 +1,19 @@
+[Unit]
+Description=Block unsolicited forwarding from %i to private containers
+After=ufw.service nftables.service
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/usr/sbin/nft --check --define wan=%i --file /etc/newapi-container-guard.nft
+ExecStart=/usr/sbin/nft --define wan=%i --file /etc/newapi-container-guard.nft
+ExecReload=/usr/sbin/nft --define wan=%i --file /etc/newapi-container-guard.nft
+ExecStop=/usr/sbin/nft destroy table inet newapi_container_guard
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

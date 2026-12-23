@@ -39,13 +39,23 @@ def read_bound(path, expected_sha256):
     return value
 
 
+def table_scope(tables):
+    # 76 was the size of the original independently verified business schema.
+    # Keep that lower bound, but bind every table and its normalized definition.
+    require(isinstance(tables, dict) and len(tables) >= 76 and {"logs", "users"} <= tables.keys()
+            and all(isinstance(item, dict) and item.get("kind") == "BASE TABLE"
+                    and re.fullmatch(r"[0-9a-f]{64}", item.get("schema_sha256", ""))
+                    for item in tables.values()), "incomplete or unsupported business schema")
+    return {name: item["schema_sha256"] for name, item in tables.items()}
+
+
 def bind_evidence(reference, receipt, chain, source_uuid, final):
     require(reference.get("status") == "success" and reference.get("verification") == "independent-snapshot-comparison"
             and reference.get("source_uuid") == source_uuid and reference.get("database") == DB
             and reference.get("differences") == [], "baseline independent recovery was not verified")
     baseline = reference.get("reference_audit", {})
-    require(baseline.get("database") == DB and len(baseline.get("tables", {})) == 76
-            and "logs" in baseline["tables"], "baseline must cover the 76-table business database")
+    require(baseline.get("database") == DB, "baseline must cover the business database")
+    scope = table_scope(baseline.get("tables"))
     require(re.fullmatch(r"[a-f0-9]{64}", reference.get("backup_b_manifest_sha256", ""))
             and type(baseline["tables"]["logs"].get("count")) is int and baseline["tables"]["logs"]["count"] >= 0,
             "baseline manifest or logs count is invalid")
@@ -57,7 +67,7 @@ def bind_evidence(reference, receipt, chain, source_uuid, final):
             and receipt.get("source_uuid") == source_uuid and receipt.get("database") == DB
             and receipt.get("manifest_sha256") == reference.get("backup_b_manifest_sha256")
             and receipt.get("anchor") == baseline_point
-            and receipt.get("table_count") == 76
+            and receipt.get("table_count") == len(scope)
             and re.fullmatch(r"[a-f0-9]{64}", receipt.get("audit_sha256", "")),
             "target seed is not bound to the fully verified B snapshot")
     require(seed.UUID.fullmatch(receipt.get("target_uuid", "")) and receipt["target_uuid"] != source_uuid,
@@ -68,7 +78,7 @@ def bind_evidence(reference, receipt, chain, source_uuid, final):
     server_ids = set(chain.get("server_ids", [])) - {0}
     require(len(server_ids) == 1 and all(type(value) is int and value > 0 for value in server_ids),
             "continuous binlog server identity is ambiguous")
-    return {"baseline_point": baseline_point, "logs_after_id": high,
+    return {"baseline_point": baseline_point, "logs_after_id": high, "table_scope": scope,
             "baseline_logs_count": baseline["tables"]["logs"]["count"],
             "baseline_manifest_sha256": reference["backup_b_manifest_sha256"],
             # The seed gate already compared all logical fields. Raw DDL
@@ -168,8 +178,8 @@ def collect(transport, binding, final):
             "logs suffix requires an integer id primary key")
     scoped = LogsSuffix(transport, binding["logs_after_id"])
     result = audit.audit_database(scoped.query, scoped.lines, DB)
-    require(len(result["tables"]) == 76 and all(item["kind"] == "BASE TABLE" for item in result["tables"].values()),
-            "final business schema differs from the 76-table scope")
+    require(table_scope(result["tables"]) == binding["table_scope"],
+            "final business schema differs from verified B")
     high = binding["logs_after_id"]
     indexes = [row[0] for row in transport.query("SELECT JSON_ARRAY(INDEX_NAME) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA='new-api' AND TABLE_NAME='logs' AND COLUMN_NAME='id' AND SEQ_IN_INDEX=1 AND INDEX_NAME<>'PRIMARY' AND IS_VISIBLE='YES' ORDER BY INDEX_NAME")]
     require(indexes, "logs count requires an existing visible id-leading secondary index")
@@ -243,7 +253,7 @@ def main(argv=None):
                       binding=binding, evidence={"reference_sha256": args.reference_sha256,
                       "seed_receipt_sha256": args.seed_receipt_sha256, "binlog_audit_sha256": args.binlog_audit_sha256})
         seed.write_json(args.output, report)
-        print(json.dumps({"private_report_saved": True, "role": args.role, "tables": 76,
+        print(json.dumps({"private_report_saved": True, "role": args.role, "tables": len(binding["table_scope"]),
                           "old_logs_prefix_rehashed": False}))
         return 0
     except (seed.MigrationError, seed.restore.RestoreError, OSError, ValueError, KeyError, TypeError, IndexError):

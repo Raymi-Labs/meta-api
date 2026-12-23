@@ -21,7 +21,7 @@ STOP = {"file": "binlog.000004", "position": 456}
 
 
 def evidence():
-    tables = {name: {"kind": "BASE TABLE", "count": 2, "schema_sha256": "schema", "data_sha256": "data"}
+    tables = {name: {"kind": "BASE TABLE", "count": 2, "schema_sha256": "e" * 64, "data_sha256": "data"}
               for name in ["logs", "users", *[f"t{index}" for index in range(74)]]}
     audit = {"database": "new-api", "database_settings": ["utf8mb4", "utf8mb4_unicode_ci"], "tables": tables, "objects": {}}
     ref = {"status": "success", "verification": "independent-snapshot-comparison", "source_uuid": SOURCE,
@@ -64,6 +64,33 @@ class Transport:
 
 
 class FinalAuditTests(unittest.TestCase):
+    def test_expanded_schema_binds_exact_table_set_and_normalized_ddl(self):
+        ref, receipt, chain = evidence()
+        for baseline in (ref["reference_audit"], ref["incremental_audit"]):
+            for i in range(62):
+                baseline["tables"][f"extra{i}"] = dict(baseline["tables"]["users"])
+        with self.assertRaises(final.seed.MigrationError):
+            final.bind_evidence(ref, receipt, chain, SOURCE, STOP)
+        receipt["table_count"] = 138
+        binding = final.bind_evidence(ref, receipt, chain, SOURCE, STOP)
+        self.assertEqual(len(binding["table_scope"]), 138)
+        with patch.object(final.audit, "audit_database", return_value=ref["reference_audit"]):
+            self.assertEqual(len(final.collect(Transport(), binding, STOP)["audit"]["tables"]), 138)
+        for kind in ("rename", "schema", "missing", "view"):
+            result = copy.deepcopy(ref["reference_audit"])
+            tables = result["tables"]
+            if kind == "rename":
+                tables["replacement"] = tables.pop("extra0")
+            elif kind == "schema":
+                tables["extra0"]["schema_sha256"] = "1" * 64
+            elif kind == "missing":
+                del tables["extra0"]
+            else:
+                tables["extra0"]["kind"] = "VIEW"
+            with self.subTest(kind=kind), patch.object(final.audit, "audit_database", return_value=result):
+                with self.assertRaises(final.seed.MigrationError):
+                    final.collect(Transport(), binding, STOP)
+
     def test_baseline_seed_and_range_evidence_must_bind_exactly(self):
         ref, receipt, chain = evidence()
         binding = final.bind_evidence(ref, receipt, chain, SOURCE, STOP)
@@ -203,7 +230,7 @@ class FinalAuditTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("NEWAPI_FINAL_AUDIT_MYSQL_IMAGE"), "opt-in isolated MySQL 8.0.46 exercise")
 class RealFinalAuditTests(unittest.TestCase):
-    def test_real_76_table_source_audit_and_logs_suffix_semantics(self):
+    def test_real_138_table_source_audit_and_logs_suffix_semantics(self):
         # IsolatedMySQL checks the exact tools image label, owns a unique volume
         # and container, and enforces network none with no ports or host binds.
         with final.seed.restore.IsolatedMySQL(os.environ["NEWAPI_FINAL_AUDIT_MYSQL_IMAGE"], binlog=True) as server:
@@ -212,7 +239,7 @@ class RealFinalAuditTests(unittest.TestCase):
                    "CREATE TABLE `new-api`.users(id BIGINT PRIMARY KEY,quota BIGINT) ENGINE=InnoDB;",
                    "INSERT INTO `new-api`.logs VALUES(2,1,2,900,'old-prefix-private'),(10,2,2,800,'at-boundary-private'),(11,3,2,20,'suffix-private'),(12,4,6,5,'refund-private');",
                    "INSERT INTO `new-api`.users VALUES(1,100),(2,200);"]
-            ddl += [f"CREATE TABLE `new-api`.t{index}(id BIGINT PRIMARY KEY) ENGINE=InnoDB;" for index in range(74)]
+            ddl += [f"CREATE TABLE `new-api`.t{index}(id BIGINT PRIMARY KEY) ENGINE=InnoDB;" for index in range(136)]
             ddl += ["SET GLOBAL super_read_only=ON;"]
             server.exec(["mysql", "--user=root", "-e", "\n".join(ddl)])
             server_uuid, server_id = server.query("SELECT JSON_ARRAY(@@server_uuid,@@server_id)")[0]
@@ -221,8 +248,10 @@ class RealFinalAuditTests(unittest.TestCase):
             image_id = json.loads(server.run(["docker", "inspect", server.container_id]))[0]["Image"]
             transport = final.FrozenDatabase("source", server_uuid, server_uuid, "newapi-mysql", server.container_id, image_id, point, server_id)
             transport.assert_container = server.assert_owned
-            result = final.collect(transport, {"logs_after_id": 10, "baseline_logs_count": 2}, point)
-            self.assertEqual(len(result["audit"]["tables"]), 76)
+            baseline = final.audit.audit_database(transport.query, transport.lines, "new-api")
+            result = final.collect(transport, {"logs_after_id": 10, "baseline_logs_count": 2,
+                                              "table_scope": final.table_scope(baseline["tables"])}, point)
+            self.assertEqual(len(result["audit"]["tables"]), 138)
             self.assertEqual(result["logs_coverage"]["total_count"], 4)
             self.assertEqual(result["logs_coverage"]["old_prefix_count"], 2)
             self.assertEqual(result["logs_coverage"]["max_id"], 12)
@@ -239,7 +268,7 @@ class RealFinalAuditTests(unittest.TestCase):
             self.assertEqual(status["Replica_IO_Running"], "No")
             self.assertEqual(status["Replica_SQL_Running"], "No")
             self.assertEqual(status["Last_IO_Error"], "")
-            print(json.dumps({"mysql": "8.0.46", "tables": 76, "logs_full_count": 4,
+            print(json.dumps({"mysql": "8.0.46", "tables": len(result["audit"]["tables"]), "logs_full_count": 4,
                               "logs_prefix_count": 2, "logs_suffix_hashed": 2,
                               "source_guards_passed": True, "old_logs_prefix_rehashed": False}))
 

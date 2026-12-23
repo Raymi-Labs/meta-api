@@ -14,6 +14,8 @@ Status: implemented
 
 ## Existing notes audit
 
+- [RISE-4 同版本准备](2026-12-24-rise4-preparation.md) 复用本次隔离协议。目标 server-id、源 UUID 和镜像摘要每次现场重新确认。
+
 - [PITR](../../implemented/process/2026-10-23-mysql-pitr.md)：部分重叠，复用工具和恢复范围，未改变恢复协议。
 - [备份故障闭环](../../implemented/bug-fix/2026-10-26-pitr-readback-and-recovery-alerts.md)：部分重叠，本轮解决新主机写入前置条件，历史故障原因与验收仍保留。
 - [发布安全](../../implemented/process/2026-10-21-release-entrypoint-safety.md)：相邻约束，准备阶段不执行应用 init/update，不创建伪部署状态。

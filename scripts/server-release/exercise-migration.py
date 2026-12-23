@@ -151,8 +151,17 @@ def main():
             phase = "two real MySQL schema-clone application passes"
             # preflight_target copies no options, rows, tasks or payment data.
             # Its containers inherit this fixture's internal-only network.
-            run(["bash", "-c", 'source "$1"; TARGET_IMAGE="$2"; TARGET_ID="$3"; PREFLIGHT_PASSES=2; preflight_target',
-                 "fixture", str(RELEASE), args.image, app_id], env=env, timeout=240)
+            # The same-version recovery gate inspects the source container's
+            # immutable image ID. The destination app must still be absent.
+            source = name + "-source"
+            source_id = docker("create", "--pull=never", "--network", "none",
+                               "--name", source, "--restart=no", args.image)
+            created.add(source_id)
+            assert docker("inspect", "-f", "{{.Image}} {{.State.Status}}", source_id) == app_id + " created"
+            run(["bash", "-c", 'source "$1"; trap cleanup_preflight EXIT; TARGET_IMAGE="$2"; '
+                 'TARGET_ID="$3"; PREFLIGHT_PASSES=2; preflight_target',
+                 "fixture", str(RELEASE), args.image, app_id],
+                env={**env, "NEWAPI_CONTAINER_NAME": source_id}, timeout=240)
             assert fingerprint() == source_schema
             assert sql("SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME NOT IN ('mysql','information_schema','performance_schema','sys');") == "1"
             phase = "guarded readonly-target creation"

@@ -61,3 +61,28 @@ sudo nft list table inet f2b-table
 - 首次配置快照位于两机 root 专用目录：源站 `/root/fail2ban-setup-20261016T215349Z/`，跳板 `/root/fail2ban-setup-20261016T215503Z/`。目录名采用 UTC，内含包默认配置、原有 nftables 和 SSH 有效配置；不含私钥副本。
 
 运行日志包含访问来源，应留在服务器受限目录，不上传完整日志或认证材料到仓库。
+
+## 专用源站的容器入站限制
+
+适用于只有一个公网网卡、由宿主 Nginx 接收请求、容器不直接对外服务的主机。部署前核对宿主机路由、运维通道和 Docker 端口。路由器、需要外部直连容器、转发客户流量或有多个公网接口的主机不能直接套用。此配置只管转发，宿主服务、host 网络、用户态代理和隧道接口仍须单独限制。保留 SSH 控制台和已验证的管理连接。
+
+Docker 可以在流量到达 UFW 的常规入站规则前完成端口转发，参见 [Docker 的防火墙文档](https://docs.docker.com/engine/network/packet-filtering-firewalls/#docker-and-ufw)。[独立转发表](newapi-container-guard.nft) 使用 inet family，在常规 filter 前丢弃从指定公网网卡发起的转发，保留已建立和关联连接的回包。配合 UFW 默认拒绝入站和转发、数据库无宿主端口、必要的反代端口仅绑定回环使用。
+
+从本目录执行，`WAN` 填现场确认的单个公网网卡名。先检查本机 nft 是否支持 `destroy table`，只启动一个实例。
+
+```sh
+test -n "${WAN:?确认公网网卡后设置 WAN}"
+sudo nft --check --define "wan=$WAN" --file newapi-container-guard.nft
+sudo install -m 0644 newapi-container-guard.nft /etc/newapi-container-guard.nft
+sudo install -m 0644 newapi-container-guard@.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now "newapi-container-guard@$WAN.service"
+sudo systemctl reload "newapi-container-guard@$WAN.service"
+sudo nft list table inet newapi_container_guard
+sudo ufw status verbose
+sudo ss -lntup
+```
+
+再次验证独立 SSH 登录、容器出站及需要开放的入口。开机先于 Docker 加载，单元失败不会阻止 Docker 启动。宿主机重启、网卡改名或重载整套防火墙后，须检查实际表和入接口，不能仅看 systemd 的 active 状态。改规则使用 reload，只原子替换本表。回退前先确认没有对外的 Docker 映射，再执行 `sudo systemctl disable --now "newapi-container-guard@$WAN.service"`，不清空整机规则。
+
+此规则无法阻止公网链路被打满。正式上线前另行核验机房清洗、可信回源地址范围、真实客户端地址传递及长连接策略。准备阶段的检查见 [RISE-4 迁移](../../docs/installation/rise4-migration.md)。

@@ -18,6 +18,8 @@ NAN 磁盘无法扩容，用户已通知维护并授权将业务整体迁入已�
 
 ## Existing notes audit
 
+- [RISE-4 迁移准备](2026-12-24-rise4-preparation.md) 延续独立恢复和唯一写入约束。后续表范围以独立验证的 B 为准，本次 76 表仍是历史事实。单槽的停写入口不适用于后续蓝绿源站。
+
 - [环境准备](../../implemented/process/2026-10-26-ovh-migration-preparation.md)：部分重叠，沿用环境，不把准备事实改写成已切换。
 - [发布安全](../../implemented/process/2026-10-21-release-entrypoint-safety.md)与[快速恢复](../../implemented/process/2026-10-21-fast-container-restart.md)：部分重叠，扩展其受保护入口，保留依赖不重启的约束。
 - [PITR](../../implemented/process/2026-10-23-mysql-pitr.md)：部分重叠，沿用锚点、校验、恢复与告警实现。

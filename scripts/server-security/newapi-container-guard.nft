@@ -1,0 +1,11 @@
+# Dedicated single-uplink origin. The host reverse proxy terminates public
+# connections. Do not install on a router or a host serving published ports.
+# Parameter wan is supplied by the unit. Replace only our own table atomically.
+destroy table inet newapi_container_guard
+table inet newapi_container_guard {
+    chain external_forward {
+        type filter hook forward priority -10; policy accept;
+        iifname $wan ct state { established, related } accept
+        iifname $wan counter drop
+    }
+}

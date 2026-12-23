@@ -91,11 +91,13 @@ jobs:
       - name: Verify directory exchange with an isolated MySQL bind mount
         timeout-minutes: 5
         run: sudo python3 -B scripts/server-release/exercise-directory.py --execute --fixture-image newapi-pitr-tools:8.0.46
-      - name: Verify frozen cutover audit against a real 76-table schema
+      - name: Verify isolated snapshot replay and frozen cutover with 138 tables
         timeout-minutes: 10
         env:
           NEWAPI_FINAL_AUDIT_MYSQL_IMAGE: newapi-pitr-tools:8.0.46
-        run: python3 -B -m unittest discover -s scripts/server-migration -p 'test_mysql_final_audit.py' -v
+        run: |
+          python3 -B -m unittest discover -s scripts/server-migration -p 'test_compare_local_snapshots.py' -v
+          python3 -B -m unittest discover -s scripts/server-migration -p 'test_mysql_final_audit.py' -v
       - name: Exercise archive event boundary under the production memory limit
         timeout-minutes: 20
         run: |

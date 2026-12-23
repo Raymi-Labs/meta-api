@@ -417,6 +417,7 @@ class IsolatedMySQL:
             if child.poll() is None:
                 child.terminate()
                 child.wait()
+            child.stdout.close()
 
     def load(self, path):
         self.assert_owned()
