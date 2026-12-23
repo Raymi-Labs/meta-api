@@ -3,6 +3,7 @@ package routeinsight
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/model"
@@ -10,7 +11,7 @@ import (
 )
 
 const (
-	ShadowBucketSeconds = int64(3600)
+	ShadowHourSeconds   = int64(3600)
 	maxRecentSamples    = 200
 	maxHotShadowBuckets = 4096
 )
@@ -155,12 +156,15 @@ type RecentSample struct {
 }
 
 type shadowCollector struct {
-	mu        sync.Mutex
-	flushMu   sync.Mutex
-	buckets   map[shadowKey]*model.RouteShadowMetric
-	persisted map[shadowKey]int64
-	recent    []RecentSample
-	save      func(context.Context, []model.RouteShadowMetric) error
+	bucketSeconds int64
+	lastDrop      atomic.Int64
+	persistFailed atomic.Bool
+	mu            sync.Mutex
+	flushMu       sync.Mutex
+	buckets       map[shadowKey]*model.RouteShadowMetric
+	persisted     map[shadowKey]int64
+	recent        []RecentSample
+	save          func(context.Context, []model.RouteShadowMetric) error
 }
 
 type shadowKey struct {
@@ -168,18 +172,19 @@ type shadowKey struct {
 	ts    int64
 }
 
-func newShadowCollector(save func(context.Context, []model.RouteShadowMetric) error) *shadowCollector {
-	return &shadowCollector{buckets: map[shadowKey]*model.RouteShadowMetric{}, persisted: map[shadowKey]int64{}, save: save}
+func newShadowCollector(seconds int64, save func(context.Context, []model.RouteShadowMetric) error) *shadowCollector {
+	return &shadowCollector{bucketSeconds: seconds, buckets: map[shadowKey]*model.RouteShadowMetric{}, persisted: map[shadowKey]int64{}, save: save}
 }
 
 func (c *shadowCollector) row(name string, at time.Time) *model.RouteShadowMetric {
 	if name == "" || len(name) > 255 {
 		return nil
 	}
-	key := shadowKey{model: name, ts: at.Unix() / ShadowBucketSeconds * ShadowBucketSeconds}
+	key := shadowKey{model: name, ts: at.Unix() / c.bucketSeconds * c.bucketSeconds}
 	row := c.buckets[key]
 	if row == nil {
 		if len(c.buckets) >= maxHotShadowBuckets {
+			c.lastDrop.Store(time.Now().Unix())
 			return nil
 		}
 		row = &model.RouteShadowMetric{ID: uuid.NewString(), BucketTs: key.ts, ModelName: name}
@@ -226,6 +231,10 @@ func (c *shadowCollector) observe(o ShadowObservation) {
 	if o.ActualStatus == StatusUnhealthy {
 		row.AvoidUnhealthyCount++
 	}
+	// Keep just one instance-local sample buffer across both windows.
+	if c.bucketSeconds != AttemptBucketSeconds {
+		return
+	}
 	sample := RecentSample{At: o.At.Unix(), Model: o.Model, ActualChannel: o.ActualChannel, ActualGroup: o.ActualGroup,
 		ActualStatus: o.ActualStatus, ActualOutcome: o.ActualOutcome, Shadow: o.Decision}
 	c.recent = append(c.recent, sample)
@@ -270,9 +279,11 @@ func (c *shadowCollector) flush(ctx context.Context, now time.Time) error {
 	}
 	c.mu.Unlock()
 	if err := c.save(ctx, rows); err != nil {
+		c.persistFailed.Store(true)
 		return err
 	}
-	current := now.Unix() / ShadowBucketSeconds * ShadowBucketSeconds
+	c.persistFailed.Store(false)
+	current := now.Unix() / c.bucketSeconds * c.bucketSeconds
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for index := range rows {

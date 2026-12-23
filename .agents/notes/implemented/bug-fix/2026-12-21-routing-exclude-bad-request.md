@@ -8,7 +8,7 @@ Status: implemented
 
 ## Existing capabilities and impact
 
-[智能路由](../../../../web/src/pages/SmartRouting/RouteInsightTab.jsx)的线路、影子对照和分组概览通过[管理员接口](../../../../controller/route_insight.go)读取不同聚合。分组概览使用半小时汇总，模型详情、模型对比和令牌选组通过[登录健康接口](../../../../pkg/group_health/query.go)读取授权范围内的小时汇总。两者复用同一采集器，保留各自的访问范围和采样窗口。
+[智能路由](../../../../web/src/pages/SmartRouting/RouteInsightTab.jsx)的线路、影子对照和分组概览通过[管理员接口](../../../../controller/route_insight.go)读取不同聚合。分组概览的[最近一小时](2026-12-23-smart-routing-rolling-hour.md)使用分钟汇总，长窗口使用半小时汇总，模型详情、模型对比和令牌选组通过[登录健康接口](../../../../pkg/group_health/query.go)读取授权范围内的小时汇总。两者复用同一采集器，保留各自的访问范围和采样窗口。
 
 ## Decision
 

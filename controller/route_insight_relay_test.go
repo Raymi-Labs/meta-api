@@ -29,7 +29,7 @@ func TestRouteBadRequestKeepsFailureLogAndExcludesHealth(t *testing.T) {
 		return
 	}
 	db := useRelayMatrixProcessDB(t)
-	require.NoError(t, db.AutoMigrate(&model.RouteAttemptMetric{}, &model.RouteShadowMetric{}))
+	require.NoError(t, db.AutoMigrate(&model.RouteAttemptMetric{}, &model.RouteShadowMetric{}, &model.RouteShadowMinuteMetric{}))
 	common.RedisEnabled, common.RetryTimes, constant.CountToken, constant.ErrorLogEnabled = false, 0, false, true
 	const name = "claude-sonnet-5-5"
 	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"claude-sonnet-5-5":0}`))
@@ -99,7 +99,7 @@ func TestRouteShadowCountsOnlyEligibleAttempts(t *testing.T) {
 		return
 	}
 	db := useRelayMatrixProcessDB(t)
-	require.NoError(t, db.AutoMigrate(&model.RouteAttemptMetric{}, &model.RouteShadowMetric{}))
+	require.NoError(t, db.AutoMigrate(&model.RouteAttemptMetric{}, &model.RouteShadowMetric{}, &model.RouteShadowMinuteMetric{}))
 	const name = "mixed-retries"
 	info := &relaycommon.RelayInfo{UsingGroup: "group"}
 	bad := types.WithClaudeError(types.ClaudeError{Type: "invalid_request_error"}, 400)

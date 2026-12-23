@@ -6,6 +6,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -44,6 +45,19 @@ type RouteShadowMetric struct {
 	ID        string `gorm:"type:varchar(36);primaryKey" json:"-"`
 	BucketTs  int64  `gorm:"index:idx_route_shadow_window,priority:1" json:"bucket_ts"`
 	ModelName string `gorm:"size:255;index:idx_route_shadow_window,priority:2" json:"model"`
+	RouteShadowCounters
+}
+
+// Independent minute snapshots keep the 30-day hourly history and older
+// readers intact. The two tables are never summed together.
+type RouteShadowMinuteMetric struct {
+	ID        string `gorm:"type:varchar(36);primaryKey"`
+	BucketTs  int64  `gorm:"index:idx_route_shadow_minute_window,priority:1"`
+	ModelName string `gorm:"size:255;index:idx_route_shadow_minute_window,priority:2"`
+	RouteShadowCounters
+}
+
+type RouteShadowCounters struct {
 	// Logical requests (one per client request, regardless of retries).
 	RequestCount      int64 `gorm:"not null;default:0" json:"requests"`
 	DeliveredCount    int64 `gorm:"not null;default:0" json:"delivered"`
@@ -83,10 +97,18 @@ func SaveRouteAttemptSnapshots(ctx context.Context, rows []RouteAttemptMetric) e
 }
 
 func SaveRouteShadowSnapshots(ctx context.Context, rows []RouteShadowMetric) error {
+	return saveShadowSnapshots(ctx, DB, rows)
+}
+
+func SaveRouteShadowMinuteSnapshots(ctx context.Context, rows []RouteShadowMetric) error {
+	return saveShadowSnapshots(ctx, DB.Table(DB.NamingStrategy.TableName("RouteShadowMinuteMetric")), rows)
+}
+
+func saveShadowSnapshots(ctx context.Context, db *gorm.DB, rows []RouteShadowMetric) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	return DB.WithContext(ctx).Clauses(clause.OnConflict{
+	return db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "id"}},
 		DoUpdates: clause.AssignmentColumns([]string{
 			"request_count", "delivered_count", "retried_count", "total_attempt_count",
@@ -110,8 +132,16 @@ func QueryRouteAttemptMetrics(ctx context.Context, start, end int64, modelName s
 }
 
 func QueryRouteShadowMetrics(ctx context.Context, start, end int64, modelName string) ([]RouteShadowMetric, error) {
+	return queryShadowMetrics(ctx, DB, start, end, modelName)
+}
+
+func QueryRouteShadowMinuteMetrics(ctx context.Context, start, end int64, modelName string) ([]RouteShadowMetric, error) {
+	return queryShadowMetrics(ctx, DB.Table(DB.NamingStrategy.TableName("RouteShadowMinuteMetric")), start, end, modelName)
+}
+
+func queryShadowMetrics(ctx context.Context, db *gorm.DB, start, end int64, modelName string) ([]RouteShadowMetric, error) {
 	rows := make([]RouteShadowMetric, 0)
-	query := DB.WithContext(ctx).Where("bucket_ts >= ? AND bucket_ts <= ?", start, end)
+	query := db.WithContext(ctx).Where("bucket_ts >= ? AND bucket_ts <= ?", start, end)
 	if modelName != "" {
 		query = query.Where("model_name = ?", modelName)
 	}
@@ -119,8 +149,22 @@ func QueryRouteShadowMetrics(ctx context.Context, start, end int64, modelName st
 	return rows, err
 }
 
+// A restart can reuse minute rows from other processes or an earlier run.
+// During the first hour, check the time index before warning about rollout gaps.
+func RouteMinuteWindowWarming(ctx context.Context, metric any, start int64) bool {
+	if start >= common.StartTime {
+		return false
+	}
+	var bucket int64
+	tx := DB.WithContext(ctx).Model(metric).Select("bucket_ts").Where("bucket_ts < ?", start/60*60).Limit(1).Scan(&bucket)
+	return tx.Error != nil || tx.RowsAffected == 0
+}
+
 func DeleteExpiredRouteInsightMetrics(ctx context.Context, now time.Time) error {
 	if err := DB.WithContext(ctx).Where("bucket_ts < ?", now.Add(-routeAttemptRetention).Unix()).Delete(&RouteAttemptMetric{}).Error; err != nil {
+		return err
+	}
+	if err := DB.WithContext(ctx).Where("bucket_ts < ?", now.Add(-2*time.Hour).Unix()).Delete(&RouteShadowMinuteMetric{}).Error; err != nil {
 		return err
 	}
 	return DB.WithContext(ctx).Where("bucket_ts < ?", now.Add(-routeShadowRetention).Unix()).Delete(&RouteShadowMetric{}).Error

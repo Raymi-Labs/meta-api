@@ -40,7 +40,8 @@ func GetRouteInsightChannels(c *gin.Context) {
 		common.ApiErrorMsg(c, "model too long")
 		return
 	}
-	reports, err := routeinsight.ChannelReports(c.Request.Context(), time.Now(), minutes, modelName)
+	now := time.Now()
+	reports, err := routeinsight.ChannelReports(c.Request.Context(), now, minutes, modelName)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -57,6 +58,9 @@ func GetRouteInsightChannels(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{
 		"enabled":          routeinsight.Enabled(),
 		"minutes":          minutes,
+		"start_time":       now.Add(-time.Duration(minutes) * time.Minute).Unix(),
+		"end_time":         now.Unix(),
+		"bucket_seconds":   routeinsight.AttemptBucketSeconds,
 		"snapshot_fresh":   fresh,
 		"snapshot_at":      snapshotAt,
 		"snapshot_failing": snapshotFailing,
@@ -95,6 +99,9 @@ func GetRouteInsightGroups(c *gin.Context) {
 	if err != nil {
 		common.ApiError(c, err)
 		return
+	}
+	if hours == 1 && model.RouteMinuteWindowWarming(c.Request.Context(), &model.GroupHealthMinuteMetric{}, totals.StartTime) {
+		totals.CollectionIncomplete = true
 	}
 	configured := ratio_setting.GetGroupRatioCopy()
 	rows := make([]routeInsightGroupRow, 0, len(totals.Groups)+len(configured))
@@ -193,16 +200,22 @@ func GetRouteInsightShadow(c *gin.Context) {
 		return
 	}
 	start := routeinsight.ShadowReportStart(now, hours)
+	bucket, incomplete := routeinsight.ShadowReportState(hours, start)
+	if hours == 1 && model.RouteMinuteWindowWarming(c.Request.Context(), &model.RouteShadowMinuteMetric{}, start) {
+		incomplete = true
+	}
 	samples := slices.DeleteFunc(routeinsight.RecentDisagreements(modelName), func(s routeinsight.RecentSample) bool {
-		return s.At < start || s.At > now.Unix()
+		// The first partial minute is excluded from the persisted totals too.
+		return s.At/bucket*bucket < start || s.At > now.Unix()
 	})
 	common.ApiSuccess(c, gin.H{
-		"enabled":              routeinsight.Enabled(),
-		"hours":                hours,
-		"start_time":           start,
-		"end_time":             now.Unix(),
-		"bucket_seconds":       routeinsight.ShadowBucketSeconds,
-		"models":               reports,
-		"recent_disagreements": samples,
+		"enabled":               routeinsight.Enabled(),
+		"hours":                 hours,
+		"start_time":            start,
+		"end_time":              now.Unix(),
+		"bucket_seconds":        bucket,
+		"collection_incomplete": incomplete,
+		"models":                reports,
+		"recent_disagreements":  samples,
 	})
 }

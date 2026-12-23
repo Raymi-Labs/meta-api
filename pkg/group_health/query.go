@@ -426,19 +426,30 @@ type GroupTotalsResult struct {
 	Groups               []GroupTotal `json:"groups"`
 }
 
-// AdminGroupTotals sums every recorded group over the current half hour and
-// the preceding half hours of the last `hours` (1–168). Admin-only: it applies
-// no usable-group or model-visibility filter, so it must never reach users.
+// AdminGroupTotals uses the same rolling minute cutoff as channel reports for
+// the last hour. Longer windows retain their half-hour buckets. Admin-only:
+// no usable-group or model-visibility filter is applied.
 func AdminGroupTotals(ctx context.Context, now time.Time, hours int) (GroupTotalsResult, error) {
 	hours = max(1, min(hours, MeasurementLookbackHours))
 	end := now.Unix()
-	start := end/HalfHourBucketSeconds*HalfHourBucketSeconds - int64(hours)*3600 + HalfHourBucketSeconds
-	rows, err := model.SumGroupHealthMetricsByGroup(ctx, start, end, HalfHourBucketSeconds)
+	start := now.Add(-time.Duration(hours) * time.Hour).Unix()
+	var source *collector
+	var incomplete bool
+	if hours == 1 {
+		source = minuteCollector
+		drop := source.lastDrop.Load()
+		incomplete = source.persistFailed.Load() || (drop != 0 && drop >= start)
+	} else {
+		source = halfHourCollector
+		incomplete = source.persistFailed.Load() || source.lastDrop.Load() > start
+		start = end/HalfHourBucketSeconds*HalfHourBucketSeconds - int64(hours)*3600 + HalfHourBucketSeconds
+	}
+	rows, err := model.SumGroupHealthMetricsByGroup(ctx, start, end, source.bucketSeconds)
 	if err != nil {
 		return GroupTotalsResult{}, err
 	}
-	result := GroupTotalsResult{StartTime: start, EndTime: end, BucketSeconds: HalfHourBucketSeconds, WindowHours: hours, Groups: make([]GroupTotal, 0, len(rows))}
-	result.CollectionIncomplete = halfHourCollector.persistFailed.Load() || halfHourCollector.lastDrop.Load() > now.Add(-time.Duration(hours)*time.Hour).Unix()
+	result := GroupTotalsResult{StartTime: start, EndTime: end, BucketSeconds: source.bucketSeconds, WindowHours: hours, Groups: make([]GroupTotal, 0, len(rows))}
+	result.CollectionIncomplete = incomplete
 	for _, row := range rows {
 		if row.GroupName == "" || row.GroupName == "auto" {
 			continue

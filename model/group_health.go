@@ -77,6 +77,41 @@ type GroupHealthHalfHourMetric struct {
 	UpdatedAt               int64 `gorm:"autoUpdateTime:false"`
 }
 
+// GroupHealthMinuteMetric keeps only the per-group counters used by the
+// admin overview. Model-level charts and probe sampling use the older tables.
+type GroupHealthMinuteMetric struct {
+	ID                     string `gorm:"type:varchar(36);primaryKey"`
+	GroupName              string `gorm:"size:64"`
+	BucketTs               int64  `gorm:"index"`
+	RequestCount           int64
+	SuccessCount           int64
+	ServiceFailureCount    int64
+	ExcludedUserErrorCount int64
+	ClientCanceledCount    int64
+	TTFTSumMs              int64
+	TTFTCount              int64
+	CompletionSumMs        int64
+	CompletionCount        int64
+	UpdatedAt              int64 `gorm:"autoUpdateTime:false"`
+}
+
+func SaveGroupHealthMinuteSnapshots(ctx context.Context, rows []GroupHealthMetric) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	snapshots := make([]GroupHealthMinuteMetric, len(rows))
+	for i, row := range rows {
+		snapshots[i] = GroupHealthMinuteMetric{
+			ID: row.ID, GroupName: row.GroupName, BucketTs: row.BucketTs, UpdatedAt: row.UpdatedAt,
+			RequestCount: row.RequestCount, SuccessCount: row.SuccessCount, ServiceFailureCount: row.ServiceFailureCount,
+			ExcludedUserErrorCount: row.ExcludedUserErrorCount, ClientCanceledCount: row.ClientCanceledCount,
+			TTFTSumMs: row.TTFTSumMs, TTFTCount: row.TTFTCount,
+			CompletionSumMs: row.CompletionSumMs, CompletionCount: row.CompletionCount,
+		}
+	}
+	return DB.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).CreateInBatches(&snapshots, 100).Error
+}
+
 func SaveGroupHealthSnapshots(ctx context.Context, rows []GroupHealthMetric) error {
 	return saveGroupHealthSnapshots(ctx, rows, DB)
 }
@@ -132,16 +167,23 @@ func QueryGroupHealthMetricsForModels(ctx context.Context, groups, modelNames []
 // replicas in [start, end]. Admin overview only: no group or model filter.
 func SumGroupHealthMetricsByGroup(ctx context.Context, start, end, bucketSeconds int64) ([]GroupHealthMetric, error) {
 	rows := make([]GroupHealthMetric, 0)
-	db := DB
-	if bucketSeconds == 1800 {
-		db = db.Table(DB.NamingStrategy.TableName("GroupHealthHalfHourMetric"))
+	var source any = &GroupHealthMetric{}
+	switch bucketSeconds {
+	case 60:
+		source = &GroupHealthMinuteMetric{}
+	case 1800:
+		source = &GroupHealthHalfHourMetric{}
 	}
-	err := db.WithContext(ctx).Model(&GroupHealthMetric{}).
+	err := DB.WithContext(ctx).Model(source).
 		Select("group_name, SUM(request_count) AS request_count, SUM(success_count) AS success_count, SUM(service_failure_count) AS service_failure_count, SUM(excluded_user_error_count) AS excluded_user_error_count, SUM(client_canceled_count) AS client_canceled_count, SUM(ttft_sum_ms) AS ttft_sum_ms, SUM(ttft_count) AS ttft_count, SUM(completion_sum_ms) AS completion_sum_ms, SUM(completion_count) AS completion_count, MAX(updated_at) AS updated_at").
 		Where("bucket_ts >= ? AND bucket_ts <= ?", start, end).
 		Group("group_name").
 		Scan(&rows).Error
 	return rows, err
+}
+
+func DeleteExpiredGroupHealthMinuteMetrics(ctx context.Context, now time.Time) error {
+	return DB.WithContext(ctx).Where("bucket_ts < ?", now.Add(-2*time.Hour).Unix()).Delete(&GroupHealthMinuteMetric{}).Error
 }
 
 func DeleteExpiredGroupHealthHalfHourMetrics(ctx context.Context, now time.Time) error {

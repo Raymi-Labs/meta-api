@@ -21,6 +21,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   formatRateBasis,
   normalizeStreamStallTimeout as normalize,
+  reportBucketLabel,
   reportPeriod,
   routeReasonLabel,
   routingNotice,
@@ -82,13 +83,24 @@ describe('smart routing overview', () => {
     }
   });
 
-  test('prints the server range across midnight and tolerates older responses', () => {
-    const start = new Date(2026, 11, 21, 23).getTime() / 1000;
-    const end = new Date(2026, 11, 22, 0, 2).getTime() / 1000;
+  test('prints the rolling hour across midnight without rounding to the hour', () => {
+    const start = new Date(2026, 11, 21, 23, 17).getTime() / 1000;
+    const end = new Date(2026, 11, 22, 0, 17).getTime() / 1000;
     const range = reportPeriod({ start_time: start, end_time: end }, 'zh-CN');
-    expect(range).toContain('23:00');
-    expect(range).toContain('00:02');
+    expect(range).toContain('23:17');
+    expect(range).toContain('00:17');
+    expect(reportPeriod({ start_time: end, end_time: start }, 'zh-CN')).toBe(
+      '',
+    );
     expect(reportPeriod({ hours: 1 }, 'zh-CN')).toBe('');
+  });
+
+  test('shows the reported resolution for rolling and historical windows', () => {
+    expect(reportBucketLabel(t, 60)).toBe('按分钟');
+    expect(reportBucketLabel(t, 1800)).toBe('按半小时');
+    expect(reportBucketLabel(t, 3600)).toBe('按小时');
+    expect(reportBucketLabel(t, undefined)).toBe('');
+    expect(reportBucketLabel(t, 300)).toBe('');
   });
 });
 

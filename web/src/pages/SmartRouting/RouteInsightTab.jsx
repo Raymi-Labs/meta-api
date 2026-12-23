@@ -42,13 +42,13 @@ import {
   formatPercent,
   formatRateBasis,
   normalizeStreamStallTimeout,
-  reportPeriod,
   routeReasonLabel,
   routingNotice,
   statusColor,
   streamAvoidanceHint,
 } from './format';
 import GroupOverviewCard from './GroupOverviewCard';
+import ReportWindow from './ReportWindow';
 
 const { Text } = Typography;
 
@@ -620,12 +620,7 @@ export default function RouteInsightTab() {
       </Space>
       <Card title={t('影子决策对照')} style={{ width: '100%' }}>
         {shadowError && <Banner type='danger' description={shadowError} />}
-        {shadowData?.start_time && (
-          <Text type='tertiary' size='small'>
-            {t('统计时段')} · {reportPeriod(shadowData, i18n.language)} ·{' '}
-            {t('按小时')}
-          </Text>
-        )}
+        <ReportWindow data={shadowData} />
         <Table
           size='small'
           rowKey='model'
@@ -654,6 +649,7 @@ export default function RouteInsightTab() {
             )
           }
         >
+          <ReportWindow data={channelData} />
           <Table
             size='small'
             rowKey={(row) => `${row.model}-${row.channel_id}-${row.group}`}

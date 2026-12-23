@@ -31,7 +31,7 @@ func useTestDB(t *testing.T) {
 	require.NoError(t, err)
 	model.DB = db
 	t.Cleanup(func() { model.DB = previous })
-	require.NoError(t, db.AutoMigrate(&model.RouteAttemptMetric{}, &model.RouteShadowMetric{}))
+	require.NoError(t, db.AutoMigrate(&model.RouteAttemptMetric{}, &model.RouteShadowMetric{}, &model.RouteShadowMinuteMetric{}))
 }
 
 func ms(v int64) *int64 { return &v }
@@ -208,27 +208,78 @@ func TestAttemptCollectorKeepsRetriedFailureAndMergesReplicas(t *testing.T) {
 
 func TestShadowHourAcrossBoundary(t *testing.T) {
 	useTestDB(t)
-	hour := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	midnight := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
 	ctx := t.Context()
-	require.NoError(t, model.SaveRouteShadowSnapshots(ctx, []model.RouteShadowMetric{
-		{ID: "older", ModelName: "m", BucketTs: hour.Add(-2 * time.Hour).Unix(), RequestCount: 8},
-		{ID: "previous", ModelName: "m", BucketTs: hour.Add(-time.Hour).Unix(), RequestCount: 3},
-		{ID: "current", ModelName: "m", BucketTs: hour.Unix(), RequestCount: 1},
-		{ID: "replica", ModelName: "m", BucketTs: hour.Unix(), RequestCount: 2},
-		{ID: "other", ModelName: "other", BucketTs: hour.Unix(), RequestCount: 50},
-		{ID: "future", ModelName: "m", BucketTs: hour.Add(time.Hour).Unix(), RequestCount: 100},
-		{ID: "outside-day", ModelName: "m", BucketTs: hour.Add(-24 * time.Hour).Unix(), RequestCount: 10},
+	row := func(id, name string, offset time.Duration, n int64) model.RouteShadowMetric {
+		return model.RouteShadowMetric{ID: id, ModelName: name, BucketTs: midnight.Add(offset).Unix(),
+			RouteShadowCounters: model.RouteShadowCounters{RequestCount: n}}
+	}
+	require.NoError(t, model.SaveRouteShadowMinuteSnapshots(ctx, []model.RouteShadowMetric{
+		row("before", "m", -61*time.Minute, 64),
+		row("previous", "m", -time.Hour, 1),
+		row("cutoff", "m", -23*time.Minute, 2),
+		row("previous-tail", "m", -time.Minute, 4),
+		row("current", "m", 0, 8),
+		row("replica", "m", 0, 16),
+		row("other", "other", 0, 128),
+		row("future", "m", time.Hour, 256),
 	}))
-	for _, now := range []time.Time{hour, hour.Add(2 * time.Minute), hour.Add(time.Hour - time.Second)} {
+	require.NoError(t, model.SaveRouteShadowSnapshots(ctx, []model.RouteShadowMetric{
+		row("older", "m", -2*time.Hour, 8),
+		row("previous", "m", -time.Hour, 3),
+		row("current", "m", 0, 3),
+		row("outside-day", "m", -24*time.Hour, 10),
+	}))
+	for _, tc := range []struct {
+		offset time.Duration
+		total  int64
+	}{
+		{0, 31},
+		{2 * time.Minute, 30},
+		{37 * time.Minute, 30},
+		{37*time.Minute + time.Second, 28},
+		{time.Hour - time.Second, 24},
+	} {
+		now := midnight.Add(tc.offset)
+		require.Equal(t, now.Unix()-3600, ShadowReportStart(now, 1))
 		reports, err := ShadowReports(ctx, now, 1, "m")
 		require.NoError(t, err)
 		require.Len(t, reports, 1)
-		require.EqualValues(t, 6, reports[0].Total.RequestCount)
+		require.Equal(t, tc.total, reports[0].Total.RequestCount, tc.offset.String())
 	}
-	reports, err := ShadowReports(ctx, hour.Add(time.Minute), 24, "m")
+	reports, err := ShadowReports(ctx, midnight.Add(time.Minute), 24, "m")
 	require.NoError(t, err)
 	require.Len(t, reports, 1)
-	require.EqualValues(t, 14, reports[0].Total.RequestCount, "longer queries keep their existing cutoff")
+	require.EqualValues(t, 14, reports[0].Total.RequestCount, "longer queries keep their existing cutoff and never add minute rows")
+}
+
+func TestShadowMinuteRetryAndRetirement(t *testing.T) {
+	useTestDB(t)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 23, 0, 15, 0, 0, time.UTC)
+	c := newShadowCollector(AttemptBucketSeconds, model.SaveRouteShadowMinuteSnapshots)
+	c.finishRequest("m", true, 2, now.Add(-time.Minute))
+	c.finishRequest("m", false, 1, now)
+	require.Len(t, c.buckets, 2)
+	save := c.save
+	c.save = func(ctx context.Context, rows []model.RouteShadowMetric) error {
+		require.NoError(t, save(ctx, rows))
+		return errors.New("ambiguous write")
+	}
+	require.Error(t, c.flush(ctx, now))
+	require.True(t, c.persistFailed.Load())
+	c.save = save
+	require.NoError(t, c.flush(ctx, now))
+	require.False(t, c.persistFailed.Load())
+	require.Len(t, c.buckets, 1)
+	c.finishRequest("m", true, 1, now)
+	require.NoError(t, c.flush(ctx, now))
+	reports, err := ShadowReports(ctx, now, 1, "m")
+	require.NoError(t, err)
+	require.Len(t, reports, 1)
+	require.EqualValues(t, 3, reports[0].Total.RequestCount)
+	require.EqualValues(t, 2, reports[0].Total.DeliveredCount)
+	require.EqualValues(t, 4, reports[0].Total.TotalAttemptCount)
 }
 
 func TestSnapshotRefreshFailureKeepsFreshEvidence(t *testing.T) {
@@ -251,7 +302,7 @@ func TestShadowCollectorCountsAgreementAndRequests(t *testing.T) {
 	useTestDB(t)
 	ctx := context.Background()
 	now := time.Now()
-	c := newShadowCollector(model.SaveRouteShadowSnapshots)
+	c := newShadowCollector(AttemptBucketSeconds, model.SaveRouteShadowMinuteSnapshots)
 	c.observe(ShadowObservation{Model: "m", Decision: Decision{ChannelID: 1, Group: "a", Status: StatusHealthy, Reason: "ordered", Tier: []int{1, 5}},
 		ActualChannel: 5, ActualGroup: "a", ActualOutcome: OutcomeSuccess, At: now})
 	c.observe(ShadowObservation{Model: "m", Decision: Decision{ChannelID: 2, Group: "b", Status: StatusHealthy, Reason: "skip_group", Tier: []int{2}},
@@ -260,7 +311,7 @@ func TestShadowCollectorCountsAgreementAndRequests(t *testing.T) {
 	c.finishRequest("m", false, 0, now)
 	require.NoError(t, c.flush(ctx, now))
 
-	reports, err := ShadowReports(ctx, now.Add(time.Second), 24, "")
+	reports, err := ShadowReports(ctx, now.Add(time.Second), 1, "")
 	require.NoError(t, err)
 	require.Len(t, reports, 1)
 	total := reports[0].Total

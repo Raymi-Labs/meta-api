@@ -25,7 +25,8 @@ const (
 var (
 	enabled         = common.GetEnvOrDefaultBool("ROUTE_INSIGHT_ENABLED", true)
 	attempts        = newAttemptCollector(model.SaveRouteAttemptSnapshots)
-	shadows         = newShadowCollector(model.SaveRouteShadowSnapshots)
+	hourlyShadows   = newShadowCollector(ShadowHourSeconds, model.SaveRouteShadowSnapshots)
+	minuteShadows   = newShadowCollector(AttemptBucketSeconds, model.SaveRouteShadowMinuteSnapshots)
 	startOnce       sync.Once
 	snapshotMu      sync.RWMutex
 	snapshot        = map[routeKey]RouteHealth{}
@@ -71,7 +72,11 @@ func RecordShadow(o ShadowObservation) {
 		return
 	}
 	start()
-	shadows.observe(o)
+	if o.At.IsZero() {
+		o.At = time.Now()
+	}
+	hourlyShadows.observe(o)
+	minuteShadows.observe(o)
 }
 
 func FinishRequest(modelName string, delivered bool, attemptCount int) {
@@ -79,7 +84,9 @@ func FinishRequest(modelName string, delivered bool, attemptCount int) {
 		return
 	}
 	start()
-	shadows.finishRequest(modelName, delivered, attemptCount, time.Now())
+	now := time.Now()
+	hourlyShadows.finishRequest(modelName, delivered, attemptCount, now)
+	minuteShadows.finishRequest(modelName, delivered, attemptCount, now)
 }
 
 // Health reads the shared background snapshot (all replicas, via the DB).
@@ -151,12 +158,15 @@ func SnapshotState() (at int64, failing, fresh bool) {
 }
 
 func RecentDisagreements(modelName string) []RecentSample {
-	return shadows.recentSamples(modelName)
+	return minuteShadows.recentSamples(modelName)
 }
 
 func Flush(ctx context.Context) error {
-	now := time.Now()
-	return errors.Join(attempts.flush(ctx, now), shadows.flush(ctx, now))
+	return flush(ctx, time.Now())
+}
+
+func flush(ctx context.Context, now time.Time) error {
+	return errors.Join(attempts.flush(ctx, now), hourlyShadows.flush(ctx, now), minuteShadows.flush(ctx, now))
 }
 
 // Two scheduled tests must fit in the evidence window. Bound stale tests even
@@ -268,7 +278,7 @@ func run() {
 		select {
 		case now := <-flushTicker.C:
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-			if err := errors.Join(attempts.flush(ctx, now), shadows.flush(ctx, now)); err != nil {
+			if err := flush(ctx, now); err != nil {
 				common.SysError("failed to persist route insight metrics: " + err.Error())
 			}
 			cancel()

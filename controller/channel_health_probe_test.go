@@ -23,7 +23,7 @@ func TestChannelHealthProbeActualExecution(t *testing.T) {
 	}
 	db := useRelayMatrixProcessDB(t)
 	common.RedisEnabled = false
-	require.NoError(t, db.AutoMigrate(&model.RouteAttemptMetric{}, &model.RouteShadowMetric{}))
+	require.NoError(t, db.AutoMigrate(&model.RouteAttemptMetric{}, &model.RouteShadowMetric{}, &model.RouteShadowMinuteMetric{}))
 	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"probe-model":0}`))
 	require.NoError(t, db.Create(&model.User{Id: 8001, Username: "probe-tester", Group: "admin-group", Status: common.UserStatusEnabled}).Error)
 	ch := &model.Channel{Id: 8002, Type: constant.ChannelTypeOpenAI, Name: "probe", Group: "public,paid", Models: "probe-model,untested-model", Key: "fixture-key", Status: common.ChannelStatusEnabled, BaseURL: common.GetPointer("https://probe.invalid"), ModelMapping: common.GetPointer(`{"probe-model":"upstream-model"}`)}

@@ -46,16 +46,16 @@ func TestRouteInsightTablesAcrossDialects(t *testing.T) {
 			t.Cleanup(func() { _ = sqlDB.Close() })
 			DB = db
 			initCol()
-			for _, table := range []any{&RouteAttemptMetric{}, &RouteShadowMetric{}} {
+			for _, table := range []any{&RouteAttemptMetric{}, &RouteShadowMetric{}, &RouteShadowMinuteMetric{}} {
 				_ = db.Migrator().DropTable(table)
 			}
 			t.Cleanup(func() {
-				for _, table := range []any{&RouteAttemptMetric{}, &RouteShadowMetric{}} {
+				for _, table := range []any{&RouteAttemptMetric{}, &RouteShadowMetric{}, &RouteShadowMinuteMetric{}} {
 					_ = db.Migrator().DropTable(table)
 				}
 			})
 			for i := 0; i < 2; i++ {
-				require.NoError(t, db.AutoMigrate(&RouteAttemptMetric{}, &RouteShadowMetric{}))
+				require.NoError(t, db.AutoMigrate(&RouteAttemptMetric{}, &RouteShadowMetric{}, &RouteShadowMinuteMetric{}))
 			}
 
 			// Upgrade an old table without provenance; existing rows remain real traffic.
@@ -88,7 +88,7 @@ func TestRouteInsightTablesAcrossDialects(t *testing.T) {
 			require.Equal(t, []RouteAttemptHistory{{
 				ChannelID: 1, ModelName: "m", HourSuccess: 4, HourFailures: 1, DaySuccess: 4, DayFailures: 1,
 			}}, historical, "exclude probes and expired rows in both windows")
-			shadow := []RouteShadowMetric{{ID: "00000000-0000-0000-0000-00000000000c", BucketTs: now.Unix() / 3600 * 3600, ModelName: "m", DecisionCount: 2, DisagreeCount: 1}}
+			shadow := []RouteShadowMetric{{ID: "00000000-0000-0000-0000-00000000000c", BucketTs: now.Unix() / 3600 * 3600, ModelName: "m", RouteShadowCounters: RouteShadowCounters{DecisionCount: 2, DisagreeCount: 1}}}
 			require.NoError(t, SaveRouteShadowSnapshots(ctx, shadow))
 			shadow[0].DecisionCount = 3
 			require.NoError(t, SaveRouteShadowSnapshots(ctx, shadow))
@@ -96,7 +96,20 @@ func TestRouteInsightTablesAcrossDialects(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, shadows, 1)
 			require.EqualValues(t, 3, shadows[0].DecisionCount)
+			minute := []RouteShadowMetric{
+				{ID: "current-minute", ModelName: "m", BucketTs: ts, RouteShadowCounters: RouteShadowCounters{DecisionCount: 1}},
+				{ID: "old-minute", ModelName: "m", BucketTs: ts - 3*3600, RouteShadowCounters: RouteShadowCounters{DecisionCount: 5}},
+			}
+			require.NoError(t, SaveRouteShadowMinuteSnapshots(ctx, minute))
+			minute[0].DecisionCount++
+			require.NoError(t, SaveRouteShadowMinuteSnapshots(ctx, minute))
 			require.NoError(t, DeleteExpiredRouteInsightMetrics(ctx, now))
+			kept, err := QueryRouteShadowMinuteMetrics(ctx, 0, now.Unix(), "m")
+			require.NoError(t, err)
+			require.Equal(t, minute[:1], kept)
+			hourly, err := QueryRouteShadowMetrics(ctx, 0, now.Unix(), "m")
+			require.NoError(t, err)
+			require.Equal(t, shadow, hourly)
 			all, err := QueryRouteAttemptMetrics(ctx, 0, now.Unix(), "")
 			require.NoError(t, err)
 			require.Len(t, all, 2, "attempt rows older than 3 days are removed")

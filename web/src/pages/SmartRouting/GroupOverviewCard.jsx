@@ -21,7 +21,8 @@ import {
   healthTone,
 } from '../../components/group-health/healthUtils';
 import { formatHealthOutcomeDescription } from '../../components/group-health';
-import { formatRateBasis, reportPeriod, routeReasonLabel } from './format';
+import { formatRateBasis, routeReasonLabel } from './format';
+import ReportWindow from './ReportWindow';
 
 const { Text } = Typography;
 
@@ -34,7 +35,7 @@ const TONE_COLOR = {
 };
 
 export default function GroupOverviewCard({ selectedGroup, onSelectGroup }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [hours, setHours] = useState(1);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -216,18 +217,8 @@ export default function GroupOverviewCard({ selectedGroup, onSelectGroup }) {
         </Space>
       }
     >
-      {data?.start_time && (
-        <Text type='tertiary' size='small'>
-          {t('统计时段')} · {reportPeriod(data, i18n.language)}
-        </Text>
-      )}
       {error && <Banner type='danger' description={error} />}
-      {data?.collection_incomplete && (
-        <Banner
-          type='warning'
-          description={t('部分统计采集延迟或缺失，当前数据仅供参考。')}
-        />
-      )}
+      <ReportWindow data={data} />
       <Table
         size='small'
         rowKey='group'
@@ -240,7 +231,7 @@ export default function GroupOverviewCard({ selectedGroup, onSelectGroup }) {
       />
       <Text type='tertiary' size='small'>
         {t(
-          '成功率与模型广场的分组健康同一口径：同一请求在同组内重试只算一次，明确的用户错误不计入；计入统计不足 30 次显示为灰色。按半小时汇总，包含当前半小时。',
+          '成功率与模型广场的分组健康计算方式相同。同一请求在组内重试只计一次，明确的用户错误不计入。计入统计的请求不足 30 次时，成功率显示为灰色。',
         )}{' '}
         {t('400 错误不计入健康统计。')}{' '}
         {t('各分组消耗额度见使用日志中的「分组汇总」。')}{' '}

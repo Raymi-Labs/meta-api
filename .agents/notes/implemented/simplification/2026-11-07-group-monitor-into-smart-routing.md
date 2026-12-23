@@ -14,7 +14,7 @@ Status: implemented
 
 - 删除看板 `ChannelMonitorPanel` 及其语言切换测试 `web/scripts/channel-monitor-language.test.jsx`（同时从 `test:site-language` 移除），并清理只被它使用的 11 条界面文案。
 - 智能路由页顶部新增「分组概览」卡片（`web/src/pages/SmartRouting/GroupOverviewCard.jsx`），数据来自新增的管理员接口 `GET /api/route_insight/groups?hours=`（1–168，默认 1）：
-  - 请求结果用分组健康口径：读 `group_health_half_hour_metrics`，全部模型、全部实例在数据库里按分组求和（`model.SumGroupHealthMetricsByGroup`，一条 `GROUP BY group_name`，三种数据库通用）。同一请求在同组内重试只算一次，明确的用户错误排除并单列，按半小时汇总，含当前半小时。
+  - 请求结果用分组健康口径：[滚动一小时](../bug-fix/2026-12-23-smart-routing-rolling-hour.md)读 `group_health_minute_metrics`，长窗口读 `group_health_half_hour_metrics`，全部模型、全部实例按分组求和（`model.SumGroupHealthMetricsByGroup`，一条 `GROUP BY group_name`，三种数据库通用）。同一请求在同组内重试只算一次，明确的用户错误排除并单列。
   - 管理员看全部分组：不按用户可用分组或模型可见性过滤（与用户侧 `/api/health/groups` 不同，故放在 `AdminAuth` 的 `/api/route_insight` 下）；不列 `auto`；分组设置里有但没有样本的分组也列出；有样本但已不在分组设置里的分组标「已不在分组配置中」。
   - 「当前不健康渠道」取线路健康快照（`routeinsight.UnhealthyRoutes`）：健康按渠道 × 模型判定，渠道的能力覆盖其全部分组 × 模型，所以一条不健康线路计入该渠道所在的每个分组；只列启用中的渠道，悬浮显示渠道名、模型和原因。快照过期时显示「—」（未知），不显示为 0。
   - 成功率颜色复用分组健康的分级（计入统计不足 30 次灰色，≥95% 绿，≥80% 橙，其余红），悬浮显示成功、服务失败、未归因和已排除次数。
@@ -33,7 +33,7 @@ Status: implemented
 
 收益：分组层面的成功率在管理员页与用户看到的分组健康一致，并与下方逐渠道数据在同一页面对照；看板少一块与其他口径冲突的数字。
 
-代价与限制：看板不再有按分组的请求数、消耗和平均响应时间速览，消耗改到使用日志「分组汇总」查看；分组健康是上线后新积累的数据，旧日志不回填；半小时窗口按桶对齐，「最近 1 小时」实际为当前半小时加上一个半小时；不健康渠道只反映本实例读到的最新快照（快照本身汇总多实例数据）。
+代价与限制：看板不再有按分组的请求数、消耗和平均响应时间速览，消耗改到使用日志「分组汇总」查看；分组健康是上线后新积累的数据，旧日志不回填；原先半小时对齐的短窗口最多少算半小时，现按分钟统计；不健康渠道只反映本实例读到的最新快照（快照本身汇总多实例数据）。
 
 ## Verification
 

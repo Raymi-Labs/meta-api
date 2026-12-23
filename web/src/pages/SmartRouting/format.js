@@ -78,7 +78,14 @@ export function routingNotice(t, data) {
   };
 }
 
-// Half-hour and hourly aggregates cannot express exact rolling cutoffs.
+// Use the returned bounds and resolution, even when a different filter is loading.
+export function reportBucketLabel(t, seconds) {
+  if (seconds === 60) return t('按分钟');
+  if (seconds === 1800) return t('按半小时');
+  if (seconds === 3600) return t('按小时');
+  return '';
+}
+
 export function reportPeriod(data, language) {
   if (!data?.start_time || !data.end_time || data.start_time > data.end_time)
     return '';

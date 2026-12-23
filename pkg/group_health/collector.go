@@ -20,6 +20,7 @@ import (
 const (
 	BucketSeconds         = int64(3600)
 	HalfHourBucketSeconds = int64(1800)
+	MinuteBucketSeconds   = int64(60)
 	FlushInterval         = 5 * time.Second
 	maxHotBuckets         = 8192
 )
@@ -81,16 +82,24 @@ func newCollector(save func(context.Context, []model.GroupHealthMetric) error, s
 
 var defaultCollector = newCollector(model.SaveGroupHealthSnapshots)
 var halfHourCollector = newCollector(model.SaveGroupHealthHalfHourSnapshots, HalfHourBucketSeconds)
+var minuteCollector = newCollector(model.SaveGroupHealthMinuteSnapshots, MinuteBucketSeconds)
 var startOnce sync.Once
 
 func Record(sample Sample) {
 	startOnce.Do(func() { go run() })
+	if sample.At.IsZero() {
+		sample.At = time.Now()
+	}
 	defaultCollector.record(sample)
 	halfHourCollector.record(sample)
+	minuteCollector.record(sample)
 }
 
 func (c *collector) record(sample Sample) {
 	if sample.Group == "" || sample.Group == "auto" || sample.Model == "" {
+		return
+	}
+	if c.bucketSeconds == MinuteBucketSeconds && sample.Probe {
 		return
 	}
 	// Do not allow one oversized configured name to poison every snapshot in
@@ -103,6 +112,10 @@ func (c *collector) record(sample Sample) {
 		sample.At = time.Now()
 	}
 	key := bucketKey{group: sample.Group, model: sample.Model, ts: sample.At.Unix() / c.bucketSeconds * c.bucketSeconds}
+	if c.bucketSeconds == MinuteBucketSeconds {
+		// Only the admin overview consumes these buckets, across all models.
+		key.model = ""
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	row, exists := c.buckets[key]
@@ -111,7 +124,7 @@ func (c *collector) record(sample Sample) {
 			c.markDropped("collector capacity exceeded")
 			return
 		}
-		row = model.GroupHealthMetric{ID: uuid.NewString(), GroupName: sample.Group, ModelName: sample.Model, BucketTs: key.ts}
+		row = model.GroupHealthMetric{ID: uuid.NewString(), GroupName: key.group, ModelName: key.model, BucketTs: key.ts}
 	}
 	if sample.Probe {
 		row.ProbeCount++
@@ -201,7 +214,7 @@ func (c *collector) flush(ctx context.Context, now time.Time) error {
 		c.persisted[key] = snapshotCount(saved)
 	}
 	for key, current := range c.buckets {
-		// Keep current-hour totals for stable idempotent overwrites. Retire only
+		// Keep current-bucket totals for stable idempotent overwrites. Retire only
 		// fully saved old buckets; a late concurrent sample keeps the same ID.
 		if key.ts < currentBucket && snapshotCount(current) == c.persisted[key] {
 			delete(c.buckets, key)
@@ -216,7 +229,11 @@ func (c *collector) flush(ctx context.Context, now time.Time) error {
 // only serves persisted snapshots and never
 // merges hot counters with DB rows (which would double-count).
 func Flush(ctx context.Context) error {
-	return errors.Join(defaultCollector.flush(ctx, time.Now()), halfHourCollector.flush(ctx, time.Now()))
+	return flushAll(ctx, time.Now())
+}
+
+func flushAll(ctx context.Context, now time.Time) error {
+	return errors.Join(defaultCollector.flush(ctx, now), halfHourCollector.flush(ctx, now), minuteCollector.flush(ctx, now))
 }
 
 func CollectionIncomplete(now time.Time, windowHours ...int) bool {
@@ -233,13 +250,17 @@ func run() {
 	lastCleanup := time.Time{}
 	for now := range ticker.C {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		if err := errors.Join(defaultCollector.flush(ctx, now), halfHourCollector.flush(ctx, now)); err != nil {
+		if err := flushAll(ctx, now); err != nil {
 			common.SysError("failed to persist group health metrics: " + err.Error())
 		}
 		cancel()
 		if now.Sub(lastCleanup) >= time.Hour {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-			if err := errors.Join(model.DeleteExpiredGroupHealthMetrics(ctx, now), model.DeleteExpiredGroupHealthHalfHourMetrics(ctx, now)); err != nil {
+			if err := errors.Join(
+				model.DeleteExpiredGroupHealthMetrics(ctx, now),
+				model.DeleteExpiredGroupHealthHalfHourMetrics(ctx, now),
+				model.DeleteExpiredGroupHealthMinuteMetrics(ctx, now),
+			); err != nil {
 				common.SysError("failed to clean group health metrics: " + err.Error())
 			} else {
 				lastCleanup = now

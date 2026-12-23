@@ -113,19 +113,30 @@ type ShadowReport struct {
 	AvgAttempts         *float64 `json:"avg_attempts"`
 }
 
-// ShadowReportStart includes the previous complete hour for the short view.
-// Hourly totals cannot be split at the rolling cutoff. For longer views use
-// the first bucket at or after the old cutoff, matching the existing SQL.
+// The short view uses the same rolling cutoff as channel attempts. Longer
+// reports still start at the first hourly bucket on or after their cutoff.
 func ShadowReportStart(now time.Time, hours int) int64 {
 	start := now.Add(-time.Duration(hours) * time.Hour).Unix()
 	if hours == 1 {
-		return start / ShadowBucketSeconds * ShadowBucketSeconds
+		return start
 	}
-	return (start + ShadowBucketSeconds - 1) / ShadowBucketSeconds * ShadowBucketSeconds
+	return (start + ShadowHourSeconds - 1) / ShadowHourSeconds * ShadowHourSeconds
+}
+
+func ShadowReportState(hours int, start int64) (bucketSeconds int64, incomplete bool) {
+	c := hourlyShadows
+	if hours == 1 {
+		c = minuteShadows
+	}
+	return c.bucketSeconds, c.persistFailed.Load() || c.lastDrop.Load() >= start
 }
 
 func ShadowReports(ctx context.Context, now time.Time, hours int, modelName string) ([]ShadowReport, error) {
-	rows, err := model.QueryRouteShadowMetrics(ctx, ShadowReportStart(now, hours), now.Unix(), modelName)
+	query := model.QueryRouteShadowMetrics
+	if hours == 1 {
+		query = model.QueryRouteShadowMinuteMetrics
+	}
+	rows, err := query(ctx, ShadowReportStart(now, hours), now.Unix(), modelName)
 	if err != nil {
 		return nil, err
 	}

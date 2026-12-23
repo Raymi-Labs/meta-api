@@ -28,7 +28,7 @@ func TestRelayChatCompletionSurvivesStreamTimeoutAndBills(t *testing.T) {
 		return
 	}
 	db := useRelayMatrixProcessDB(t)
-	require.NoError(t, db.AutoMigrate(&model.RouteAttemptMetric{}, &model.RouteShadowMetric{}))
+	require.NoError(t, db.AutoMigrate(&model.RouteAttemptMetric{}, &model.RouteShadowMetric{}, &model.RouteShadowMinuteMetric{}))
 	service.InitTokenEncoders()
 	if service.GetHttpClient() == nil {
 		service.InitHttpClient()
