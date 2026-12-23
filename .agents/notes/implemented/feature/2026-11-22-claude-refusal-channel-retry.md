@@ -21,7 +21,7 @@ Claude 可在 HTTP 200 或正常结束的事件流中报告拒答，客户端可
 拒答重试会在以下**全部**条件满足时触发：
 
 - Claude 响应包含 `stop_reason=refusal`（非流式或流式识别）
-- `CLAUDE_REFUSAL_RETRY_ENABLED=true` 且本请求尚未因拒答换渠
+- `CLAUDE_REFUSAL_RETRY_ENABLED=true` 且本请求因拒答换渠未满三次
 - `RetryTimes >= 1`（全局重试开关已开启）
 - 当前不是用户指定的特定渠道请求
 - 渠道亲和设置允许失败后重试
@@ -50,9 +50,9 @@ Claude 可在 HTTP 200 或正常结束的事件流中报告拒答，客户端可
 
 ### 3. 重试预算
 
-- 拒答重试使用请求内标记 `refusalRetried`，最多换一次渠道
+- 拒答重试使用请求内计数器 `refusalRetries`，最多换三次渠道，连续拒答时含首次最多尝试四个渠道
 - 但仍受全局 `RetryTimes` 上限约束（不能无限重试）
-- 每次拒答重试调用 `ResetRetryNextTry()`，使本轮不计入主重试次数
+- 每次拒答重试调用 `ResetRetryNextTry()`，重置选路索引，保留拒答计数和已尝试渠道记录
 - 设置 `safeFailureRetry = true`，确保总尝试次数不超过 `RetryTimes + 1`
 
 ### 4. 错误分类与渠道健康
@@ -86,7 +86,7 @@ Claude 可在 HTTP 200 或正常结束的事件流中报告拒答，客户端可
 
 ### 预授权逻辑
 
-每轮 relay 调用前，`claudeRefusalRetryAllowed()` 先检查环境开关和本次请求的换渠标记，满足后才检查以下条件。结果存入 `constant.ContextKeyClaudeRefusalRetryAllowed`：
+每轮 relay 调用前，`claudeRefusalRetryAllowed()` 先检查环境开关和本次请求的拒答换渠次数，满足后才检查以下条件。结果存入 `constant.ContextKeyClaudeRefusalRetryAllowed`：
 
 1. RelayFormat 是 Claude 或 OpenAI
 2. 重试预算和已用渠道数在合理范围内
@@ -107,7 +107,7 @@ Claude 可在 HTTP 200 或正常结束的事件流中报告拒答，客户端可
 
 ### 重试循环集成
 
-在 `controller/relay.go` 的主循环中，适配器只有在预授权有效且尚可安全重放时才产生 `ErrorCodeClaudeRefusal`。控制器记录该次尝试，清除本次拒答标记，排除已用渠道并设置 `refusalRetried`。下一轮不能再因拒答换渠，其他失败继续遵守总尝试数和交付限制。
+在 `controller/relay.go` 的主循环中，适配器只有在预授权有效且尚可安全重放时才产生 `ErrorCodeClaudeRefusal`。控制器记录该次尝试，清除本次拒答标记，排除已拒答渠道并递增 `refusalRetries`。达到三次后不再授权拒答换渠，其他失败继续遵守总尝试数和交付限制。
 
 ### 候选探测
 
@@ -160,7 +160,7 @@ Claude 可在 HTTP 200 或正常结束的事件流中报告拒答，客户端可
 
 ### 成本优化
 
-- 只为成功的请求计费（失败尝试不扣用户额度）
+- 中间拒答尝试不单独计费，最终交付的拒答按用量结算
 - 拒答重试计入渠道使用统计，但不影响健康评分
 - 30 秒暂存超时防止长时间占用连接
 
@@ -175,7 +175,7 @@ Claude 可在 HTTP 200 或正常结束的事件流中报告拒答，客户端可
 ### 集成测试
 
 - `TestToolOnlyChatStreamWithRefusalHold` 逐帧验证分片参数与无参调用的工具名、ID、参数、用量和结束顺序。
-- `TestRelayClaudeRefusalRetrySuccess`: 第一渠道拒答，第二渠道成功
+- `TestRelayClaudeRefusalRetrySuccess`: 首次或第三次换渠成功，只结算最终响应
   - Claude Messages 非流式/流式
   - OpenAI Chat Completions 非流式/流式
 - `TestRelayClaudeRefusalRetryAllRefuse`: 所有渠道都拒答
@@ -196,9 +196,9 @@ Claude 可在 HTTP 200 或正常结束的事件流中报告拒答，客户端可
 
 ### VM 容量重试
 
-拒答重试与 VM 容量重试**互不干扰**：
-- 分别记录 VM 容量重试次数和拒答换渠标记
-- 都不占用主重试预算
+拒答重试与 VM 容量重试分别计数。
+- 分别记录 VM 容量重试次数和拒答换渠次数
+- 拒答预授权还会检查实际尝试次数，前序尝试可能减少可用的换渠次数
 - 都调用 `ResetRetryNextTry()`
 - 在重试循环中的不同位置判断
 
@@ -219,14 +219,14 @@ Claude 可在 HTTP 200 或正常结束的事件流中报告拒答，客户端可
 
 ### 日志与计费
 
-- 只为最终成功的请求计费
+- 只为最终交付的响应计费，包括正常返回的拒答
 - 失败尝试记录在 `admin_info.attempts`
 - 保留完整的重试链路追踪
 - 支持按渠道/模型的消耗分析
 
 ## 配置与部署
 
-默认交付原始拒答。设置环境变量 `CLAUDE_REFUSAL_RETRY_ENABLED=true` 并在应用启动时加载，可允许一次同模型换渠。取消设置即可在下次启动时恢复默认。无需修改通用失败重试次数或迁移数据库。
+默认交付原始拒答。设置环境变量 `CLAUDE_REFUSAL_RETRY_ENABLED=true` 并在应用启动时加载，可允许最多三次同模型换渠。要用满三次，需 `RetryTimes >= 3` 且有足够的可选渠道。取消设置即可在下次启动时恢复默认。无需迁移数据库。
 
 ## 局限性
 

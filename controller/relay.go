@@ -326,7 +326,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	// lastRelayError 保留最近一次上游错误，避免重试找不到新渠道时用 (retry) 错误覆盖原始错误。
 	var lastRelayError *types.NewAPIError
 	vmCapacityRetries := 0
-	refusalRetried := false
+	refusalRetries := 0
 	safeFailureRetry := false
 	retryDeadline := nonStreamRetryDeadline(c, relayInfo)
 	retryBudgetStarted := false
@@ -416,7 +416,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			}
 
 			// Pre-authorize Claude refusal retry for this attempt
-			common.SetContextKey(c, constant.ContextKeyClaudeRefusalRetryAllowed, claudeRefusalRetryAllowed(c, relayInfo, retryParam, channel, refusalRetried))
+			common.SetContextKey(c, constant.ContextKeyClaudeRefusalRetryAllowed, claudeRefusalRetryAllowed(c, relayInfo, retryParam, channel, refusalRetries))
 
 			switch relayFormat {
 			case types.RelayFormatOpenAIRealtime:
@@ -524,11 +524,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			common.SetContextKey(c, constant.ContextKeyAdminRejectReason, "")
 			relayInfo.ResetFirstResponseTime()
 			retryParam.ExcludeChannels = appendUniqueInt(retryParam.ExcludeChannels, channel.Id)
-			refusalRetried = true
+			refusalRetries++
 			retryParam.ResetRetryNextTry()
 			safeFailureRetry = true
 			lastRelayError = newAPIError
-			logger.LogInfo(c, fmt.Sprintf("Claude refusal; retrying same model once on another channel: channel=%d", channel.Id))
+			logger.LogInfo(c, fmt.Sprintf("Claude refusal retry %d/%d on another channel, previous channel=%d", refusalRetries, maxClaudeRefusalRetries, channel.Id))
 			continue
 		}
 

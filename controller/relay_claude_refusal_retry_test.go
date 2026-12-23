@@ -22,6 +22,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"gorm.io/gorm"
 )
 
 func setClaudeRefusalRetry(t *testing.T, enabled bool) {
@@ -31,7 +32,22 @@ func setClaudeRefusalRetry(t *testing.T, enabled bool) {
 	t.Cleanup(func() { common.ClaudeRefusalRetryEnabled = previous })
 }
 
-// TestRelayClaudeRefusalRetrySuccess tests that when the first channel refuses, the request retries on a second channel and succeeds
+func seedRefusalChannels(t *testing.T, db *gorm.DB, testModel string, firstID, size int) (*model.Channel, map[string]int) {
+	t.Helper()
+	var first *model.Channel
+	channelIDs := make(map[string]int, size)
+	for i := 0; i < size; i++ {
+		ch := &model.Channel{Id: firstID + i, Type: constant.ChannelTypeAnthropic, Status: common.ChannelStatusEnabled, Key: fmt.Sprintf("refusal-channel-%d", i)}
+		require.NoError(t, db.Create(ch).Error)
+		require.NoError(t, db.Create(&model.Ability{Group: "default", Model: testModel, ChannelId: ch.Id, Enabled: true}).Error)
+		channelIDs[ch.Key] = ch.Id
+		if i == 0 {
+			first = ch
+		}
+	}
+	return first, channelIDs
+}
+
 func TestRelayClaudeRefusalRetrySuccess(t *testing.T) {
 	setClaudeRefusalRetry(t, true)
 	const testModel = "claude-sonnet-4"
@@ -65,14 +81,17 @@ func TestRelayClaudeRefusalRetrySuccess(t *testing.T) {
 	t.Cleanup(func() { billing_setting.ReplaceBundle(bundle) })
 
 	for _, tc := range []struct {
-		name   string
-		format types.RelayFormat
-		stream bool
+		name     string
+		format   types.RelayFormat
+		stream   bool
+		refusals int
 	}{
-		{"messages non-stream", types.RelayFormatClaude, false},
-		{"messages stream", types.RelayFormatClaude, true},
-		{"chat non-stream", types.RelayFormatOpenAI, false},
-		{"chat stream", types.RelayFormatOpenAI, true},
+		{"messages non-stream", types.RelayFormatClaude, false, 1},
+		{"messages stream", types.RelayFormatClaude, true, 1},
+		{"chat non-stream", types.RelayFormatOpenAI, false, 1},
+		{"chat stream", types.RelayFormatOpenAI, true, 1},
+		{"third retry messages stream", types.RelayFormatClaude, true, 3},
+		{"third retry chat", types.RelayFormatOpenAI, false, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := useControllerCapacityTestDB(t)
@@ -90,7 +109,7 @@ func TestRelayClaudeRefusalRetrySuccess(t *testing.T) {
 			redis, batch, logEnabled, errLog, sqlite := common.RedisEnabled, common.BatchUpdateEnabled, common.LogConsumeEnabled, constant.ErrorLogEnabled, common.UsingSQLite
 			retryTimes := common.RetryTimes
 			common.RedisEnabled, common.BatchUpdateEnabled, common.LogConsumeEnabled, constant.ErrorLogEnabled, common.UsingSQLite = false, false, true, true, true
-			common.RetryTimes = 1
+			common.RetryTimes = tc.refusals
 			t.Cleanup(func() {
 				common.RedisEnabled, common.BatchUpdateEnabled, common.LogConsumeEnabled, constant.ErrorLogEnabled, common.UsingSQLite = redis, batch, logEnabled, errLog, sqlite
 				common.RetryTimes = retryTimes
@@ -98,34 +117,28 @@ func TestRelayClaudeRefusalRetrySuccess(t *testing.T) {
 
 			user := model.User{Id: 6101, Username: "refusal-retry-user", Group: "default", Quota: initial, Status: common.UserStatusEnabled}
 			token := model.Token{Id: 6102, UserId: user.Id, Key: "refusal-retry-key", Group: "default", RemainQuota: initial}
-			ch1 := model.Channel{Id: 6103, Type: constant.ChannelTypeAnthropic, Status: common.ChannelStatusEnabled, Key: "ch1-refuses"}
-			ch2 := model.Channel{Id: 6104, Type: constant.ChannelTypeAnthropic, Status: common.ChannelStatusEnabled, Key: "ch2-succeeds"}
-
-			for _, row := range []any{
-				&user, &token, &ch1, &ch2,
-				&model.Ability{Group: "default", Model: testModel, ChannelId: ch1.Id, Enabled: true},
-				&model.Ability{Group: "default", Model: testModel, ChannelId: ch2.Id, Enabled: true},
-			} {
-				require.NoError(t, db.Create(row).Error)
-			}
-
-			count := 0
+			require.NoError(t, db.Create(&user).Error)
+			require.NoError(t, db.Create(&token).Error)
+			first, remaining := seedRefusalChannels(t, db, testModel, 6103, tc.refusals+1)
+			var count, lastChannelID int
 			client := service.GetHttpClient()
 			old := client.Transport
 			t.Cleanup(func() { client.Transport = old })
 
 			client.Transport = discoveryTransport(func(req *http.Request) (*http.Response, error) {
+				key := req.Header.Get("x-api-key")
+				require.Contains(t, remaining, key, "retry must use a new channel")
+				lastChannelID = remaining[key]
+				delete(remaining, key)
 				count++
 				body, err := io.ReadAll(req.Body)
 				require.NoError(t, err)
 				require.Equal(t, testModel, gjson.GetBytes(body, "model").String())
 
-				apiKey := req.Header.Get("x-api-key")
 				var data string
 				ct := "application/json"
 
-				if apiKey == "ch1-refuses" {
-					// First channel refuses
+				if count <= tc.refusals {
 					data = `{"type":"message","id":"msg_refusal","model":"` + testModel + `","content":[],"stop_reason":"refusal","stop_details":{"category":"general_harms"},"usage":{"input_tokens":10,"output_tokens":0}}`
 					if tc.stream {
 						ct = "text/event-stream"
@@ -137,7 +150,7 @@ func TestRelayClaudeRefusalRetrySuccess(t *testing.T) {
 						data = "data: " + strings.Join(frames, "\n\ndata: ") + "\n\n"
 					}
 				} else {
-					// Second channel succeeds
+					// The final available channel succeeds.
 					data = `{"type":"message","id":"msg_success","model":"` + testModel + `","content":[{"type":"text","text":"Success response"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":5}}`
 					if tc.stream {
 						ct = "text/event-stream"
@@ -178,19 +191,19 @@ func TestRelayClaudeRefusalRetrySuccess(t *testing.T) {
 			require.NoError(t, middleware.SetupContextForToken(ctx, &token))
 			common.SetContextKey(ctx, constant.ContextKeyUsingGroup, token.Group)
 			common.SetContextKey(ctx, constant.ContextKeyUserSetting, dto.UserSetting{BillingPreference: "wallet_only"})
-			require.Nil(t, middleware.SetupContextForSelectedChannel(ctx, &ch1, testModel))
+			require.Nil(t, middleware.SetupContextForSelectedChannel(ctx, first, testModel))
 			t.Cleanup(func() { common.CleanupBodyStorage(ctx) })
 
 			Relay(ctx, tc.format)
 
-			// Should have tried both channels
-			require.Equal(t, 2, count, "should have tried exactly 2 channels")
+			require.Equal(t, tc.refusals+1, count)
 
 			// Should return success (200)
 			require.Equal(t, 200, w.Code, "should return 200 after retry succeeds")
 
 			// Response should contain success content
 			respBody := w.Body.String()
+			require.NotContains(t, respBody, "msg_refusal")
 			if tc.stream {
 				require.Contains(t, respBody, "Success response", "streamed response should contain success text")
 			} else {
@@ -210,19 +223,20 @@ func TestRelayClaudeRefusalRetrySuccess(t *testing.T) {
 			log := logs[0]
 			require.Equal(t, model.LogTypeConsume, log.Type)
 			require.Equal(t, testModel, log.ModelName)
-			require.Equal(t, ch2.Id, log.ChannelId, "log should be for the second (successful) channel")
+			require.Equal(t, lastChannelID, log.ChannelId)
 			require.Positive(t, log.Quota, "should have charged for the successful request")
 
 			// Check admin_info.attempts for refusal retry record
 			adminInfo := gjson.Get(log.Other, "admin_info")
 			attempts := adminInfo.Get("attempts").Array()
-			require.Len(t, attempts, 1, "should have 1 attempt record in admin_info")
+			require.Len(t, attempts, tc.refusals)
 
-			attempt := attempts[0]
-			require.Equal(t, "claude_refusal", attempt.Get("retry_kind").String())
-			require.Equal(t, "claude_refusal", attempt.Get("error_code").String())
-			require.Equal(t, "msg_refusal", attempt.Get("claude_message_id").String())
-			require.Equal(t, "general_harms", attempt.Get("claude_refusal_category").String())
+			for _, attempt := range attempts {
+				require.Equal(t, "claude_refusal", attempt.Get("retry_kind").String())
+				require.Equal(t, "claude_refusal", attempt.Get("error_code").String())
+				require.Equal(t, "msg_refusal", attempt.Get("claude_message_id").String())
+				require.Equal(t, "general_harms", attempt.Get("claude_refusal_category").String())
+			}
 
 			// Success log should not have claude_message_id or reject_reason at top level
 			require.False(t, adminInfo.Get("claude_message_id").Exists())
@@ -264,19 +278,23 @@ func TestRelayClaudeRefusalRetryAllRefuse(t *testing.T) {
 	t.Cleanup(func() { billing_setting.ReplaceBundle(bundle) })
 
 	for _, tc := range []struct {
-		name       string
-		format     types.RelayFormat
-		stream     bool
-		allowRetry bool
+		name                          string
+		format                        types.RelayFormat
+		stream                        bool
+		allowRetry                    bool
+		budget, candidates, wantCalls int
 	}{
-		{"messages non-stream", types.RelayFormatClaude, false, false},
-		{"messages stream", types.RelayFormatClaude, true, false},
-		{"chat non-stream", types.RelayFormatOpenAI, false, false},
-		{"chat stream", types.RelayFormatOpenAI, true, false},
-		{"one retry messages", types.RelayFormatClaude, false, true},
-		{"one retry messages stream", types.RelayFormatClaude, true, true},
-		{"one retry chat", types.RelayFormatOpenAI, false, true},
-		{"one retry chat stream", types.RelayFormatOpenAI, true, true},
+		{"messages non-stream", types.RelayFormatClaude, false, false, 5, 5, 1},
+		{"messages stream", types.RelayFormatClaude, true, false, 5, 5, 1},
+		{"chat non-stream", types.RelayFormatOpenAI, false, false, 5, 5, 1},
+		{"chat stream", types.RelayFormatOpenAI, true, false, 5, 5, 1},
+		// Leave a fifth channel and spare budget to prove the independent cap.
+		{"three retries messages", types.RelayFormatClaude, false, true, 5, 5, 4},
+		{"three retries messages stream", types.RelayFormatClaude, true, true, 5, 5, 4},
+		{"three retries chat", types.RelayFormatOpenAI, false, true, 5, 5, 4},
+		{"three retries chat stream", types.RelayFormatOpenAI, true, true, 5, 5, 4},
+		{"global budget exhausted", types.RelayFormatClaude, true, true, 2, 5, 3},
+		{"channels exhausted", types.RelayFormatOpenAI, false, true, 5, 2, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setClaudeRefusalRetry(t, tc.allowRetry)
@@ -295,7 +313,7 @@ func TestRelayClaudeRefusalRetryAllRefuse(t *testing.T) {
 			redis, batch, logEnabled, errLog, sqlite := common.RedisEnabled, common.BatchUpdateEnabled, common.LogConsumeEnabled, constant.ErrorLogEnabled, common.UsingSQLite
 			retryTimes := common.RetryTimes
 			common.RedisEnabled, common.BatchUpdateEnabled, common.LogConsumeEnabled, constant.ErrorLogEnabled, common.UsingSQLite = false, false, true, true, true
-			common.RetryTimes = 5
+			common.RetryTimes = tc.budget
 			t.Cleanup(func() {
 				common.RedisEnabled, common.BatchUpdateEnabled, common.LogConsumeEnabled, constant.ErrorLogEnabled, common.UsingSQLite = redis, batch, logEnabled, errLog, sqlite
 				common.RetryTimes = retryTimes
@@ -303,27 +321,19 @@ func TestRelayClaudeRefusalRetryAllRefuse(t *testing.T) {
 
 			user := model.User{Id: 6201, Username: "all-refuse-user", Group: "default", Quota: initial, Status: common.UserStatusEnabled}
 			token := model.Token{Id: 6202, UserId: user.Id, Key: "all-refuse-key", Group: "default", RemainQuota: initial}
-			ch1 := model.Channel{Id: 6203, Type: constant.ChannelTypeAnthropic, Status: common.ChannelStatusEnabled, Key: "ch1-refuses"}
-			ch2 := model.Channel{Id: 6204, Type: constant.ChannelTypeAnthropic, Status: common.ChannelStatusEnabled, Key: "ch2-refuses"}
-
-			// A third available channel proves the refusal limit is independent
-			// of both the global retry budget and candidate exhaustion.
-			ch3 := model.Channel{Id: 6205, Type: constant.ChannelTypeAnthropic, Status: common.ChannelStatusEnabled, Key: "ch3-refuses"}
-			for _, row := range []any{
-				&user, &token, &ch1, &ch2, &ch3,
-				&model.Ability{Group: "default", Model: testModel, ChannelId: ch3.Id, Enabled: true, Priority: common.GetPointer(int64(-1))},
-				&model.Ability{Group: "default", Model: testModel, ChannelId: ch1.Id, Enabled: true},
-				&model.Ability{Group: "default", Model: testModel, ChannelId: ch2.Id, Enabled: true},
-			} {
-				require.NoError(t, db.Create(row).Error)
-			}
-
-			count := 0
+			require.NoError(t, db.Create(&user).Error)
+			require.NoError(t, db.Create(&token).Error)
+			first, remaining := seedRefusalChannels(t, db, testModel, 6203, tc.candidates)
+			var count, lastChannelID int
 			client := service.GetHttpClient()
 			old := client.Transport
 			t.Cleanup(func() { client.Transport = old })
 
 			client.Transport = discoveryTransport(func(req *http.Request) (*http.Response, error) {
+				key := req.Header.Get("x-api-key")
+				require.Contains(t, remaining, key, "retry must use a new channel")
+				lastChannelID = remaining[key]
+				delete(remaining, key)
 				count++
 				body, err := io.ReadAll(req.Body)
 				require.NoError(t, err)
@@ -367,16 +377,12 @@ func TestRelayClaudeRefusalRetryAllRefuse(t *testing.T) {
 			require.NoError(t, middleware.SetupContextForToken(ctx, &token))
 			common.SetContextKey(ctx, constant.ContextKeyUsingGroup, token.Group)
 			common.SetContextKey(ctx, constant.ContextKeyUserSetting, dto.UserSetting{BillingPreference: "wallet_only"})
-			require.Nil(t, middleware.SetupContextForSelectedChannel(ctx, &ch1, testModel))
+			require.Nil(t, middleware.SetupContextForSelectedChannel(ctx, first, testModel))
 			t.Cleanup(func() { common.CleanupBodyStorage(ctx) })
 
 			Relay(ctx, tc.format)
 
-			wantCalls := 1
-			if tc.allowRetry {
-				wantCalls++
-			}
-			require.Equal(t, wantCalls, count)
+			require.Equal(t, tc.wantCalls, count)
 
 			// Final refusal should be returned (200 with refusal content)
 			require.Equal(t, 200, w.Code)
@@ -397,14 +403,10 @@ func TestRelayClaudeRefusalRetryAllRefuse(t *testing.T) {
 			log := logs[0]
 			require.Equal(t, model.LogTypeConsume, log.Type)
 			require.Positive(t, log.Quota)
-			require.Len(t, gjson.Get(log.Other, "admin_info.attempts").Array(), wantCalls-1)
+			require.Len(t, gjson.Get(log.Other, "admin_info.attempts").Array(), tc.wantCalls-1)
 			require.Equal(t, "msg_refusal_final", gjson.Get(log.Other, "admin_info.claude_message_id").String())
 			require.Equal(t, "general_harms", gjson.Get(log.Other, "admin_info.claude_refusal_category").String())
-			if tc.allowRetry {
-				require.Contains(t, []int{ch2.Id, ch3.Id}, log.ChannelId)
-			} else {
-				require.Equal(t, ch1.Id, log.ChannelId)
-			}
+			require.Equal(t, lastChannelID, log.ChannelId)
 		})
 	}
 }

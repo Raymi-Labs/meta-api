@@ -188,7 +188,7 @@ var SubscriptionRenewRespectPurchaseLimit = false
 
 var RetryTimes = 0
 
-// ClaudeRefusalRetryEnabled permits at most one pre-delivery retry for
+// ClaudeRefusalRetryEnabled permits up to three pre-delivery retries for
 // stop_reason=refusal. Ordinary transport failures still use RetryTimes.
 var ClaudeRefusalRetryEnabled bool
 
