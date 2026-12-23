@@ -1,10 +1,21 @@
 package common
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/QuantumNous/new-api/types"
 )
+
+// NewUnsupportedClaudeRequestError keeps a missed preflight a local client error
+// even when the relay wraps the adapter's conversion error.
+func NewUnsupportedClaudeRequestError() *types.NewAPIError {
+	return types.NewErrorWithStatusCode(
+		errors.New("当前可用渠道不支持 Claude Messages 协议转换，请改用该模型支持的接口或选择兼容渠道。"),
+		"unsupported_endpoint", http.StatusBadRequest, types.ErrOptionWithSkipRetry(),
+	)
+}
 
 type TextProtocolSet uint8
 

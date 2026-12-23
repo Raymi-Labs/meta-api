@@ -101,6 +101,15 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	return tokenErr
 }
 
+// Before a constructor returns, RelayInfo.Billing cannot yet release a
+// partial hold (for example, a token debit followed by a funding panic).
+func (s *BillingSession) refundOnPanic(c *gin.Context) {
+	if p := recover(); p != nil {
+		s.Refund(c)
+		panic(p)
+	}
+}
+
 // Refund 退还所有预扣费，幂等安全，异步执行。
 func (s *BillingSession) Refund(c *gin.Context) {
 	s.mu.Lock()
@@ -239,6 +248,7 @@ func (s *BillingSession) Reserve(targetQuota int) error {
 // preConsume 执行预扣费：信任检查 -> 令牌预扣 -> 资金来源预扣。
 // 任一步骤失败时原子回滚已完成的步骤。
 func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIError {
+	defer s.refundOnPanic(c)
 	effectiveQuota := s.resolvePreConsumeQuota(c, quota)
 
 	// ---- 信任额度旁路 ----

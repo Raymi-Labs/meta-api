@@ -21,31 +21,49 @@ import (
 func TestDistributeInputCapabilityPreservesScopeAndBody(t *testing.T) {
 	require.NoError(t, i18n.Init())
 	oldDB, oldMemory, oldRedis := model.DB, common.MemoryCacheEnabled, common.RedisEnabled
-	oldPass := model_setting.GetGlobalSettings().PassThroughRequestEnabled
+	global := model_setting.GetGlobalSettings()
+	oldPass, oldPolicy := global.PassThroughRequestEnabled, global.ChatCompletionsToResponsesPolicy
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	model.DB, common.MemoryCacheEnabled, common.RedisEnabled = db, false, false
-	model_setting.GetGlobalSettings().PassThroughRequestEnabled = false
+	global.PassThroughRequestEnabled = false
+	global.ChatCompletionsToResponsesPolicy = model_setting.ChatCompletionsToResponsesPolicy{}
 	model.InvalidateModelPermissionCache()
 	t.Cleanup(func() {
 		model.DB, common.MemoryCacheEnabled, common.RedisEnabled = oldDB, oldMemory, oldRedis
-		model_setting.GetGlobalSettings().PassThroughRequestEnabled = oldPass
+		global.PassThroughRequestEnabled, global.ChatCompletionsToResponsesPolicy = oldPass, oldPolicy
 		model.InvalidateModelPermissionCache()
 		sqlDB, _ := db.DB()
 		_ = sqlDB.Close()
 	})
 	require.NoError(t, db.AutoMigrate(&model.Ability{}, &model.Channel{}, &model.ModelPermission{}))
 	channels := []model.Channel{
-		{Id: 1, Name: "unsupported", Type: constant.ChannelTypeAnthropic, Priority: common.GetPointer[int64](10), Status: common.ChannelStatusEnabled, Key: "test", Models: "alias", Group: "public"},
+		{Id: 1, Name: "unsupported", Type: constant.ChannelTypeAnthropic, Priority: common.GetPointer[int64](10), Status: common.ChannelStatusEnabled, Key: "test", Models: "alias,messages-alias", Group: "public"},
 		{Id: 2, Name: "compatible", Type: constant.ChannelTypeOpenAI, Priority: common.GetPointer[int64](0), Status: common.ChannelStatusEnabled, Key: "test", Models: "alias", Group: "public"},
-		{Id: 3, Name: "private", Type: constant.ChannelTypeOpenAI, Priority: common.GetPointer[int64](0), Status: common.ChannelStatusEnabled, Key: "test", Models: "private-alias", Group: "private"},
+		{Id: 3, Name: "private", Type: constant.ChannelTypeOpenAI, Priority: common.GetPointer[int64](0), Status: common.ChannelStatusEnabled, Key: "test", Models: "private-alias,messages-alias", Group: "private"},
 	}
-	require.NoError(t, db.Create(&channels).Error)
-	require.NoError(t, db.Create(&[]model.Ability{
+	abilities := []model.Ability{
 		{Group: "public", Model: "alias", ChannelId: 1, Enabled: true, Priority: common.GetPointer[int64](10), Weight: 100},
 		{Group: "public", Model: "alias", ChannelId: 2, Enabled: true, Priority: common.GetPointer[int64](0), Weight: 100},
 		{Group: "private", Model: "alias", ChannelId: 3, Enabled: true, Priority: common.GetPointer[int64](20), Weight: 100},
-	}).Error)
+		{Group: "public", Model: "messages-alias", ChannelId: 1, Enabled: true, Priority: common.GetPointer[int64](10), Weight: 100},
+		{Group: "private", Model: "messages-alias", ChannelId: 3, Enabled: true, Priority: common.GetPointer[int64](30), Weight: 100},
+	}
+	var legacyIDs []int
+	for i, channelType := range []int{
+		constant.ChannelTypeCohere, constant.ChannelTypeBaidu, constant.ChannelTypeMokaAI,
+		constant.ChannelTypePaLM, constant.ChannelTypeTencent, constant.ChannelTypeZhipu,
+		constant.ChannelTypeXunfei, constant.ChannelCloudflare, constant.ChannelTypeJina,
+		constant.ChannelTypeMistral, constant.ChannelTypeDify,
+	} {
+		id := 10 + i
+		legacyIDs = append(legacyIDs, id)
+		channels = append(channels, model.Channel{Id: id, Name: "legacy", Type: channelType, Priority: common.GetPointer[int64](20), Status: common.ChannelStatusEnabled, Key: "test", Models: "messages-alias", Group: "public"})
+		abilities = append(abilities, model.Ability{Group: "public", Model: "messages-alias", ChannelId: id, Enabled: true, Priority: common.GetPointer[int64](20), Weight: 100})
+	}
+	require.NoError(t, db.Create(&channels).Error)
+	require.NoError(t, db.Create(&abilities).Error)
+	messagesBody := `{"model":"messages-alias","max_tokens":10,"messages":[{"role":"user","content":"hello"}]}`
 	videoBody := `{"model":"alias","stream":true,"messages":[{"role":"user","content":[{"type":"video_url","video_url":{"url":"https://example.test/secret.mp4"}}]}]}`
 	for _, cached := range []bool{false, true} {
 		common.MemoryCacheEnabled = cached
@@ -57,6 +75,9 @@ func TestDistributeInputCapabilityPreservesScopeAndBody(t *testing.T) {
 			allowed                          []int
 			selected                         int
 		}{
+			{"messages skips all legacy adapters", "/v1/messages", messagesBody, "", "", nil, 1},
+			{"messages respects whitelist", "/v1/messages", messagesBody, "unsupported_endpoint", "", legacyIDs, 0},
+			{"messages pinned rejects", "/v1/messages", messagesBody, "unsupported_endpoint", "10", nil, 0},
 			{"lower priority compatible", "/v1/chat/completions", videoBody, "", "", nil, 2},
 			{"text highest priority", "/v1/chat/completions", `{"model":"alias","messages":[{"role":"user","content":"video_url"}]}`, "", "", nil, 1},
 			{"whitelist rejects without expanding", "/v1/chat/completions", videoBody, "unsupported_video_input", "", []int{1}, 0},
@@ -92,11 +113,21 @@ func TestDistributeInputCapabilityPreservesScopeAndBody(t *testing.T) {
 					body, err := storage.Bytes()
 					require.NoError(t, err)
 					require.Equal(t, tc.body, string(body))
-					candidates, group, err := service.CacheGetSatisfiedChannelCandidates(&service.RetryParam{Ctx: c, ModelName: "alias", TokenGroup: "public", AllowedChannels: tc.allowed})
+					candidates, group, err := service.CacheGetSatisfiedChannelCandidates(&service.RetryParam{Ctx: c, ModelName: c.GetString("original_model"), TokenGroup: "public", AllowedChannels: tc.allowed})
 					require.NoError(t, err)
 					require.Equal(t, "public", group)
+					require.NotEmpty(t, candidates)
 					for _, ch := range candidates {
 						require.Equal(t, tc.selected, ch.Id)
+					}
+					if tc.path == "/v1/messages" {
+						// A later search restricted to an out-of-group ID must
+						// not inherit the first search's legacy adapter rejection.
+						probe := &service.RetryParam{Ctx: c, ModelName: "messages-alias", TokenGroup: "public", AllowedChannels: []int{3}}
+						channels, _, err := service.CacheGetSatisfiedChannelCandidates(probe)
+						require.NoError(t, err)
+						require.Empty(t, channels)
+						require.Nil(t, service.InputCapabilitySelectionError(c))
 					}
 					c.Status(204)
 				})
@@ -112,6 +143,10 @@ func TestDistributeInputCapabilityPreservesScopeAndBody(t *testing.T) {
 					require.Equal(t, 400, recorder.Code, recorder.Body.String())
 					require.Contains(t, recorder.Body.String(), `"code":"`+tc.code+`"`)
 					require.NotContains(t, recorder.Body.String(), "secret.mp4")
+					if tc.path == "/v1/messages" {
+						require.Contains(t, recorder.Body.String(), "Claude Messages")
+						require.NotContains(t, recorder.Body.String(), "Responses")
+					}
 				}
 			})
 		}

@@ -110,6 +110,7 @@ func newChatWalletSession(c *gin.Context, info *relaycommon.RelayInfo, full int)
 	session := &BillingSession{relayInfo: info, funding: wallet, preConsumedQuota: int(receipt.Quota), chatReservation: true}
 	// The unrestricted token is usage-only. Count it once at actual settlement,
 	// avoiding a fictitious remaining-token credit when the wallet is refunded.
+	defer session.refundOnPanic(c)
 	session.syncRelayInfo()
 	logger.LogInfo(c, fmt.Sprintf("用户 %d 同步聊天首笔预留 %s，原始预估 %s", info.UserId, logger.FormatQuota(session.preConsumedQuota), logger.FormatQuota(full)))
 	return session, nil

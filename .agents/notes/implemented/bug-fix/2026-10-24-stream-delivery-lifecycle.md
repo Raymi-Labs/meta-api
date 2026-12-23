@@ -42,6 +42,8 @@ DeepSeek 官方 Messages 精确历史思考拒绝的纯保活补救由[独立例
 
 ## Consequences
 
+保活后或完成交付后发生同步异常时的响应与退款边界见[Messages 渠道兼容性与中继异常收尾](2026-12-23-relay-adapter-panic.md)。
+
 不再因完成后等待上游 EOF 而把成功误判为取消，也不再丢弃可观察的写错和让 worker 在 Gin context 回收后继续写。代价是逐行读取/处理握手、写预算状态及心跳交接增加少量同步；主动访问响应头会暂停保活，长准备若新增响应头访问须检查恢复位置。
 
 写入成功只能证明服务端可观察的交付，不代表客户端实际消费。Gin 隐藏且没有产生 context 取消的底层 flush-only 错误仍不可观察；flush 时取消采取保守失败，即使客户端可能已得到数据。不得通过绕过包装或二次 flush 猜测。字节预算依赖 net/http deadline 支持，第三方包装若不暴露 Unwrap 不会获得底层 deadline；自定义 Body.Close 必须能终止阻塞 Read。本轮不新增全局总超时、数据库或生产配置，不进行真实供应商、MySQL/PostgreSQL 部署或生产性能验收。

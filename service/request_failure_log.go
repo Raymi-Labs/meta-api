@@ -141,6 +141,11 @@ func AppendRequestAdjustmentAttempt(c *gin.Context, channel types.ChannelError, 
 }
 
 func describeRequestFailure(err *types.NewAPIError, upstream bool) (category, reason, hint string) {
+	// Prior attempts can be upstream failures. Only our own recovery sentinel
+	// identifies a local panic, never a provider-supplied code or message.
+	if IsRelayPanicError(err) {
+		return model.LocalFailureCategory, model.LocalFailureReason, model.LocalFailureHint
+	}
 	if err.IsThinkingSignatureRejection() {
 		return "thinking_signature", types.ThinkingSignatureMessage, "请勿原样重发同一段历史；如需排查，请提供本站请求 ID。"
 	}

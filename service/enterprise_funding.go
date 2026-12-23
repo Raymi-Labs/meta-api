@@ -124,6 +124,7 @@ func newEnterpriseSession(c *gin.Context, info *relaycommon.RelayInfo, quota int
 		chatReservation:  bounded,
 	}
 	// 企业令牌是无限额令牌，令牌表只在结算时记一次真实用量，这里不预扣。
+	defer session.refundOnPanic(c)
 	session.syncRelayInfo()
 	logger.LogInfo(c, fmt.Sprintf("企业 %d 成员 %d 预留 %s，原始预估 %s", info.EnterpriseId, info.EnterpriseMemberId,
 		logger.FormatQuota(session.preConsumedQuota), logger.FormatQuota(quota)))

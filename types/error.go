@@ -52,6 +52,7 @@ const (
 	ErrorCodeInvalidApiType                    ErrorCode = "invalid_api_type"
 	ErrorCodeJsonMarshalFailed                 ErrorCode = "json_marshal_failed"
 	ErrorCodeDoRequestFailed                   ErrorCode = "do_request_failed"
+	ErrorCodeRelayPanic                        ErrorCode = "new_api_panic"
 	ErrorCodeRetryBudgetExceeded               ErrorCode = "retry_budget_exceeded"
 	ErrorCodeClientCanceled                    ErrorCode = "client_canceled"
 	ErrorCodeGetChannelFailed                  ErrorCode = "get_channel_failed"

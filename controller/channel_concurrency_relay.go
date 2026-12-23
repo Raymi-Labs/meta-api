@@ -342,10 +342,13 @@ func getChannelCapacityCandidates(
 		if _, specific := c.Get("specific_channel_id"); specific {
 			channelID := c.GetInt("channel_id")
 			if !containsChannelID(retryParam.ExcludeChannels, channelID) {
-				if selected, err := model.CacheGetChannel(channelID); err == nil && selected != nil &&
-					!service.IsChannelRateLimitCoolingDown(selected) &&
-					!service.IsChannelModelCircuitOpen(selected, retryParam.ModelName) {
-					return []*model.Channel{selected}, "", nil
+				if selected, err := model.CacheGetChannel(channelID); err == nil && selected != nil {
+					if capabilityErr := service.ChannelInputCapabilityError(c, selected, retryParam.ModelName); capabilityErr != nil {
+						return nil, "", capabilityErr
+					}
+					if !service.IsChannelRateLimitCoolingDown(selected) && !service.IsChannelModelCircuitOpen(selected, retryParam.ModelName) {
+						return []*model.Channel{selected}, "", nil
+					}
 				}
 			}
 		}
@@ -360,6 +363,9 @@ func getChannelCapacityCandidates(
 		)
 	}
 	if len(channels) == 0 {
+		if capabilityErr := service.InputCapabilitySelectionError(c); capabilityErr != nil {
+			return nil, selectGroup, capabilityErr
+		}
 		// No eligible channel is temporary unavailability; lookup failures above stay 500.
 		return nil, selectGroup, types.NewErrorWithStatusCode(
 			fmt.Errorf("分组 %s 下模型 %s 的可用渠道不存在（capacity）", selectGroup, info.OriginModelName),

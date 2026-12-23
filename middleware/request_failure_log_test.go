@@ -117,3 +117,65 @@ func TestRequestFailureMiddlewareRecordsAuthenticatedEarlyRejections(t *testing.
 		})
 	}
 }
+
+func TestRequestFailureMiddlewareRelayPanic(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		userID    int
+		committed bool
+	}{
+		{"before_distribution", 42, false},
+		{"committed", 42, true},
+		{"anonymous", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := setupRequestFailureLogDB(t)
+			r := gin.New()
+			r.Use(RequestFailureLog(), RouteTag("relay"))
+			r.POST("/v1/messages", func(c *gin.Context) {
+				c.Set("id", tc.userID)
+				c.Set("channel_id", 930001)
+				c.Set(common.RequestIdKey, "test-early-recovery")
+				if tc.committed {
+					c.String(http.StatusOK, "committed")
+				}
+				panic("private panic details")
+			})
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/messages", nil))
+			if tc.committed {
+				require.Equal(t, 200, w.Code)
+				require.Equal(t, "committed", w.Body.String())
+			} else {
+				require.Equal(t, 500, w.Code)
+				require.Contains(t, w.Body.String(), "test-early-recovery")
+				require.Contains(t, w.Body.String(), "new_api_panic")
+			}
+			require.NotContains(t, w.Body.String(), "private panic details")
+			var rows []model.Log
+			require.NoError(t, db.Find(&rows).Error)
+			if tc.userID == 0 {
+				require.Empty(t, rows)
+				return
+			}
+			require.Len(t, rows, 1)
+			require.Zero(t, rows[0].ChannelId)
+			require.NotContains(t, rows[0].Content+rows[0].Other, "private panic details")
+			var detail map[string]any
+			require.NoError(t, common.UnmarshalJsonStr(rows[0].Other, &detail))
+			require.Equal(t, model.LocalFailureCategory, detail["failure_category"])
+			require.Equal(t, "new_api_panic", detail["error_code"])
+			require.EqualValues(t, w.Code, detail["http_status"])
+			require.EqualValues(t, 500, detail["status_code"])
+		})
+	}
+}
+
+func TestRequestFailureMiddlewarePreservesNonRelayRecovery(t *testing.T) {
+	r := gin.New()
+	r.Use(RequestFailureLog(), RouteTag("api"))
+	r.GET("/api", func(c *gin.Context) { panic("dashboard panic") })
+	require.PanicsWithValue(t, "dashboard panic", func() {
+		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api", nil))
+	})
+}

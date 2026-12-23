@@ -110,9 +110,14 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			if !shouldWriteRelayErrorResponse(c) {
 				return
 			}
+			committed := !relayFormat.IsWebSocket() && c.Writer.Written()
+			streaming := committed && strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream")
+			if service.IsRelayPanicError(newAPIError) &&
+				((committed && !streaming) || relayInfo.StreamStatus.HasDeliveredCompletion() || c.Request.Context().Err() != nil) {
+				return
+			}
 			clientError := service.ClientRelayError(relayInfo, newAPIError, requestId)
-			if !relayFormat.IsWebSocket() && c.Writer.Written() &&
-				strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
+			if streaming {
 				stalled := relayInfo != nil && relayInfo.StreamStatus != nil && relayInfo.StreamStatus.EndReason == relaycommon.StreamEndReasonTimeout
 				writeRelayStreamError(c, relayFormat, clientError, stalled || omitChatDone)
 				return
@@ -182,6 +187,35 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		// Record synchronously so a retry/continuation cannot mutate the sampled
 		// relay state and partial billing cannot create a second success sample.
 		perfmetrics.RecordRelaySample(relayInfo, success, relayInfo.PerformanceOutputTokens)
+	}()
+
+	// Recover before outcome/health sampling and the final response. An
+	// interrupted retry may still have the previous attempt's error assigned.
+	billingReady := false
+	defer func() {
+		if recover() != nil {
+			newAPIError = service.NewRelayPanicError(c)
+			omitChatDone = true
+			if relayInfo.Billing != nil {
+				relayInfo.Billing.Refund(c)
+			}
+			return
+		}
+		if billingReady && newAPIError != nil {
+			newAPIError = service.NormalizeContentSafetyPolicyError(newAPIError)
+			newAPIError = service.NormalizeViolationFeeError(newAPIError)
+			// Keep the enterprise reservation open until the last possible charge
+			// is durable; archive must not slip between refund and a late fee.
+			if relayInfo.EnterpriseId > 0 {
+				service.ChargeViolationFeeIfNeeded(c, relayInfo, newAPIError)
+			}
+			if relayInfo.Billing != nil {
+				relayInfo.Billing.Refund(c)
+			}
+			if relayInfo.EnterpriseId <= 0 {
+				service.ChargeViolationFeeIfNeeded(c, relayInfo, newAPIError)
+			}
+		}
 	}()
 
 	if budgetErr := relay.ValidateSelectedChatBudget(c, relayInfo); budgetErr != nil {
@@ -268,7 +302,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	_, isImageRequest := request.(*dto.ImageRequest)
 	if isImageRequest {
 		// ImageHelper reserves the validated outbound quantity after conversion
-		// and overrides, before each attempt. The refund defer below still owns it.
+		// and overrides, before each attempt. The refund defer above still owns it.
 	} else if priceData.FreeModel && relayInfo.EnterpriseId <= 0 {
 		// 企业请求即使免费也要建 0 额预留：额度为负的成员不能继续调用，且每个企业请求都有可对账的记录。
 		logger.LogInfo(c, fmt.Sprintf("模型 %s 免费，跳过预扣费", relayInfo.OriginModelName))
@@ -279,24 +313,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 	}
 
-	defer func() {
-		// Only return quota if downstream failed and quota was actually pre-consumed
-		if newAPIError != nil {
-			newAPIError = service.NormalizeContentSafetyPolicyError(newAPIError)
-			newAPIError = service.NormalizeViolationFeeError(newAPIError)
-			// Keep the enterprise reservation open until the last possible charge
-			// is durable; archive must not slip between refund and a late fee.
-			if relayInfo.EnterpriseId > 0 {
-				service.ChargeViolationFeeIfNeeded(c, relayInfo, newAPIError)
-			}
-			if relayInfo.Billing != nil {
-				relayInfo.Billing.Refund(c)
-			}
-			if relayInfo.EnterpriseId <= 0 {
-				service.ChargeViolationFeeIfNeeded(c, relayInfo, newAPIError)
-			}
-		}
-	}()
+	billingReady = true
 
 	retryParam := &service.RetryParam{
 		Ctx:             c,
@@ -364,10 +381,6 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			break
 		}
 
-		// Shadow routing sees the same permitted candidates before this attempt
-		// changes retry exclusions. Observation only; the selection stands.
-		routeTracker.begin(retryParam, channel, relayInfo)
-
 		// 用闭包包裹本轮上游调用的完整生命周期，确保渠道并发名额 releaseSlot 无论走哪条
 		// 退出路径都释放一次，且在每轮迭代结束即释放（避免 for 循环内 defer 堆积到函数返回）。
 		// addUsedChannel 也置于 defer releaseSlot 之后，保证 acquire 成功到 defer 注册之间
@@ -377,6 +390,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			if releaseSlot != nil {
 				defer releaseSlot()
 			}
+			// Shadow routing sees the same permitted candidates before this attempt
+			// changes retry exclusions. Observation only; the selection stands.
+			routeTracker.begin(retryParam, channel, relayInfo)
+
 			if len(c.GetStringSlice("use_channel")) == 0 {
 				service.ReconcilePreselectedAffinity(c, channel.Id)
 			}
@@ -754,7 +771,14 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 			// 不能继续反复返回 Context 中同一个渠道。
 			info.ChannelMeta = &relaycommon.ChannelMeta{}
 		} else if selected, err := model.CacheGetChannel(channelID); err == nil && selected != nil {
-			if service.ChannelInputCapabilityError(c, selected, retryParam.ModelName) != nil || service.IsChannelModelCircuitOpen(selected, retryParam.ModelName) || !service.ChannelAllowsRequestedServiceTier(c, selected, retryParam.ModelName) {
+			if capabilityErr := service.ChannelInputCapabilityError(c, selected, retryParam.ModelName); capabilityErr != nil {
+				if _, fixed := c.Get("specific_channel_id"); fixed {
+					return nil, capabilityErr
+				}
+				// Let the authorized candidate filter see the incompatible
+				// preselection so it can distinguish a protocol error from 503.
+				info.ChannelMeta = &relaycommon.ChannelMeta{}
+			} else if service.IsChannelModelCircuitOpen(selected, retryParam.ModelName) || !service.ChannelAllowsRequestedServiceTier(c, selected, retryParam.ModelName) {
 				retryParam.ExcludeChannels = appendUniqueInt(retryParam.ExcludeChannels, channelID)
 				info.ChannelMeta = &relaycommon.ChannelMeta{}
 			} else if retryParam.RecheckStreamRoute(channelID) {

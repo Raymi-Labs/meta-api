@@ -8,7 +8,9 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
@@ -59,20 +61,42 @@ func ChannelInputCapabilityError(c *gin.Context, ch *model.Channel, requestedMod
 	if constant.IsDeepSeekToolPath(c.Request.URL.Path) && ch.Type != constant.ChannelTypeDeepSeek {
 		return inputCapabilityError("deepseek_tool_channel_required")
 	}
+	path := c.Request.URL.Path
 	switch ch.Type {
+	case constant.ChannelTypeCohere, constant.ChannelTypeBaidu, constant.ChannelTypeMokaAI,
+		constant.ChannelTypePaLM, constant.ChannelTypeTencent, constant.ChannelTypeZhipu,
+		constant.ChannelTypeXunfei, constant.ChannelCloudflare, constant.ChannelTypeJina,
+		constant.ChannelTypeMistral, constant.ChannelTypeDify:
+		if path != "/v1/messages" {
+			return nil
+		}
 	case constant.ChannelTypeAnthropic, constant.ChannelTypeAws, constant.ChannelTypeVertexAi:
+		if path == "/v1/messages" {
+			return nil
+		}
 	default:
 		return nil
 	}
-	if model_setting.GetGlobalSettings().PassThroughRequestEnabled || ch.GetSetting().PassThroughBodyEnabled {
+	if model_setting.GetGlobalSettings().PassThroughRequestEnabled {
 		return nil
 	}
-	path := c.Request.URL.Path
-	if path == "/v1/responses" || path == "/v1/responses/compact" {
-		switch ch.Type {
-		case constant.ChannelTypeAnthropic, constant.ChannelTypeAws, constant.ChannelTypeVertexAi:
-			return inputCapabilityError("unsupported_endpoint")
+	// Preflight must not modify cached channels or persist invalid settings.
+	var settings dto.ChannelSettings
+	if ch.Setting != nil && *ch.Setting != "" && common.UnmarshalJsonStr(*ch.Setting, &settings) != nil {
+		settings = dto.ChannelSettings{}
+	}
+	if settings.PassThroughBodyEnabled {
+		return nil
+	}
+	if path == "/v1/messages" {
+		// Only Cloudflare among these adapters implements the Responses bridge.
+		if ch.Type == constant.ChannelCloudflare && ShouldChatCompletionsUseResponsesWithChannelSetting(settings, ch.Id, ch.Type, requestedModel) {
+			return nil
 		}
+		return relaycommon.NewUnsupportedClaudeRequestError()
+	}
+	if path == "/v1/responses" || path == "/v1/responses/compact" {
+		return inputCapabilityError("unsupported_endpoint")
 	}
 	if !isChatInputPath(path) || !c.GetBool(requestHasVideoURLKey) {
 		return nil
@@ -100,9 +124,13 @@ func inputCapabilityError(code string) *types.NewAPIError {
 
 // Applied after authorization and other availability filters, before priorities.
 func inputCapabilityFilter(c *gin.Context, modelName string) model.ChannelFilter {
+	// A retry or capacity probe may search a different set of allowed channels.
+	if InputCapabilitySelectionError(c) != nil {
+		c.Set(inputCapabilityRejectionKey, nil)
+	}
 	return func(ch *model.Channel) bool {
 		if err := ChannelInputCapabilityError(c, ch, modelName); err != nil {
-			c.Set(inputCapabilityRejectionKey, string(err.GetErrorCode()))
+			c.Set(inputCapabilityRejectionKey, err)
 			return false
 		}
 		return true
@@ -110,12 +138,12 @@ func inputCapabilityFilter(c *gin.Context, modelName string) model.ChannelFilter
 }
 
 func InputCapabilitySelectionError(c *gin.Context) *types.NewAPIError {
-	if c != nil {
-		if code := c.GetString(inputCapabilityRejectionKey); code != "" {
-			return inputCapabilityError(code)
-		}
+	if c == nil {
+		return nil
 	}
-	return nil
+	value, _ := c.Get(inputCapabilityRejectionKey)
+	err, _ := value.(*types.NewAPIError)
+	return err
 }
 
 var fileDataParameterRejection = regexp.MustCompile(`^check the request parameter input\[[0-9]+\]\.content\[[0-9]+\]\.file_data\.`)
