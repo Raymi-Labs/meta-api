@@ -193,6 +193,9 @@ func selectResponsesAutoContinueChannelWithExclusion(c *gin.Context, info *relay
 			}
 			service.CommitChannelCandidateSelection(retryParam, selectGroup)
 			info.InitChannelMeta(c)
+			if info.StreamRouteModel != "" && selectGroup != "" {
+				info.StreamRouteGroup = selectGroup
+			}
 			return channel, releaseSlot, true
 		}
 		retryParam.IncreaseRetry()

@@ -37,9 +37,16 @@ func TestRelayPreferredGroupFallback(t *testing.T) {
 		routing                                    string
 		name                                       string
 		on, unavailable, healthy, allFail, limited bool
-		affinity, capacity, avoidPrimary           bool
+		affinity, capacity, avoidPrimary, pressure bool
+		latePressure                               bool
 		retries, primaryCalls, backupCalls, status int
 	}{
+		{name: "late_pressure_sticky", latePressure: true, affinity: true, backupCalls: 1, status: 200},
+		{name: "late_pressure_sticky_capacity", latePressure: true, affinity: true, capacity: true, backupCalls: 1, status: 200},
+		{name: "pressure_sticky", pressure: true, affinity: true, backupCalls: 1, status: 200},
+		{name: "pressure_sticky_capacity", pressure: true, affinity: true, capacity: true, backupCalls: 1, status: 200},
+		{name: "pressure_whitelist_only", pressure: true, limited: true, healthy: true, primaryCalls: 1, status: 200},
+		{name: "pressure_authorized_backup", pressure: true, routing: `{"groups":["primary","backup"]}`, backupCalls: 1, status: 200},
 		{name: "health_retry_primary", routing: `{"groups":["primary","backup"]}`, avoidPrimary: true, healthy: true, allFail: true, retries: 1, primaryCalls: 1, backupCalls: 1, status: 200},
 		{name: "health_capacity_retry_primary", routing: `{"groups":["primary","backup"]}`, avoidPrimary: true, healthy: true, allFail: true, capacity: true, retries: 1, primaryCalls: 1, backupCalls: 1, status: 200},
 		{name: "health_no_extra_retry", routing: `{"groups":["primary","backup"]}`, avoidPrimary: true, healthy: true, allFail: true, retries: 0, backupCalls: 1, status: 503},
@@ -81,7 +88,7 @@ func TestRelayPreferredGroupFallback(t *testing.T) {
 			concurrency.DefaultRpmLimit = 0
 			if tc.affinity {
 				*affinity = operation_setting.ChannelAffinitySetting{Enabled: true, DefaultTTLSeconds: 60, MaxEntries: 100,
-					Rules: []operation_setting.ChannelAffinityRule{{Name: tc.name, ModelRegex: []string{"^group-fallback-model$"}, IncludeRuleName: true,
+					Rules: []operation_setting.ChannelAffinityRule{{Name: tc.name, ModelRegex: []string{"^group-fallback-model$"}, IncludeRuleName: true, SkipRetryOnFailure: tc.latePressure,
 						KeySources: []operation_setting.ChannelAffinityKeySource{{Type: "context_string", Key: "affinity_fixture"}}}}}
 			}
 			t.Cleanup(func() {
@@ -158,17 +165,29 @@ func TestRelayPreferredGroupFallback(t *testing.T) {
 				require.NoError(t, db.Create(ch).Error)
 				require.NoError(t, db.Create(&model.Ability{Group: group, Model: "group-fallback-model", ChannelId: ch.Id, Enabled: status == common.ChannelStatusEnabled, Priority: &priority, Weight: 1}).Error)
 			}
-			if tc.avoidPrimary {
+			markStalled := func() {
+				for range 3 {
+					t.Cleanup(routeinsight.MarkStreamStalled(998603, "group-fallback-model", "primary"))
+				}
+			}
+			if tc.avoidPrimary || tc.pressure || tc.latePressure {
 				common.MemoryCacheEnabled = true
 				model.InitChannelCache()
 				cfg := config.GlobalConfig.Get("route_routing_setting").(*operation_setting.RouteRoutingSetting)
 				old := *cfg
 				t.Cleanup(func() { *cfg = old })
 				cfg.HealthRoutingEnabled, cfg.ProbePercent = true, 0
-				t.Cleanup(routeinsight.SetHealthForTesting(routeinsight.HealthEntry{
-					ChannelID: 998603, Model: "group-fallback-model",
-					Health: routeinsight.RouteHealth{Status: routeinsight.StatusUnhealthy},
-				}))
+				if tc.pressure || tc.latePressure {
+					t.Cleanup(routeinsight.SetHealthForTesting())
+					if tc.pressure {
+						markStalled()
+					}
+				} else {
+					t.Cleanup(routeinsight.SetHealthForTesting(routeinsight.HealthEntry{
+						ChannelID: 998603, Model: "group-fallback-model",
+						Health: routeinsight.RouteHealth{Status: routeinsight.StatusUnhealthy},
+					}))
+				}
 			}
 			if tc.name == "scoped_model_to_backup" {
 				require.NoError(t, db.Create(&model.Ability{Group: "primary", Model: "group-other-model", ChannelId: 998603, Enabled: true, Priority: common.GetPointer(int64(1)), Weight: 1}).Error)
@@ -188,7 +207,20 @@ func TestRelayPreferredGroupFallback(t *testing.T) {
 					require.False(t, found)
 					service.RecordChannelAffinity(c, 998603)
 				}
-			}, middleware.Distribute(), func(c *gin.Context) { Relay(c, types.RelayFormatOpenAI) })
+			}, middleware.Distribute(), func(c *gin.Context) {
+				if tc.latePressure {
+					require.Equal(t, 998603, c.GetInt("channel_id"))
+					require.True(t, service.ShouldSkipRetryAfterChannelAffinityFailure(c))
+					markStalled()
+				}
+				Relay(c, types.RelayFormatOpenAI)
+				if tc.latePressure {
+					require.False(t, service.ShouldSkipRetryAfterChannelAffinityFailure(c))
+					admin := map[string]interface{}{}
+					service.AppendChannelAffinityAdminInfo(c, admin)
+					require.NotContains(t, admin, "channel_affinity")
+				}
+			})
 			w := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"group-fallback-model","messages":[{"role":"user","content":"OK"}]}`))
 			req.Header.Set("Content-Type", "application/json")

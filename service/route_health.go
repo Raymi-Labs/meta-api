@@ -117,10 +117,13 @@ func routeHealthAvoidSet(param *RetryParam, base []model.ChannelFilter) map[int]
 		}
 		remaining[index] = len(channels)
 		for _, channel := range channels {
-			groupsOf[channel.Id] = append(groupsOf[channel.Id], index)
-			if routeinsight.Health(channel.Id, param.ModelName).Status == routeinsight.StatusUnhealthy {
+			// A live signal can change between groups. Use one observation per
+			// channel so a shared candidate cannot be both healthy and skipped.
+			if len(groupsOf[channel.Id]) == 0 && routeinsight.Health(channel.Id, param.ModelName).Status == routeinsight.StatusUnhealthy {
 				unhealthy[channel.Id] = true
-			} else {
+			}
+			groupsOf[channel.Id] = append(groupsOf[channel.Id], index)
+			if !unhealthy[channel.Id] {
 				healthyCount[index]++
 			}
 		}
@@ -173,4 +176,23 @@ func RouteHealthAvoids(c *gin.Context, modelName string, channelID int) bool {
 	}
 	health := routeinsight.Health(channelID, modelName)
 	return health.Status == routeinsight.StatusUnhealthy && health.Reason != routeinsight.ReasonSlowTTFT
+}
+
+// RecheckStreamRoute catches a new warning while a preselected request is
+// preparing or queued. Reuse the ordinary probe draw and fallback rules,
+// without marking a group as visited or excluding the only available route.
+func (p *RetryParam) RecheckStreamRoute(channelID int) bool {
+	if p == nil || p.Ctx == nil || !healthRoutingActive() {
+		return false
+	}
+	if _, fixed := p.Ctx.Get("specific_channel_id"); fixed {
+		return false
+	}
+	h := routeinsight.Health(channelID, p.ModelName)
+	if h.Reason != routeinsight.ReasonStreamStallPressure && h.Reason != routeinsight.ReasonStreamTimeoutBurst {
+		return false
+	}
+	check := *p
+	check.healthSkipped = nil
+	return routeHealthAvoidSet(&check, buildBaseChannelSelectionFilters(&check))[channelID]
 }

@@ -61,6 +61,20 @@ func ChannelReports(ctx context.Context, now time.Time, minutes int, modelName s
 			row.UnknownFailureCount, row.UserErrorCount, row.ClientCanceledCount, row.LocalDeliveryCount,
 			decodeHistogram(row.TTFTHistogram), decodeHistogram(row.DurationHistogram))
 	}
+	if snapshotFresh(snapshotAt.Load()) {
+		for route, groups := range liveStreamRoutes() {
+			if modelName != "" && modelName != route.model {
+				continue
+			}
+			for _, group := range groups {
+				k := key{route.channelID, group, route.model}
+				if windows[k] == nil {
+					w := newWindow()
+					windows[k] = &w
+				}
+			}
+		}
+	}
 	reports := make([]ChannelReport, 0, len(windows))
 	for k, w := range windows {
 		current := Health(k.channelID, k.model)

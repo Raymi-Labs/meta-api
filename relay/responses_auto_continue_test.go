@@ -55,16 +55,20 @@ func TestSelectResponsesAutoContinueChannelAllowsSameTagSibling(t *testing.T) {
 
 	recorder := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(recorder)
-	channel, releaseSlot, ok := selectResponsesAutoContinueChannel(ctx, &relaycommon.RelayInfo{
-		TokenGroup:      "vip",
-		OriginModelName: "gpt-5.6-sol",
-	}, 1)
+	info := &relaycommon.RelayInfo{
+		TokenGroup: "vip", OriginModelName: "gpt-5.6-sol",
+		StreamRouteModel: "gpt-5.6-sol", StreamRouteGroup: "previous",
+	}
+	channel, releaseSlot, ok := selectResponsesAutoContinueChannel(ctx, info, 1)
 	if releaseSlot != nil {
 		defer releaseSlot()
 	}
 	if !ok || channel == nil || channel.Id != 2 {
 		t.Fatalf("expected same-tag sibling channel 2, got %#v", channel)
 	}
+	require.Equal(t, 2, info.ChannelId)
+	require.Equal(t, "vip", info.StreamRouteGroup)
+	require.Equal(t, "gpt-5.6-sol", info.StreamRouteModel)
 }
 
 func TestSelectResponsesAutoContinueChannelSkipsFullCandidate(t *testing.T) {

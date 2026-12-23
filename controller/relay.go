@@ -344,7 +344,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 		// Shadow routing sees the same permitted candidates before this attempt
 		// changes retry exclusions. Observation only; the selection stands.
-		routeTracker.begin(retryParam, channel, relayInfo.UsingGroup)
+		routeTracker.begin(retryParam, channel, relayInfo)
 
 		// 用闭包包裹本轮上游调用的完整生命周期，确保渠道并发名额 releaseSlot 无论走哪条
 		// 退出路径都释放一次，且在每轮迭代结束即释放（避免 for 循环内 defer 堆积到函数返回）。
@@ -354,6 +354,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		func() {
 			if releaseSlot != nil {
 				defer releaseSlot()
+			}
+			if len(c.GetStringSlice("use_channel")) == 0 {
+				service.ReconcilePreselectedAffinity(c, channel.Id)
 			}
 			addUsedChannel(c, channel.Id)
 			bodyStorage, bodyErr := common.GetBodyStorage(c)
@@ -712,6 +715,8 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		} else if selected, err := model.CacheGetChannel(channelID); err == nil && selected != nil {
 			if service.ChannelInputCapabilityError(c, selected, retryParam.ModelName) != nil || service.IsChannelModelCircuitOpen(selected, retryParam.ModelName) || !service.ChannelAllowsRequestedServiceTier(c, selected, retryParam.ModelName) {
 				retryParam.ExcludeChannels = appendUniqueInt(retryParam.ExcludeChannels, channelID)
+				info.ChannelMeta = &relaycommon.ChannelMeta{}
+			} else if retryParam.RecheckStreamRoute(channelID) {
 				info.ChannelMeta = &relaycommon.ChannelMeta{}
 			} else {
 				return selected, nil

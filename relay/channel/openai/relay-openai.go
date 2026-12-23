@@ -196,6 +196,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	helper.StreamScannerWithOptions(c, resp, info, helper.StreamScannerOptions{
 		FirstOutput:     hasOpenAIStreamOutput,
 		EffectiveOutput: hasOpenAIStreamProgress,
+		Completed:       func() bool { return completed },
 	}, func(data string) bool {
 		if !immediate && lastStreamData != "" {
 			err := HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent)

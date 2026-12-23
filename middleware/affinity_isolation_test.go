@@ -89,6 +89,101 @@ func newAffinityRequestContext(session string, modelName string) *gin.Context {
 	return c
 }
 
+func TestAffinityClaudeSessionMissingSkipsOnlyAccountFallback(t *testing.T) {
+	setupAffinityIsolationPool(t)
+	const opus = "claude-opus-5-5"
+	affinity := operation_setting.GetChannelAffinitySetting()
+	session := operation_setting.ChannelAffinityKeySource{Type: "gjson", Path: "metadata.user_id"}
+	account := operation_setting.ChannelAffinityKeySource{Type: "context_int", Key: "id"}
+	custom := operation_setting.ChannelAffinityKeySource{Type: "context_string", Key: "session_key"}
+	rule := affinity.Rules[0]
+	rule.ModelRegex = []string{"^claude-.*$", "^other$"}
+	rule.KeySources = []operation_setting.ChannelAffinityKeySource{session, account}
+	affinity.Rules = []operation_setting.ChannelAffinityRule{rule}
+	request := func(modelName, metadata string) *gin.Context {
+		c := newAffinityRequestContext("explicit-session", modelName)
+		common.SetContextKey(c, constant.ContextKeyUserId, 42)
+		if metadata != "" {
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(metadata))
+		}
+		t.Cleanup(func() { common.CleanupBodyStorage(c) })
+		return c
+	}
+	setRouting := func(enabled string) {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+			"route_routing_setting.health_routing_enabled": enabled,
+			"route_routing_setting.probe_percent":          "0",
+		}))
+	}
+	checkBinding := func(c *gin.Context, name string, want int) {
+		t.Helper()
+		id, found := service.GetPreferredChannelByAffinity(c, name, "enterprise")
+		require.True(t, found)
+		require.Equal(t, want, id)
+	}
+
+	// Simulate an account binding left behind before smart routing was enabled.
+	setRouting("false")
+	seed := request(opus, "")
+	_, found := service.GetPreferredChannelByAffinity(seed, opus, "enterprise")
+	require.False(t, found)
+	service.RecordChannelAffinity(seed, 90101)
+	setRouting("true")
+	checkBinding(request(opus, ""), opus, 90101) // No fresh snapshot yet.
+
+	// Slow TTFT steers new traffic to #90102, but preserves genuine affinity.
+	t.Cleanup(routeinsight.SetHealthForTesting(
+		routeinsight.HealthEntry{ChannelID: 90101, Model: opus, Health: routeinsight.RouteHealth{Status: routeinsight.StatusUnhealthy, Reason: routeinsight.ReasonSlowTTFT}},
+		routeinsight.HealthEntry{ChannelID: 90102, Model: opus, Health: routeinsight.RouteHealth{Status: routeinsight.StatusHealthy}},
+	))
+	for _, body := range []string{"", `{"metadata":{"user_id":"   "}}`, `{"metadata":{"user_id":null}}`, `{"metadata":{"user_id":{}}}`} {
+		c := request(opus, body)
+		ch, group, err := selectChannelForRequest(c, opus, "enterprise", "", nil)
+		require.Nil(t, err)
+		require.Equal(t, "enterprise", group)
+		require.Equal(t, 90102, ch.Id)
+		_, _, sticky := ResolveAffinityChannelForRelay(c, opus, group, nil)
+		require.False(t, sticky)
+		_, hasKey := service.GetChannelAffinityStatsContext(c)
+		require.False(t, hasKey)
+		service.RecordChannelAffinity(c, ch.Id)
+		service.ReleaseChannelAffinityOnFailure(c, 90101)
+	}
+	setRouting("false")
+	checkBinding(request(opus, ""), opus, 90101) // Old binding neither overwritten nor deleted.
+	setRouting("true")
+	checkBinding(request("other", ""), "other", 90101)
+
+	const sessionBody = `{"metadata":{"user_id":"conversation-1"}}`
+	realSession := request(opus, sessionBody)
+	_, found = service.GetPreferredChannelByAffinity(realSession, opus, "enterprise")
+	require.False(t, found)
+	service.RecordChannelAffinity(realSession, 90101)
+	ch, _, sticky := ResolveAffinityChannelForRelay(request(opus, sessionBody), opus, "enterprise", nil)
+	require.True(t, sticky)
+	require.Equal(t, 90101, ch.Id)
+
+	// Other explicit sources in the same rule and subsequent rules still work.
+	affinity.Rules[0].KeySources = []operation_setting.ChannelAffinityKeySource{session, account, custom}
+	extra := request(opus, "")
+	_, found = service.GetPreferredChannelByAffinity(extra, opus, "enterprise")
+	require.False(t, found)
+	service.RecordChannelAffinity(extra, 90102)
+	checkBinding(request(opus, ""), opus, 90102)
+	primary := rule
+	primary.KeySources = []operation_setting.ChannelAffinityKeySource{account, session}
+	affinity.Rules = []operation_setting.ChannelAffinityRule{primary}
+	checkBinding(request(opus, ""), opus, 90101)
+	primary.Name = "explicit-account-rule"
+	affinity.Rules = []operation_setting.ChannelAffinityRule{rule, primary}
+	next := request(opus, "")
+	_, found = service.GetPreferredChannelByAffinity(next, opus, "enterprise")
+	require.False(t, found)
+	stats, ok := service.GetChannelAffinityStatsContext(next)
+	require.True(t, ok)
+	require.Equal(t, primary.Name, stats.RuleName)
+}
+
 func TestAffinityCrossModelDoesNotOverwritePrimaryAndSticksModelScope(t *testing.T) {
 	db := setupAffinityIsolationPool(t)
 

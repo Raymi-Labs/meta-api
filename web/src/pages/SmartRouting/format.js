@@ -65,10 +65,12 @@ export function routingNotice(t, data) {
     };
   if (data.snapshot_failing)
     return {
+      active: true,
       type: 'warning',
       description: t('智能路由仍在生效。健康快照刷新失败，暂用上次有效快照。'),
     };
   return {
+    active: true,
     type: 'success',
     description: t(
       '智能路由已生效。有可用替代时会避开不健康线路，影子决策继续记录对照。',
@@ -92,6 +94,8 @@ export const routeReasonLabel = (t, reason) =>
   ({
     low_success_rate: t('成功率低'),
     recent_failure_burst: t('近期集中失败'),
+    stream_stall_pressure: t('多条流同时停滞'),
+    stream_timeout_burst: t('流式超时频发'),
     slow_ttft: t('首字过慢'),
     insufficient_samples: t('样本不足'),
   })[reason];
@@ -112,6 +116,24 @@ export function formatRateBasis(t, basis) {
 export const STREAM_STALL_TIMEOUT_DEFAULT = 180;
 export const STREAM_STALL_TIMEOUT_MIN = 30;
 export const STREAM_STALL_TIMEOUT_MAX = 600;
+
+// The scanner can warn only when the 30-second check precedes its timeout.
+export function streamAvoidanceHint(t, timeoutSeconds) {
+  const hints = [t('本实例按渠道和模型分别判断。')];
+  if (timeoutSeconds > 30) {
+    hints.push(
+      t(
+        '若至少 3 条流在同一段 30 秒内都没有有效输出，新请求优先走其他可用渠道。',
+      ),
+    );
+  }
+  hints.push(
+    t(
+      '若 30 秒内发生至少 2 次流式超时，新请求将避让该线路 60 秒。超时和重试规则不变。',
+    ),
+  );
+  return hints.join(' ');
+}
 
 // Mirrors the server: <=0 disables, otherwise clamp to 30–600 seconds.
 // Empty or non-numeric input keeps `fallback` (the saved value).

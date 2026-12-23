@@ -62,6 +62,7 @@ func RecordAttempt(a Attempt) {
 		return
 	}
 	start()
+	recordStreamTimeout(a)
 	attempts.record(a)
 }
 
@@ -88,12 +89,17 @@ func Health(channelID int, modelName string) RouteHealth {
 	if !snapshotFresh(snapshotAt.Load()) {
 		return RouteHealth{Status: StatusUnknown, Reason: "stale_snapshot"}
 	}
+	k := routeKey{channelID: channelID, model: modelName}
 	snapshotMu.RLock()
-	defer snapshotMu.RUnlock()
-	if h, ok := snapshot[routeKey{channelID: channelID, model: modelName}]; ok {
-		return h
+	h, ok := snapshot[k]
+	snapshotMu.RUnlock()
+	if !ok {
+		h = RouteHealth{Status: StatusUnknown, Reason: "no_samples"}
 	}
-	return RouteHealth{Status: StatusUnknown, Reason: "no_samples"}
+	if reason := streamReason(k); reason != "" {
+		h.Status, h.Reason, h.RateBasis = StatusUnhealthy, reason, nil
+	}
+	return h
 }
 
 type UnhealthyRoute struct {
@@ -110,10 +116,17 @@ func UnhealthyRoutes() ([]UnhealthyRoute, bool) {
 	if !snapshotFresh(snapshotAt.Load()) {
 		return nil, false
 	}
+	keys := liveStreamRoutes()
 	snapshotMu.RLock()
-	defer snapshotMu.RUnlock()
-	routes := make([]UnhealthyRoute, 0)
 	for key, health := range snapshot {
+		if health.Status == StatusUnhealthy {
+			keys[key] = nil
+		}
+	}
+	snapshotMu.RUnlock()
+	routes := make([]UnhealthyRoute, 0, len(keys))
+	for key := range keys {
+		health := Health(key.channelID, key.model)
 		if health.Status == StatusUnhealthy {
 			routes = append(routes, UnhealthyRoute{ChannelID: key.channelID, Model: key.model, Reason: health.Reason, RateBasis: health.RateBasis})
 		}
@@ -269,6 +282,7 @@ func run() {
 				cancel()
 			}
 		case now := <-snapshotTicker.C:
+			pruneStreamPressure(now)
 			refresh(now)
 		}
 	}

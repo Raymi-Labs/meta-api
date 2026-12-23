@@ -64,6 +64,9 @@ func GetStreamPingConfig(info *relaycommon.RelayInfo) (bool, time.Duration) {
 type StreamScannerOptions struct {
 	FirstOutput     func(string) bool
 	EffectiveOutput func(string) bool
+	// A Chat finish_reason can precede usage and [DONE] by an arbitrary
+	// interval. Stop routing warnings while waiting for that metadata.
+	Completed func() bool
 }
 
 type scannedStreamLine struct {
@@ -185,6 +188,12 @@ func StreamScannerWithOptions(c *gin.Context, resp *http.Response, info *relayco
 		}
 	}()
 
+	var watch streamWatch
+	if info != nil && !info.IsChannelTest {
+		watch = watchStream(info, stallTimeout)
+		defer watch.stop()
+	}
+
 	// Cancellation can race a timer tick or EOF when the peer disconnects.
 	endUnlessCanceled := func(reason relaycommon.StreamEndReason) {
 		if err := c.Request.Context().Err(); err != nil {
@@ -209,8 +218,12 @@ func StreamScannerWithOptions(c *gin.Context, resp *http.Response, info *relayco
 		case <-stall:
 			endUnlessCanceled(relaycommon.StreamEndReasonTimeout)
 			return
+		case <-watch.alarm:
+			watch.check()
 		case <-ping:
+			started := time.Now()
 			err := StreamPing(c, info.RelayFormat)
+			watch.excludeHandling(started)
 			if err != nil {
 				status.SetEndReason(relaycommon.StreamEndReasonPingFail, err)
 				return
@@ -257,8 +270,17 @@ func StreamScannerWithOptions(c *gin.Context, resp *http.Response, info *relayco
 			}
 			if stallTimer != nil && options.EffectiveOutput(data) {
 				stallTimer.Reset(stallTimeout)
+				if watch.timer != nil {
+					watch.progress()
+				}
 			}
-			if !dataHandler(data) {
+			started := time.Now()
+			more := dataHandler(data)
+			watch.excludeHandling(started)
+			if watch.timer != nil && options.Completed != nil && options.Completed() {
+				watch.stop()
+			}
+			if !more {
 				if status.HasDeliveredCompletion() {
 					status.SetEndReason(relaycommon.StreamEndReasonDone, nil)
 				} else {

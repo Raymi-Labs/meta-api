@@ -134,7 +134,7 @@ func selectChannelWithConcurrency(
 				admission := acquireRelayChannelCapacity(c, channel, info.OriginModelName)
 				if service.VMCapacityEnabled(channel) && channel.GetSetting().UpstreamCapacity.PreferWait() && !admission.Acquired {
 					deadline = capacityDeadline(c, channel, waitTimeout)
-					admission = waitVMChannelCapacity(c, channel, info.OriginModelName, selectGroup, deadline)
+					admission = waitVMChannelCapacity(c, channel, info.OriginModelName, selectGroup, deadline, retryParam)
 					if c.Request.Context().Err() != nil {
 						return nil, nil, buildClientCanceledError(), true
 					}
@@ -250,7 +250,7 @@ func acquireFixedChannelCapacityWithWait(c *gin.Context, channel *model.Channel)
 	setting := operation_setting.GetChannelConcurrencySetting()
 	if service.VMCapacityEnabled(channel) {
 		deadline := capacityDeadline(c, channel, time.Duration(setting.NormalizedWaitTimeoutMs())*time.Millisecond)
-		admission := waitVMChannelCapacity(c, channel, fixedCapacityModel(c), "", deadline)
+		admission := waitVMChannelCapacity(c, channel, fixedCapacityModel(c), "", deadline, nil)
 		if admission.Acquired {
 			return admission.Release, nil
 		}
@@ -511,6 +511,8 @@ func tryStickToAffinityChannel(
 				return nil, nil, affinityStickDegrade
 			}
 			affinityCh = current
+		} else if inWaitQueue && service.RouteHealthAvoids(c, info.OriginModelName, affinityCh.Id) {
+			return nil, nil, affinityStickDegrade
 		}
 		admission := acquireRelayChannelCapacity(c, affinityCh, info.OriginModelName)
 		if admission.Acquired {

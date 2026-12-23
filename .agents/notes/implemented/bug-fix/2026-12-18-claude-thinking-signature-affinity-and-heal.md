@@ -2,6 +2,8 @@
 
 Status: implemented
 
+[并发流停滞避让](../bug-fix/2026-12-23-live-stream-route-pressure.md)收窄 Claude 缺少会话键时的账号回退，保留真实会话及显式账号优先规则。
+
 [回答前的中转和流内拒绝](2026-12-23-claude-initial-signature-rejection.md)扩展第 3 项的入口条件。原有出站历史核验、非空助手内容检查、同请求一次补救和亲和规则继续生效。
 
 ## Problem

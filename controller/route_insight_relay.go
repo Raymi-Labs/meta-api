@@ -29,13 +29,14 @@ func newRouteAttemptTracker(modelName string) *routeAttemptTracker {
 
 // begin must run after selection and before the attempt mutates retry
 // exclusions, so the shadow sees the same candidate set production saw.
-func (t *routeAttemptTracker) begin(retryParam *service.RetryParam, channel *model.Channel, group string) {
+func (t *routeAttemptTracker) begin(retryParam *service.RetryParam, channel *model.Channel, info *relaycommon.RelayInfo) {
 	if t == nil || channel == nil {
 		return
 	}
+	info.StreamRouteModel, info.StreamRouteGroup = t.model, info.UsingGroup
 	t.start = time.Now()
 	t.shadow, t.actual = nil, nil
-	actual := service.RouteShadowCandidate(channel, group, -1)
+	actual := service.RouteShadowCandidate(channel, info.UsingGroup, -1)
 	t.actual = &actual
 	candidates, ok := service.RouteShadowCandidates(retryParam)
 	if !ok {
@@ -73,6 +74,16 @@ func (t *routeAttemptTracker) finishAttempt(info *relaycommon.RelayInfo, err *ty
 	t.attempts++
 	now := time.Now()
 	attempt := routeinsight.Attempt{ChannelID: t.actual.ChannelID, Group: info.UsingGroup, Model: t.model, Outcome: outcome, At: now}
+	if outcome == routeinsight.OutcomeServiceFailure && !info.IsChannelTest && info.StreamStatus != nil && info.StreamStatus.EndReason == relaycommon.StreamEndReasonTimeout {
+		attempt.StreamTimeout = true
+		// A Responses continuation may have opened its stream on a different channel.
+		if info.ChannelMeta != nil && info.ChannelId > 0 {
+			attempt.ChannelID = info.ChannelId
+		}
+		if info.StreamRouteGroup != "" {
+			attempt.Group = info.StreamRouteGroup
+		}
+	}
 	if outcome == routeinsight.OutcomeSuccess {
 		duration := now.Sub(t.start).Milliseconds()
 		attempt.DurationMs = &duration

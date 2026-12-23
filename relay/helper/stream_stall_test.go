@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	routeinsight "github.com/QuantumNous/new-api/pkg/route_insight"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -66,4 +67,52 @@ func TestStreamStallProgressAndCleanup(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestStreamPressureExcludesDownstreamAndCompletedChat(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		defer routeinsight.SetHealthForTesting()()
+		for range 2 {
+			defer routeinsight.MarkStreamStalled(42, "chat", "group")()
+		}
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequestWithContext(WithStreamStallTimeoutForTesting(t.Context(), 110*time.Second), "POST", "/v1/chat/completions", nil)
+		r, w := io.Pipe()
+		defer w.Close()
+		info := &relaycommon.RelayInfo{DisablePing: true, StreamRouteModel: "chat", StreamRouteGroup: "group", ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 42}}
+		completed := false
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			StreamScannerWithOptions(c, &http.Response{Body: r}, info, StreamScannerOptions{
+				EffectiveOutput: func(d string) bool { return d == "token" },
+				Completed:       func() bool { return completed },
+			}, func(d string) bool {
+				if d == "token" {
+					time.Sleep(31 * time.Second) // downstream write
+				}
+				completed = d == "finish"
+				return true
+			})
+		}()
+		_, err := io.WriteString(w, "data: token\n")
+		require.NoError(t, err)
+		time.Sleep(60 * time.Second)
+		synctest.Wait()
+		require.Equal(t, routeinsight.StatusUnknown, routeinsight.Health(42, "chat").Status)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Equal(t, routeinsight.ReasonStreamStallPressure, routeinsight.Health(42, "chat").Reason)
+		_, err = io.WriteString(w, "data: finish\n")
+		require.NoError(t, err)
+		synctest.Wait()
+		require.Equal(t, routeinsight.StatusUnknown, routeinsight.Health(42, "chat").Status)
+		time.Sleep(31 * time.Second)
+		synctest.Wait()
+		require.Equal(t, routeinsight.StatusUnknown, routeinsight.Health(42, "chat").Status)
+		_, err = io.WriteString(w, "data: [DONE]\n")
+		require.NoError(t, err)
+		<-done
+		require.Equal(t, relaycommon.StreamEndReasonDone, info.StreamStatus.EndReason)
+	})
 }

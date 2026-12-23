@@ -24,6 +24,7 @@ import {
   reportPeriod,
   routeReasonLabel,
   routingNotice,
+  streamAvoidanceHint,
 } from './format';
 
 describe('smart routing overview', () => {
@@ -67,6 +68,20 @@ describe('smart routing overview', () => {
     }
   });
 
+  test('explains stream avoidance only while routing is active', () => {
+    expect(notice({}).active).toBe(true);
+    expect(notice({ snapshot_failing: true }).active).toBe(true);
+    for (const patch of [
+      { enabled: false },
+      { memory_cache_enabled: false },
+      { routing: { health_routing_enabled: false } },
+      { snapshot_fresh: false },
+      { snapshot_fresh: false, snapshot_failing: true },
+    ]) {
+      expect(notice(patch).active).toBeFalsy();
+    }
+  });
+
   test('prints the server range across midnight and tolerates older responses', () => {
     const start = new Date(2026, 11, 21, 23).getTime() / 1000;
     const end = new Date(2026, 11, 22, 0, 2).getTime() / 1000;
@@ -79,6 +94,19 @@ describe('smart routing overview', () => {
 
 describe('route status evidence', () => {
   const t = (key) => key;
+  test('distinguishes ongoing stalls from confirmed stream timeouts', () => {
+    expect(routeReasonLabel(t, 'stream_stall_pressure')).toBe('多条流同时停滞');
+    expect(routeReasonLabel(t, 'stream_timeout_burst')).toBe('流式超时频发');
+    expect(routeReasonLabel(t, 'recent_failure_burst')).toBe('近期集中失败');
+  });
+  test('only explains early avoidance when it can precede the timeout', () => {
+    for (const timeout of [0, 30, 31, 180]) {
+      const hint = streamAvoidanceHint(t, timeout);
+      expect(hint.includes('至少 3 条流')).toBe(timeout > 30);
+      expect(hint).toContain('至少 2 次流式超时');
+      expect(hint).toContain('60 秒');
+    }
+  });
   test('uses the cross-group snapshot window and preserves zero successes', () => {
     for (const [minutes, label] of [
       [15, '最近 15 分钟'],

@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/pkg/cachex"
+	routeinsight "github.com/QuantumNous/new-api/pkg/route_insight"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
@@ -281,7 +282,7 @@ func matchAnyIncludeFold(patterns []string, s string) bool {
 	return false
 }
 
-func extractChannelAffinityValue(c *gin.Context, src operation_setting.ChannelAffinityKeySource) string {
+func extractChannelAffinityValue(c *gin.Context, src operation_setting.ChannelAffinityKeySource, sessionID bool) string {
 	switch src.Type {
 	case "context_int":
 		if src.Key == "" {
@@ -310,7 +311,7 @@ func extractChannelAffinityValue(c *gin.Context, src operation_setting.ChannelAf
 			return ""
 		}
 		res := gjson.GetBytes(body, src.Path)
-		if !res.Exists() {
+		if !res.Exists() || (sessionID && res.Type != gjson.String && res.Type != gjson.Number) {
 			return ""
 		}
 		switch res.Type {
@@ -447,11 +448,26 @@ func GetPreferredChannelByAffinity(c *gin.Context, modelName string, usingGroup 
 		}
 		var affinityValue string
 		var usedSource operation_setting.ChannelAffinityKeySource
+		smartClaude := false
+		if strings.HasPrefix(modelName, "claude-") && healthRoutingActive() {
+			_, _, smartClaude = routeinsight.SnapshotState()
+		}
+		missingClaudeSession := false
 		for _, src := range rule.KeySources {
-			affinityValue = extractChannelAffinityValue(c, src)
+			// A shared account can carry many concurrent conversations. Only
+			// bypass the account fallback after a missing Claude session key;
+			// an explicit account-first rule still takes precedence.
+			if missingClaudeSession && src.Type == "context_int" && src.Key == string(constant.ContextKeyUserId) {
+				continue
+			}
+			sessionID := smartClaude && src.Type == "gjson" && src.Path == "metadata.user_id"
+			affinityValue = extractChannelAffinityValue(c, src, sessionID)
 			if affinityValue != "" {
 				usedSource = src
 				break
+			}
+			if sessionID {
+				missingClaudeSession = true
 			}
 		}
 		if affinityValue == "" {
@@ -570,6 +586,23 @@ func MarkChannelAffinityUsed(c *gin.Context, selectedGroup string, channelID int
 		"key_fp":         meta.KeyFingerprint,
 	}
 	c.Set(ginKeyChannelAffinityLogInfo, info)
+}
+
+// ReconcilePreselectedAffinity runs before the first real upstream attempt.
+// A channel changed during admission did not consume an affinity attempt.
+// Keep the binding key so a successful replacement can still be recorded.
+func ReconcilePreselectedAffinity(c *gin.Context, channelID int) {
+	log := c.GetStringMap(ginKeyChannelAffinityLogInfo)
+	if log == nil || log["channel_id"] == channelID {
+		return
+	}
+	if meta, ok := getChannelAffinityMeta(c); ok {
+		meta.AffinityUsed = false
+		setChannelAffinityContext(c, meta)
+	}
+	c.Set(ginKeyChannelAffinityLogInfo, nil)
+	c.Set(ginKeyChannelAffinitySkipRetry, false)
+	c.Set(ginKeyChannelAffinityRetryIndex, 0)
 }
 
 func AppendChannelAffinityAdminInfo(c *gin.Context, adminInfo map[string]interface{}) {

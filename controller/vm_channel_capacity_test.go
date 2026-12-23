@@ -55,7 +55,7 @@ func TestVMCapacityAdmissionTwentyCallersWithRedis(t *testing.T) {
 			defer wg.Done()
 			c := testVMCapacityContext()
 			deadline := capacityDeadline(c, ch, time.Second)
-			admission := waitVMChannelCapacity(c, ch, "claude-haiku-4-5", "", deadline)
+			admission := waitVMChannelCapacity(c, ch, "claude-haiku-4-5", "", deadline, nil)
 			if !admission.Acquired {
 				t.Errorf("request not acquired: %s", admission.Reason)
 				return
@@ -101,14 +101,14 @@ func TestVMCapacityZeroRecoveryCancellationAndDeadline(t *testing.T) {
 	deadline := capacityDeadline(c, ch, time.Second)
 	require.False(t, acquireRelayChannelCapacity(c, ch, "claude-haiku-4-5").Acquired, "zero is not unlimited")
 	limit.Store(2)
-	a := waitVMChannelCapacity(c, ch, "claude-haiku-4-5", "", deadline)
+	a := waitVMChannelCapacity(c, ch, "claude-haiku-4-5", "", deadline, nil)
 	require.True(t, a.Acquired)
 	a.Release()
 	require.Equal(t, deadline, capacityDeadline(c, ch, time.Second), "retry must not reset deadline")
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	cancel()
 	c.Request = c.Request.WithContext(ctx)
-	require.False(t, waitVMChannelCapacity(c, ch, "claude-haiku-4-5", "", deadline).Acquired)
+	require.False(t, waitVMChannelCapacity(c, ch, "claude-haiku-4-5", "", deadline, nil).Acquired)
 	require.Zero(t, middleware.GetChannelConcurrencyMetrics().CurrentWaiting)
 }
 

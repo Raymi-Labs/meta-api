@@ -46,6 +46,7 @@ import {
   routeReasonLabel,
   routingNotice,
   statusColor,
+  streamAvoidanceHint,
 } from './format';
 import GroupOverviewCard from './GroupOverviewCard';
 
@@ -385,7 +386,13 @@ export default function RouteInsightTab() {
 
   return (
     <Space vertical align='start' style={{ width: '100%' }} spacing='medium'>
-      {notice && <Banner {...notice} closeIcon={null} />}
+      {notice && (
+        <Banner
+          type={notice.type}
+          description={notice.description}
+          closeIcon={null}
+        />
+      )}
       {error && <Banner type='danger' description={error} />}
       <GroupOverviewCard
         selectedGroup={groupFilter}
@@ -555,6 +562,9 @@ export default function RouteInsightTab() {
                 )}
               </Text>
             </Space>
+            {notice?.active && (
+              <Text type='tertiary'>{streamAvoidanceHint(t, savedStall)}</Text>
+            )}
           </Space>
         ) : (
           <Spin />

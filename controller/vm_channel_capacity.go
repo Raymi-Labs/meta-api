@@ -85,7 +85,7 @@ func rankRelayChannels(c *gin.Context, channels []*model.Channel, modelName stri
 }
 
 // Wait only in the caller goroutine, without holding a lease or resetting the request deadline.
-func waitVMChannelCapacity(c *gin.Context, ch *model.Channel, modelName, group string, deadline time.Time) middleware.ChannelAdmissionResult {
+func waitVMChannelCapacity(c *gin.Context, ch *model.Channel, modelName, group string, deadline time.Time, retry *service.RetryParam) middleware.ChannelAdmissionResult {
 	setting := operation_setting.GetChannelConcurrencySetting()
 	entered := false
 	var started time.Time
@@ -101,6 +101,10 @@ func waitVMChannelCapacity(c *gin.Context, ch *model.Channel, modelName, group s
 		}
 		if time.Until(deadline) <= 0 {
 			middleware.RecordChannelWaitTimeout()
+			return middleware.ChannelAdmissionResult{Reason: middleware.ChannelAdmissionUpstreamCapacity}
+		}
+		if retry.RecheckStreamRoute(ch.Id) {
+			// The normal admission loop can try another authorized candidate.
 			return middleware.ChannelAdmissionResult{Reason: middleware.ChannelAdmissionUpstreamCapacity}
 		}
 		if model.DB != nil {

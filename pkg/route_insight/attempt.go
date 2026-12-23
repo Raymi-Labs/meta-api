@@ -93,14 +93,15 @@ func ClassifyAttempt(in AttemptInput) Outcome {
 }
 
 type Attempt struct {
-	Probe      bool
-	ChannelID  int
-	Group      string
-	Model      string
-	Outcome    Outcome
-	TTFTMs     *int64
-	DurationMs *int64
-	At         time.Time
+	StreamTimeout bool // confirmed incomplete stream, never an HTTP header timeout
+	Probe         bool
+	ChannelID     int
+	Group         string
+	Model         string
+	Outcome       Outcome
+	TTFTMs        *int64
+	DurationMs    *int64
+	At            time.Time
 }
 
 type attemptKey struct {

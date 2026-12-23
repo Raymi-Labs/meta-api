@@ -15,6 +15,8 @@ H3 下游系统快速受理（2026-12-03）：[联调手册](handbook/api/h3-dow
 
 模型广场按当前账号角色和可用分组裁剪模型、厂商、协议和价格。公共性能接口在聚合前筛选数据库与内存样本，管理仪表盘通过独立鉴权入口读取全站汇总。Gemini 文本分片、推理档位、GPT-6.2 与 GPT-6.3 Astra 的 Chat 参数、任务终态、渠道错误和密钥撤销的入口与适配取舍见[上游修复记录](../.agents/notes/implemented/bug-fix/2026-11-21-upstream-relay-corrections.md)。
 
+[智能路由](../web/src/pages/SmartRouting/RouteInsightTab.jsx)在管理员渠道表显示「多条流同时停滞」和「流式超时频发」。[流扫描器](../relay/helper/stream_scanner.go)与[请求跟踪](../controller/route_insight_relay.go)按渠道和原始模型提供[实例内预警](../pkg/route_insight/stream_pressure.go)，[健康选路](../service/route_health.go)、[并发准入](../controller/channel_concurrency_relay.go)和[会话亲和](../service/channel_affinity.go)据此改选。规则和边界见[决策记录](../.agents/notes/implemented/bug-fix/2026-12-23-live-stream-route-pressure.md)与[排查说明](REQUEST_FAILURE_LOGS.md#同组换源与流式无进展超时)。
+
 会话故障恢复（2026-12-09）：上游 502/503/504 或响应头超时触发组内异源优先。Chat/Messages 的 HTTP 504 经正文交付检查后才可有界换渠。已开流的 Claude、Chat、Responses 及桥接按有效增量计时，超时进入退款、路由健康统计和当前会话亲和释放。管理员从 `/api/route_insight/channels` 读取生效秒数，Root 经 `/api/option/` 修改。[组内选路](../service/channel_select.go) · [安全重试](../controller/relay_header_timeout.go) · [共用流扫描器](../relay/helper/stream_scanner.go) · [会话亲和](../service/channel_affinity.go) · [配置与日志](REQUEST_FAILURE_LOGS.md) · [决策与验证](../.agents/notes/implemented/feature/2026-12-09-resilient-retry-stream-stall-routing.md)
 
 故障回退与健康证据闭环（2026-11-20）：[安全回退](../controller/relay_header_timeout.go)复用授权选路和保活交付保护，超时/明确Claude兼容拒绝受实际尝试数RetryTimes+1约束；[健康快照](../pkg/route_insight/run.go)合并短期突发、[1 小时回看与 24 小时零成功保护](../.agents/notes/implemented/bug-fix/2026-12-21-route-health-hourly-fallback.md)及精确型号测试，测试独立来源不改真实成功率；智能路由页显示测试成功/次数。原分组展示补样保持，禁止用其他型号测试恢复路由；无新探测调度、不改令牌。见[决策](../.agents/notes/implemented/bug-fix/2026-11-20-routing-health-recovery.md)。

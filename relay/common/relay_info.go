@@ -212,8 +212,12 @@ type RelayInfo struct {
 	FirstEffectiveOutputTime time.Time
 	// Group health observes more providers without changing the existing slow
 	// TTFT routing guard's sampling coverage or first-channel attribution.
-	GroupHealthCacheUsage          *GroupHealthCacheUsage
-	GroupHealthTokenUsage          *GroupHealthTokenUsage
+	GroupHealthCacheUsage *GroupHealthCacheUsage
+	GroupHealthTokenUsage *GroupHealthTokenUsage
+	// Populated only for measured relay attempts. Keep the requested model
+	// across provider mapping and the active group across continuation.
+	StreamRouteModel               string `json:"-"`
+	StreamRouteGroup               string `json:"-"`
 	GroupHealthFirstOutputTime     time.Time
 	GroupHealthLastOutputTime      time.Time
 	FirstEffectiveOutputChannelId  int
