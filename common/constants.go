@@ -188,9 +188,11 @@ var SubscriptionRenewRespectPurchaseLimit = false
 
 var RetryTimes = 0
 
+const defaultClaudeRefusalRetryEnabled = true
+
 // ClaudeRefusalRetryEnabled permits up to three pre-delivery retries for
 // stop_reason=refusal. Ordinary transport failures still use RetryTimes.
-var ClaudeRefusalRetryEnabled bool
+var ClaudeRefusalRetryEnabled = defaultClaudeRefusalRetryEnabled
 
 //var RootUserEmail = ""
 

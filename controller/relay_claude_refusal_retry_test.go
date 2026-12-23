@@ -49,7 +49,6 @@ func seedRefusalChannels(t *testing.T, db *gorm.DB, testModel string, firstID, s
 }
 
 func TestRelayClaudeRefusalRetrySuccess(t *testing.T) {
-	setClaudeRefusalRetry(t, true)
 	const testModel = "claude-sonnet-4"
 	const initial = 5000000
 

@@ -130,7 +130,7 @@ func InitEnv() {
 	BatchUpdateInterval = GetEnvOrDefault("BATCH_UPDATE_INTERVAL", 5)
 	RelayTimeout = GetEnvOrDefault("RELAY_TIMEOUT", 0)
 	NonStreamRetryBudget = nonStreamRetryBudgetFromEnv()
-	ClaudeRefusalRetryEnabled = GetEnvOrDefaultBool("CLAUDE_REFUSAL_RETRY_ENABLED", false)
+	ClaudeRefusalRetryEnabled = GetEnvOrDefaultBool("CLAUDE_REFUSAL_RETRY_ENABLED", defaultClaudeRefusalRetryEnabled)
 	RelayIdleConnTimeout = GetEnvOrDefault("RELAY_IDLE_CONN_TIMEOUT", 90)
 	// RelayResponseHeaderTimeout / RelayImageResponseHeaderTimeout 现由 performance_setting 管理（可通过管理后台 UI 修改）。
 	RelayMaxIdleConns = GetEnvOrDefault("RELAY_MAX_IDLE_CONNS", 500)

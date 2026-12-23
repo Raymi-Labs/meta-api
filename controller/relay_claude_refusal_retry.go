@@ -17,8 +17,7 @@ const maxClaudeRefusalRetries = 3
 // claudeRefusalRetryAllowed determines whether a Claude refusal can be retried by switching channels.
 // This function is called before each relay attempt to pre-authorize the retry mechanism.
 func claudeRefusalRetryAllowed(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service.RetryParam, channel *model.Channel, refusalRetries int) bool {
-	// Do not probe alternate channels or hold the start of a normal stream
-	// unless the operator explicitly opts into refusal failover.
+	// Skip candidate lookup and stream buffering when disabled or out of retries.
 	if !common.ClaudeRefusalRetryEnabled || refusalRetries >= maxClaudeRefusalRetries {
 		return false
 	}

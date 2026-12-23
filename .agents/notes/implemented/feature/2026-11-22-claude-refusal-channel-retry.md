@@ -12,7 +12,7 @@ Claude 可在 HTTP 200 或正常结束的事件流中报告拒答，客户端可
 
 ## 决策
 
-同模型故障回退与明确拒答分开处理。启用拒答兼容模式时，沿用本篇的候选探测、暂存和交付保护。默认行为和次数以[拒答与流式处理开销](../bug-fix/2026-12-23-claude-refusal-and-stream-cost.md)为准。
+同模型故障回退与明确拒答分开处理。启用拒答兼容模式时，沿用本篇的候选探测、暂存和交付保护。[启动默认值](2026-12-23-claude-refusal-retry-default.md)和[请求级上限](../bug-fix/2026-12-23-claude-refusal-and-stream-cost.md)分别记录。
 
 ## 核心行为
 
@@ -21,7 +21,7 @@ Claude 可在 HTTP 200 或正常结束的事件流中报告拒答，客户端可
 拒答重试会在以下**全部**条件满足时触发：
 
 - Claude 响应包含 `stop_reason=refusal`（非流式或流式识别）
-- `CLAUDE_REFUSAL_RETRY_ENABLED=true` 且本请求因拒答换渠未满三次
+- `CLAUDE_REFUSAL_RETRY_ENABLED` 开启（默认）且本请求因拒答换渠未满三次
 - `RetryTimes >= 1`（全局重试开关已开启）
 - 当前不是用户指定的特定渠道请求
 - 渠道亲和设置允许失败后重试
@@ -226,7 +226,7 @@ Claude 可在 HTTP 200 或正常结束的事件流中报告拒答，客户端可
 
 ## 配置与部署
 
-默认交付原始拒答。设置环境变量 `CLAUDE_REFUSAL_RETRY_ENABLED=true` 并在应用启动时加载，可允许最多三次同模型换渠。要用满三次，需 `RetryTimes >= 3` 且有足够的可选渠道。取消设置即可在下次启动时恢复默认。无需迁移数据库。
+默认允许最多三次同模型换渠。要用满三次，需 `RetryTimes >= 3` 且有足够的可选渠道。设置 `CLAUDE_REFUSAL_RETRY_ENABLED=false` 并在应用启动时加载，可直接交付原始拒答。取消设置即可在下次启动时恢复默认。无需迁移数据库。
 
 ## 局限性
 
