@@ -8,6 +8,8 @@ Status: implemented
 
 ## Decision
 
+[应用连接预算](../bug-fix/2026-12-23-relay-mysql-pressure.md)按双槽共存计算 MySQL 默认池上限，首次切换时旧进程的配置仍然有效。
+
 在保留既有单容器模式（默认 `NEWAPI_DEPLOY_MODE=single`）与全部现有回归测试 100% 兼容的前提下，分三层落地显式开启的单机蓝绿平滑更新能力：
 
 1. **Go 应用侧优雅停机、刷盘与主节点租约防双跑**：

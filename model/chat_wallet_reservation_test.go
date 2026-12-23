@@ -13,9 +13,9 @@ func TestChatWalletReservationDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
 			quotaNoticeTestDB(t, dialect)
-			oldSQLite, oldRedis := common.UsingSQLite, common.RedisEnabled
-			common.UsingSQLite, common.RedisEnabled = dialect == "sqlite", false
-			t.Cleanup(func() { common.UsingSQLite, common.RedisEnabled = oldSQLite, oldRedis })
+			oldSQLite, oldMySQL, oldRedis := common.UsingSQLite, common.UsingMySQL, common.RedisEnabled
+			common.UsingSQLite, common.UsingMySQL, common.RedisEnabled = dialect == "sqlite", dialect == "mysql", false
+			t.Cleanup(func() { common.UsingSQLite, common.UsingMySQL, common.RedisEnabled = oldSQLite, oldMySQL, oldRedis })
 			require.NoError(t, DB.AutoMigrate(&User{}, &PulseFundingLedger{}, &PulseWalletReservation{}))
 			user := User{Username: "chat-" + common.GetUUID(), AffCode: common.GetUUID()[:12], Quota: 55, Status: common.UserStatusEnabled}
 			require.NoError(t, DB.Create(&user).Error)

@@ -209,7 +209,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if cooldownErr != nil {
 			newAPIError = types.NewErrorWithStatusCode(
 				fmt.Errorf("content safety state unavailable: %w", cooldownErr),
-				types.ErrorCode("content_safety_state_unavailable"),
+				types.ErrorCodeContentSafetyStateUnavailable,
 				http.StatusInternalServerError,
 				types.ErrOptionWithSkipRetry(),
 			)

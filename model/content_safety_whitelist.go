@@ -40,6 +40,7 @@ func SetContentSafetyWhitelist(userID, adminID int, enabled bool) error {
 		return tx.Model(&User{}).Where("id = ?", userID).Update("content_safety_whitelisted", enabled).Error
 	})
 	if err == nil && changed {
+		invalidateContentSafetyCooldown(userID)
 		action := "移出"
 		if enabled {
 			action = "加入"

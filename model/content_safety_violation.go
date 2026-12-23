@@ -423,17 +423,6 @@ func GetUserContentSafetyState(userID int) (*ContentSafetyState, error) {
 	return state, nil
 }
 
-func GetActiveContentSafetyCooldown(userID int, now int64) (int64, error) {
-	if userID <= 0 {
-		return 0, nil
-	}
-	var cooldownUntil int64
-	err := DB.Model(&ContentSafetyViolation{}).Select("COALESCE(MAX(cooldown_until), 0)").
-		Where("user_id = ? AND cooldown_until > ?", userID, now).
-		Where("EXISTS (?)", DB.Model(&User{}).Select("1").Where("id = ? AND content_safety_whitelisted = ?", userID, false)).Scan(&cooldownUntil).Error
-	return cooldownUntil, err
-}
-
 func AcknowledgeContentSafetyWarnings(userID int, now int64) error {
 	if userID <= 0 {
 		return errors.New("invalid content safety warning identity")
@@ -551,6 +540,9 @@ func RecordContentSafetyViolation(params RecordContentSafetyViolationParams) (*C
 	})
 	if err != nil {
 		return nil, err
+	}
+	if !result.Duplicate && result.Violation != nil && result.Violation.Action == ContentSafetyActionCooldownStarted {
+		invalidateContentSafetyCooldown(params.UserId)
 	}
 	return result, nil
 }

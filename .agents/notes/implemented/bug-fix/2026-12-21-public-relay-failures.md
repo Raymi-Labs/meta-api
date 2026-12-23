@@ -8,6 +8,8 @@ Status: implemented
 
 ## Decision
 
+[未出站的本地数据错误](2026-12-23-relay-mysql-pressure.md)在两种用户日志投影中共用公开提示，预选渠道只进管理员诊断。
+
 延续[公开错误提案](../../proposed/architecture/2026-12-12-public-error-boundary.md)，扩展[无可用渠道错误](2026-12-07-route-error-privacy.md)和[视频响应](2026-11-10-video-public-boundary.md)。保留内部错误用于限流、重试、计费和管理员诊断。指定厂商使用 [ForProviderClient](../../../../types/account_pool_error.go) 将协议错误转换为本站消息和稳定类别，沿用 HTTP 状态和本站请求 ID。本地验证与用户额度仍保留针对性提示。
 
 - [任务](../../../../controller/relay.go)、[下载](../../../../controller/video_proxy.go)和[视频终态](../../../../dto/video_failure.go)使用固定失败提示，429 保留有效等待秒数。[网页工具](../../../../controller/deepseek_tools.go)只透出符合协议的结果，HTTP 200 内嵌错误仍返回错误对象。成功结果及空结果的计费规则保留。

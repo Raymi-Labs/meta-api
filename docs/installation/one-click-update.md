@@ -233,6 +233,16 @@ python3 -B scripts/server-release/exercise-restart.py --execute --fixture-image 
 
 仅环境变量：`NEWAPI_BLUE_SERVICE` / `NEWAPI_GREEN_SERVICE`、`NEWAPI_BLUE_CONTAINER` / `NEWAPI_GREEN_CONTAINER` 默认分别为 `new-api-blue` / `new-api-green`；`NEWAPI_NGINX_BIN` 默认 `nginx`。`NEWAPI_HEALTH_URL` 指向**回环 Nginx**（默认 `http://127.0.0.1:3000/api/status`）。除了 HTTP 200、JSON `success: true`，工具还检查模板生成的 `X-Newapi-Upstream`，避免把 reload 前旧 worker 的响应误认作切流成功。外部代理不应公开此头。
 
+### MySQL 连接预算
+
+应用启动时对每个 MySQL 连接池读取一次 `@@GLOBAL.max_connections`。读取失败会记录提示，并按 151 估算。应用不写入数据库服务器参数。调整服务器上限后，已有进程沿用原预算。新实例在受保护更新时重新计算。
+
+- 自动预算按两个应用实例同时运行计算，合计使用约四分之三的连接。每个实例取服务器上限的 3/8，向下取整。未设置 `LOG_SQL_DSN` 时日志与主库共用一个池。主库和独立日志库均使用 MySQL 时，即使地址不同也按可能共用同一服务器计算，每池取所连接服务器上限的 3/16。每池下限 1、上限 1000。空闲连接数默认取自动预算的四分之一，限制在 1 到 100 之间。
+- 例如服务器上限为 151 且主库与日志共用连接池，每实例最多 56，两个新实例同时运行时共 112，给其他客户端留 39。首次更新时旧实例仍按旧值运行，切换前应核对实际占用。更多副本、极小的数据库或另有高并发服务时需要单独核算。
+- 如需手动控制，请在应用环境中设置 `SQL_MAX_OPEN_CONNS` 与 `SQL_MAX_IDLE_CONNS`。打开连接数按每池生效。正数小于服务器上限时沿用手动值，超过建议预算会告警。未设置、无效、非正数或达到服务器上限时使用自动预算。数据库代理屏蔽查询时，应按实际可用连接数核对回退值。SQLite 和 PostgreSQL 的配置含义保持不变。
+
+观察启动日志中的 `max_open`、`server_limit` 和 `separate_mysql_log_pool`，并对比高峰前后的 `Threads_connected`、`Connection_errors_max_connections` 增量与请求耗时。排队可以限制连接占用，热点用户仍可能等待。
+
 ### 一次性启用：分两阶段交接端口
 
 1. **阶段一：原容器保留 3000，先接通蓝槽。** 只在单独授权的维护窗口操作。用现有单容器发布流程预先升级到**含新租约和停机逻辑**的固定镜像。备份原 Compose、状态、`release.conf` 和 Nginx 配置，核实恢复包、兼容 DDL、同引擎和排序规则的预检及内存余量。协调其他发布，人工配置期间持同一发布锁，调用管理命令前先释放（不要嵌套锁）。将[双槽示例](../../scripts/server-release/blue-green/docker-compose.blue-green.example.yml)合入原项目，保留原应用、依赖服务、项目名、网络和卷；**两个示例 SHA 都替换为已核实含本次代码的不可变镜像**，不要在 `image:` 中使用变量。核对 `.env.app` 中数据库、Redis、密钥；同一 Redis 上不同部署使用不同 `MASTER_LEASE_KEY`。预建两槽共享、仅应用可写的本地 `./master-fence/`。应在前述单容器更新前将同一 Redis 键、同一围栏挂载和 `MASTER_LEASE_FENCE_FILE` 配入原单服务，由那次正式更新生效；不会遵守租约的旧进程不能与新 Master 同时运行。

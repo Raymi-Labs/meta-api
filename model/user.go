@@ -2226,22 +2226,20 @@ func UpdateUserUsedQuotaAndRequestCount(id int, quota int) {
 	updateUserUsedQuotaAndRequestCount(id, quota, 1)
 }
 
+func updateUserCounters(id int, updates map[string]any) error {
+	return withUserWrite(id, func() error {
+		return DB.Model(&User{}).Where("id = ?", id).Updates(updates).Error
+	})
+}
+
 func updateUserUsedQuotaAndRequestCount(id int, quota int, count int) {
-	err := DB.Model(&User{}).Where("id = ?", id).Updates(
-		map[string]interface{}{
-			"used_quota":    gorm.Expr("used_quota + ?", quota),
-			"request_count": gorm.Expr("request_count + ?", count),
-		},
-	).Error
+	err := updateUserCounters(id, map[string]any{
+		"used_quota":    gorm.Expr("used_quota + ?", quota),
+		"request_count": gorm.Expr("request_count + ?", count),
+	})
 	if err != nil {
 		common.SysLog("failed to update user used quota and request count: " + err.Error())
-		return
 	}
-
-	//// 更新缓存
-	//if err := invalidateUserCache(id); err != nil {
-	//	common.SysError("failed to invalidate user cache: " + err.Error())
-	//}
 }
 
 func UpdateUserUsedQuota(id int, quota int) {
@@ -2256,11 +2254,7 @@ func UpdateUserUsedQuota(id int, quota int) {
 }
 
 func updateUserUsedQuota(id int, quota int) {
-	err := DB.Model(&User{}).Where("id = ?", id).Updates(
-		map[string]interface{}{
-			"used_quota": gorm.Expr("used_quota + ?", quota),
-		},
-	).Error
+	err := updateUserCounters(id, map[string]any{"used_quota": gorm.Expr("used_quota + ?", quota)})
 	if err != nil {
 		common.SysLog("failed to update user used quota: " + err.Error())
 	}
@@ -2277,7 +2271,7 @@ func UpdateUserRequestCount(id int) {
 }
 
 func updateUserRequestCount(id int, count int) {
-	err := DB.Model(&User{}).Where("id = ?", id).Update("request_count", gorm.Expr("request_count + ?", count)).Error
+	err := updateUserCounters(id, map[string]any{"request_count": gorm.Expr("request_count + ?", count)})
 	if err != nil {
 		common.SysLog("failed to update user request count: " + err.Error())
 	}

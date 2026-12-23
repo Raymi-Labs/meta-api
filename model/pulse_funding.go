@@ -156,7 +156,7 @@ func adjustPulseWalletReservation(userID int, requestID string, target int, stat
 		return result, errors.New("invalid wallet funding reservation")
 	}
 	var walletDelta int64
-	err := DB.Transaction(func(tx *gorm.DB) error {
+	adjust := func(tx *gorm.DB) error {
 		user, err := lockPulseFundingUserTx(tx, userID)
 		if err != nil {
 			return err
@@ -265,7 +265,8 @@ func adjustPulseWalletReservation(userID int, requestID string, target int, stat
 		}
 		walletDelta = -delta
 		return nil
-	})
+	}
+	err := withUserWrite(userID, func() error { return DB.Transaction(adjust) })
 	if err == nil && walletDelta != 0 {
 		if cacheErr := invalidateUserCache(userID); cacheErr != nil {
 			common.SysLog("failed to invalidate paid funding cache: " + cacheErr.Error())

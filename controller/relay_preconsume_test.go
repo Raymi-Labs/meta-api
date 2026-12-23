@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"gorm.io/gorm"
 )
 
 func TestRelayBoundedWalletReservation(t *testing.T) {
@@ -54,7 +56,7 @@ func TestRelayBoundedWalletReservation(t *testing.T) {
 	}
 	index := 0
 	for _, tc := range cases {
-		for _, outcome := range []string{"success", "upstream_error", "canceled"} {
+		for _, outcome := range []string{"success", "upstream_error", "canceled", "local_database_error"} {
 			t.Run(string(tc.format)+"/"+outcome, func(t *testing.T) {
 				index++
 				id := 989000 + index*10
@@ -91,6 +93,15 @@ func TestRelayBoundedWalletReservation(t *testing.T) {
 				oldTransport := client.Transport
 				client.Transport = transport
 				t.Cleanup(func() { client.Transport = oldTransport })
+				if outcome == "local_database_error" {
+					const hook = "test:fail_cooldown_read"
+					require.NoError(t, db.Callback().Row().Before("gorm:row").Register(hook, func(tx *gorm.DB) {
+						if tx.Statement.Table == "content_safety_violations" {
+							tx.AddError(errors.New("Error 1040: Too many connections"))
+						}
+					}))
+					t.Cleanup(func() { require.NoError(t, db.Callback().Row().Remove(hook)) })
+				}
 				router := gin.New()
 				router.Use(middleware.RequestId(), middleware.RequestFailureLog(), middleware.RouteTag("relay"), middleware.TokenAuth())
 				router.POST(tc.path, func(c *gin.Context) {
@@ -104,7 +115,18 @@ func TestRelayBoundedWalletReservation(t *testing.T) {
 				req.Header.Set("Authorization", "Bearer sk-"+token.Key)
 				w := httptest.NewRecorder()
 				router.ServeHTTP(w, req)
-				require.Equal(t, 1, calls, w.Body.String())
+				if outcome == "local_database_error" {
+					require.Equal(t, http.StatusInternalServerError, w.Code, w.Body.String())
+					require.Zero(t, calls)
+					var failure model.Log
+					require.NoError(t, db.Where("user_id = ? AND type = ?", id, model.LogTypeError).First(&failure).Error)
+					require.Zero(t, failure.ChannelId)
+					require.Equal(t, "local_error", gjson.Get(failure.Other, "failure_category").String())
+					require.EqualValues(t, channel.Id, gjson.Get(failure.Other, "admin_info.preselected_channel_id").Int())
+					require.Contains(t, gjson.Get(failure.Other, "admin_info.error_message").String(), "1040")
+				} else {
+					require.Equal(t, 1, calls, w.Body.String())
+				}
 				var got model.User
 				var gotToken model.Token
 				if outcome == "success" {

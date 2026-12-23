@@ -30,8 +30,10 @@ const params=new URLSearchParams(location.search);
 const returned=params.get('returned') || 'returned-fixture';
 const record={type:2,model_name:'requested-fixture',other:JSON.stringify({is_model_mapped:true,upstream_model_name:'mapped-fixture',response_model:{requested_model:'requested-fixture',upstream_model:'mapped-fixture',returned_model:returned}})};
 const columns=getLogsColumns({t:v=>v,COLUMN_KEYS:{},isAdminUser:params.get('admin')==='true',copyText:async(e,text)=>{e.stopPropagation();await copy(text)}});
+const local={type:5,channel:0,other:JSON.stringify({failure_category:'local_error',admin_info:{preselected_channel_id:19}})};
+const localCells=columns.filter(c=>['channel','retry'].includes(c.dataIndex)).map(c=><span key={c.dataIndex}>{c.render(local[c.dataIndex],local)}</span>);
 const cell=columns.find(c=>c.dataIndex==='model_name');
-createRoot(document.getElementById('root')).render(<main style={{padding:24}}><h1>使用日志</h1><section data-testid="model-cell">{cell.render(record.model_name,record)}</section></main>);`,
+createRoot(document.getElementById('root')).render(<main style={{padding:24}}><h1>使用日志</h1><section data-testid="model-cell">{cell.render(record.model_name,record)}</section><section data-testid="local-failure">{localCells}</section></main>);`,
   );
   const { config } = await loadConfigFromFile(
     { command: 'serve', mode: 'development' },
@@ -72,6 +74,10 @@ createRoot(document.getElementById('root')).render(<main style={{padding:24}}><h
           `${base}/${path.basename(fixture)}/index.html?admin=${admin}&returned=${returned}`,
         );
         await page.waitForSelector('[data-testid="model-cell"] .semi-tag');
+        assert.equal(
+          await page.$eval('[data-testid="local-failure"]', (el) => el.textContent),
+          admin ? '本地—' : '',
+        );
         await page.evaluate((dark) => {
           document.documentElement.classList.toggle('dark', dark);
           if (dark) document.body.setAttribute('theme-mode', 'dark');

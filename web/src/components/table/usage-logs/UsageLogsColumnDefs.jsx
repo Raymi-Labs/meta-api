@@ -49,6 +49,11 @@ import {
   promptTokensExcludeCache,
 } from '../../../helpers/cacheCreation';
 
+const isLocalFailure = (record, other) =>
+  record.type === 5 &&
+  record.channel === 0 &&
+  other?.failure_category === 'local_error';
+
 const colors = [
   'amber',
   'blue',
@@ -569,6 +574,9 @@ export const getLogsColumns = ({
         let showMarker = false;
         const other = getLogOther(record.other);
 
+        if (isLocalFailure(record, other)) {
+          return isAdminUser ? <Tag color='grey'>{t('本地')}</Tag> : null;
+        }
         if (other?.admin_info) {
           const adminInfo = other.admin_info;
           if (adminInfo?.is_multi_key) {
@@ -959,6 +967,9 @@ export const getLogsColumns = ({
         }
         let content = t('渠道') + `：${record.channel}`;
         const other = getLogOther(record.other);
+        if (isLocalFailure(record, other)) {
+          return isAdminUser ? '—' : null;
+        }
         if (other?.admin_info?.use_channel) {
           content = t('渠道') + `：${other.admin_info.use_channel.join('->')}`;
         }

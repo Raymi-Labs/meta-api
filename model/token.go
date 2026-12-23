@@ -308,8 +308,8 @@ func ValidateUserToken(key string) (token *Token, err error) {
 	if key == "" {
 		return nil, errors.New("未提供令牌")
 	}
-	token, err = GetTokenByKey(key, false)
-	if err == nil && common.RedisEnabled {
+	token, cached, err := getTokenByKey(key, false)
+	if err == nil && cached {
 		// Cached snapshots may be written asynchronously after a disable or re-enable.
 		var state Token
 		err = DB.Select("status", "quota_failure_count", "quota_failure_version").First(&state, token.Id).Error
@@ -447,29 +447,30 @@ func GetTokenById(id int) (*Token, error) {
 	return normalized, nil
 }
 
-func GetTokenByKey(key string, fromDB bool) (token *Token, err error) {
-	defer func() {
-		// Update Redis cache asynchronously on successful DB read
-		if shouldUpdateRedis(fromDB, err) && token != nil {
-			snapshot := *token
-			gopool.Go(func() {
-				if err := cacheSetToken(snapshot); err != nil {
-					common.SysLog("failed to update user status cache: " + err.Error())
-				}
-			})
-		}
-	}()
-	if !fromDB && common.RedisEnabled {
-		// Try Redis first
-		token, err := cacheGetTokenByKey(key)
-		if err == nil {
-			return token, nil
-		}
-		// Don't return error - fall through to DB
-	}
-	fromDB = true
-	err = DB.Where(commonKeyCol+" = ?", key).First(&token).Error
+func GetTokenByKey(key string, fromDB bool) (*Token, error) {
+	token, _, err := getTokenByKey(key, fromDB)
 	return token, err
+}
+
+// A miss (including a Redis error) already reads the current status and
+// quota failure generation from the primary along with the rest of the token.
+func getTokenByKey(key string, fromDB bool) (token *Token, cached bool, err error) {
+	if !fromDB && common.RedisEnabled {
+		if token, err := cacheGetTokenByKey(key); err == nil {
+			return token, true, nil
+		}
+	}
+
+	err = DB.Where(commonKeyCol+" = ?", key).First(&token).Error
+	if shouldUpdateRedis(true, err) && token != nil {
+		snapshot := *token
+		gopool.Go(func() {
+			if err := cacheSetToken(snapshot); err != nil {
+				common.SysLog("failed to update user status cache: " + err.Error())
+			}
+		})
+	}
+	return token, false, err
 }
 
 func GetReusableImagePlaygroundToken(userId int, minExpiredTime int64) (*Token, error) {

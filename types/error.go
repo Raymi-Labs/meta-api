@@ -45,6 +45,7 @@ const (
 	ErrorCodeViolationFeeGrokCSAM   ErrorCode = "violation_fee.grok.csam"
 
 	// new api error
+	ErrorCodeContentSafetyStateUnavailable     ErrorCode = "content_safety_state_unavailable"
 	ErrorCodeCountTokenFailed                  ErrorCode = "count_token_failed"
 	ErrorCodeModelPriceError                   ErrorCode = "model_price_error"
 	ErrorCodeEnterpriseBillingGroupUnavailable ErrorCode = "enterprise_billing_group_unavailable"

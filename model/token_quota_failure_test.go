@@ -1,15 +1,16 @@
 package model
 
 import (
-	"github.com/bytedance/gopkg/util/gopool"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/alicebob/miniredis/v2"
+	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestTokenQuotaFailureDatabaseMatrix(t *testing.T) {
@@ -88,16 +89,42 @@ func TestTokenQuotaFailureStaleRedisCannotReenable(t *testing.T) {
 	})
 	token := Token{Id: 900081, UserId: 900081, Key: "stale-quota-fixture", Status: common.TokenStatusEnabled, RemainQuota: 100, ExpiredTime: -1}
 	require.NoError(t, token.Insert())
-	require.NoError(t, cacheSetToken(token))
+	queries := 0
+	unavailable := false
+	require.NoError(t, DB.Callback().Query().Before("gorm:query").Register("test:token_queries", func(tx *gorm.DB) {
+		if tx.Statement.Table == "tokens" {
+			queries++
+			if unavailable {
+				tx.AddError(gorm.ErrInvalidDB)
+			}
+		}
+	}))
+	_, err := ValidateUserToken(token.Key)
+	require.NoError(t, err)
+	require.Equal(t, 1, queries, "Redis miss already fetched the full token")
+	require.Eventually(t, func() bool {
+		_, err := cacheGetTokenByKey(token.Key)
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond)
 	for i := 0; i < 3; i++ {
 		require.NoError(t, RecordTokenQuotaOutcome(token.Id, 0, true))
 	}
 	require.NoError(t, cacheSetToken(token)) // delayed old cache writer
+	queries = 0
 	got, err := ValidateUserToken(token.Key)
 	require.ErrorContains(t, err, "连续三次")
+	require.Equal(t, 1, queries, "Redis hit must check the primary")
 	require.Equal(t, common.TokenStatusDisabled, got.Status)
+	// A stale "enabled" snapshot cannot authorize a request on a DB error.
+	unavailable = true
+	got, err = ValidateUserToken(token.Key)
+	require.Nil(t, got)
+	require.ErrorContains(t, err, "数据库查询出错")
+	unavailable = false
 	// Cache outage cannot restore access; use DB and preserve failure reason.
+	queries = 0
 	server.Close()
 	_, err = ValidateUserToken(token.Key)
 	require.ErrorContains(t, err, "连续三次")
+	require.Equal(t, 1, queries, "Redis outage only needs one primary lookup")
 }

@@ -49,6 +49,10 @@ test('legacy errors are readable and successful usage has no failure panel', () 
 test('failure diagnoses translate in every supported locale without exposing adjustment attempts', () => {
   const diagnoses = [
     [
+      '错误：服务器内部错误，请联系管理员！',
+      '请稍后重试；仍失败时复制排查信息并联系管理员。',
+    ],
+    [
       '上游拒绝了 max_tokens 参数',
       '此模型在 Chat Completions 中使用 max_completion_tokens。若已使用该字段，请携带请求 ID 联系管理员核对渠道。',
     ],

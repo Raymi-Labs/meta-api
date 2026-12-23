@@ -269,6 +269,22 @@ func isExplicitUpstreamConcurrencyLimit(err *types.NewAPIError) bool {
 		strings.HasPrefix(message, "concurrency limit exceeded for account, please retry later")
 }
 
+// Distribution may populate channel_id before billing or the safety check.
+// A matching error code alone is insufficient: providers can reuse these codes.
+func localDataFailureBeforeAttempt(c *gin.Context, err *types.NewAPIError) bool {
+	if err.StatusCode != http.StatusInternalServerError {
+		return false
+	}
+	switch err.GetErrorCode() {
+	case types.ErrorCodeContentSafetyStateUnavailable, types.ErrorCodeQueryDataError, types.ErrorCodeUpdateDataError:
+		_, receivedResponse := c.Get(upstreamRequestIDsKey)
+		return !receivedResponse && len(c.GetStringSlice("use_channel")) == 0 &&
+			err.Upstream.IsZero() && !err.ResponseHeaderTimeout && RelayErrorSource(err) == "local"
+	default:
+		return false
+	}
+}
+
 // RecordFinalRequestFailure runs once after the request handler has returned.
 // It records explicit stream errors even when headers have already sent HTTP 200.
 func RecordFinalRequestFailure(c *gin.Context, elapsed time.Duration) {
@@ -291,6 +307,9 @@ func RecordFinalRequestFailure(c *gin.Context, elapsed time.Duration) {
 	attempts, _ := c.Get(requestFailureAttemptsKey)
 	upstream := apiErr.UpstreamStatusCode > 0 || apiErr.GetErrorType() == types.ErrorTypeOpenAIError || apiErr.GetErrorType() == types.ErrorTypeClaudeError || attempts != nil
 	category, reason, hint := describeRequestFailure(apiErr, upstream)
+	if !upstream && (category == "upstream_error" || category == "timeout") && localDataFailureBeforeAttempt(c, apiErr) {
+		category, reason, hint = model.LocalFailureCategory, model.LocalFailureReason, model.LocalFailureHint
+	}
 	if category == "invalid_request" && !upstream && httpStatus == http.StatusBadRequest && isInterruptedResponsesUpload(c, apiErr) {
 		reason, hint = "请求传输中断，服务器未收到完整请求", "请检查网络连接和代理设置，确认请求未被取消后重试。"
 	}
@@ -321,6 +340,11 @@ func RecordFinalRequestFailure(c *gin.Context, elapsed time.Duration) {
 		other["retry_after_seconds"] = int((retryAfter + time.Second - 1) / time.Second)
 	}
 	adminInfo := map[string]interface{}{"error_message": requestLogMessage(apiErr), "error_type": apiErr.GetErrorType(), "use_channel": c.GetStringSlice("use_channel")}
+	channelID := c.GetInt("channel_id")
+	if category == model.LocalFailureCategory && channelID > 0 {
+		adminInfo["preselected_channel_id"] = channelID
+		channelID = 0
+	}
 	if code != string(apiErr.GetErrorCode()) && logErrorCodePattern.MatchString(string(apiErr.GetErrorCode())) {
 		adminInfo["error_code"] = apiErr.GetErrorCode()
 	}
@@ -358,5 +382,5 @@ func RecordFinalRequestFailure(c *gin.Context, elapsed time.Duration) {
 		group = c.GetString("group")
 	}
 	isStream := c.GetBool(RequestLogStreamKey) || strings.Contains(c.Writer.Header().Get("Content-Type"), "text/event-stream")
-	model.RecordErrorLog(c, c.GetInt("id"), c.GetInt("channel_id"), c.GetString("original_model"), c.GetString("token_name"), reason, c.GetInt("token_id"), int(elapsed.Seconds()), isStream, group, other)
+	model.RecordErrorLog(c, c.GetInt("id"), channelID, c.GetString("original_model"), c.GetString("token_name"), reason, c.GetInt("token_id"), int(elapsed.Seconds()), isStream, group, other)
 }

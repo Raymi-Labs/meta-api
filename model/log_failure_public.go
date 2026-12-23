@@ -7,6 +7,12 @@ import (
 	"github.com/QuantumNous/new-api/types"
 )
 
+const (
+	LocalFailureCategory = "local_error"
+	LocalFailureReason   = "错误：服务器内部错误，请联系管理员！"
+	LocalFailureHint     = "请稍后重试；仍失败时复制排查信息并联系管理员。"
+)
+
 // Rebuild the user view, including rows written before public error filtering.
 // Neither failure_reason nor error_code is a trusted provider-free field.
 type publicFailureText struct {
@@ -14,6 +20,7 @@ type publicFailureText struct {
 }
 
 var publicFailureMessages = map[string]publicFailureText{
+	LocalFailureCategory:      {LocalFailureReason, LocalFailureHint},
 	"rate_limit":              {"请求受到限流或并发限制", "请按 Retry-After 等待，降低并发后重试。"},
 	"timeout":                 {"请求处理超时", "请先检查是否已收到结果，避免重复提交。"},
 	"stream_interrupted":      {"响应流异常中断", "请保留已收到的内容与请求 ID，避免重复提交。"},
@@ -134,6 +141,10 @@ var publicUsageText = strings.NewReplacer(
 )
 
 func legacyUserFailureFields(otherMap map[string]any, finalDiagnostic string) map[string]any {
+	// Local data failures carry internal diagnostic codes even on passthrough models.
+	if otherMap["failure_category"] == LocalFailureCategory {
+		return userFailureFields(otherMap, finalDiagnostic)
+	}
 	// Error payloads used to include channel and upstream diagnostics at
 	// the top level. Use an allowlist for both legacy and new user views.
 	public := make(map[string]interface{})
