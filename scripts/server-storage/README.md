@@ -2,17 +2,43 @@
 
 完整备份加连续 binlog 的新能力见 [MySQL PITR 运维、恢复与回退](../../docs/installation/mysql-pitr.md)。原每日全备模式保留作回退，PITR 必须单独启用并通过真实恢复验收。
 
-适用于 `/opt/newapi` 的既有部署。独立 root 运维工具，不改变应用版本，不清理数据库记录、发票附件、Docker volume 或 MySQL binlog。既有维护仍只压缩历史文本日志；新增离机归档工具的显式 `retire` 才允许退役已经过远端读回验证的旧压缩日志。
+独立 root 运维工具，不改变应用版本，不清理数据库记录、发票附件、Docker volume 或 MySQL binlog。升级恢复包维护使用 `/opt/meta-api`，旧部署的其他工具仍有 `/opt/newapi` 路径。既有维护仍只压缩历史文本日志；新增离机归档工具的显式 `retire` 才允许退役已经过远端读回验证的旧压缩日志。
 
 ## 现有能力与保留规则
 
-源站已有 `/usr/local/sbin/newapi-backup-retain.py` 和 `newapi-log-archive.py`，由 `newapi-storage-maintenance.service` 顺序执行：
+### 升级恢复包保留
 
-- 备份保留最近三份完整部署备份；删除旧备份前校验保留备份的 SHA-256，并保护发布状态中的 `LAST_BACKUP_DIR`。缺少完整性标记的目录不作为可删除备份。
-- 文本日志仅对关闭且至少一天未更新的文件做无损 gzip，校验压缩结果、再次确认原文件未改变且未被打开后替换；历史不丢弃。
-- `hourly-maintenance.conf` 将现有每日检查改成每小时的第20分钟加0—5分钟随机延迟，尽快回收连续更新产生的额外备份。任务与发布共用锁，已有 CPU/IO 限制保持。
+[backup-retain.py](backup-retain.py) 只看 `/opt/meta-api/backups/one-click` 下由 [newapi-release](../newapi-release) 生成且具有最终 `SHA256SUMS` 的升级包。按 `SEALED_AT` 倒序留两份，额外保护发布状态 `LAST_BACKUP_DIR` 指向的包。若该引用更早，会多保留一份。回滚、对账、手工备份和未封存目录不参加轮转。失败升级留下的转储需要单独核查，不能手工补封存标记。
 
-这两个已有脚本仍以服务器已安装版本为准，本目录不覆盖它们，也不是新服务器的一键安装包。
+定时器每五分钟检查一次。无清理候选时只检查清单、元数据和文件属性。需要删除时，先在发布锁外逐份执行 `newapi-release verify-backup` 验证保留包，再取得 `/run/newapi-release.lock`，复核发布状态和全部包的文件指纹，最后从最早的包开始删除。锁忙会跳过本轮，校验失败、异常引用、链接、未知文件或清单变化会停止并写入 journal。校验期间允许正常发布。占用空间会在升级及校验期间短暂增加。
+
+迁机时须一并安装脚本和两个 systemd 单元。先确认新机使用上述目录、发布锁和 `/usr/local/bin/newapi-release`，并核实恢复包、回滚引用和发布状态已迁移。旧主机如有独立清理程序，先核对调度，避免两个保留任务并行。以下命令以 root 身份在本目录执行，已有同名文件先备份。
+
+```sh
+install -d /usr/local/lib/newapi-storage
+install -m 0755 backup-retain.py /usr/local/lib/newapi-storage/
+install -m 0644 newapi-backup-retention.service newapi-backup-retention.timer /etc/systemd/system/
+systemd-analyze verify /etc/systemd/system/newapi-backup-retention.service /etc/systemd/system/newapi-backup-retention.timer
+systemctl daemon-reload
+python3 -B /usr/local/lib/newapi-storage/backup-retain.py
+```
+
+默认只预览。核对 `keep` 和 `candidate` 输出后执行一次清理，确认 `Result=success`、`ExecMainStatus=0` 和复查结果符合预期，再启用定时器。退出码 75 代表锁忙，本轮没有清理。
+
+```sh
+systemctl start newapi-backup-retention.service
+systemctl show newapi-backup-retention.service -p Result -p ExecMainStatus
+journalctl -u newapi-backup-retention.service -n 20 --no-pager
+python3 -B /usr/local/lib/newapi-storage/backup-retain.py
+systemctl enable --now newapi-backup-retention.timer
+systemctl list-timers newapi-backup-retention.timer
+```
+
+用 `systemctl disable --now newapi-backup-retention.timer` 停止后续调度。已启动的一轮继续执行，已删除的恢复包无法通过停用任务找回。无需重启应用或数据库。
+
+### 旧主机已有的日志维护
+
+旧主机的 `newapi-storage-maintenance.service` 顺序调用 `/usr/local/sbin/newapi-backup-retain.py` 和 `newapi-log-archive.py`。旧版保留器的三份策略由上面的独立任务接替。日志程序仅对关闭且至少一天未更新的文本日志做无损 gzip，校验压缩结果、再次确认原文件未改变且未被打开后替换。本目录不覆盖这两个旧脚本，安装升级包保留任务无需安装旧主机的维护覆盖文件。
 
 ## 周期数据库 R2 备份
 
@@ -33,7 +59,7 @@ cat /var/lib/newapi-r2-backup/latest-success.json
 
 完整 dump 的读回若在 EOF 后确认 rclone 非零退出，会在同一不可变对象上最多尝试三次（退避1/2秒），不重新导出或上传，仍受原任务总期限约束。CRC、SHA-256、额外gzip成员、超长或正常退出却截断都立即失败；信号与超时不重试。`readback_attempts` 在私有回执和清单中记录校验器已收字节、读取退出码、起止时间和错误类别，不记录后端stderr或秘密。三次均失败仍交给原systemd重试策略，不能发布成功标记。
 
-本轮不清理任何远端历史，不改变本机三份部署备份、LAST_BACKUP_DIR、MySQL logs、binlog、镜像或应用版本。每日备份在连续成功情况下提供约一天的备份间隔；失败会扩大间隔。没有外部告警通道时，systemd和状态文件可检查，但不等于已接通主动通知。
+本轮不清理任何远端历史，不改变本机升级备份保留策略、LAST_BACKUP_DIR、MySQL logs、binlog、镜像或应用版本。每日备份在连续成功情况下提供约一天的备份间隔；失败会扩大间隔。没有外部告警通道时，systemd和状态文件可检查，但不等于已接通主动通知。
 
 备份仅包含 `new-api` 数据库，不含Compose、`.env`、MySQL账号授权等完整主机恢复材料。本轮不使用 `--source-data=2` 或刷新binlog，避免引入全局读锁等待；没有采集binlog起点、连续异地binlog和重放演练，不宣称PITR。解密读回验证不能代替在另一台容量足够的隔离MySQL上恢复及核对账务；禁止在当前空间紧张的生产机直接导入演练。
 
@@ -41,7 +67,7 @@ cat /var/lib/newapi-r2-backup/latest-success.json
 
 ## 超过30天的文本日志离机归档
 
-`log-offload.py` 复用应用已有轮转及 `newapi-log-archive.py` 的 gzip 产物，不增加另一套 logrotate。第一阶段保持三份数据库备份和 `LAST_BACKUP_DIR`，不清理镜像、binlog 或业务数据库。保留期不得小于30天；扩大至14天需要另行调整策略及验收。
+`log-offload.py` 复用应用已有轮转及 `newapi-log-archive.py` 的 gzip 产物，不增加另一套 logrotate。日志归档不改变升级备份和 `LAST_BACKUP_DIR` 的保留规则，不清理镜像、binlog 或业务数据库。保留期不得小于30天；扩大至14天需要另行调整策略及验收。
 
 默认仅预览 `/opt/newapi/newapi_data/logs` 一级目录中超过30天的 `oneapi-*.log.gz` 普通文件，不创建状态目录或锁，不访问远端：
 
@@ -103,7 +129,7 @@ sudo env NEWAPI_RCLONE_INTEGRATION=1 python3 -B -m unittest discover -s scripts/
 
 脚本读取并持有 `/run/newapi-release.lock`，不执行 shell 配置文件，不拉取镜像，不使用 `docker image rm --force`。未知备份引用、符号链接、锁竞争或 Docker 删除失败均停止并报告；失败前已删除的旧镜像不会恢复。多标签镜像可能被 Docker 拒绝，需单独确认，不能改为全局强制 prune。
 
-## 安装、预览与检查
+## 旧主机镜像维护的安装、预览与检查
 
 先核对服务器路径、现有脚本、Compose、发布状态和备份结构；备份已有同名配置。将本目录文件复制到服务器后执行：
 

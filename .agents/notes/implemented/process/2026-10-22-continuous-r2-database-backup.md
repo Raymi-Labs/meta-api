@@ -19,7 +19,7 @@ MySQL引擎检查及一致性dump期间共享发布锁；mysqldump、gzip、rclo
 ## Existing notes audit
 
 - [恢复包与日志离机](../../implemented/process/2026-10-22-verified-recovery-archives.md)：部分重叠；修正既有R2事实，数据库周期备份由本篇承接，日志退役仍是独立流程。
-- [存储维护](../../implemented/process/2026-10-17-server-storage-maintenance.md)：部分重叠；保持三份部署备份、回滚保护及原维护任务。
+- [存储维护](../../implemented/process/2026-10-17-server-storage-maintenance.md) 与 R2 备份独立，本机升级包和回滚保护见[最新保留策略](2026-12-23-upgrade-backup-retention.md)。
 - [发布安全](../../implemented/process/2026-10-21-release-entrypoint-safety.md)：相邻决定；复用发布锁，不改变应用更新入口或线上版本。
 
 ## Alternatives considered

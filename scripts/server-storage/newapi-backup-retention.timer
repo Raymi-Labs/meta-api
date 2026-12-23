@@ -1,0 +1,10 @@
+[Unit]
+Description=Check sealed new-api upgrade backups every five minutes
+
+[Timer]
+OnCalendar=*-*-* *:02/5:00 UTC
+AccuracySec=15s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

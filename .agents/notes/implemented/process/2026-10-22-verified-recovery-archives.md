@@ -16,7 +16,7 @@ Status: implemented
 
 ## Existing notes audit
 
-- [存储维护](../../implemented/process/2026-10-17-server-storage-maintenance.md)：部分重叠；现有三备份/回滚/镜像保护及无损压缩继续有效，本篇仅增加用户授权的、完成远端验证后的文本日志退役入口。
+- [存储维护](../../implemented/process/2026-10-17-server-storage-maintenance.md) 的回滚、镜像保护和无损压缩继续有效，升级包数量见[最新保留策略](2026-12-23-upgrade-backup-retention.md)。本篇仅增加用户授权的、完成远端验证后的文本日志退役入口。
 - [发布安全](../../implemented/process/2026-10-21-release-entrypoint-safety.md)：相邻决定，继续在线备份、预检及失败恢复；不另造上线路径。
 - [快速恢复](../../implemented/process/2026-10-21-fast-container-restart.md)：不改变容器恢复行为。
 

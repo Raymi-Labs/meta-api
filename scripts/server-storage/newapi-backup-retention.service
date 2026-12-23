@@ -1,0 +1,17 @@
+[Unit]
+Description=Retain the two latest sealed new-api upgrades and protect rollback
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B -u /usr/local/lib/newapi-storage/backup-retain.py --apply
+SuccessExitStatus=75
+UMask=0077
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=50%
+TimeoutStartSec=30min
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/meta-api/backups/one-click /run
+ProtectHome=true
+PrivateTmp=true
