@@ -98,6 +98,20 @@ func TestClaudeChunkDataUsesSingleSSEFrameSeparator(t *testing.T) {
 	require.Equal(t, "event: message_stop\ndata: "+data+"\n\n", w.Body.String())
 }
 
+func TestClaudeChunkPreservesWireBytesInOneWrite(t *testing.T) {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	probe := &deliveryProbeWriter{ResponseWriter: c.Writer}
+	c.Writer = probe
+	raw := "{\r" + `"delta":{"signature":"s+/="},"future":9007199254740993}`
+	require.NoError(t, ClaudeChunkData(c, dto.ClaudeResponse{Type: "content_block_delta"}, raw))
+	require.Equal(t, "event: content_block_delta\ndata: "+strings.ReplaceAll(raw, "\r", `\r`)+"\n\n", w.Body.String())
+	require.Equal(t, "text/event-stream", w.Header().Get("Content-Type"))
+	require.EqualValues(t, 1, probe.writes.Load())
+	require.EqualValues(t, 1, probe.flushes.Load())
+}
+
 func TestStreamWriteBudgetAccountsForQueuedBytesAndIdle(t *testing.T) {
 	now := time.Unix(100, 0)
 	budget := StreamWriteBudget{}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
@@ -83,13 +84,14 @@ func ClaudeChunkData(c *gin.Context, resp dto.ClaudeResponse, data string) (resu
 	if c.Request != nil && c.Request.Context().Err() != nil {
 		return c.Request.Context().Err()
 	}
-	// Preserve the raw frame (including unknown/signed fields), but observe
-	// both writes and the flush before claiming that a terminal was delivered.
-	if err := (common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)}).Render(c.Writer); err != nil {
+	// Keep the original signed/unknown fields and CustomEvent CR escaping.
+	// One write per frame also installs the downstream write deadline only once.
+	(common.CustomEvent{}).WriteContentType(c.Writer)
+	payload := []byte("event: " + strings.ReplaceAll(resp.Type, "\r", `\r`) + "\ndata: " + strings.ReplaceAll(data, "\r", `\r`) + "\n\n")
+	if n, err := c.Writer.Write(payload); err != nil {
 		return err
-	}
-	if err := (common.CustomEvent{Data: fmt.Sprintf("data: %s", data)}).Render(c.Writer); err != nil {
-		return err
+	} else if n != len(payload) {
+		return io.ErrShortWrite
 	}
 	return FlushWriter(c)
 }

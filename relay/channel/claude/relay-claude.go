@@ -923,13 +923,29 @@ func FormatClaudeResponseInfo(claudeResponse *dto.ClaudeResponse, oaiResponse *d
 	return true
 }
 
+// Each frame owns its decoded fields, including when delivery is held across
+// later events. The raw data remains authoritative for native Messages output.
+type claudeStreamFrame struct {
+	response  dto.ClaudeResponse
+	decodeErr error
+}
+
+func decodeClaudeStreamFrame(data string) *claudeStreamFrame {
+	frame := &claudeStreamFrame{}
+	frame.decodeErr = common.UnmarshalJsonStr(data, &frame.response)
+	return frame
+}
+
 func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo, data string, fallbackStatus ...int) *types.NewAPIError {
-	var claudeResponse dto.ClaudeResponse
-	err := common.UnmarshalJsonStr(data, &claudeResponse)
-	if err != nil {
+	return decodeClaudeStreamFrame(data).handle(c, info, claudeInfo, data, fallbackStatus...)
+}
+
+func (frame *claudeStreamFrame) handle(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo, data string, fallbackStatus ...int) *types.NewAPIError {
+	if err := frame.decodeErr; err != nil {
 		common.SysLog("error unmarshalling stream response: " + err.Error())
 		return types.NewError(err, types.ErrorCodeBadResponseBody)
 	}
+	claudeResponse := &frame.response
 	if claudeError := claudeResponse.GetClaudeError(); claudeError != nil && claudeError.Type != "" {
 		statusCode := 0
 		if len(fallbackStatus) > 0 {
@@ -943,7 +959,7 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		return types.NewErrorWithStatusCode(errors.New("Claude stream message_stop preceded message_start"), types.ErrorCodeBadResponseBody, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
 	}
 
-	isRefusal := observeClaudeRefusal(c, info, &claudeResponse)
+	isRefusal := observeClaudeRefusal(c, info, claudeResponse)
 	if claudeInfo.refusalHold {
 		inWindow := time.Since(claudeInfo.refusalHoldStart) <= claudeRefusalHoldLimit
 		if isRefusal && inWindow && CanRetryClaudeRefusal(c, info) {
@@ -951,14 +967,14 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		}
 		// Decide on the upstream event: a tool_use start can produce no Chat
 		// chunk yet, and the Chat finish is deferred until message_stop.
-		if isRefusal || !inWindow || !isHoldableClaudeFrame(&claudeResponse) {
+		if isRefusal || !inWindow || !isHoldableClaudeFrame(claudeResponse) {
 			if err := claudeInfo.ReleaseHeld(); err != nil {
 				return newClaudeDeliveryError(c, err)
 			}
 		}
 	}
 
-	if isEffectiveClaudeStreamOutput(&claudeResponse) {
+	if isEffectiveClaudeStreamOutput(claudeResponse) {
 		info.SetFirstEffectiveOutputTime()
 	}
 	info.ObserveResponseModel(claudeResponse.Model)
@@ -966,7 +982,7 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		info.ObserveResponseModel(claudeResponse.Message.Model)
 	}
 	if info.RelayFormat == types.RelayFormatClaude {
-		FormatClaudeResponseInfo(&claudeResponse, nil, claudeInfo)
+		FormatClaudeResponseInfo(claudeResponse, nil, claudeInfo)
 		if claudeInfo.UsageError != nil {
 			return types.NewError(claudeInfo.UsageError, types.ErrorCodeBadResponseBody, types.ErrOptionWithSkipRetry())
 		}
@@ -980,12 +996,12 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 			// 确保 message_delta 的 usage 包含完整的 input_tokens 和 cache 相关字段
 			// 解决 AWS Bedrock 等上游返回的 message_delta 缺少这些字段的问题
 			if !shouldSkipClaudeMessageDeltaUsagePatch(info) {
-				data = patchClaudeMessageDeltaUsageData(data, buildMessageDeltaPatchUsage(&claudeResponse, claudeInfo))
+				data = patchClaudeMessageDeltaUsageData(data, buildMessageDeltaPatchUsage(claudeResponse, claudeInfo))
 			}
 		}
 
 		writeOut := func() error {
-			err := helper.ClaudeChunkData(c, claudeResponse, data)
+			err := helper.ClaudeChunkData(c, *claudeResponse, data)
 			if err == nil && claudeResponse.Type != "ping" {
 				info.ClaudeStreamFrameDelivered = true
 			}
@@ -1000,13 +1016,13 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		}
 	} else if info.RelayFormat == types.RelayFormatOpenAI {
 		// Account for terminal frames even when they produce no OpenAI chunk.
-		if !FormatClaudeResponseInfo(&claudeResponse, nil, claudeInfo) {
+		if !FormatClaudeResponseInfo(claudeResponse, nil, claudeInfo) {
 			return nil
 		}
 		if claudeInfo.UsageError != nil {
 			return types.NewError(claudeInfo.UsageError, types.ErrorCodeBadResponseBody, types.ErrOptionWithSkipRetry())
 		}
-		response := StreamResponseClaude2OpenAI(&claudeResponse, claudeInfo)
+		response := StreamResponseClaude2OpenAI(claudeResponse, claudeInfo)
 		if response == nil {
 			return nil
 		}
@@ -1038,17 +1054,17 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 	return nil
 }
 
-func isEffectiveClaudeStreamData(data string) bool {
-	var response dto.ClaudeResponse
-	if common.UnmarshalJsonStr(data, &response) != nil {
+func (frame *claudeStreamFrame) effective() bool {
+	if frame.decodeErr != nil {
 		return false
 	}
+	response := &frame.response
 	switch response.Type {
 	case "content_block_start":
 		block := response.ContentBlock
 		return block != nil && (block.GetText() != "" || block.Thinking != nil && *block.Thinking != "")
 	case "content_block_delta":
-		return isEffectiveClaudeStreamOutput(&response)
+		return isEffectiveClaudeStreamOutput(response)
 	default:
 		return false
 	}
@@ -1108,9 +1124,17 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 	beforeMessage := info.RelayFormat == types.RelayFormatClaude && info.ChannelMeta != nil &&
 		info.ChannelType == constant.ChannelTypeAnthropic && !info.ChannelSetting.PassThroughBodyEnabled &&
 		!model_setting.GetGlobalSettings().PassThroughRequestEnabled
+	// StreamScanner runs these callbacks consecutively on the same goroutine.
+	// When stall detection is disabled it skips EffectiveOutput entirely.
+	var pending *claudeStreamFrame
 	helper.StreamScannerWithOptions(c, resp, info, helper.StreamScannerOptions{
-		EffectiveOutput: isEffectiveClaudeStreamData,
+		EffectiveOutput: func(data string) bool {
+			pending = decodeClaudeStreamFrame(data)
+			return pending.effective()
+		},
 	}, func(data string) bool {
+		frame := pending
+		pending = nil
 		info.StreamStatus.RequireTerminal()
 		initialPing := beforeMessage && len(data) <= 64 && pureClaudePing.MatchString(data)
 		if initialPing && !claudeInfo.refusalHold {
@@ -1121,7 +1145,10 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 			}
 			return true
 		}
-		err = HandleStreamResponseData(c, info, claudeInfo, data, resp.StatusCode)
+		if frame == nil {
+			frame = decodeClaudeStreamFrame(data)
+		}
+		err = frame.handle(c, info, claudeInfo, data, resp.StatusCode)
 		if err != nil {
 			if beforeMessage && len(data) <= 4096 && err.GetErrorType() == types.ErrorTypeClaudeError &&
 				err.StatusCode == http.StatusBadRequest && service.IsClaudeInvalidThinkingSignature(err.Error()) {

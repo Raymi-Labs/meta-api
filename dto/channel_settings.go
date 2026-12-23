@@ -3,6 +3,8 @@ package dto
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -145,6 +147,21 @@ type ChannelSettings struct {
 	// RpmLimit 覆盖该渠道的 RPM 上限（>0 时生效）。0/缺省表示沿用全局
 	// channel_concurrency_setting.default_rpm_limit；全局也为 0 时表示不限制。
 	RpmLimit int `json:"rpm_limit,omitempty"`
+}
+
+// Clone keeps the mutable parts of a cached setting private to each caller.
+func (s ChannelSettings) Clone() ChannelSettings {
+	s.ReasoningCatalogLimits = slices.Clone(s.ReasoningCatalogLimits)
+	s.ClientRestrictionClients = slices.Clone(s.ClientRestrictionClients)
+	if s.ClaudeIncrementalCacheEnabled != nil {
+		enabled := *s.ClaudeIncrementalCacheEnabled
+		s.ClaudeIncrementalCacheEnabled = &enabled
+	}
+	s.ReasoningAdaptation.Rules = slices.Clone(s.ReasoningAdaptation.Rules)
+	for i, rule := range s.ReasoningAdaptation.Rules {
+		s.ReasoningAdaptation.Rules[i].Mapping = maps.Clone(rule.Mapping)
+	}
+	return s
 }
 
 func (s ChannelSettings) Validate() error {

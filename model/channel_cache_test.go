@@ -1,11 +1,13 @@
 package model
 
 import (
+	"sync"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
@@ -39,7 +41,7 @@ func TestInitChannelCache_UsesAbilitiesAsSourceOfTruth(t *testing.T) {
 
 	channels := []Channel{
 		{Id: 10, Name: "wrong-codex", Key: "sk-codex", Type: constant.ChannelTypeCodex, Group: "default", Models: "gpt-5.4", Status: common.ChannelStatusEnabled},
-		{Id: 11, Name: "right-openai", Key: "sk-openai", Group: "default", Models: "gpt-5.4", Status: common.ChannelStatusEnabled},
+		{Id: 11, Name: "right-openai", Key: "sk-openai", Group: "default", Models: "gpt-5.4", Status: common.ChannelStatusEnabled, Setting: common.GetPointer(`{"rpm_limit":42}`)},
 	}
 	if err := db.Create(&channels).Error; err != nil {
 		t.Fatalf("seed channels: %v", err)
@@ -64,6 +66,48 @@ func TestInitChannelCache_UsesAbilitiesAsSourceOfTruth(t *testing.T) {
 	if channel.Id != 11 {
 		t.Fatalf("expected ability-backed channel 11, got %d", channel.Id)
 	}
+	require.NotNil(t, channel.cachedSetting)
+	require.Equal(t, 42, channel.GetSetting().RpmLimit)
+	require.NoError(t, db.Model(&Channel{}).Where("id = ?", 11).Update("setting", `{"rpm_limit":12}`).Error)
+	InitChannelCache()
+	updated, err := CacheGetChannel(11)
+	require.NoError(t, err)
+	require.Equal(t, 12, updated.GetSetting().RpmLimit)
+	require.Equal(t, 42, channel.GetSetting().RpmLimit)
+}
+
+func TestChannelSettingSnapshotIsolatesRequests(t *testing.T) {
+	const raw = `{"reasoning_catalog_limits":{"model":4},"client_restriction_clients":["test"],
+		"claude_incremental_cache_enabled":false,"max_concurrency":77,
+		"reasoning_adaptation":{"rules":[{"model":"model","mapping":{"low":"medium"}}]}}`
+	original := Channel{Setting: common.GetPointer(raw)}
+	want := original.GetSetting()
+	ch := original
+	ch.cachedSetting = snapshotChannelSetting(ch.Setting)
+	require.NotNil(t, ch.cachedSetting)
+	require.Equal(t, want, ch.GetSetting())
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			value := ch.GetSetting()
+			value.ReasoningCatalogLimits[0] = 'x'
+			value.ClientRestrictionClients[0] = "changed"
+			*value.ClaudeIncrementalCacheEnabled = true
+			value.ReasoningAdaptation.Rules[0].Model = "changed"
+			value.ReasoningAdaptation.Rules[0].Mapping["low"] = "high"
+		})
+	}
+	wg.Wait()
+	require.Equal(t, want, ch.GetSetting())
+	edited := ch
+	edited.Setting = common.GetPointer(`{"max_concurrency":5}`)
+	require.Equal(t, 5, edited.GetSetting().MaxConcurrency)
+	require.Empty(t, edited.GetSetting().ClientRestrictionClients)
+	edited.Setting = nil
+	require.Zero(t, edited.GetSetting().MaxConcurrency)
+	require.Nil(t, snapshotChannelSetting(common.GetPointer(`{"max_concurrency":`)))
+	require.Empty(t, snapshotChannelSetting(common.GetPointer("")))
+	require.Nil(t, snapshotChannelSetting(nil))
 }
 
 func TestUpdateChannelStatusEvictsAutoDisabledMultiKeyCache(t *testing.T) {

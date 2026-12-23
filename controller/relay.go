@@ -326,7 +326,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	// lastRelayError 保留最近一次上游错误，避免重试找不到新渠道时用 (retry) 错误覆盖原始错误。
 	var lastRelayError *types.NewAPIError
 	vmCapacityRetries := 0
-	refusalRetries := 0
+	refusalRetried := false
 	safeFailureRetry := false
 	retryDeadline := nonStreamRetryDeadline(c, relayInfo)
 	retryBudgetStarted := false
@@ -416,7 +416,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			}
 
 			// Pre-authorize Claude refusal retry for this attempt
-			common.SetContextKey(c, constant.ContextKeyClaudeRefusalRetryAllowed, claudeRefusalRetryAllowed(c, relayInfo, retryParam, channel, refusalRetries))
+			common.SetContextKey(c, constant.ContextKeyClaudeRefusalRetryAllowed, claudeRefusalRetryAllowed(c, relayInfo, retryParam, channel, refusalRetried))
 
 			switch relayFormat {
 			case types.RelayFormatOpenAIRealtime:
@@ -518,16 +518,17 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 
 		// Claude refusal retry: switch to another channel with the same model
-		if !chatErrorAfterWrite && newAPIError.GetErrorCode() == types.ErrorCodeClaudeRefusal {
+		if !chatErrorAfterWrite && newAPIError.GetErrorCode() == types.ErrorCodeClaudeRefusal &&
+			common.GetContextKeyBool(c, constant.ContextKeyClaudeRefusalRetryAllowed) {
 			service.AppendClaudeRefusalAttempt(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, "", channel.GetAutoBan()), newAPIError, relayInfo.ClaudeMessageID, relayInfo.ClaudeRefusalCategory)
 			common.SetContextKey(c, constant.ContextKeyAdminRejectReason, "")
 			relayInfo.ResetFirstResponseTime()
 			retryParam.ExcludeChannels = appendUniqueInt(retryParam.ExcludeChannels, channel.Id)
-			refusalRetries++
+			refusalRetried = true
 			retryParam.ResetRetryNextTry()
 			safeFailureRetry = true
 			lastRelayError = newAPIError
-			logger.LogInfo(c, fmt.Sprintf("Claude refusal; retrying same model on another channel: channel=%d refusal_retries=%d/%d", channel.Id, refusalRetries, common.RetryTimes))
+			logger.LogInfo(c, fmt.Sprintf("Claude refusal; retrying same model once on another channel: channel=%d", channel.Id))
 			continue
 		}
 

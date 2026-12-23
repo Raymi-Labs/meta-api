@@ -13,7 +13,13 @@ import (
 
 // claudeRefusalRetryAllowed determines whether a Claude refusal can be retried by switching channels.
 // This function is called before each relay attempt to pre-authorize the retry mechanism.
-func claudeRefusalRetryAllowed(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service.RetryParam, channel *model.Channel, refusalRetries int) bool {
+func claudeRefusalRetryAllowed(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service.RetryParam, channel *model.Channel, refusalRetried bool) bool {
+	// Do not probe alternate channels or hold the start of a normal stream
+	// unless the operator explicitly opts into refusal failover.
+	if !common.ClaudeRefusalRetryEnabled || refusalRetried {
+		return false
+	}
+
 	// Only Claude and OpenAI formats are supported
 	if info.RelayFormat != types.RelayFormatClaude && info.RelayFormat != types.RelayFormatOpenAI {
 		return false
@@ -21,7 +27,7 @@ func claudeRefusalRetryAllowed(c *gin.Context, info *relaycommon.RelayInfo, retr
 
 	// Check retry budget and channel usage
 	used := len(c.GetStringSlice("use_channel"))
-	if common.RetryTimes < 1 || refusalRetries >= common.RetryTimes || used < 1 || used > common.RetryTimes {
+	if common.RetryTimes < 1 || used < 1 || used > common.RetryTimes {
 		return false
 	}
 

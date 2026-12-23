@@ -65,6 +65,8 @@ type Channel struct {
 	PendingDisableReason        string `json:"pending_disable_reason,omitempty" gorm:"-"`
 	MultiKeyPendingDisableCount int    `json:"multi_key_pending_disable_count,omitempty" gorm:"-"`
 	MultiKeyCooldownKeyCount    int    `json:"multi_key_cooldown_key_count,omitempty" gorm:"-"`
+
+	cachedSetting *channelSettingSnapshot
 }
 
 type ChannelInfo struct {
@@ -1005,6 +1007,11 @@ func (channel *Channel) ValidateSettings() error {
 }
 
 func (channel *Channel) GetSetting() dto.ChannelSettings {
+	// Channel copies can be edited or have their Setting cleared. Never use
+	// cached permissions, limits or transport options for a different value.
+	if cached := channel.cachedSetting; cached != nil && channel.Setting != nil && *channel.Setting == cached.raw {
+		return cached.value.Clone()
+	}
 	setting := dto.ChannelSettings{}
 	if channel.Setting != nil && *channel.Setting != "" {
 		err := common.Unmarshal([]byte(*channel.Setting), &setting)

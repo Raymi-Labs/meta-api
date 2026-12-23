@@ -10,12 +10,31 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 )
 
 var group2model2channels map[string]map[string][]int // enabled channel
 var channelsIDM map[int]*Channel                     // all channels include disabled
 var channelSyncLock sync.RWMutex
+
+type channelSettingSnapshot struct {
+	raw   string
+	value dto.ChannelSettings
+}
+
+// Only populate fresh, unpublished channels. Invalid JSON follows the usual
+// GetSetting path on demand, without writing to the DB during cache loading.
+func snapshotChannelSetting(raw *string) *channelSettingSnapshot {
+	if raw == nil || *raw == "" {
+		return nil
+	}
+	snapshot := &channelSettingSnapshot{raw: *raw}
+	if common.UnmarshalJsonStr(snapshot.raw, &snapshot.value) != nil {
+		return nil
+	}
+	return snapshot
+}
 
 // ChannelFilter is an optional filter function used during channel selection.
 // Return true to keep the channel, false to skip it.
@@ -29,6 +48,7 @@ func InitChannelCache() {
 	var channels []*Channel
 	DB.Find(&channels)
 	for _, channel := range channels {
+		channel.cachedSetting = snapshotChannelSetting(channel.Setting)
 		newChannelId2channel[channel.Id] = channel
 	}
 	var abilities []*Ability

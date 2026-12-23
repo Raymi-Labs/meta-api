@@ -12,7 +12,7 @@ Claude 可在 HTTP 200 或正常结束的事件流中报告拒答，客户端可
 
 ## 决策
 
-当 Claude 模型返回拒答（`stop_reason=refusal`）时，自动在同一模型的其他可用渠道上重试，而不是直接返回拒答给用户。这是一个默认启用的功能，无需任何配置开关。
+同模型故障回退与明确拒答分开处理。启用拒答兼容模式时，沿用本篇的候选探测、暂存和交付保护。默认行为和次数以[拒答与流式处理开销](../bug-fix/2026-12-23-claude-refusal-and-stream-cost.md)为准。
 
 ## 核心行为
 
@@ -21,6 +21,7 @@ Claude 可在 HTTP 200 或正常结束的事件流中报告拒答，客户端可
 拒答重试会在以下**全部**条件满足时触发：
 
 - Claude 响应包含 `stop_reason=refusal`（非流式或流式识别）
+- `CLAUDE_REFUSAL_RETRY_ENABLED=true` 且本请求尚未因拒答换渠
 - `RetryTimes >= 1`（全局重试开关已开启）
 - 当前不是用户指定的特定渠道请求
 - 渠道亲和设置允许失败后重试
@@ -49,7 +50,7 @@ Claude 可在 HTTP 200 或正常结束的事件流中报告拒答，客户端可
 
 ### 3. 重试预算
 
-- 拒答重试使用**独立计数器** `refusalRetries`，不占用主重试预算
+- 拒答重试使用请求内标记 `refusalRetried`，最多换一次渠道
 - 但仍受全局 `RetryTimes` 上限约束（不能无限重试）
 - 每次拒答重试调用 `ResetRetryNextTry()`，使本轮不计入主重试次数
 - 设置 `safeFailureRetry = true`，确保总尝试次数不超过 `RetryTimes + 1`
@@ -85,7 +86,7 @@ Claude 可在 HTTP 200 或正常结束的事件流中报告拒答，客户端可
 
 ### 预授权逻辑
 
-每轮 relay 调用前，`claudeRefusalRetryAllowed()` 检查 6 个条件，结果存入 `constant.ContextKeyClaudeRefusalRetryAllowed`：
+每轮 relay 调用前，`claudeRefusalRetryAllowed()` 先检查环境开关和本次请求的换渠标记，满足后才检查以下条件。结果存入 `constant.ContextKeyClaudeRefusalRetryAllowed`：
 
 1. RelayFormat 是 Claude 或 OpenAI
 2. 重试预算和已用渠道数在合理范围内
@@ -106,22 +107,7 @@ Claude 可在 HTTP 200 或正常结束的事件流中报告拒答，客户端可
 
 ### 重试循环集成
 
-在 `controller/relay.go` 的主循环中，VM 容量重试分支之后、错误规范化之前插入拒答分支：
-
-```go
-if newAPIError.GetErrorCode() == types.ErrorCodeClaudeRefusal {
-    service.AppendClaudeRefusalAttempt(...)
-    common.SetContextKey(c, constant.ContextKeyAdminRejectReason, "")
-    relayInfo.ResetFirstResponseTime()
-    retryParam.ExcludeChannels = appendUniqueInt(retryParam.ExcludeChannels, channel.Id)
-    refusalRetries++
-    retryParam.ResetRetryNextTry()
-    safeFailureRetry = true
-    lastRelayError = newAPIError
-    logger.LogInfo(...)
-    continue
-}
-```
+在 `controller/relay.go` 的主循环中，适配器只有在预授权有效且尚可安全重放时才产生 `ErrorCodeClaudeRefusal`。控制器记录该次尝试，清除本次拒答标记，排除已用渠道并设置 `refusalRetried`。下一轮不能再因拒答换渠，其他失败继续遵守总尝试数和交付限制。
 
 ### 候选探测
 
@@ -211,7 +197,7 @@ if newAPIError.GetErrorCode() == types.ErrorCodeClaudeRefusal {
 ### VM 容量重试
 
 拒答重试与 VM 容量重试**互不干扰**：
-- 都使用独立计数器
+- 分别记录 VM 容量重试次数和拒答换渠标记
 - 都不占用主重试预算
 - 都调用 `ResetRetryNextTry()`
 - 在重试循环中的不同位置判断
@@ -240,22 +226,7 @@ if newAPIError.GetErrorCode() == types.ErrorCodeClaudeRefusal {
 
 ## 配置与部署
 
-### 无需配置
-
-功能默认启用，无需添加任何开关或配置项。只要 `RetryTimes >= 1`，拒答重试就会自动生效。
-
-### 兼容性
-
-- **向后兼容**: 现有 API 行为保持不变
-- **数据库**: 无需 schema 迁移
-- **缓存**: 复用现有渠道和模型缓存
-- **监控**: 与现有日志和统计系统无缝集成
-
-### 回滚方案
-
-如需禁用拒答重试：
-1. 设置 `RetryTimes = 0`（同时禁用所有重试）
-2. 或在 `claudeRefusalRetryAllowed()` 中添加硬编码 `return false`
+默认交付原始拒答。设置环境变量 `CLAUDE_REFUSAL_RETRY_ENABLED=true` 并在应用启动时加载，可允许一次同模型换渠。取消设置即可在下次启动时恢复默认。无需修改通用失败重试次数或迁移数据库。
 
 ## 局限性
 

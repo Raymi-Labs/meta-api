@@ -24,8 +24,16 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func setClaudeRefusalRetry(t *testing.T, enabled bool) {
+	t.Helper()
+	previous := common.ClaudeRefusalRetryEnabled
+	common.ClaudeRefusalRetryEnabled = enabled
+	t.Cleanup(func() { common.ClaudeRefusalRetryEnabled = previous })
+}
+
 // TestRelayClaudeRefusalRetrySuccess tests that when the first channel refuses, the request retries on a second channel and succeeds
 func TestRelayClaudeRefusalRetrySuccess(t *testing.T) {
+	setClaudeRefusalRetry(t, true)
 	const testModel = "claude-sonnet-4"
 	const initial = 5000000
 
@@ -256,14 +264,22 @@ func TestRelayClaudeRefusalRetryAllRefuse(t *testing.T) {
 	t.Cleanup(func() { billing_setting.ReplaceBundle(bundle) })
 
 	for _, tc := range []struct {
-		name   string
-		format types.RelayFormat
-		stream bool
+		name       string
+		format     types.RelayFormat
+		stream     bool
+		allowRetry bool
 	}{
-		{"messages non-stream", types.RelayFormatClaude, false},
-		{"messages stream", types.RelayFormatClaude, true},
+		{"messages non-stream", types.RelayFormatClaude, false, false},
+		{"messages stream", types.RelayFormatClaude, true, false},
+		{"chat non-stream", types.RelayFormatOpenAI, false, false},
+		{"chat stream", types.RelayFormatOpenAI, true, false},
+		{"one retry messages", types.RelayFormatClaude, false, true},
+		{"one retry messages stream", types.RelayFormatClaude, true, true},
+		{"one retry chat", types.RelayFormatOpenAI, false, true},
+		{"one retry chat stream", types.RelayFormatOpenAI, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			setClaudeRefusalRetry(t, tc.allowRetry)
 			db := useControllerCapacityTestDB(t)
 			sql, err := db.DB()
 			require.NoError(t, err)
@@ -279,7 +295,7 @@ func TestRelayClaudeRefusalRetryAllRefuse(t *testing.T) {
 			redis, batch, logEnabled, errLog, sqlite := common.RedisEnabled, common.BatchUpdateEnabled, common.LogConsumeEnabled, constant.ErrorLogEnabled, common.UsingSQLite
 			retryTimes := common.RetryTimes
 			common.RedisEnabled, common.BatchUpdateEnabled, common.LogConsumeEnabled, constant.ErrorLogEnabled, common.UsingSQLite = false, false, true, true, true
-			common.RetryTimes = 1
+			common.RetryTimes = 5
 			t.Cleanup(func() {
 				common.RedisEnabled, common.BatchUpdateEnabled, common.LogConsumeEnabled, constant.ErrorLogEnabled, common.UsingSQLite = redis, batch, logEnabled, errLog, sqlite
 				common.RetryTimes = retryTimes
@@ -290,8 +306,12 @@ func TestRelayClaudeRefusalRetryAllRefuse(t *testing.T) {
 			ch1 := model.Channel{Id: 6203, Type: constant.ChannelTypeAnthropic, Status: common.ChannelStatusEnabled, Key: "ch1-refuses"}
 			ch2 := model.Channel{Id: 6204, Type: constant.ChannelTypeAnthropic, Status: common.ChannelStatusEnabled, Key: "ch2-refuses"}
 
+			// A third available channel proves the refusal limit is independent
+			// of both the global retry budget and candidate exhaustion.
+			ch3 := model.Channel{Id: 6205, Type: constant.ChannelTypeAnthropic, Status: common.ChannelStatusEnabled, Key: "ch3-refuses"}
 			for _, row := range []any{
-				&user, &token, &ch1, &ch2,
+				&user, &token, &ch1, &ch2, &ch3,
+				&model.Ability{Group: "default", Model: testModel, ChannelId: ch3.Id, Enabled: true, Priority: common.GetPointer(int64(-1))},
 				&model.Ability{Group: "default", Model: testModel, ChannelId: ch1.Id, Enabled: true},
 				&model.Ability{Group: "default", Model: testModel, ChannelId: ch2.Id, Enabled: true},
 			} {
@@ -309,7 +329,7 @@ func TestRelayClaudeRefusalRetryAllRefuse(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, testModel, gjson.GetBytes(body, "model").String())
 
-				// Both channels refuse
+				// All candidates return a normal Claude refusal.
 				data := `{"type":"message","id":"msg_refusal_final","model":"` + testModel + `","content":[],"stop_reason":"refusal","stop_details":{"category":"general_harms"},"usage":{"input_tokens":10,"output_tokens":0}}`
 				ct := "application/json"
 				if tc.stream {
@@ -352,8 +372,11 @@ func TestRelayClaudeRefusalRetryAllRefuse(t *testing.T) {
 
 			Relay(ctx, tc.format)
 
-			// Should have tried both channels
-			require.Equal(t, 2, count, "should have tried exactly 2 channels")
+			wantCalls := 1
+			if tc.allowRetry {
+				wantCalls++
+			}
+			require.Equal(t, wantCalls, count)
 
 			// Final refusal should be returned (200 with refusal content)
 			require.Equal(t, 200, w.Code)
@@ -367,18 +390,28 @@ func TestRelayClaudeRefusalRetryAllRefuse(t *testing.T) {
 
 			// Should have charged for the last attempt
 			var logs []model.Log
-			time.Sleep(100 * time.Millisecond)
+
 			require.NoError(t, db.Where("user_id = ?", user.Id).Find(&logs).Error)
 			require.Len(t, logs, 1, "should have exactly 1 consumption log (final refusal)")
 
 			log := logs[0]
-			require.Equal(t, ch2.Id, log.ChannelId, "should be charged for the second (final) channel")
+			require.Equal(t, model.LogTypeConsume, log.Type)
+			require.Positive(t, log.Quota)
+			require.Len(t, gjson.Get(log.Other, "admin_info.attempts").Array(), wantCalls-1)
+			require.Equal(t, "msg_refusal_final", gjson.Get(log.Other, "admin_info.claude_message_id").String())
+			require.Equal(t, "general_harms", gjson.Get(log.Other, "admin_info.claude_refusal_category").String())
+			if tc.allowRetry {
+				require.Contains(t, []int{ch2.Id, ch3.Id}, log.ChannelId)
+			} else {
+				require.Equal(t, ch1.Id, log.ChannelId)
+			}
 		})
 	}
 }
 
 // TestRelayClaudeRefusalNoRetryWhenRetryTimesZero tests that refusal is delivered normally when RetryTimes=0
 func TestRelayClaudeRefusalNoRetryWhenRetryTimesZero(t *testing.T) {
+	setClaudeRefusalRetry(t, true)
 	const testModel = "claude-sonnet-4"
 	const initial = 5000000
 
@@ -491,6 +524,7 @@ func TestRelayClaudeRefusalNoRetryWhenRetryTimesZero(t *testing.T) {
 
 // TestRelayClaudeRefusalNoRetryWithSpecificChannel tests that refusal is not retried when a specific channel is requested
 func TestRelayClaudeRefusalNoRetryWithSpecificChannel(t *testing.T) {
+	setClaudeRefusalRetry(t, true)
 	const testModel = "claude-sonnet-4"
 	const initial = 5000000
 
