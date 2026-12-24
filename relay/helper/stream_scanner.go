@@ -23,6 +23,7 @@ const (
 	DefaultPingInterval         = 5 * time.Second
 	MaxPingInterval             = 5 * time.Second
 	DefaultStreamingTimeout     = 300 * time.Second
+	firstEffectiveOutputTimeout = 600 * time.Second
 )
 
 func getScannerBufferSize() int {
@@ -118,11 +119,14 @@ func StreamScannerWithOptions(c *gin.Context, resp *http.Response, info *relayco
 	var stallTimeout time.Duration
 	if options.EffectiveOutput != nil {
 		stallTimeout = time.Duration(operation_setting.GetRouteRoutingSetting().StreamStallTimeoutSeconds) * time.Second
+		// The first useful delta can follow a long silent reasoning phase.
+		// After it arrives, every delta resets this same timer to stallTimeout.
+		firstTimeout := firstEffectiveOutputTimeout
 		if override, ok := c.Request.Context().Value(streamStallTestKey{}).(time.Duration); ok {
-			stallTimeout = override
+			firstTimeout, stallTimeout = override, override
 		}
 		if stallTimeout > 0 {
-			stallTimer = time.NewTimer(stallTimeout)
+			stallTimer = time.NewTimer(firstTimeout)
 			stall = stallTimer.C
 			defer stallTimer.Stop()
 		}

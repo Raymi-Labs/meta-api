@@ -76,6 +76,14 @@ func TestStreamStallOpenAIHandlers(t *testing.T) {
 						data = []string{`{"choices":[{"delta":{"content":"text"}}]}`, `{"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7}}`}
 						ping = `{"choices":[]}`
 					}
+					// Status frames keep the line active but cannot start the
+					// shorter inter-output deadline, including across bridges.
+					for range 4 {
+						if _, err := fmt.Fprintf(upstream, "data: %s\n\n", ping); err != nil {
+							return
+						}
+						time.Sleep(time.Minute)
+					}
 					for _, d := range data {
 						if _, err := fmt.Fprintf(upstream, "data: %s\n\n", d); err != nil {
 							return
@@ -96,7 +104,7 @@ func TestStreamStallOpenAIHandlers(t *testing.T) {
 				require.Equal(t, http.StatusGatewayTimeout, apiErr.StatusCode)
 				require.True(t, types.IsSkipRetryError(apiErr))
 				require.Zero(t, apiErr.UpstreamStatusCode)
-				require.Equal(t, progress, time.Since(start))
+				require.Equal(t, 4*time.Minute+progress, time.Since(start))
 				require.Equal(t, relaycommon.StreamEndReasonTimeout, info.StreamStatus.EndReason)
 				require.False(t, info.StreamStatus.IsSuccessful())
 				snapshot := c.GetStringMap("request_unbilled_usage")

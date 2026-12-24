@@ -41,7 +41,8 @@ type RouteRoutingSetting struct {
 	// least SlowTTFTMinSeconds). 0 disables the rule.
 	SlowTTFTRatio      float64 `json:"slow_ttft_ratio"`
 	SlowTTFTMinSeconds int     `json:"slow_ttft_min_seconds"`
-	// Zero disables only effective-output tracking. Line-idle detection is independent.
+	// Maximum gap after the first effective output. Zero disables both
+	// first-output and subsequent progress deadlines, but not line-idle detection.
 	StreamStallTimeoutSeconds int `json:"stream_stall_timeout_seconds"`
 }
 

@@ -116,3 +116,54 @@ func TestStreamPressureExcludesDownstreamAndCompletedChat(t *testing.T) {
 		require.Equal(t, relaycommon.StreamEndReasonDone, info.StreamStatus.EndReason)
 	})
 }
+
+func TestStreamFirstOutputAndSubsequentDeadlines(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		finish  bool
+		want    relaycommon.StreamEndReason
+		elapsed time.Duration
+	}{
+		{"late_first_output_completes", true, relaycommon.StreamEndReasonDone, 601 * time.Second},
+		{"second_delta_renews_shorter_deadline", false, relaycommon.StreamEndReasonTimeout, 879 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequestWithContext(t.Context(), "POST", "/v1/messages", nil)
+				reader, writer := io.Pipe()
+				info := &relaycommon.RelayInfo{DisablePing: true}
+				finished := make(chan struct{})
+				defer func() { <-finished }()
+				go func() {
+					defer close(finished)
+					defer writer.Close()
+					for range 5 {
+						if _, err := io.WriteString(writer, "data: ping\n\n"); err != nil {
+							return
+						}
+						time.Sleep(119 * time.Second)
+					}
+					time.Sleep(4 * time.Second)
+					_, _ = io.WriteString(writer, "data: token\n\n") // t=599s
+					if tc.finish {
+						time.Sleep(2 * time.Second)
+						_, _ = io.WriteString(writer, "data: [DONE]\n\n")
+						return
+					}
+					time.Sleep(100 * time.Second)
+					_, _ = io.WriteString(writer, "data: token\n\n") // t=699s
+					time.Sleep(100 * time.Second)
+					_, _ = io.WriteString(writer, "data: ping\n\n")
+					time.Sleep(100 * time.Second)
+				}()
+				start := time.Now()
+				StreamScannerWithOptions(c, &http.Response{Body: reader}, info, StreamScannerOptions{
+					EffectiveOutput: func(data string) bool { return data == "token" },
+				}, func(string) bool { return true })
+				require.Equal(t, tc.want, info.StreamStatus.EndReason)
+				require.Equal(t, tc.elapsed, time.Since(start))
+			})
+		})
+	}
+}

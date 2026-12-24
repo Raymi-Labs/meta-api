@@ -14,7 +14,6 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -40,12 +39,12 @@ func TestStreamStallClaudeMessages(t *testing.T) {
 		info := &relaycommon.RelayInfo{RelayFormat: types.RelayFormatClaude, ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "fixture"}, DisablePing: true, IsStream: true}
 		r, upstream := io.Pipe()
 		resp := &http.Response{Body: r, Header: make(http.Header), StatusCode: 200}
-		timeout := time.Duration(operation_setting.GetRouteRoutingSetting().StreamStallTimeoutSeconds) * time.Second
+		const timeout = 600 * time.Second
 		finished := make(chan struct{})
 		go func() {
 			defer close(finished)
 			defer upstream.Close()
-			_, _ = fmt.Fprintln(upstream, `data: {"type":"message_start","message":{"id":"msg_test","model":"fixture","usage":{"input_tokens":3,"output_tokens":4}}}`)
+			_, _ = fmt.Fprintln(upstream, `data: {"type":"message_start","message":{"id":"msg_test","model":"fixture","usage":{"input_tokens":3,"output_tokens":1}}}`)
 			for range 15 {
 				time.Sleep(timeout / 10)
 				if _, err := fmt.Fprintln(upstream, `data: {"type":"ping"}`); err != nil {
@@ -63,6 +62,7 @@ func TestStreamStallClaudeMessages(t *testing.T) {
 		require.True(t, types.IsSkipRetryError(e))
 		require.Equal(t, relaycommon.StreamEndReasonTimeout, info.StreamStatus.EndReason)
 		require.Equal(t, false, c.GetStringMap("request_unbilled_usage")["charged"])
+		require.Equal(t, 1, c.GetStringMap("request_unbilled_usage")["completion_tokens"])
 		require.NotContains(t, w.Body.String(), "message_stop")
 	})
 }

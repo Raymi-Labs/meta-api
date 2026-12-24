@@ -113,7 +113,14 @@ Claude 正文读取报错时，如果下游上下文和读取错误链都确认�
 
 上游 502、503、504 或响应头等待超时后，下一次选渠优先使用当前授权分组中不同 `base_url` 的渠道。当前分组只有同源备选时仍可使用该备选。已失败的渠道 ID 继续排除。413 的同源硬排除规则单独生效。
 
-Claude Messages、OpenAI Chat Completions 和 Responses（包括流式桥接及强制流式上游的非流式聚合）从开始读取上游流时计算有效输出间隔。文本、思考或工具参数等增量重新计时。持续的 SSE 注释、空行、心跳和纯状态更新仍会达到该期限。默认 180 秒。管理员从 `GET /api/route_insight/channels` 的 `data.routing.stream_stall_timeout_seconds` 读取生效值。Root 可向 `PUT /api/option/` 提交键 `route_routing_setting.stream_stall_timeout_seconds` 和整秒值。`0` 关闭此计时器，负数按 `0` 保存，正数限制在 30–600 秒。`STREAMING_TIMEOUT` 仍单独控制行级空闲。
+Claude Messages、OpenAI Chat Completions 和 Responses（包括流式桥接及强制流式上游的非流式聚合）使用同一套有效输出检测。启用时，每次开始读取上游流后分两个阶段计时。
+
+1. **首次有效输出**最多等待 600 秒。首帧、角色、用量、SSE 注释、空行、心跳和纯状态更新都不能单独延长等待。
+2. **后续输出间隔**默认 180 秒。从首个有效文本、思考或工具参数等增量开始，每次有效增量都按开流时取得的设置重新计时。例如第 590 秒收到第一个有效增量，默认可再等 180 秒。
+
+管理员从 `GET /api/route_insight/channels` 的 `data.routing.stream_stall_timeout_seconds` 读取后续间隔。Root 可在智能路由页设置「流式无进展超时」，或向 `PUT /api/option/` 提交键 `route_routing_setting.stream_stall_timeout_seconds` 和整秒值。`0` 关闭两段检测，负数按 `0` 保存，正数限制在 30–600 秒。升级后原有正数设置只用于后续间隔，无需改为 600。
+
+等待响应头、客户端取消和 `STREAMING_TIMEOUT` 行级空闲仍独立生效。若上游连心跳都不发，较短的行级空闲时限可以先触发。
 
 智能路由开启、渠道内存缓存与观测可用、健康快照有效时，网关还会按本实例的渠道和原始模型检查以下两种情况。
 
