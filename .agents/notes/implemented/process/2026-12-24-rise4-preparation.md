@@ -17,6 +17,7 @@ Status: implemented
 - [SSH 密钥登录](../../implemented/feature/2026-10-17-ssh-key-only.md) 与 [登录失败封禁](../../implemented/feature/2026-10-17-ssh-fail2ban-protection.md) 提供可复用的服务器配置。
 - [上次准备](../../implemented/process/2026-10-26-ovh-migration-preparation.md) 与 [切流](../../implemented/process/2026-10-26-ovh-production-cutover.md) 区分受控预同步、停写核对与正式启用。
 - [单机蓝绿](../../implemented/process/2026-12-09-single-host-blue-green-release.md) 使用本机文件锁，不能直接证明跨机器后台任务互斥。
+- [蓝绿模式受保护迁移入口](../../implemented/process/2026-12-25-blue-green-migration-entrypoints.md) 补齐本决定后果段要求的蓝绿 `migration-stop`/`migration-create` 适配与双槽隔离演练。
 
 ## Alternatives considered
 

@@ -26,6 +26,8 @@ def main():
     parser.add_argument("--image", required=True, help="already-local app repo@sha256 digest")
     parser.add_argument("--mysql-image", required=True, help="already-local MySQL 8.0.46 digest")
     parser.add_argument("--schema-file", type=Path, help="schema-only dump without rows, database/user DDL or routines")
+    parser.add_argument("--deploy-mode", choices=("single", "blue-green"), default="single",
+                        help="exercise single-container or blue-green migration entrypoints")
     args = parser.parse_args()
     if not args.execute or os.geteuid() != 0:
         parser.error("run as root on Linux with --execute after reviewing the fixture")
@@ -54,7 +56,10 @@ def main():
     app_id = docker("image", "inspect", "-f", "{{.Id}}", args.image)
     docker("image", "inspect", args.mysql_image)
     name = "newapi-migration-e2e-" + uuid.uuid4().hex[:12]
-    network, mysql, app, initializer = [name + suffix for suffix in ("-net", "-mysql", "-app", "-init")]
+    blue_green = args.deploy_mode == "blue-green"
+    network, mysql, initializer = [name + suffix for suffix in ("-net", "-mysql", "-init")]
+    app = name + ("-blue" if blue_green else "-app")
+    standby = name + "-green"
     created = set()
     network_created = False
     holding = None
@@ -68,11 +73,20 @@ def main():
         app_env = root / "app.env"
         app_env.write_text(f"SQL_DSN=fixture:{password}@tcp({mysql}:3306)/new-api?charset=utf8mb4&parseTime=true&loc=Local\nGIN_MODE=release\n")
         app_env.chmod(0o600)
-        compose = {"name": name, "services": {"new-api": {
-            "image": args.image, "container_name": app, "env_file": str(app_env),
+        service_common = {
+            "image": args.image, "env_file": str(app_env),
             "restart": "no", "networks": ["fixture"], "mem_limit": "512m",
-            "security_opt": ["no-new-privileges:true"], "cap_drop": ["ALL"]}},
-            "networks": {"fixture": {"external": True, "name": network}}}
+            "security_opt": ["no-new-privileges:true"], "cap_drop": ["ALL"],
+        }
+        if blue_green:
+            services = {
+                "new-api-blue": {**service_common, "container_name": app},
+                "new-api-green": {**service_common, "container_name": standby},
+            }
+        else:
+            services = {"new-api": {**service_common, "container_name": app}}
+        compose = {"name": name, "services": services,
+                   "networks": {"fixture": {"external": True, "name": network}}}
         (root / "docker-compose.yml").write_text(json.dumps(compose))
         # Internal networking intentionally publishes no host port. This curl
         # adapter performs a real HTTP request from the fixture namespace so
@@ -82,12 +96,40 @@ def main():
         curl = bin_dir / "curl"
         curl.write_text("#!/bin/sh\nexec docker exec " + shlex.quote(app) + " wget -T 5 -qO- http://127.0.0.1:3000/api/status\n")
         curl.chmod(0o700)
+        release_conf = root / "release.conf"
+        release_conf_lines = [
+            f"NEWAPI_IMAGE_REPOSITORY={args.image.split('@')[0]}",
+            "NEWAPI_GITHUB_REPOSITORY=Raymi-Labs/meta-api",
+            f"NEWAPI_DEPLOY_MODE={args.deploy_mode}",
+        ]
         env = {**os.environ, "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
                "NEWAPI_APP_DIR": str(root), "NEWAPI_STATE_DIR": str(root / "state"),
                "NEWAPI_LOCK_FILE": str(root / "release.lock"), "NEWAPI_CONTAINER_NAME": app,
                "NEWAPI_MYSQL_CONTAINER": mysql, "NEWAPI_DOCKER_NETWORK": network,
                "NEWAPI_HEALTH_TIMEOUT": "90", "NEWAPI_RESTART_STOP_TIMEOUT": "40",
-               "NEWAPI_IMAGE_REPOSITORY": args.image.split("@")[0]}
+               "NEWAPI_IMAGE_REPOSITORY": args.image.split("@")[0],
+               "NEWAPI_RELEASE_CONFIG": str(release_conf),
+               "NEWAPI_DEPLOY_MODE": args.deploy_mode}
+        if blue_green:
+            snippet_dir = root / "nginx-snippets"
+            snippet_dir.mkdir(mode=0o755)
+            snippet = snippet_dir / "newapi-upstream-server.conf"
+            snippet.write_text("server 127.0.0.1:3001 max_fails=0;\n")
+            snippet.chmod(0o644)
+            release_conf_lines += [
+                f"NEWAPI_NGINX_UPSTREAM_SNIPPET={snippet}",
+                "NEWAPI_DRAIN_TIMEOUT=40",
+            ]
+            env.update({
+                "NEWAPI_BLUE_SERVICE": "new-api-blue",
+                "NEWAPI_GREEN_SERVICE": "new-api-green",
+                "NEWAPI_BLUE_CONTAINER": app,
+                "NEWAPI_GREEN_CONTAINER": standby,
+                "NEWAPI_NGINX_UPSTREAM_SNIPPET": str(snippet),
+                "NEWAPI_DRAIN_TIMEOUT": "40",
+            })
+        release_conf.write_text("\n".join(release_conf_lines) + "\n")
+        release_conf.chmod(0o600)
 
         def sql(query):
             return docker("exec", "-i", mysql, "sh", "-c",
@@ -173,6 +215,8 @@ def main():
             app_info = json.loads(docker("inspect", app))[0]
             assert app_info["State"]["Status"] == "created" and app_info["Image"] == app_id
             assert not app_info["HostConfig"]["PortBindings"]
+            if blue_green:
+                assert subprocess.run(["docker", "inspect", standby], capture_output=True).returncode != 0
             assert not (root / "state/state.env").exists()
             invoke("migration-create", args.image, source_schema, expected=1)
             assert sql("SELECT @@global.read_only,@@global.super_read_only;") == "1\t1"
@@ -188,23 +232,43 @@ def main():
             holding.wait(timeout=25)
             holding = None
             docker("update", "--restart=always", app)
+            if blue_green:
+                # Exercise blue-green single-writer guard: a stopped standby with
+                # restart=always must be disabled to restart=no before active stop.
+                created.add(standby)
+                docker("compose", "-f", str(root / "docker-compose.yml"), "up", "--no-start",
+                       "--no-deps", "--no-build", "--pull", "never", "new-api-green")
+                docker("update", "--restart=always", standby)
             invoke("migration-stop", app_info["Id"], app_id, "--ingress-frozen", "--dry-run")
             assert json.loads(docker("inspect", app))[0]["HostConfig"]["RestartPolicy"]["Name"] == "always"
+            if blue_green:
+                assert json.loads(docker("inspect", standby))[0]["HostConfig"]["RestartPolicy"]["Name"] == "always"
             invoke("migration-stop", app_info["Id"], app_id, "--ingress-frozen")
             stopped = json.loads(docker("inspect", app))[0]
             assert stopped["State"]["Status"] == "exited" and stopped["State"]["ExitCode"] == 0
             assert stopped["HostConfig"]["RestartPolicy"]["Name"] == "no"
             receipts = list((root / "state").glob("migration-stop.*"))
             assert len(receipts) == 1
-            assert json.loads(receipts[0].read_text())["original_restart_policy"]["Name"] == "always"
+            receipt_data = json.loads(receipts[0].read_text())
+            assert receipt_data["original_restart_policy"]["Name"] == "always"
+            if blue_green:
+                standby_after = json.loads(docker("inspect", standby))[0]
+                assert standby_after["State"]["Status"] == "created"
+                assert standby_after["HostConfig"]["RestartPolicy"]["Name"] == "no"
+                assert receipt_data["deploy_mode"] == "blue-green"
+                assert receipt_data["standby_original_restart_policy"]["Name"] == "always"
             assert snapshot(mysql) == mysql_before
             assert not (root / "state/state.env").exists()
-            print(json.dumps({"result": "passed", "mysql": "8.0.46", "image": args.image,
+            checks = ["wrong-schema-rejected", "readonly-create", "no-dependencies-started",
+                      "same-container-restart", "active-connection-rejected", "clean-stop",
+                      "mysql-identity-unchanged", "release-state-unset", "source-restart-disabled"]
+            if blue_green:
+                checks += ["standby-absent-after-create", "standby-restart-disabled"]
+            print(json.dumps({"result": "passed", "deploy_mode": args.deploy_mode, "mysql": "8.0.46",
+                              "image": args.image,
                               "schema_source": "provided-schema-only" if schema is not None else "synthetic-initialized",
                               "schema_sha256": source_schema, "preflight_passes": 2,
-                              "checks": ["wrong-schema-rejected", "readonly-create", "no-dependencies-started",
-                                         "same-container-restart", "active-connection-rejected", "clean-stop",
-                                         "mysql-identity-unchanged", "release-state-unset", "source-restart-disabled"]}, ensure_ascii=False))
+                              "checks": checks}, ensure_ascii=False))
         finally:
             if holding is not None:
                 holding.terminate()

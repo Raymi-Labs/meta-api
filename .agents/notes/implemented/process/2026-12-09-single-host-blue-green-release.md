@@ -37,6 +37,7 @@ Status: implemented
 - [公司更新源与管理命令](../../implemented/process/2026-10-27-server-management-cli.md)：部分重叠（已互链）；复用 `/etc/meta-api/release.conf` 纯数据白名单与 `meta-api` 薄命令入口（`scripts/meta-api` 与 `company-release.conf` 默认保持零改动兼容）。
 - [部署目录迁移](../../implemented/process/2026-10-27-deployment-directory.md)：相邻独立决定；沿用 `/opt/meta-api` 与 `/opt/newapi` 兼容目录探测和 `name: newapi`。
 - [同版本全机迁移](../../implemented/process/2026-10-26-ovh-production-cutover.md)：相邻独立决定；通过 Nginx 接管宿主机 `127.0.0.1:3000` 复用既有 `pulse-newapi-api.socket` / `.service`，不改动 WireGuard 或 systemd socket 单元。
+- [蓝绿模式受保护迁移入口](../../implemented/process/2026-12-25-blue-green-migration-entrypoints.md)：后续扩展；在保留本决定常规蓝绿发布状态机的基础上，将 `migration-stop` 与 `migration-create` 从显式拒绝扩展为原生支持蓝绿双槽单写停机与活跃槽创建。
 - [磁盘维护与镜像保留](../../implemented/process/2026-10-17-server-storage-maintenance.md)：相邻约束；双槽 Compose 使用字面量不可变镜像以满足 `image-retain.py` 禁止变量插值的保护规则。
 
 ## Alternatives considered

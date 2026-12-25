@@ -588,11 +588,13 @@ require_migration_drained() {
 
 command_migration_stop() {
   local expected_container expected_image snapshot result operation_timeout arg frozen=0 policy policy_name policy_retries receipt
+  local standby="" standby_id="-" standby_image="-" standby_state="missing" standby_policy="" standby_policy_name="" standby_policy_retries=0
+  local stop_flag="--time" stop_timeout="$RESTART_STOP_TIMEOUT" stop_started="" standby_after="" standby_after_policy=""
   local -a remaining=()
   for arg in "$@"; do
     if [ "$arg" = --ingress-frozen ]; then frozen=1; else remaining+=("$arg"); fi
   done
-  parse_dry_run "${remaining[@]}"
+  parse_dry_run ${remaining[@]+"${remaining[@]}"}
   [ "${#POSITIONAL_ARGS[@]}" -eq 2 ] && [ "$frozen" -eq 1 ] \
     || die "migration-stop requires CONTAINER_ID IMAGE_ID --ingress-frozen; first freeze every write ingress and drain requests"
   expected_container="${POSITIONAL_ARGS[0]}"
@@ -600,14 +602,43 @@ command_migration_stop() {
   [[ "$expected_container" =~ ^[0-9a-f]{64}$ && "$expected_image" =~ ^sha256:[0-9a-f]{64}$ ]] \
     || die "migration-stop requires full immutable container and image IDs"
   acquire_lock
+  if [ "$DEPLOY_MODE" = blue-green ]; then
+    if [ -f "$STATE_FILE" ]; then
+      load_state
+      bg_state_aligned || die "release state differs from active blue-green slot; inspect before migration-stop"
+    fi
+    standby="$(bg_container_snapshot "$STANDBY_CONTAINER")" || die "cannot inspect standby slot; migration stop refused"
+    read -r standby_id standby_image standby_state <<<"$standby"
+    case "$standby_state" in
+      missing|exited|created) ;;
+      *) die "standby slot $STANDBY_CONTAINER is not idle ($standby_state); inspect dual-writer state before migration-stop" ;;
+    esac
+    if [ "$standby_state" != missing ]; then
+      standby_policy="$(timeout --kill-after=5 10 docker inspect -f '{{.HostConfig.RestartPolicy.Name}} {{.HostConfig.RestartPolicy.MaximumRetryCount}}' "$standby_id" 2>/dev/null)" \
+        || die "cannot inspect standby restart policy; migration stop refused"
+      read -r standby_policy_name standby_policy_retries <<<"$standby_policy"
+      [[ "$standby_policy_name" =~ ^(no|always|unless-stopped|on-failure)$ && "$standby_policy_retries" =~ ^[0-9]+$ ]] \
+        || die "unrecognized standby restart policy"
+    fi
+    stop_flag="$(bg_timeout_flag stop)" || die "cannot determine Docker stop timeout option"
+    stop_timeout="$DRAIN_TIMEOUT"
+  fi
   snapshot="$(migration_container_snapshot)" || die "cannot inspect migration source application"
   [ "$snapshot" = "$expected_container $expected_image running" ] \
     || die "migration source identity or running state differs from expected"
+  if [ "$DEPLOY_MODE" = blue-green ] && [ -f "$COMPOSE_FILE" ]; then
+    bg_verify_compose_identity "$SERVICE_NAME" "$expected_container" \
+      && bg_verify_compose_identity "$STANDBY_SERVICE" "$standby_id" \
+      || die "Compose services do not identify the configured blue-green slots"
+  fi
   require_no_snapshot_ddl_guard
   require_migration_drained "$expected_container"
   sleep 1
   require_migration_drained "$expected_container"
   [ "$(migration_container_snapshot)" = "$snapshot" ] || die "migration source changed while checking drain"
+  if [ "$DEPLOY_MODE" = blue-green ]; then
+    [ "$(bg_container_snapshot "$STANDBY_CONTAINER")" = "$standby" ] || die "standby slot changed while checking drain"
+  fi
   policy="$(timeout --kill-after=5 10 docker inspect -f '{{.HostConfig.RestartPolicy.Name}} {{.HostConfig.RestartPolicy.MaximumRetryCount}}' "$expected_container" 2>/dev/null)" \
     || die "cannot inspect source restart policy; migration stop refused"
   read -r policy_name policy_retries <<<"$policy"
@@ -617,31 +648,71 @@ command_migration_stop() {
   # Record intent before the stop; interruption must not look like success.
   install -d -m 700 "$STATE_DIR"
   receipt="$(mktemp "$STATE_DIR/migration-stop.XXXXXX")"
-  python3 - "$receipt" "$expected_container" "$expected_image" "$policy_name" "$policy_retries" "$(timestamp_iso)" <<'PY'
+  python3 - "$receipt" "$expected_container" "$expected_image" "$policy_name" "$policy_retries" "$(timestamp_iso)" \
+    "$DEPLOY_MODE" "${ACTIVE_SLOT:-}" "${STANDBY_SLOT:-}" "$standby_state" "$standby_id" "$standby_image" "$standby_policy_name" "$standby_policy_retries" <<'PY_MIGRATION_RECEIPT'
 import json,os,sys
+record = {"format_version":1, "container_id":sys.argv[2], "image_id":sys.argv[3],
+          "original_restart_policy":{"Name":sys.argv[4], "MaximumRetryCount":int(sys.argv[5])},
+          "required_restart_policy":"no", "prepared_at":sys.argv[6]}
+if sys.argv[7] == "blue-green":
+    record.update({"deploy_mode":"blue-green", "active_slot":sys.argv[8],
+                   "standby_slot":sys.argv[9], "standby_state":sys.argv[10]})
+    if sys.argv[10] != "missing":
+        record["standby_container_id"] = sys.argv[11]
+        record["standby_image_id"] = sys.argv[12]
+        record["standby_original_restart_policy"] = {"Name":sys.argv[13], "MaximumRetryCount":int(sys.argv[14])}
 with open(sys.argv[1], "w") as output:
-    json.dump({"format_version":1, "container_id":sys.argv[2], "image_id":sys.argv[3],
-               "original_restart_policy":{"Name":sys.argv[4], "MaximumRetryCount":int(sys.argv[5])},
-               "required_restart_policy":"no", "prepared_at":sys.argv[6]}, output, sort_keys=True)
+    json.dump(record, output, sort_keys=True)
     output.write("\n")
     output.flush()
     os.fsync(output.fileno())
-PY
+PY_MIGRATION_RECEIPT
   append_history migration-stop "$expected_container" "$expected_image" started "$receipt"
+  if [ "$DEPLOY_MODE" = blue-green ] && [ "$standby_state" != missing ] && [ "$standby_policy_name" != no ]; then
+    if ! timeout --kill-after=5 15 docker update --restart=no "$standby_id" >/dev/null 2>&1 \
+      || [ "$(timeout --kill-after=5 10 docker inspect -f '{{.HostConfig.RestartPolicy.Name}} {{.HostConfig.RestartPolicy.MaximumRetryCount}}' "$standby_id" 2>/dev/null)" != "no 0" ] \
+      || [ "$(bg_container_snapshot "$STANDBY_CONTAINER")" != "$standby" ]; then
+      append_history migration-policy "$standby_id" "$standby_image" failed "$receipt" || true
+      die "standby restart policy was not verified disabled; no stop attempted; keep ingress frozen and inspect private receipt"
+    fi
+    append_history migration-policy "$standby_id" "$standby_image" success "$receipt"
+  fi
   # An always policy can become a writer again after a daemon restart despite
   # a manual docker stop. Disable automatic restart before stopping.
   # On error or interruption never restore that policy or restart the source.
   if ! timeout --kill-after=5 15 docker update --restart=no "$expected_container" >/dev/null 2>&1 \
     || [ "$(timeout --kill-after=5 10 docker inspect -f '{{.HostConfig.RestartPolicy.Name}} {{.HostConfig.RestartPolicy.MaximumRetryCount}}' "$expected_container" 2>/dev/null)" != "no 0" ] \
-    || [ "$(migration_container_snapshot)" != "$snapshot" ]; then
+    || [ "$(migration_container_snapshot)" != "$snapshot" ] \
+    || { [ "$DEPLOY_MODE" = blue-green ] && [ "$(bg_container_snapshot "$STANDBY_CONTAINER")" != "$standby" ]; }; then
     append_history migration-policy "$expected_container" "$expected_image" failed "$receipt" || true
     die "source restart policy was not verified disabled; no stop attempted; keep ingress frozen and inspect private receipt"
   fi
   append_history migration-policy "$expected_container" "$expected_image" success "$receipt"
-  operation_timeout=$((RESTART_STOP_TIMEOUT + 15))
-  if timeout --kill-after=5 "$operation_timeout" docker stop --time "$RESTART_STOP_TIMEOUT" "$expected_container" >/dev/null 2>&1; then
+  stop_started="$(timestamp_iso)"
+  operation_timeout=$((stop_timeout + 15))
+  if timeout --kill-after=5 "$operation_timeout" docker stop "$stop_flag" "$stop_timeout" "$expected_container" >/dev/null 2>&1; then
     result="$(timeout --kill-after=5 10 docker inspect -f '{{.Id}} {{.Image}} {{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.HostConfig.RestartPolicy.Name}} {{.HostConfig.RestartPolicy.MaximumRetryCount}}' "$CONTAINER_NAME" 2>/dev/null)" || result=unknown
     if [ "$result" = "$expected_container $expected_image exited 0 false no 0" ]; then
+      if [ "$DEPLOY_MODE" = blue-green ]; then
+        if ! timeout --kill-after=2 10 docker logs --since "$stop_started" "$expected_container" 2>&1 |
+          awk '/^\[SYS\] .* \| HTTP shutdown exceeded grace period:/ { bad=1 } END { exit bad }'; then
+          append_history migration-stop "$expected_container" "$expected_image" failed "$receipt" || true
+          die "migration stop reported HTTP shutdown grace-period timeout or unavailable logs; keep ingress frozen and inspect container before continuing"
+        fi
+        standby_after="$(bg_container_snapshot "$STANDBY_CONTAINER" 2>/dev/null)" || standby_after=unknown
+        if [ "$standby_state" = missing ]; then
+          [ "$standby_after" = "- - missing" ] || {
+            append_history migration-stop "$expected_container" "$expected_image" failed "$receipt" || true
+            die "standby slot appeared during migration stop; keep ingress frozen and inspect both slots"
+          }
+        else
+          standby_after_policy="$(timeout --kill-after=5 10 docker inspect -f '{{.HostConfig.RestartPolicy.Name}} {{.HostConfig.RestartPolicy.MaximumRetryCount}}' "$standby_id" 2>/dev/null)" || standby_after_policy=unknown
+          if [ "$standby_after" != "$standby" ] || [ "$standby_after_policy" != "no 0" ]; then
+            append_history migration-stop "$expected_container" "$expected_image" failed "$receipt" || true
+            die "standby slot state or restart policy changed during migration stop; keep ingress frozen and inspect both slots"
+          fi
+        fi
+      fi
       append_history migration-stop "$expected_container" "$expected_image" success "$receipt"
       log "migration source stopped cleanly with restart=no: $expected_container; private restart-policy receipt: $receipt"
       return 0
@@ -663,17 +734,29 @@ command_migration_create() {
   [ -f "$COMPOSE_FILE" ] || die "compose file not found"
   acquire_lock
   [ ! -e "$STATE_FILE" ] || die "target already has release state; migration-create refuses to overwrite it"
-  if docker inspect "$CONTAINER_NAME" >/dev/null 2>&1; then die "target application container already exists; inspect it before using restart"; fi
+  if [ "$DEPLOY_MODE" = blue-green ]; then
+    [ "$(bg_container_snapshot "$CONTAINER_NAME")" = "- - missing" ] \
+      || die "target active application container already exists or could not be inspected"
+    [ "$(bg_container_snapshot "$STANDBY_CONTAINER")" = "- - missing" ] \
+      || die "target standby application container already exists or could not be inspected"
+  else
+    if docker inspect "$CONTAINER_NAME" >/dev/null 2>&1; then die "target application container already exists; inspect it before using restart"; fi
+  fi
   local_id="$(image_id "$expected_image" 2>/dev/null)" || die "required immutable image is not local; no image will be pulled"
   [[ "$local_id" =~ ^sha256:[0-9a-f]{64}$ ]] || die "invalid local image identity"
   # Render only into a pipe; Compose environment may contain production secrets.
   if ! docker compose -f "$COMPOSE_FILE" config --format json 2>/dev/null | python3 -c '
 import json,sys
 config=json.load(sys.stdin)
-service=config.get("services",{}).get(sys.argv[1],{})
-if service.get("image") != sys.argv[2] or service.get("container_name") != sys.argv[3]:
+services=config.get("services",{})
+active=services.get(sys.argv[1],{})
+if active.get("image") != sys.argv[2] or active.get("container_name") != sys.argv[3]:
     sys.exit(1)
-' "$SERVICE_NAME" "$expected_image" "$CONTAINER_NAME" 2>/dev/null; then
+if sys.argv[4] == "blue-green":
+    standby=services.get(sys.argv[5],{})
+    if standby.get("image") != sys.argv[2] or standby.get("container_name") != sys.argv[6]:
+        sys.exit(1)
+' "$SERVICE_NAME" "$expected_image" "$CONTAINER_NAME" "$DEPLOY_MODE" "${STANDBY_SERVICE:-}" "${STANDBY_CONTAINER:-}" 2>/dev/null; then
     die "compose application image or container name differs from expected; configuration was not printed"
   fi
   mysql_before="$(timeout --kill-after=5 10 docker inspect -f '{{.Id}} {{.Image}} {{.State.Status}} {{.State.StartedAt}}' "$MYSQL_CONTAINER" 2>/dev/null)" \
@@ -708,6 +791,7 @@ if len(rows)!=4 or rows[0]!="1" or not rows[1].isdigit() or int(rows[1])<1 or ro
   fi
   created="$(migration_container_snapshot)" || created=unknown
   if [[ "$created" != *" $local_id created" ]] \
+    || { [ "$DEPLOY_MODE" = blue-green ] && [ "$(bg_container_snapshot "$STANDBY_CONTAINER")" != "- - missing" ]; } \
     || [ "$(timeout --kill-after=5 10 docker inspect -f '{{.Id}} {{.Image}} {{.State.Status}} {{.State.StartedAt}}' "$MYSQL_CONTAINER" 2>/dev/null)" != "$mysql_before" ]; then
     append_history migration-create "" "$expected_image" failed "" || true
     die "created application or MySQL identity validation failed; do not start the application"
@@ -1966,7 +2050,6 @@ main() {
   load_source_config
   if [[ "$DEPLOY_MODE" = blue-green && ( "$command_name" = update || "$command_name" = rollback ) ]]; then require_command "$NGINX_BIN"; fi
   if [[ "$command_name" == migration-stop || "$command_name" == migration-create ]]; then
-    [ "$DEPLOY_MODE" != blue-green ] || die "$command_name is not supported in blue-green mode"
     check_migration_prerequisites
   elif [[ "$command_name" == restart || "$command_name" == start || "$command_name" == stop || "$command_name" == status ]]; then
     check_restart_prerequisites

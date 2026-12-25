@@ -46,11 +46,27 @@ python3 -I -B scripts/server-migration/mysql-target-seed.py seed \
 
 导入使用受控本地会话，普通客户端只读。导入后检查双只读已恢复，重新进行全库审计，核对成功回执、目标 UUID、业务表数和锚点。部分导入须保留现场并复核只读状态，禁止自动清空或重试。成功的回执只覆盖 B 的时点。
 
-## 正式切换前仍要做的事
+## 增量追平与蓝绿迁移准备
 
-1. 在源站约束 DDL，确认 B 以后所有增量仍可用。通过受限私网与最小权限复制账号单向追赶，核对真实源 UUID、业务库过滤、复制错误及执行位点。没有连续增量就重新建立基线。复核新机运行预算、备份凭据及面向新 UUID 的 PITR 方案。
-2. 逐一核实外部入口、支付回调、Pulse、定时任务、文件写入者和回退路径。当前单机蓝绿模式的主节点锁使用本地文件。生产 `v1.60.7` 的发票邮件任务还会领取队列工作，不能以从节点身份将另一台主机接入生产库试跑。
-3. 当前受保护的发布入口拒绝蓝绿模式下的 `migration-stop` 和 `migration-create`。先完成适配和双槽隔离演练，验证停止自动重启、排空、恢复及单写约束。不能改配置伪装成单槽，不能直接停容器绕过检查。
-4. 在确认的切换窗口停止接收新请求，保留既有长连接到排空。超过窗口时先评估延期，避免强制截断流式请求或 WebSocket。冻结所有写入，核对双端最终坐标和数据库状态，补齐全部业务文件、加密配置及日志尾部。冻结后再迁移 Redis，按 [Redis 对账工具](../../scripts/server-migration/redis-migration-audit.py) 核对绝对过期时间、nonce 和队列状态。
-5. [最终对账](../../scripts/server-migration/mysql-final-audit.py) 以独立验证的 B 的表名和规范化结构摘要为准，保留原来 76 张表的最低覆盖要求。表增删、改名、结构变化或回执数量不一致时停止。非 logs 表核对全量，logs 核对新增行、财务及前缀和全表数量。旧前缀不重新逐行计算，依赖 B 全量审计和连续、唯一的复制链。
-6. 验证单写后才可通过受保护入口启用同版应用，核实入口、流式接口、Pulse、静态站、备份和告警。新机尚无业务写入时可保持旧站服务。新应用一旦启动就按可能已写入处理，禁止直接把流量切回旧库。新源须建立独立全备和增量链，验证后再启用保留策略，保留旧源恢复资料。
+1. **源端约束与只读追平**：确认 B 之后无未审计 DDL，先用 [源端 binlog 审计](../../scripts/server-migration/audit-source-binlog.py) 覆盖 B 锚点到当前源端位点并核对 138 张表规范化结构摘要与 B 完全一致。在源库创建最小权限复制账号（仅 `REPLICATION SLAVE`）时必须在单次会话设置 `SET SESSION sql_log_bin=0;`，避免把临时账号 DDL 写入源端 binlog 审计链。经 WireGuard 加密私网与受限端口转发（目标仅开放 Docker internal 网桥网关至源私网），调用 `mysql-target-seed.py start-replica --source-ddl-audited-and-frozen` 启动单向只读复制，核对真实源 UUID、`REPLICATE_DO_DB=new-api`、`Auto_Position=0`、`skip_replica_start=ON`、双只读及零 IO/SQL 错误。
+2. **蓝绿迁移入口**：[受保护发布入口](../../scripts/newapi-release) 已原生支持 `NEWAPI_DEPLOY_MODE=blue-green` 下的 `migration-stop` 与 `migration-create`，不再要求退回单槽或手工停容器。
+   - `migration-stop` 在共用发布锁下以 `NGINX_UPSTREAM_SNIPPET` 确定权威活跃槽，校验 `state.env` 未漂移、待命槽非运行态、Compose 容器绑定一致、无快照 `BACKUP LOCK` 且入站连接连续两次归零；先在私有收据中记录原重启策略并确保待命槽重启策略为 `no`，再禁用活跃槽自启并按 `DRAIN_TIMEOUT` 优雅停机，复核退出码 0、无 OOM、无 `HTTP shutdown exceeded grace period:` 日志且待命槽仍为 `no`。
+   - `migration-create` 校验无发布状态、蓝绿双槽均不存在、双槽 Compose 镜像均为本地不可变 `@sha256:` 摘要且目标单业务 InnoDB 库结构与源端一致，仅以 `--no-start --no-deps --pull never` 创建当前活跃槽，待命槽保持不存在；切换解除只读后沿用 `newapi-restart` 与 `newapi-release init`。
+   - 上线前通过 `exercise-migration.py --execute --deploy-mode blue-green` 配合生产同版固定镜像与 138 表纯结构副本完成隔离双槽演练。
+3. **预置目标静态资产与未启用服务**：在保持 RISE-4 公网 80/443/8989 关闭、现行 Nginx 仅监听回环 `127.0.0.1:8080` 且所有新机定时器/Pulse socket 处于 `disabled/inactive` 的前提下，提前同步同版本生产应用镜像、`rclone v1.75.0`、`php8.5-fpm`、`certbot`、现有 Let's Encrypt 证书、静态文档与 LibreSpeed 站点、脱敏重绑新库/Redis 凭据的 `.env.app` 预置文件、蓝绿切流 Compose 模板、受检离线的完整 Nginx 配置（LibreSpeed 源 IP 改为 `15.204.103.111`，维护片段保持 `503`）、`pulse-logdb`/`pulse-newapi-api` 单元、PITR 单元（不复制旧 checkpoint）以及 `relay-dns-switch` 控制器。
+
+## 正式切换窗口清单一览
+
+1. **前置核对与暂停自动 DNS 调度**：确认 RISE-4 复制追平至实时（`Seconds_Behind_Source=0`、无错误），暂停旧源站上的 `relay-dns-switch.timer`，避免维护期 503 触发误切 DNS。同步记录源端最新业务文件增量。
+2. **冻结写入并排空长连接**：在源站将 `newapi-api-maintenance.conf` 切为 `503`（覆盖公网 API、支付回调、webhook 和 docs 公开 API），停止 Pulse 私有 `3000` 入口，等待老 worker、SSE/WebSocket 连接自然排空；超窗口时评估延期，不强杀计费中请求。
+3. **受保护蓝绿停写与双端冻结**：在源站运行 `newapi-release migration-stop <ACTIVE_CONTAINER_ID> <IMAGE_ID> --ingress-frozen` 停掉活跃槽并确认双槽均 `restart=no`。将源库设为持久双只读、记录最终 binlog 坐标，在 RISE-4 等待 `SOURCE_POS_WAIT` 追平至精确坐标后 `STOP REPLICA`。同步补齐业务文件差量、日志尾部，并按 [Redis 对账工具](../../scripts/server-migration/redis-migration-audit.py) 完成冻结态 RDB/AOF 迁移与 v2 核对。
+4. **最终 138 表停写对账**：在源端跑通锚点 B 到最终坐标的 `audit-source-binlog.py`，再按 [最终对账](../../scripts/server-migration/mysql-final-audit.py) 绑定 B 清单、导入回执与连续 binlog 证据完成双端快照与比对（要求 0 差异）。表增删、改名、结构变化或回执数量不一致时立即停止。
+5. **激活 RISE-4 蓝绿应用与私网**：启用预置的蓝绿 `docker-compose.yml`、`.env.app` 与完整 Nginx（仍保持 `503` 维护页、回环 `127.0.0.1:3000` 就绪），运行 `newapi-release migration-create <IMAGE_DIGEST> <SCHEMA_SHA256>` 创建活跃槽；解除 RISE-4 MySQL 双只读并重建只读账号 `'pulse_reader'@'172.18.0.1'`（仅 `SELECT ON new-api.logs`），执行 `newapi-restart` 启动活跃槽并通过回环验活后执行 `newapi-release init`。先停旧机 `wg0`，再启用 RISE-4 `wg0` 与 Pulse 两个 socket，并把 `104.168.114.150` 上的 `wg-metar` 对端切到 `15.204.103.111:51820` 验收日志查询与私有 API。
+6. **放开入口、双跳板同步切流与 DNS 切换**：
+   - 在 RISE-4 开放防火墙 `80`/`443`/`8989`（及 Pulse `51820/udp`）并移除 `newapi-api-maintenance.conf` 的 `503`，验证 `nan.meta-api.vip`、`ai.meta-api.vip`、`ai.meta-api.com`、`docs.meta-api.vip`、`docs.meta-api.com` TLS 证书与 `/api/status`。
+   - **两台跳板同步切上游（共 5 处 Nginx + 2 处监控）**：
+     - `main-meta-api`（`68.166.252.187`）：`/etc/nginx/sites-enabled/meta-api-relay.conf` 上游切为 `15.204.103.111:443`，`/etc/systemd/system/relay-monitor.service.d/target.conf` 改为 `MONITOR_TARGET=15.204.103.111`。
+     - `flawless-la-01`（`155.103.118.155`）：`/etc/nginx/sites-enabled/meta-api.vip`、`cn.meta-api.vip`、`edu.meta-api.vip` 切为 `15.204.103.111:443`，`/etc/nginx/conf.d/librespeed.conf` 切为 `15.204.103.111:8989`，`/etc/systemd/system/relay-monitor.service.d/90-newapi-origin.conf` 改为 `MONITOR_TARGET=15.204.103.111`。
+   - 分别从两台跳板验收 `meta-api.com`、`meta-api.vip`、`cn.meta-api.vip`、`edu.meta-api.vip` 与 `8990` 测速均命中 RISE-4；更新 Cloudflare 源站记录（`ai.meta-api.vip`、`ai.meta-api.com`、`nan.meta-api.vip`、`docs.meta-api.vip`、`docs.meta-api.com`）指向 `15.204.103.111`。
+   - 在 RISE-4 启用 `relay-dns-switch.timer` 与 `certbot.timer`（确认旧机已停用），并撤销临时复制隧道与 `newapi_migrate_rise4` 复制账号（`SET SESSION sql_log_bin=0`）。
+7. **新源备份链与回退约束**：新机尚无业务写入前可保持旧站服务；新应用一旦启动即按已产生写入处理，禁止直接把流量切回旧库。在 RISE-4 基于新 UUID 建立独立 PITR 全备与 binlog 归档链，验证后再启用 `newapi-pitr-*`、`newapi-binlog-archive` 与 `newapi-backup-retention` 定时器，过渡期保留旧机及恢复资料。

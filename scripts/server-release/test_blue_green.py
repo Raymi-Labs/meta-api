@@ -496,8 +496,8 @@ class BlueGreenTests(unittest.TestCase):
             (self.compose.read_bytes(), self.snippet.read_bytes(), self.state.read_bytes()),
             (old_compose, snap, old_state),
         )
-        for command in ("migration-stop", "migration-create"):
-            self.assertIn("not supported", self.invoke(command, expected=1).stderr)
+        self.assertIn("migration-stop requires", self.invoke("migration-stop", expected=1).stderr)
+        self.assertIn("migration-create requires", self.invoke("migration-create", expected=1).stderr)
 
 
 if __name__ == "__main__":
