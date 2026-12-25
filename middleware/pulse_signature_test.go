@@ -323,3 +323,59 @@ func TestPulseUsageDerivedRequest(t *testing.T) {
 	require.Equal(t, 401, send(child, "overridden"))
 	require.Equal(t, 204, send(strings.Repeat("i", 32), "explicit-usage"))
 }
+
+func TestPulseUsageDerivedPostDailyRequest(t *testing.T) {
+	oldRedisEnabled := common.RedisEnabled
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled = oldRedisEnabled })
+
+	const root = "0123456789abcdef0123456789abcdef"
+	const child = "8fec39829e502445230624c42244098b5a90e25e9ece66f48f3639d088381de3"
+	t.Setenv("PULSE_ENV", "test")
+	t.Setenv("PULSE_SERVICE_HMAC_SECRET", root)
+	t.Setenv("PULSE_SERVICE_HMAC_SECRET_PREVIOUS", "")
+	t.Setenv("PULSE_USAGE_HMAC_SECRET", "")
+
+	const path = "/api/internal/pulse/usage/daily"
+	var seenBody string
+	r := gin.New()
+	r.POST(path, PulseUsageAuth(), func(c *gin.Context) {
+		require.Equal(t, uint64(42), c.GetUint64(pulseServiceUserIDKey))
+		raw, err := io.ReadAll(c.Request.Body)
+		require.NoError(t, err)
+		seenBody = string(raw)
+		c.Status(http.StatusNoContent)
+	})
+
+	send := func(role, key, nonce, signedBody, sentBody string) int {
+		ts := time.Now().Unix()
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(sentBody))
+		mac := hmac.New(sha256.New, []byte(key))
+		_, _ = mac.Write([]byte(pulseCanonicalPayload(http.MethodPost, path, "42", role, ts, nonce, []byte(signedBody))))
+		req.Header.Set(pulseUserHeader, "42")
+		req.Header.Set(pulseRoleHeader, role)
+		req.Header.Set(pulseTimestampHeader, strconv.FormatInt(ts, 10))
+		req.Header.Set(pulseNonceHeader, nonce)
+		req.Header.Set(pulseSignatureHeader, hex.EncodeToString(mac.Sum(nil)))
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w.Code
+	}
+
+	body := `{"start_date":"2026-12-20","end_date":"2026-12-25"}`
+	require.Equal(t, http.StatusNoContent, send("pulse-usage", child, "post-daily-ok", body, body))
+	require.Equal(t, body, seenBody)
+	require.Equal(t, http.StatusUnauthorized, send("pulse-usage", child, "post-daily-ok", body, body))
+	require.Equal(t, http.StatusUnauthorized, send("pulse-usage", child, "post-daily-tampered", body, `{"start_date":"2026-12-01","end_date":"2026-12-25"}`))
+	require.Equal(t, http.StatusUnauthorized, send("pulse-usage", root, "post-daily-raw-worker", body, body))
+	require.Equal(t, http.StatusUnauthorized, send("pulse-settlement", root, "post-daily-wrong-role", body, body))
+
+	// Rotation window accepts previous derived key too.
+	t.Setenv("PULSE_SERVICE_HMAC_SECRET", strings.Repeat("n", 32))
+	t.Setenv("PULSE_SERVICE_HMAC_SECRET_PREVIOUS", root)
+	require.Equal(t, http.StatusNoContent, send("pulse-usage", child, "post-daily-rotated-prev", body, body))
+
+	// Explicit disable blocks access.
+	t.Setenv("PULSE_USAGE_HMAC_SECRET", "disabled")
+	require.Equal(t, http.StatusUnauthorized, send("pulse-usage", child, "post-daily-disabled", body, body))
+}

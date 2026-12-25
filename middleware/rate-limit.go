@@ -252,9 +252,17 @@ func pulseServiceRateLimitSubject(c *gin.Context) string {
 	return c.GetHeader("X-Pulse-Role")
 }
 
+// isPulseBenefitPath covers every signed Pulse service route (Benefit and
+// read-only usage). Each is behind PulseServiceAuth/PulseUsageAuth and the
+// role-keyed PulseBenefitRateLimit, so the public per-IP limit must not
+// throttle a worker that reaches Meta API through one private address.
 func isPulseBenefitPath(path string) bool {
-	const prefix = "/api/internal/pulse/benefits"
-	return path == prefix || strings.HasPrefix(path, prefix+"/")
+	for _, prefix := range []string{"/api/internal/pulse/benefits", "/api/internal/pulse/usage"} {
+		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // userRateLimitFactory creates a rate limiter keyed by authenticated user ID

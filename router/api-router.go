@@ -51,6 +51,7 @@ func SetApiRouter(router *gin.Engine) {
 			pulseBenefitRoute.POST("/rollback", middleware.PulseRollbackAuth(), middleware.PulseBenefitRateLimit(), controller.RollbackPulseBenefit)
 		}
 		apiRouter.GET("/internal/pulse/usage/yesterday", middleware.PulseUsageAuth(), middleware.PulseBenefitRateLimit(), controller.PulseYesterdayUsage)
+		apiRouter.POST("/internal/pulse/usage/daily", middleware.PulseUsageAuth(), middleware.PulseBenefitRateLimit(), controller.PulseDailyUsage)
 		apiRouter.GET("/forum/sso/start", middleware.CriticalRateLimit(), controller.ForumSSOStart)
 
 		apiRouter.POST("/usage/public_token", middleware.PublicTokenUsageRateLimit(), controller.GetPublicTokenUsage)

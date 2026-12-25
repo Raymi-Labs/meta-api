@@ -87,3 +87,24 @@ func DecodeJsonUseNumberStrict(reader io.Reader, v any) error {
 	}
 	return nil
 }
+
+// DecodeJsonStrictDisallowUnknownFields decodes exactly one JSON value while
+// rejecting unknown struct fields and trailing JSON values.
+func DecodeJsonStrictDisallowUnknownFields(reader io.Reader, v any) error {
+	if reader == nil {
+		return errors.New("empty JSON body")
+	}
+	decoder := json.NewDecoder(reader)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(v); err != nil {
+		return err
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		if err == nil {
+			return errors.New("trailing JSON value")
+		}
+		return err
+	}
+	return nil
+}

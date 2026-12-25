@@ -85,3 +85,53 @@ usage_key = lowercase_hex(HMAC_SHA256(key=UTF8(trim(worker_secret)), message=UTF
 兼容 v1.41.0：如已显式配置独立的 `PULSE_USAGE_HMAC_SECRET`，仍只接受该密钥，不并行接受派生密钥。要明确禁用查询，可设为 `disabled`；不要靠清空该变量来禁用。仅在受控网络部署，两类密钥都不交给浏览器。Pulse 后端必须先从社区受保护绑定取得元衡用户 ID，拒绝未绑定账号，不得给客户端提供可指定任意用户 ID 的签名代理。Meta API 信任签名服务的绑定声明，不持有社区绑定数据库。
 
 `GET /api/internal/pulse/usage/yesterday` 无参数、空请求体。角色 `pulse-usage`，沿用 Benefit 的 X-Pulse 签名头与规范（方法、转义路径、绑定用户 ID、角色、Unix 秒、nonce、空 body 的 SHA-256 小写 hex，以换行连接后做 HMAC-SHA256）。生产使用 Redis 防重放。返回示例：`{"date":"2026-11-19","recorded_consume_quota":12345,"completeness":"unknown"}`。北京时间昨日零点含至今日零点不含，按日志 user_id 而非付款方汇总，含该身份下企业请求，仅统计消费类型、不抵扣退款。无记录返回 null，不推定为零；日志保留期、写入失败和历史开关无法追溯，非空值也不保证完整。当前关闭消费日志或数据库异常返回 503。该接口不恢复消费贡献、不返回明细，不授予数据库权限。
+
+### 按日分模型区间查询
+
+`POST /api/internal/pulse/usage/daily` 复用同一 `pulse-usage` 角色、派生或显式密钥、签名规范与独立限流（`X-Pulse-Signature` 覆盖 JSON 请求体的 SHA-256，不接受任何 query 参数，且拒绝 `user_id` 等未知字段）。
+
+请求体示例：
+
+```json
+{"start_date":"2026-12-20","end_date":"2026-12-25"}
+```
+
+日期须为严格 `YYYY-MM-DD` 北京时间（`UTC+8`）自然日，闭区间；不允许逆序或未来日期，单次最多查询 31 天，最早可回溯至今日前 365 天（含当日共 366 天）。非法请求体或携带 query 参数返回 400 `invalid_request`，非法日期范围返回 400 `invalid_date_range`，消费日志关闭返回 503 `usage_logs_disabled`，查询异常或并发繁忙返回 503 `usage_unavailable`；全部响应带 `Cache-Control: no-store`。
+
+口径与 `yesterday` 保持一致：固定北京时间自然日 `[00:00, 次日 00:00)`、仅统计 `LOG_DB` 的 `LogTypeConsume`（不抵扣退款）、按已验签 `user_id` 汇总（含企业请求）、仅返回整数 `quota`（不做币种换算）、无消费记录日 `recorded_consume_quota` 返回 `null` 且 `models` 返回 `[]`，`completeness` 固定为 `"unknown"`。返回示例：
+
+```json
+{
+  "start_date": "2026-12-20",
+  "end_date": "2026-12-21",
+  "timezone": "UTC+8",
+  "completeness": "unknown",
+  "recorded_consume_quota": 1250000,
+  "days": [
+    {
+      "date": "2026-12-20",
+      "is_final": true,
+      "recorded_consume_quota": 1250000,
+      "models": [
+        {
+          "model_name": "claude-sonnet-4-5",
+          "recorded_consume_quota": 1250000,
+          "record_count": 42,
+          "prompt_tokens": 120000,
+          "completion_tokens": 35000
+        }
+      ]
+    },
+    {
+      "date": "2026-12-21",
+      "is_final": true,
+      "recorded_consume_quota": null,
+      "models": []
+    }
+  ]
+}
+```
+
+模型列表按 `recorded_consume_quota` 降序、`model_name` 升序排列，`record_count` 为该模型当日已记录的消费日志条数。已过北京时间次日 `00:10` 的历史自然日标记 `is_final: true` 并按 `user_id:date` 缓存（TTL 7 天，含无记录日），当日及次日 `00:10` 前的昨日标记 `is_final: false` 实时查询；未命中区间按最多 7 天分块聚合，使用独立并发槽位（4 个，排队 3 秒）与 15 秒查询超时，不占用控制台看板名额，也不恢复消费权益或授予数据库权限。Redis 缓存读写首次报错后，本次请求不再访问缓存而直接查日志库。
+
+`/api/internal/pulse/usage/*` 与 Benefit 路由一样不受公共 API 的 IP 限流约束，只按已验签角色 `pulse-usage` 使用 `PULSE_BENEFIT_RATE_LIMIT*` 的独立配额（与结算角色计数互不影响）；未通过签名的请求在验签阶段即被拒绝。

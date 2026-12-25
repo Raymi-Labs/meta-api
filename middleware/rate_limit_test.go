@@ -179,13 +179,20 @@ func TestGlobalAPIRateLimitSkipsPulseBenefitBoundary(t *testing.T) {
 		evalRedisRateLimit = oldEval
 	})
 
-	recorder := httptest.NewRecorder()
-	ctx, _ := gin.CreateTestContext(recorder)
-	ctx.Request = httptest.NewRequest(http.MethodPost, "http://example.test/api/internal/pulse/benefits/grant", nil)
+	for _, target := range []string{
+		"http://example.test/api/internal/pulse/benefits/grant",
+		"http://example.test/api/internal/pulse/usage/yesterday",
+		"http://example.test/api/internal/pulse/usage/daily",
+	} {
+		evaluated = false
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodPost, target, nil)
 
-	GlobalAPIRateLimit()(ctx)
-	require.False(t, evaluated, "internal Pulse calls must use the service-identity limit")
-	require.False(t, ctx.IsAborted())
+		GlobalAPIRateLimit()(ctx)
+		require.False(t, evaluated, "internal Pulse calls must use the service-identity limit: %s", target)
+		require.False(t, ctx.IsAborted())
+	}
 }
 
 func TestGlobalAPIRateLimitDoesNotSkipSimilarPublicPath(t *testing.T) {
@@ -205,11 +212,16 @@ func TestGlobalAPIRateLimitDoesNotSkipSimilarPublicPath(t *testing.T) {
 		evalRedisRateLimit = oldEval
 	})
 
-	recorder := httptest.NewRecorder()
-	ctx, _ := gin.CreateTestContext(recorder)
-	ctx.Request = httptest.NewRequest(http.MethodPost, "http://example.test/api/internal/pulse/benefits-public/grant", nil)
+	for _, target := range []string{
+		"http://example.test/api/internal/pulse/benefits-public/grant",
+		"http://example.test/api/internal/pulse/usage-public/daily",
+	} {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodPost, target, nil)
 
-	GlobalAPIRateLimit()(ctx)
-	require.Equal(t, http.StatusTooManyRequests, recorder.Code)
-	require.True(t, ctx.IsAborted())
+		GlobalAPIRateLimit()(ctx)
+		require.Equal(t, http.StatusTooManyRequests, recorder.Code, target)
+		require.True(t, ctx.IsAborted())
+	}
 }
