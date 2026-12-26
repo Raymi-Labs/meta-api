@@ -8,7 +8,9 @@ Status: implemented
 
 ## Decision
 
-[未出站的本地数据错误](2026-12-23-relay-mysql-pressure.md)在两种用户日志投影中共用公开提示，预选渠道只进管理员诊断。
+[使用日志的读取权限](2026-12-26-usage-log-audience.md)独立于以下厂商兼容范围，适用于所有模型。中继的兼容例外不适用于本人日志、令牌明细或用户导出。
+
+[未出站的本地数据错误](2026-12-23-relay-mysql-pressure.md)在统一用户日志视图中使用公开提示，预选渠道只进管理员诊断。
 
 延续[公开错误提案](../../proposed/architecture/2026-12-12-public-error-boundary.md)，扩展[无可用渠道错误](2026-12-07-route-error-privacy.md)和[视频响应](2026-11-10-video-public-boundary.md)。保留内部错误用于限流、重试、计费和管理员诊断。指定厂商使用 [ForProviderClient](../../../../types/account_pool_error.go) 将协议错误转换为本站消息和稳定类别，沿用 HTTP 状态和本站请求 ID。本地验证与用户额度仍保留针对性提示。
 

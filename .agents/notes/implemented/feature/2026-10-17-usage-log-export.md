@@ -12,7 +12,7 @@ Status: implemented
 
 ## Existing notes
 
-[渠道用量](2026-09-29-channel-usage-in-management.md)及 [日志筛选说明](../../../../docs/LOG_GROUP_CHANNEL_FILTERS.md)约束跳转筛选和时间边界，本次沿用日志列表的闭区间筛选。普通用户脱敏继续由 `model/log.go` 的 `formatUserLogs` 提供。不引入上游对历史查询和看板的额外限制。
+[渠道用量](2026-09-29-channel-usage-in-management.md)及 [日志筛选说明](../../../../docs/LOG_GROUP_CHANNEL_FILTERS.md)约束跳转筛选和时间边界，本次沿用日志列表的闭区间筛选。普通用户脱敏继续由 [用户日志视图](../bug-fix/2026-12-26-usage-log-audience.md)的 `formatUserLogs` 提供。不引入上游对历史查询和看板的额外限制。
 
 ## Alternatives considered
 

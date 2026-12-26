@@ -1,11 +1,6 @@
 package model
 
-import (
-	"strings"
-
-	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/types"
-)
+import "github.com/QuantumNous/new-api/types"
 
 const (
 	LocalFailureCategory = "local_error"
@@ -42,7 +37,7 @@ var publicFailureMessages = map[string]publicFailureText{
 	"content_policy":          {"请求被内容安全策略拒绝", "请调整请求内容，遵守使用政策。"},
 	"conversation_state":      {"对话上下文已失效", "请新建会话并重新发送完整上下文。"},
 	"thinking_history":        {"对话历史缺少思考内容", "请完整回传历史思考内容，或新建会话。"},
-	"thinking_signature":      {"历史思考块签名失效", types.ThinkingSignatureMessage},
+	"thinking_signature":      {types.ThinkingSignatureMessage, "请勿原样重发同一段历史；如需排查，请提供本站请求 ID。"},
 	"output_budget_parameter": {"当前模型不支持 max_tokens 参数", "请改用 max_completion_tokens。"},
 	"reasoning_parameter":     {"当前模型不支持此思考强度", "请调整思考强度。"},
 	"sampling_parameter":      {"当前模型不支持此采样参数", "请关闭自定义采样参数后重试。"},
@@ -55,9 +50,7 @@ func userFailureFields(other map[string]any, diagnostic string) map[string]any {
 			result[key] = v
 		}
 	}
-	if path, ok := other["request_path"].(string); ok && strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") && !strings.ContainsAny(path, "?#") {
-		result["request_path"] = path
-	}
+	copyPublicRequestPath(result, other)
 	if other["request_failure"] != true {
 		return result
 	}
@@ -106,64 +99,10 @@ func userFailureFields(other map[string]any, diagnostic string) map[string]any {
 	}
 	result["request_failure"] = true
 	result["failure_category"], result["error_code"] = category, category
+	// Keep the public protocol code without forwarding arbitrary provider codes.
+	if category == "thinking_signature" {
+		result["error_code"] = "invalid_request_error"
+	}
 	result["failure_reason"], result["failure_hint"] = display.reason, display.hint
 	return result
-}
-
-// Apply only while reading the owner's history. Administrator records, billing
-// inputs and the original stored diagnostics are never rewritten.
-func projectProviderLog(row *Log, other map[string]any) {
-	mapped, _ := other["upstream_model_name"].(string)
-	if common.PreserveModelOutput(row.ModelName) || common.PreserveModelOutput(mapped) {
-		return
-	}
-	_, task := other["task_id"]
-	if !task && !common.HasProviderOutputPolicy(row.ModelName) && !common.HasProviderOutputPolicy(mapped) {
-		return
-	}
-	row.ChannelId = 0
-	for _, key := range []string{"upstream_model_name", "is_model_mapped", "response_model", "upstream", "channel_id", "channel_name", "error_message", "error_code", "failure_reason", "failure_hint", "reason"} {
-		delete(other, key)
-	}
-	if row.Type == LogTypeRefund {
-		row.Content = "额度已退回"
-		return
-	}
-	row.Content = publicUsageText.Replace(row.Content)
-}
-
-var publicUsageText = strings.NewReplacer(
-	"上游没有返回计费信息，无法扣费（可能是上游超时）", "未收到计费信息，未扣费",
-	"（可能是上游超时）", "（可能是请求超时）",
-	"上游未返回 token 用量", "未收到 token 用量",
-	"上游无计费信息", "未收到计费信息",
-	"阿里云 TTS 上游累计用量", "语音合成累计用量",
-)
-
-func legacyUserFailureFields(otherMap map[string]any, finalDiagnostic string) map[string]any {
-	// Local data failures carry internal diagnostic codes even on passthrough models.
-	if otherMap["failure_category"] == LocalFailureCategory {
-		return userFailureFields(otherMap, finalDiagnostic)
-	}
-	// Error payloads used to include channel and upstream diagnostics at
-	// the top level. Use an allowlist for both legacy and new user views.
-	public := make(map[string]interface{})
-	for _, key := range []string{"request_failure", "failure_category", "failure_reason", "failure_hint", "request_path", "error_code", "status_code", "http_status", "latency_ms", "retry_after_seconds"} {
-		if value, ok := otherMap[key]; ok {
-			public[key] = value
-		}
-	}
-	code, _ := public["error_code"].(string)
-	reason, _ := public["failure_reason"].(string)
-	msg := types.PrivateAvailabilityMessage(code, reason)
-	if msg == "" && finalDiagnostic != "" {
-		msg = types.PrivateAvailabilityMessage(code, finalDiagnostic)
-	}
-	if msg != "" {
-		// Older rows can carry the supplier code in an otherwise public field.
-		public["error_code"] = "unavailable"
-		public["failure_reason"] = msg
-		public["failure_hint"] = "若持续失败，请提供请求 ID 联系管理员。"
-	}
-	return public
 }

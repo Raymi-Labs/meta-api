@@ -94,50 +94,6 @@ func withoutRetiredPulseFunding(other map[string]interface{}) map[string]interfa
 	return result
 }
 
-func formatUserLogs(logs []*Log, startIdx int) {
-	for i := range logs {
-		logs[i].ChannelName = ""
-		logs[i].Content = redactUserVisibleManageContent(logs[i].Content)
-		if logs[i].Type == LogTypeSystem {
-			// Historical safety notices are also included in user exports.
-			logs[i].Content = strings.ReplaceAll(logs[i].Content, "上游明确拒绝了本次请求", "本次请求未通过内容安全检查")
-			logs[i].Content = strings.ReplaceAll(logs[i].Content, "次请求被上游策略拒绝", "次请求未通过内容安全检查")
-		}
-		otherMap, _ := common.StrToMap(logs[i].Other)
-		if logs[i].Type == LogTypeRefund || logs[i].Type == LogTypeConsume {
-			projectProviderLog(logs[i], otherMap)
-		}
-		var finalDiagnostic string
-		if otherMap != nil {
-			if admin, ok := otherMap["admin_info"].(map[string]any); ok && logs[i].Type == LogTypeError {
-				finalDiagnostic, _ = admin["error_message"].(string)
-			}
-			// Remove admin-only debug fields.
-			delete(otherMap, "admin_info")
-			delete(otherMap, "reject_reason")
-			delete(otherMap, "po")
-			delete(otherMap, "pulse_funding")
-		}
-		if logs[i].Type == LogTypeError {
-			var public map[string]any
-			mapped, _ := otherMap["upstream_model_name"].(string)
-			if common.PreserveModelOutput(logs[i].ModelName) || common.PreserveModelOutput(mapped) {
-				public = legacyUserFailureFields(otherMap, finalDiagnostic)
-			} else {
-				public = userFailureFields(otherMap, finalDiagnostic)
-			}
-			logs[i].Content = "请求失败，请提供请求 ID 联系管理员排查。"
-			if reason, ok := public["failure_reason"].(string); public["request_failure"] == true && ok && reason != "" {
-				logs[i].Content = reason
-			}
-			logs[i].ChannelId = 0
-			otherMap = public
-		}
-		logs[i].Other = common.MapToJsonStr(otherMap)
-		logs[i].Id = startIdx + i + 1
-	}
-}
-
 func GetLogByTokenId(tokenId int) (logs []*Log, err error) {
 	err = LOG_DB.Model(&Log{}).Where("token_id = ?", tokenId).Order("id desc").Limit(common.MaxRecentItems).Find(&logs).Error
 	formatUserLogs(logs, 0)
@@ -190,10 +146,7 @@ func GetPublicTokenLogsByTokenIDs(tokenIDs []int, startTimestamp int64, endTimes
 	items = make([]PublicTokenLogItem, 0, len(rows))
 	for i := range rows {
 		row := rows[i]
-		row.Content = strings.TrimSpace(row.Content)
-		if common.HasProviderOutputPolicy(row.ModelName) && !common.PreserveModelOutput(row.ModelName) {
-			row.Content = publicUsageText.Replace(row.Content)
-		}
+		row.Content = publicConsumptionNote(row.Content)
 		row.CacheReadTokens, row.CacheWriteTokens = getPromptCacheSummaryFromOther(row.Other)
 		items = append(items, row.PublicTokenLogItem)
 	}
