@@ -1,5 +1,11 @@
 {
   "translation": {
+    "全选本页": "Zaznacz stronę",
+    "全选筛选结果": "Zaznacz wszystkie wyniki",
+    "清空选择": "Wyczyść wybór",
+    "统一生效时间": "Wspólny termin",
+    "每次最多选择 {{limit}} 项": "Wybierz maksymalnie {{limit}} pozycji naraz",
+    "生效后，全站将停止所有所选模型的新调用。": "Nowe żądania dla wszystkich wybranych modeli zostaną zablokowane w całym serwisie.",
     "下架管理": "Wycofanie modeli",
     "待确认": "Do weryfikacji",
     "已计划": "Zaplanowane",

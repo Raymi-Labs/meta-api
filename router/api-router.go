@@ -623,6 +623,8 @@ func SetApiRouter(router *gin.Engine) {
 			retirements.GET("", readRetirements, controller.ListRetirements)
 			retirements.GET("/pending", readRetirements, controller.PendingRetirements)
 			retirements.GET("/:id/impact", middleware.RootAuth(), controller.RetirementImpact)
+			retirements.POST("/batch/impact", middleware.RootAuth(), controller.RetirementImpact)
+			retirements.POST("/batch/decision", middleware.RootAuth(), controller.DecideModelRetirement)
 			retirements.POST("", middleware.RootAuth(), controller.ProposeModelRetirement)
 			retirements.POST("/:id/decision", middleware.RootAuth(), controller.DecideModelRetirement)
 			modelsRoute.GET("/sync_upstream/preview", middleware.RequireAdminPermission(constant.PermModelRead), controller.SyncUpstreamPreview)

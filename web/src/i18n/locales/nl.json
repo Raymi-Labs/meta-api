@@ -1,5 +1,11 @@
 {
   "translation": {
+    "全选本页": "Pagina selecteren",
+    "全选筛选结果": "Alle resultaten selecteren",
+    "清空选择": "Selectie wissen",
+    "统一生效时间": "Gezamenlijke ingangstijd",
+    "每次最多选择 {{limit}} 项": "Selecteer maximaal {{limit}} items tegelijk",
+    "生效后，全站将停止所有所选模型的新调用。": "Nieuwe aanvragen voor alle geselecteerde modellen worden op de hele site geblokkeerd.",
     "下架管理": "Modellen uitfaseren",
     "待确认": "In afwachting",
     "已计划": "Gepland",

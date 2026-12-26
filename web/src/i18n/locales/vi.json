@@ -1,5 +1,11 @@
 {
   "translation": {
+    "全选本页": "Chọn cả trang",
+    "全选筛选结果": "Chọn mọi kết quả",
+    "清空选择": "Bỏ chọn",
+    "统一生效时间": "Thời điểm hiệu lực chung",
+    "每次最多选择 {{limit}} 项": "Mỗi lần chỉ chọn tối đa {{limit}} mục",
+    "生效后，全站将停止所有所选模型的新调用。": "Mọi yêu cầu mới cho các mô hình đã chọn sẽ bị chặn trên toàn hệ thống.",
     "下架管理": "Ngừng cung cấp",
     "待确认": "Chờ duyệt",
     "已计划": "Đã lên lịch",

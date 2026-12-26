@@ -1,5 +1,11 @@
 {
   "translation": {
+    "全选本页": "Select page",
+    "全选筛选结果": "Select all matches",
+    "清空选择": "Clear selection",
+    "统一生效时间": "Effective time for all",
+    "每次最多选择 {{limit}} 项": "Select up to {{limit}} items at a time",
+    "生效后，全站将停止所有所选模型的新调用。": "New requests for all selected models will be blocked site-wide.",
     "下架管理": "Model retirements",
     "待确认": "Pending",
     "已计划": "Scheduled",

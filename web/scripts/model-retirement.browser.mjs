@@ -72,6 +72,7 @@ try {
     replacement: 'demo-next',
   }));
   const writes = [];
+  const batches = [];
   let failed = false;
   await page.setRequestInterception(true);
   page.on('request', (r) => {
@@ -91,7 +92,15 @@ try {
         groups: 4,
         usage: { users: 42, calls: 355, quota: 50000 },
       };
-    else if (u.pathname.endsWith('/decision')) {
+    else if (u.pathname.endsWith('/batch/decision')) {
+      const b = JSON.parse(r.postData());
+      batches.push(b);
+      for (const target of b.targets) {
+        const item = items.find((row) => row.id === target.id);
+        item.revision++;
+        item.status = 'ignored';
+      }
+    } else if (u.pathname.endsWith('/decision')) {
       const b = JSON.parse(r.postData());
       writes.push(b.action);
       items[0].revision++;
@@ -101,6 +110,7 @@ try {
       success = !failed;
       data = {
         items,
+        selection_limit: 900,
         now,
         checks: [{ source: items[0].source, checked_at: now, success: false }],
       };
@@ -172,15 +182,72 @@ try {
   assert.equal(await page.$$eval('.retire-row', (els) => els.length), 12);
   if (process.env.QA_DIR)
     await page.screenshot({ path: path.join(process.env.QA_DIR, 'sheet.png') });
+  const checked = async (count) =>
+    page.waitForFunction(
+      (n) =>
+        (
+          document.querySelector('.retire-select [role=status]')?.innerText ||
+          ''
+        ).trim() === (n ? `已选 ${n}` : ''),
+      {},
+      count,
+    );
+  const togglePage = () => page.click('.retire-select .semi-checkbox');
+  const toggleFirst = () => page.click('.retire-row .semi-checkbox');
+  await toggleFirst();
+  await checked(1);
+  await page.waitForSelector('.retire-select .semi-checkbox-indeterminate');
+  await togglePage();
+  await checked(12);
+  await settle();
+  if (process.env.QA_DIR)
+    await page.screenshot({
+      path: path.join(process.env.QA_DIR, 'selected.png'),
+    });
   await page.click('.retire-sheet .semi-page-next');
   await text('demo-13');
+  await checked(12);
+  await togglePage();
+  await checked(14);
+  await togglePage();
+  await checked(12);
+  await click('清空选择');
+  await checked(0);
+  await click('全选筛选结果');
+  await checked(14);
   await page.type('.retire-actions input', 'demo-13');
   await page.waitForFunction(
     () => document.querySelectorAll('.retire-row').length === 1,
   );
+  await checked(0);
+  await togglePage();
+  await checked(1);
   await page.click('.retire-actions input', { clickCount: 3 });
   await page.keyboard.press('Backspace');
   await text('demo-0');
+  await checked(0);
+  await click('全选筛选结果');
+  await checked(14);
+  await click('批量操作');
+  await text('统一生效时间');
+  assert.equal(
+    await page.$$eval('.retire-targets strong', (els) => els.length),
+    14,
+  );
+  await click('立即下架');
+  await text('全站将停止所有所选模型');
+  await settle();
+  if (process.env.QA_DIR)
+    await page.screenshot({ path: path.join(process.env.QA_DIR, 'batch.png') });
+  await click('取消', '.retire-decisions button');
+  await page.click('.semi-modal-close');
+  await page.waitForSelector('.retire-review', { hidden: true });
+  assert.deepEqual(batches, []);
+  await click('已计划', '.retire-sheet [role=tab]');
+  await text('暂无记录');
+  await click('待确认', '.retire-sheet [role=tab]');
+  await text('demo-0');
+  await checked(0);
   await click('审核');
   await text('demo-next');
   await text('立即下架');
@@ -240,6 +307,41 @@ try {
     await page.screenshot({
       path: path.join(process.env.QA_DIR, 'mobile.png'),
     });
+  await click('全选筛选结果');
+  await checked(13);
+  await checkWidth();
+  if (process.env.QA_DIR)
+    await page.screenshot({
+      path: path.join(process.env.QA_DIR, 'mobile-selection.png'),
+    });
+  await click('刷新');
+  await checked(0);
+  await text('demo-1');
+  await page.type('.retire-actions input', 'demo-1');
+  await page.waitForFunction(
+    () => document.querySelectorAll('.retire-row').length === 5,
+  );
+  await togglePage();
+  await checked(5);
+  await toggleFirst();
+  await checked(4);
+  await click('批量操作');
+  await text('统一生效时间');
+  await settle();
+  await checkWidth();
+  await click('忽略', '.retire-decisions button');
+  await text('此操作不会改变当前模型的可用性');
+  await click('确认操作');
+  await page.waitForFunction(
+    () => document.querySelector('[data-count]')?.textContent === '9',
+  );
+  assert.deepEqual(batches, [
+    {
+      targets: [11, 12, 13, 14].map((id) => ({ id, revision: 1 })),
+      action: 'ignore',
+      effective_at: 0,
+    },
+  ]);
   await click('手动添加');
   await page.waitForSelector('.retire-review input');
   await settle();
@@ -254,9 +356,13 @@ try {
     ),
     1,
   );
+  assert.equal(
+    await page.$$eval('.retire-sheet .semi-checkbox', (els) => els.length),
+    0,
+  );
   assert.deepEqual(errors, []);
   console.log(
-    'PASS: placement, pending count, search, pagination, failure recovery, retirement & restore confirmations, mobile, read-only',
+    'PASS: cross-page and filtered bulk selection, partial deselection, clear, cancel, submit, placement, pending count, search, pagination, failure recovery, retirement & restore confirmations, mobile, read-only',
   );
 } finally {
   await browser?.close();

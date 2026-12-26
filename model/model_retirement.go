@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -87,9 +88,38 @@ func ProposeRetirement(r ModelRetirement, actor int) (bool, error) {
 	return created && err == nil, err
 }
 
-// Compare-and-swap the reviewed row and its audit entry in a single transaction.
+// Keep a complete selection within the parameter budget of a single SQLite
+// IN clause. Never silently truncate a review or split it into commits.
+const MaxRetirementSelection = 900
+
+type RetirementTarget struct {
+	ID       int `json:"id"`
+	Revision int `json:"revision"`
+}
+
+type RetirementSelection []RetirementTarget
+
+func (targets RetirementSelection) Valid() bool {
+	if len(targets) == 0 || len(targets) > MaxRetirementSelection {
+		return false
+	}
+	seen := make(map[int]bool, len(targets))
+	for _, t := range targets {
+		if t.ID <= 0 || t.Revision <= 0 || seen[t.ID] {
+			return false
+		}
+		seen[t.ID] = true
+	}
+	return true
+}
+
 func DecideRetirement(id, revision, actor int, action string, at, now int64) error {
-	if actor <= 0 || revision <= 0 || id <= 0 {
+	return DecideRetirements(RetirementSelection{{ID: id, Revision: revision}}, actor, action, at, now)
+}
+
+// All decisions have one deadline and commit with their per-model audit rows.
+func DecideRetirements(targets RetirementSelection, actor int, action string, at, now int64) error {
+	if actor <= 0 || !targets.Valid() {
 		return ErrRetirementConflict
 	}
 	from, to := RetirementPending, RetirementIgnored
@@ -111,22 +141,39 @@ func DecideRetirement(id, revision, actor int, action string, at, now int64) err
 	default:
 		return ErrRetirementConflict
 	}
+	// Group by revision to avoid one database round trip per item while still
+	// checking each submitted (ID, revision) pair. Acquire in a stable order.
+	ids := map[int][]int{}
+	var versions []int
+	events := make([]ModelRetirementEvent, 0, len(targets))
+	for _, target := range targets {
+		if len(ids[target.Revision]) == 0 {
+			versions = append(versions, target.Revision)
+		}
+		ids[target.Revision] = append(ids[target.Revision], target.ID)
+		events = append(events, ModelRetirementEvent{RetirementID: target.ID, Revision: target.Revision + 1, ActorID: actor, Action: action, EffectiveAt: at, CreatedAt: now})
+	}
+	slices.Sort(versions)
 	return DB.Transaction(func(tx *gorm.DB) error {
-		q := tx.Model(&ModelRetirement{}).Where("id = ? AND revision = ? AND review = ?", id, revision, from)
-		if action == "cancel" {
-			q = q.Where("effective_at > ?", now)
+		for _, revision := range versions {
+			batch := ids[revision]
+			slices.Sort(batch)
+			q := tx.Model(&ModelRetirement{}).Where("id IN ? AND revision = ? AND review = ?", batch, revision, from)
+			if action == "cancel" {
+				q = q.Where("effective_at > ?", now)
+			}
+			if action == "restore" {
+				q = q.Where("effective_at <= ?", now)
+			}
+			result := q.Updates(map[string]any{"effective_at": at, "review": to, "revision": revision + 1, "updated_at": now})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != int64(len(batch)) {
+				return ErrRetirementConflict
+			}
 		}
-		if action == "restore" {
-			q = q.Where("effective_at <= ?", now)
-		}
-		result := q.Updates(map[string]any{"effective_at": at, "review": to, "revision": revision + 1, "updated_at": now})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return ErrRetirementConflict
-		}
-		return tx.Create(&ModelRetirementEvent{RetirementID: id, Revision: revision + 1, ActorID: actor, Action: action, EffectiveAt: at, CreatedAt: now}).Error
+		return tx.CreateInBatches(&events, 100).Error
 	})
 }
 
@@ -299,13 +346,20 @@ func ChannelModelRetired(ch *Channel, name string) bool {
 	return at > 0 && time.Now().Unix() >= at
 }
 
-func ChannelReferencesModel(ch *Channel, target string) bool {
-	mapping := retirementMapping(ch)
-	rules := map[string]int64{target: 1}
-	for _, name := range ch.GetModels() {
-		if mappedRetirementTime(mapping, name, rules) > 0 {
-			return true
-		}
+// ChannelReferenceFilter checks the entire review set with a single mapping
+// parse per channel, including channels that serve several selected models.
+func ChannelReferenceFilter(targets []string) ChannelFilter {
+	rules := make(map[string]int64, len(targets))
+	for _, target := range targets {
+		rules[target] = 1
 	}
-	return false
+	return func(ch *Channel) bool {
+		mapping := retirementMapping(ch)
+		for _, name := range ch.GetModels() {
+			if mappedRetirementTime(mapping, name, rules) > 0 {
+				return true
+			}
+		}
+		return false
+	}
 }

@@ -17,11 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, { useContext, useEffect, useRef, useState } from 'react';
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
   Banner,
   Button,
+  Checkbox,
   Empty,
   Input,
   Modal,
@@ -85,7 +86,9 @@ function RetirementSheet({ user, onClose }) {
   const root = isRootUser(user);
   const [data, setData] = useState(null);
   const [tab, setTab] = useState('pending');
+  // The modal owns a frozen review set, never a mutable search predicate.
   const [selection, setSelection] = useState(null);
+  const [checked, setChecked] = useState(new Set());
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState('');
@@ -93,6 +96,7 @@ function RetirementSheet({ user, onClose }) {
   const request = useRef(0);
   const reload = async () => {
     const seq = ++request.current;
+    setChecked(new Set());
     setLoading(true);
     setFailed(false);
     try {
@@ -151,8 +155,22 @@ function RetirementSheet({ user, onClose }) {
     page,
     Math.max(1, Math.ceil(matches.length / pageSize)),
   );
+  const pageRows = matches.slice((current - 1) * pageSize, current * pageSize);
+  const selected = matches.filter((row) => checked.has(row.id));
+  const pageCount = pageRows.filter((row) => checked.has(row.id)).length;
+  const changeChecked = (rows, include) => {
+    setChecked((before) => {
+      const next = new Set(before);
+      for (const row of rows) {
+        if (include) next.add(row.id);
+        else next.delete(row.id);
+      }
+      return next;
+    });
+  };
   const checks = data?.checks || [];
   const switchTab = (next) => {
+    setChecked(new Set());
     setTab(next);
     setPage(1);
     setQuery('');
@@ -185,6 +203,7 @@ function RetirementSheet({ user, onClose }) {
             showClear
             value={query}
             onChange={(v) => {
+              setChecked(new Set());
               setQuery(v);
               setPage(1);
             }}
@@ -193,7 +212,7 @@ function RetirementSheet({ user, onClose }) {
             {t('刷新')}
           </Button>
           {root && (
-            <Button theme='solid' onClick={() => setSelection({})}>
+            <Button theme='solid' onClick={() => setSelection([])}>
               {t('手动添加')}
             </Button>
           )}
@@ -209,11 +228,68 @@ function RetirementSheet({ user, onClose }) {
         ) : (
           <>
             {matches.length === 0 && <Empty description={t('暂无记录')} />}
+            {root && matches.length > 0 && (
+              <div className='retire-select'>
+                <Checkbox
+                  checked={pageCount === pageRows.length}
+                  indeterminate={pageCount > 0 && pageCount < pageRows.length}
+                  onChange={(e) => changeChecked(pageRows, e.target.checked)}
+                >
+                  {t('全选本页')}
+                </Checkbox>
+                {matches.length > pageSize &&
+                  selected.length < matches.length && (
+                    <Button
+                      size='small'
+                      theme='borderless'
+                      onClick={() => changeChecked(matches, true)}
+                    >
+                      {t('全选筛选结果')} ({matches.length})
+                    </Button>
+                  )}
+                {selected.length > 0 && (
+                  <>
+                    <span role='status'>
+                      {t('已选')} {selected.length}
+                    </span>
+                    <Button
+                      size='small'
+                      type='tertiary'
+                      theme='borderless'
+                      onClick={() => setChecked(new Set())}
+                    >
+                      {t('清空选择')}
+                    </Button>
+                    <Button
+                      size='small'
+                      theme='solid'
+                      disabled={selected.length > data.selection_limit}
+                      onClick={() => setSelection(selected)}
+                    >
+                      {t('批量操作')}
+                    </Button>
+                    {selected.length > data.selection_limit && (
+                      <span className='retire-error'>
+                        {t('每次最多选择 {{limit}} 项', {
+                          limit: data.selection_limit,
+                        })}
+                      </span>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
             <div>
-              {matches
-                .slice((current - 1) * pageSize, current * pageSize)
-                .map((row) => (
-                  <div key={row.id} className='retire-row'>
+              {pageRows.map((row) => (
+                <div key={row.id} className='retire-row'>
+                  <div className='retire-name'>
+                    {root && (
+                      <Checkbox
+                        aria-label={row.model_name}
+                        checked={checked.has(row.id)}
+                        onChange={(e) => changeChecked([row], e.target.checked)}
+                      />
+                    )}
                     <div>
                       <strong>{row.model_name}</strong>
                       <div className='retire-meta'>
@@ -222,16 +298,17 @@ function RetirementSheet({ user, onClose }) {
                           : `${t('下架日期')} · ${row.official_date || '—'}`}
                       </div>
                     </div>
-                    <a href={row.source} rel='noreferrer' target='_blank'>
-                      {t('原厂公告')} ↗
-                    </a>
-                    {root && (
-                      <Button size='small' onClick={() => setSelection(row)}>
-                        {tab === 'pending' ? t('审核') : t('详情')}
-                      </Button>
-                    )}
                   </div>
-                ))}
+                  <a href={row.source} rel='noreferrer' target='_blank'>
+                    {t('原厂公告')} ↗
+                  </a>
+                  {root && (
+                    <Button size='small' onClick={() => setSelection([row])}>
+                      {tab === 'pending' ? t('审核') : t('详情')}
+                    </Button>
+                  )}
+                </div>
+              ))}
             </div>
             {matches.length > pageSize && (
               <Pagination
@@ -262,8 +339,7 @@ function RetirementSheet({ user, onClose }) {
       </div>
       {selection && root && (
         <RetirementReview
-          row={selection}
-          status={selection.status}
+          rows={selection}
           onClose={() => setSelection(null)}
           onRefresh={(next) => {
             setSelection(null);
@@ -276,7 +352,7 @@ function RetirementSheet({ user, onClose }) {
   );
 }
 
-function RetirementReview({ row, status, onClose, onRefresh }) {
+function RetirementReview({ rows, onClose, onRefresh }) {
   const { t } = useTranslation();
   const [impact, setImpact] = useState(null);
   const [error, setError] = useState('');
@@ -289,7 +365,17 @@ function RetirementReview({ row, status, onClose, onRefresh }) {
     official_date: '',
     replacement: '',
   });
-  const adding = !row.id;
+  const adding = rows.length === 0;
+  const batch = rows.length > 1;
+  const [row] = rows;
+  const status = row?.status;
+  const targetLabel = batch
+    ? t('已选择 {{count}} 个模型', { count: rows.length })
+    : row?.model_name;
+  const targets = useMemo(
+    () => rows.map(({ id, revision }) => ({ id, revision })),
+    [rows],
+  );
   const actionLabels = {
     approve: t('定时下架'),
     retire_now: t('立即下架'),
@@ -303,33 +389,43 @@ function RetirementReview({ row, status, onClose, onRefresh }) {
   useEffect(() => {
     if (adding) return;
     let stale = false;
-    API.get(`${retirementPath}/${row.id}/impact`, readConfig)
+    const preview = batch
+      ? API.post(
+          `${retirementPath}/batch/impact`,
+          { targets, status },
+          readConfig,
+        )
+      : API.get(`${retirementPath}/${row.id}/impact`, readConfig);
+    preview
       .then(({ data }) => {
         if (stale) return;
-        if (!data.success || data.data.revision !== row.revision) {
-          setError(t('加载失败，请重试'));
+        if (!data.success || (!batch && data.data.revision !== row.revision)) {
+          setError(data.message || t('加载失败，请重试'));
           return;
         }
         setImpact(data.data);
       })
-      .catch(() => {
-        if (!stale) setError(t('加载失败，请重试'));
+      .catch((e) => {
+        if (!stale)
+          setError(e.response?.data?.message || t('加载失败，请重试'));
       });
     return () => {
       stale = true;
     };
-  }, [row.id, row.revision, adding, t]);
+  }, [row, status, targets, batch, adding, t]);
   const submit = async () => {
     if (saving || (!adding && (!decision || !impact))) return;
     setSaving(true);
     setError('');
     try {
       const { data } = await API.post(
-        adding ? retirementPath : `${retirementPath}/${row.id}/decision`,
+        adding
+          ? retirementPath
+          : `${retirementPath}/${batch ? 'batch' : row.id}/decision`,
         adding
           ? form
           : {
-              revision: row.revision,
+              ...(batch ? { targets } : { revision: row.revision }),
               action: decision,
               effective_at: decision === 'approve' ? at : 0,
             },
@@ -377,14 +473,14 @@ function RetirementReview({ row, status, onClose, onRefresh }) {
   return (
     <Modal
       visible
-      title={adding ? t('手动添加') : row.model_name}
+      title={adding ? t('手动添加') : targetLabel}
       width='min(94vw, 560px)'
       onCancel={() => !saving && onClose()}
       maskClosable={false}
       footer={null}
     >
       <div className='retire-review'>
-        {error && <Banner type='danger' description={error} />}
+        {error && <Banner closeIcon={null} type='danger' description={error} />}
         {adding ? (
           <form
             className='retire-review'
@@ -403,31 +499,61 @@ function RetirementReview({ row, status, onClose, onRefresh }) {
           </form>
         ) : (
           <>
-            <div>
-              <a target='_blank' rel='noreferrer' href={row.source}>
-                {t('原厂公告')} ↗
-              </a>{' '}
-              · {row.official_date || '—'}
-            </div>
-            {row.replacement && (
-              <div>
-                {t('替代模型')} · {row.replacement}
+            {batch ? (
+              <div
+                className='retire-targets'
+                tabIndex={0}
+                aria-label={targetLabel}
+              >
+                {rows.map((item) => (
+                  <div key={item.id}>
+                    <strong>{item.model_name}</strong>
+                    <span className='retire-meta'>
+                      {item.effective_at
+                        ? fmt(item.effective_at)
+                        : item.official_date || '—'}
+                    </span>
+                    <a target='_blank' rel='noreferrer' href={item.source}>
+                      {t('原厂公告')} ↗
+                    </a>
+                    {item.replacement && (
+                      <span className='retire-meta'>
+                        {t('替代模型')} · {item.replacement}
+                      </span>
+                    )}
+                  </div>
+                ))}
               </div>
-            )}
-            {row.effective_at > 0 && (
-              <div>
-                {t('生效时间')} · {fmt(row.effective_at)}
-              </div>
+            ) : (
+              <>
+                <div>
+                  <a target='_blank' rel='noreferrer' href={row.source}>
+                    {t('原厂公告')} ↗
+                  </a>{' '}
+                  · {row.official_date || '—'}
+                </div>
+                {row.replacement && (
+                  <div>
+                    {t('替代模型')} · {row.replacement}
+                  </div>
+                )}
+                {row.effective_at > 0 && (
+                  <div>
+                    {t('生效时间')} · {fmt(row.effective_at)}
+                  </div>
+                )}
+              </>
             )}
             {!impact && !error && <Spin />}
-            {impact && (
+            {impact && !error && (
               <>
                 <div>
                   {t('渠道')} {impact.channels} · {t('分组')} {impact.groups}
                 </div>
                 <div>
                   <strong>
-                    {t('最近 7 天')} · {row.model_name}
+                    {t('最近 7 天')}
+                    {!batch && ` · ${row.model_name}`}
                   </strong>
                   <div className='retire-meta'>
                     {t('调用次数')} {impact.usage.calls} · {t('用户数')}{' '}
@@ -435,19 +561,21 @@ function RetirementReview({ row, status, onClose, onRefresh }) {
                     {renderQuota(impact.usage.quota)}
                   </div>
                 </div>
-                <details>
-                  <summary>{t('操作记录')}</summary>
-                  {impact.events.map((e) => (
-                    <div key={e.id}>
-                      {fmt(e.created_at)} · {actionLabels[e.action]} ·{' '}
-                      {e.actor_id ? `#${e.actor_id}` : t('自动')}
-                      {e.effective_at > 0 && ` → ${fmt(e.effective_at)}`}
-                    </div>
-                  ))}
-                </details>
+                {!batch && (
+                  <details>
+                    <summary>{t('操作记录')}</summary>
+                    {impact.events.map((e) => (
+                      <div key={e.id}>
+                        {fmt(e.created_at)} · {actionLabels[e.action]} ·{' '}
+                        {e.actor_id ? `#${e.actor_id}` : t('自动')}
+                        {e.effective_at > 0 && ` → ${fmt(e.effective_at)}`}
+                      </div>
+                    ))}
+                  </details>
+                )}
                 {!decision && status === 'pending' && (
                   <label>
-                    {t('生效时间')} (
+                    {batch ? t('统一生效时间') : t('生效时间')} (
                     {Intl.DateTimeFormat().resolvedOptions().timeZone})
                     <input
                       type='datetime-local'
@@ -463,12 +591,19 @@ function RetirementReview({ row, status, onClose, onRefresh }) {
                     description={
                       <>
                         <strong>
-                          {actionLabels[decision]} · {row.model_name}
+                          {actionLabels[decision]} ·{' '}
+                          {batch
+                            ? `${t('模型')} × ${rows.length}`
+                            : targetLabel}
                         </strong>
                         {decision === 'approve' && ` · ${fmt(at)}`}
                         <div>
                           {['retire_now', 'approve'].includes(decision)
-                            ? t('生效后，所有分组和渠道将停止该模型的新调用。')
+                            ? batch
+                              ? t('生效后，全站将停止所有所选模型的新调用。')
+                              : t(
+                                  '生效后，所有分组和渠道将停止该模型的新调用。',
+                                )
                             : decision === 'restore'
                               ? t('恢复后按原权限和渠道配置提供服务。')
                               : decision === 'cancel'

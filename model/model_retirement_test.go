@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -89,4 +90,60 @@ func TestRetirementCutoffWithoutRefresh(t *testing.T) {
 	require.Eventually(t, func() bool { return ModelRetired("cutoff") }, 2*time.Second, 20*time.Millisecond)
 	require.True(t, ChannelModelRetired(&Channel{ModelMapping: common.GetPointer(`{"alias":"cutoff"}`)}, "alias"))
 	require.False(t, ModelRetired("cutoff-new"))
+}
+
+func TestRetirementBatchAtomicity(t *testing.T) {
+	setupModelPermissionTestDB(t)
+	require.NoError(t, DB.AutoMigrate(&ModelRetirement{}, &ModelRetirementEvent{}))
+	for _, name := range []string{"first", "second", "untouched"} {
+		created, err := ProposeRetirement(ModelRetirement{ModelName: name, Source: "fixture", OfficialDate: "2030-03-04"}, 8)
+		require.NoError(t, err)
+		require.True(t, created)
+	}
+	now := time.Now().Unix()
+	decide := func(targets RetirementSelection, action string) error {
+		return DecideRetirements(targets, 8, action, now+3600, now)
+	}
+	for _, bad := range []RetirementSelection{nil, {{1, 0}}, {{0, 1}}, {{1, 1}, {1, 1}}, {{1, 1}, {1, 2}}, {{1, 1}, {99, 2}}, make(RetirementSelection, MaxRetirementSelection+1)} {
+		require.ErrorIs(t, decide(bad, "retire_now"), ErrRetirementConflict)
+	}
+	require.NoError(t, DecideRetirement(2, 1, 8, "ignore", 0, now))
+	require.ErrorIs(t, decide(RetirementSelection{{1, 1}, {2, 2}}, "retire_now"), ErrRetirementConflict)
+	require.NoError(t, DecideRetirement(2, 2, 8, "reopen", 0, now))
+	require.ErrorIs(t, decide(RetirementSelection{{1, 1}, {2, 1}}, "ignore"), ErrRetirementConflict)
+	// No updates of the first row or partial audit survive a failure on the second.
+	var n int64
+	require.NoError(t, DB.Model(&ModelRetirementEvent{}).Count(&n).Error)
+	require.Equal(t, int64(5), n)
+	require.NoError(t, decide(RetirementSelection{{2, 3}, {1, 1}}, "approve"))
+	var rows []ModelRetirement
+	require.NoError(t, DB.Order("id").Find(&rows).Error)
+	for _, r := range rows[:2] {
+		require.Equal(t, now+3600, r.EffectiveAt)
+		require.Equal(t, RetirementScheduled, r.Status(now))
+	}
+	require.Equal(t, RetirementPending, rows[2].Review)
+	require.NoError(t, decide(RetirementSelection{{1, 2}, {2, 4}}, "cancel"))
+	require.NoError(t, decide(RetirementSelection{{1, 3}, {2, 5}}, "reopen"))
+	require.NoError(t, decide(RetirementSelection{{1, 4}, {2, 6}}, "retire_now"))
+	require.NoError(t, decide(RetirementSelection{{1, 5}, {2, 7}}, "restore"))
+	require.NoError(t, DB.Model(&ModelRetirementEvent{}).Count(&n).Error)
+	require.Equal(t, int64(15), n)
+}
+
+func TestRetirementSelectionLimit(t *testing.T) {
+	setupModelPermissionTestDB(t)
+	require.NoError(t, DB.AutoMigrate(&ModelRetirement{}, &ModelRetirementEvent{}))
+	targets := make(RetirementSelection, MaxRetirementSelection)
+	records := make([]ModelRetirement, len(targets))
+	for i := range targets {
+		targets[i] = RetirementTarget{ID: i + 1, Revision: 1}
+		records[i] = ModelRetirement{ID: i + 1, ModelName: "model-" + strconv.Itoa(i), Review: RetirementPending, Revision: 1}
+	}
+	require.NoError(t, DB.CreateInBatches(&records, 50).Error)
+	require.False(t, append(targets, RetirementTarget{ID: len(targets) + 1, Revision: 1}).Valid())
+	require.NoError(t, DecideRetirements(targets, 7, "ignore", 0, time.Now().Unix()))
+	var n int64
+	require.NoError(t, DB.Model(&ModelRetirementEvent{}).Where("actor_id = ? AND action = ?", 7, "ignore").Count(&n).Error)
+	require.Equal(t, int64(len(targets)), n)
 }

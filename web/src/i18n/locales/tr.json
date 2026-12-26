@@ -1,5 +1,11 @@
 {
   "translation": {
+    "全选本页": "Sayfayı seç",
+    "全选筛选结果": "Tüm sonuçları seç",
+    "清空选择": "Seçimi temizle",
+    "统一生效时间": "Ortak geçerlilik zamanı",
+    "每次最多选择 {{limit}} 项": "Bir seferde en fazla {{limit}} öğe seçin",
+    "生效后，全站将停止所有所选模型的新调用。": "Seçilen tüm modeller için yeni istekler site genelinde engellenecek.",
     "下架管理": "Model sonlandırma",
     "待确认": "Bekleyen",
     "已计划": "Planlanan",

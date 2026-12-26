@@ -43,7 +43,7 @@ func ListRetirements(c *gin.Context) {
 	for i, r := range rows {
 		items[i] = listedRetirement{r, r.Status(now)}
 	}
-	common.ApiSuccess(c, gin.H{"items": items, "checks": checks, "now": now})
+	common.ApiSuccess(c, gin.H{"items": items, "checks": checks, "now": now, "selection_limit": model.MaxRetirementSelection})
 }
 
 // Adding evidence never enables a deny rule. The source URL is metadata only.
@@ -81,20 +81,32 @@ func ProposeModelRetirement(c *gin.Context) {
 	common.ApiSuccess(c, true)
 }
 
+func retirementConflict(c *gin.Context) {
+	c.JSON(http.StatusConflict, gin.H{"success": false, "message": "记录已更新或生效时间无效，请刷新后重新确认"})
+}
+
 func DecideModelRetirement(c *gin.Context) {
 	var req struct {
-		Revision    int    `json:"revision"`
-		Action      string `json:"action"`
-		EffectiveAt int64  `json:"effective_at"`
+		Targets     model.RetirementSelection `json:"targets"`
+		Revision    int                       `json:"revision"`
+		Action      string                    `json:"action"`
+		EffectiveAt int64                     `json:"effective_at"`
 	}
-	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil || id <= 0 || c.ShouldBindJSON(&req) != nil {
+	if c.ShouldBindJSON(&req) != nil {
 		common.ApiErrorMsg(c, "无效的下架操作")
 		return
 	}
-	err = model.DecideRetirement(id, req.Revision, c.GetInt("id"), req.Action, req.EffectiveAt, time.Now().Unix())
+	if raw := c.Param("id"); raw != "" {
+		id, err := strconv.Atoi(raw)
+		if err != nil || id <= 0 || req.Targets != nil {
+			common.ApiErrorMsg(c, "无效的下架操作")
+			return
+		}
+		req.Targets = model.RetirementSelection{{ID: id, Revision: req.Revision}}
+	}
+	err := model.DecideRetirements(req.Targets, c.GetInt("id"), req.Action, req.EffectiveAt, time.Now().Unix())
 	if errors.Is(err, model.ErrRetirementConflict) {
-		c.JSON(http.StatusConflict, gin.H{"success": false, "message": "记录已更新或生效时间无效，请刷新后重新确认"})
+		retirementConflict(c)
 		return
 	}
 	if err != nil {
@@ -114,28 +126,68 @@ func DecideModelRetirement(c *gin.Context) {
 // Only Root can open a cross-channel usage breakdown. Never return raw logs,
 // channel identifiers, provider diagnostics, credentials or customer identities.
 func RetirementImpact(c *gin.Context) {
-	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil || id <= 0 {
-		common.ApiErrorMsg(c, "无效的下架记录")
-		return
-	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
 	defer cancel()
 	db := model.DB.WithContext(ctx)
-	var r model.ModelRetirement
 	var events []model.ModelRetirementEvent
+	var names []string
+	var revision int
+	if raw := c.Param("id"); raw != "" {
+		id, err := strconv.Atoi(raw)
+		if err != nil || id <= 0 {
+			common.ApiErrorMsg(c, "无效的下架记录")
+			return
+		}
+		var r model.ModelRetirement
+		if db.First(&r, id).Error != nil || db.Where("retirement_id = ?", id).Order("id DESC").Find(&events).Error != nil {
+			retirementUnavailable(c)
+			return
+		}
+		names, revision = []string{r.ModelName}, r.Revision
+	} else {
+		var req struct {
+			Targets model.RetirementSelection `json:"targets"`
+			Status  string                    `json:"status"`
+		}
+		if c.ShouldBindJSON(&req) != nil || !req.Targets.Valid() {
+			common.ApiErrorMsg(c, "无效的下架记录")
+			return
+		}
+		ids := make([]int, 0, len(req.Targets))
+		revisions := make(map[int]int, len(req.Targets))
+		for _, target := range req.Targets {
+			ids = append(ids, target.ID)
+			revisions[target.ID] = target.Revision
+		}
+		var rows []model.ModelRetirement
+		if db.Where("id IN ?", ids).Find(&rows).Error != nil {
+			retirementUnavailable(c)
+			return
+		}
+		if len(rows) != len(ids) {
+			retirementConflict(c)
+			return
+		}
+		now := time.Now().Unix()
+		for _, row := range rows {
+			if revisions[row.ID] != row.Revision || row.Status(now) != req.Status {
+				retirementConflict(c)
+				return
+			}
+			names = append(names, row.ModelName)
+		}
+	}
 	var channels []model.Channel
-	if db.First(&r, id).Error != nil ||
-		db.Where("retirement_id = ?", id).Order("id DESC").Find(&events).Error != nil ||
-		db.Select("models", "model_mapping", "group").Where("status = ?", common.ChannelStatusEnabled).Find(&channels).Error != nil {
+	if db.Select("models", "model_mapping", "group").Where("status = ?", common.ChannelStatusEnabled).Find(&channels).Error != nil {
 		retirementUnavailable(c)
 		return
 	}
+	references := model.ChannelReferenceFilter(names)
 	groups := map[string]bool{}
 	count := 0
 	for i := range channels {
 		ch := &channels[i]
-		if !model.ChannelReferencesModel(ch, r.ModelName) {
+		if !references(ch) {
 			continue
 		}
 		count++
@@ -152,11 +204,11 @@ func RetirementImpact(c *gin.Context) {
 	}
 	if model.LOG_DB == nil || model.LOG_DB.WithContext(ctx).Model(&model.Log{}).
 		Select("COUNT(*) AS calls, COUNT(DISTINCT user_id) AS users, COALESCE(SUM(quota),0) AS quota").
-		Where("type = ? AND model_name = ? AND created_at >= ?", model.LogTypeConsume, r.ModelName, time.Now().Add(-7*24*time.Hour).Unix()).Scan(&usage).Error != nil {
+		Where("type = ? AND model_name IN ? AND created_at >= ?", model.LogTypeConsume, names, time.Now().Add(-7*24*time.Hour).Unix()).Scan(&usage).Error != nil {
 		retirementUnavailable(c)
 		return
 	}
-	common.ApiSuccess(c, gin.H{"channels": count, "groups": len(groups), "usage": usage, "events": events, "revision": r.Revision})
+	common.ApiSuccess(c, gin.H{"channels": count, "groups": len(groups), "usage": usage, "events": events, "revision": revision})
 }
 
 // A private in-app notice, scoped to the caller's own recent consumption.

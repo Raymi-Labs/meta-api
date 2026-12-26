@@ -27,6 +27,49 @@
   flex: 1 1 160px;
   min-width: 0;
 }
+.retire-name,
+.retire-select {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.retire-select {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--semi-color-bg-2);
+  flex-wrap: wrap;
+  font-size: 14px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--semi-color-border);
+}
+.retire-select [role='status'] {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+.retire-name > div {
+  min-width: 0;
+}
+.retire-name .semi-checkbox {
+  flex: none;
+}
+.retire-targets {
+  max-height: min(28vh, 230px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline-end: 6px;
+}
+.retire-targets > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 4px 12px;
+  align-items: baseline;
+  padding-block: 8px;
+  border-bottom: 1px solid var(--semi-color-border);
+}
+.retire-targets > div > :nth-child(4) {
+  grid-column: 1/-1;
+}
 .retire-row {
   border-bottom: 1px solid var(--semi-color-border);
   padding: 15px 0;
@@ -70,6 +113,18 @@
   .retire-row > :first-child,
   .retire-actions > :first-child {
     flex-basis: 100%;
+  }
+  .retire-select {
+    gap: 8px;
+  }
+  .retire-select [role='status'] {
+    margin-inline-start: 0;
+  }
+  .retire-targets > div {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .retire-targets strong {
+    grid-column: 1/-1;
   }
   .retire-checks > div {
     gap: 4px;
