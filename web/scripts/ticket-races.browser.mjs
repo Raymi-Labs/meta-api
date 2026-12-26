@@ -18,6 +18,7 @@ try {
     `import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {BrowserRouter} from 'react-router-dom';
+import {UserProvider} from '/src/context/User';
 import i18n from 'i18next';
 import {API} from '/src/helpers/apiCore';
 import Admin from '/src/pages/Ticket/TicketAdmin';
@@ -33,7 +34,7 @@ API.get=(url,config)=>{
  return Promise.resolve({data:{success:true,data:{count:0,items:[]}}});
 };
 function Notices(){const [user,setUser]=useState({id:1,role:1});window.switchUser=setUser;const r=useNotifications({status:{}},{user});return <div id='counts'>{r.ticketUnread}:{r.staffTicketUnread}</div>;}
-createRoot(document.getElementById('root')).render(<BrowserRouter>{location.search.includes('filter')?<Admin/>:<Notices/>}</BrowserRouter>);
+createRoot(document.getElementById('root')).render(<UserProvider><BrowserRouter>{location.search.includes('filter')?<Admin/>:<Notices/>}</BrowserRouter></UserProvider>);
 `,
   );
   const { config } = await loadConfigFromFile(
