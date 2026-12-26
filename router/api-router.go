@@ -300,6 +300,8 @@ func SetApiRouter(router *gin.Engine) {
 		optionRoute.Use(middleware.RootAuth())
 		{
 			optionRoute.GET("/", controller.GetOptions)
+			optionRoute.GET("/epay-wallet", middleware.DisableCache(), controller.EpayWallet)
+			optionRoute.POST("/epay-wallet", middleware.CriticalRateLimit(), middleware.DisableCache(), middleware.SecureVerificationRequired(), controller.EpayWallet)
 			optionRoute.GET("/model-description-translation", controller.GetSystemTranslationSettings)
 			optionRoute.GET("/announcement-email/jobs", controller.ListAnnouncementEmailJobs)
 			optionRoute.GET("/pulse", controller.GetPulseOptions)

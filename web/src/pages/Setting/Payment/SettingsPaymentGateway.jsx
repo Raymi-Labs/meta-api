@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
+import { EpayWalletManager } from './EpayWalletManager';
 import React, { useEffect, useState, useRef } from 'react';
 import {
   Button,
@@ -83,6 +84,7 @@ function formatPayMethodsValidationError(error, t) {
 
 export default function SettingsPaymentGateway(props) {
   const { t } = useTranslation();
+  const [walletState, setWalletState] = useState(null);
   const [loading, setLoading] = useState(false);
   const [inputs, setInputs] = useState({
     PayAddress: '',
@@ -476,6 +478,7 @@ export default function SettingsPaymentGateway(props) {
             autosize
           />
           <Form.Slot label={t('虚拟币支付')}>
+            <EpayWalletManager state={walletState} onState={setWalletState} />
             {['USDT', 'USDC'].map((coin) => (
               <div key={coin} className='mb-4'>
                 <Text strong>{coin}</Text>
@@ -492,7 +495,19 @@ export default function SettingsPaymentGateway(props) {
                         onChange={(enabled) =>
                           toggleCrypto(method.type, enabled)
                         }
-                        disabled={loading}
+                        disabled={
+                          loading ||
+                          (!isEpayCryptoEnabled(
+                            inputs.PayMethods,
+                            method.type,
+                          ) &&
+                            (!walletState ||
+                              walletState.failed ||
+                              (walletState.configured &&
+                                !walletState.networks.some(
+                                  (n) => n.type === method.type && n.ready,
+                                ))))
+                        }
                         aria-label={t('启用 {{method}}', {
                           method: method.name,
                         })}
@@ -569,11 +584,13 @@ export default function SettingsPaymentGateway(props) {
               </Text>
             </div>
             <div className='mt-2 space-y-1'>
-              <Text type='secondary' className='block'>
-                {t(
-                  '复用上方易支付地址、商户 ID 和密钥。请先在 Epay 商户中心为每个币种和网络完成 BEpusdt 到账测试、启用并设为该组合的默认通道，再打开对应开关。',
-                )}
-              </Text>
+              {!walletState?.configured && (
+                <Text type='secondary' className='block'>
+                  {t(
+                    '复用上方易支付地址、商户 ID 和密钥。请先在 Epay 商户中心为每个币种和网络完成 BEpusdt 到账测试、启用并设为该组合的默认通道，再打开对应开关。',
+                  )}
+                </Text>
+              )}
               <Text type='secondary' className='block'>
                 {t(
                   '订单按人民币计价，客户使用所选网络的 USDT 或 USDC 付款。BEpusdt、钱包及各链代币合约在 Epay / 网关配置；同名代币的跨链版本不一定通用。',

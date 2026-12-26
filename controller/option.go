@@ -572,6 +572,10 @@ func UpdateOption(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": gin.H{"email_jobs_queued": queued}})
 		return
 	}
+	if err := service.CheckWalletOption(c.Request.Context(), c.GetInt("id"), option.Key, option.Value.(string)); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	err = model.UpdateOption(option.Key, option.Value.(string))
 	if err != nil {
 		common.ApiError(c, err)

@@ -14,6 +14,8 @@ Epay 同步扩展已审核类型、对应停用模板、账号网络及地址校
 
 ## Related decisions
 
+[跨站收款钱包管理](../architecture/2026-12-26-epay-wallet-management.md)为托管钱包增加可选的单商户授权，沿用本文的网络清单与充值、套餐开关。
+
 签名 SDK 升级及历史歧义回调风险见[定向安全修复](../bug-fix/2026-10-12-upstream-security-static-compat.md)；币种范围与 CNY 金额不变。
 
 12 个 USDT / USDC 网络的最低交易金额说明（默认 5 USDT / 5 USDC）、`min_crypto_amount` / `min_money` / `min_topup` 后台配置与前后端门槛校验见[稳定币最低交易金额优化](../../implemented/feature/2026-12-22-epay-crypto-minimum-amount.md)。
