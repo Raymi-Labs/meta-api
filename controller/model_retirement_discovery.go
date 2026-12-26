@@ -132,18 +132,42 @@ func retirementCatalog(ctx context.Context) (map[string]bool, error) {
 	return out, nil
 }
 
+const retirementDiscoveryInterval = 7 * 24 * time.Hour
+
 var retirementScanRunning atomic.Bool
 
-func scanRetirementSources(ctx context.Context, fetch func(context.Context, string) ([]byte, error)) error {
+// Resume each source's own seven-day interval after startup or master handoff.
+// An unavailable or unparseable source is still a check, not a reason to poll
+// it again on every deploy. Missing sources are due immediately.
+func scanRetirementSources(ctx context.Context, now time.Time, fetch func(context.Context, string) ([]byte, error)) (time.Time, error) {
 	if !retirementScanRunning.CompareAndSwap(false, true) {
-		return errors.New("scan running")
+		return time.Time{}, errors.New("scan running")
 	}
 	defer retirementScanRunning.Store(false)
-	catalog, err := retirementCatalog(ctx)
-	if err != nil {
-		return err
+	var checks []model.RetirementSourceCheck
+	if err := model.DB.WithContext(ctx).Find(&checks).Error; err != nil {
+		return time.Time{}, err
 	}
+	deadlines := make(map[string]time.Time, len(checks))
+	for _, check := range checks {
+		deadlines[check.Source] = time.Unix(check.CheckedAt, 0).Add(retirementDiscoveryInterval)
+	}
+	next := now.Truncate(time.Second).Add(retirementDiscoveryInterval)
+	var catalog map[string]bool
 	for _, src := range retirementSources {
+		if due := deadlines[src]; due.After(now) {
+			if due.Before(next) {
+				next = due
+			}
+			continue
+		}
+		if catalog == nil {
+			var err error
+			catalog, err = retirementCatalog(ctx)
+			if err != nil {
+				return time.Time{}, err
+			}
+		}
 		body, e := fetch(ctx, src)
 		if e == nil {
 			var entries []model.ModelRetirement
@@ -152,17 +176,17 @@ func scanRetirementSources(ctx context.Context, fetch func(context.Context, stri
 				if !catalog[entry.ModelName] {
 					continue
 				}
-				if _, err = model.ProposeRetirement(entry, 0); err != nil {
-					return err
+				if _, err := model.ProposeRetirement(entry, 0); err != nil {
+					return time.Time{}, err
 				}
 			}
 		}
-		check := model.RetirementSourceCheck{Source: src, CheckedAt: time.Now().Unix(), Success: e == nil}
-		if err = model.DB.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "source"}}, DoUpdates: clause.AssignmentColumns([]string{"checked_at", "success"})}).Create(&check).Error; err != nil {
-			return err
+		check := model.RetirementSourceCheck{Source: src, CheckedAt: now.Unix(), Success: e == nil}
+		if err := model.DB.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "source"}}, DoUpdates: clause.AssignmentColumns([]string{"checked_at", "success"})}).Create(&check).Error; err != nil {
+			return time.Time{}, err
 		}
 	}
-	return nil
+	return next, nil
 }
 
 // Called only under the existing master lease. The schedule itself is loaded
@@ -172,16 +196,17 @@ func StartRetirementDiscovery() {
 		return
 	}
 	go func() {
-		ticker := time.NewTicker(24 * time.Hour)
-		defer ticker.Stop()
 		for {
 			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-			err := scanRetirementSources(ctx, fetchPublicModelDocument)
+			next, err := scanRetirementSources(ctx, time.Now(), fetchPublicModelDocument)
 			cancel()
 			if err != nil {
+				// A storage failure is not a completed check. Re-read persisted
+				// deadlines later instead of re-fetching completed sources.
 				common.SysError("model retirement discovery incomplete")
+				next = time.Now().Add(time.Hour)
 			}
-			<-ticker.C
+			time.Sleep(time.Until(next))
 		}
 	}()
 }

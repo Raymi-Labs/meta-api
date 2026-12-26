@@ -30,8 +30,10 @@ func TestRetirementDiscoveryIsReviewOnly(t *testing.T) {
 		}
 		return []byte("<html>no table</html>"), nil
 	}
-	for range 2 {
-		require.NoError(t, scanRetirementSources(ctx, fetch))
+	start := time.Now().Truncate(time.Second)
+	for week := range 2 {
+		_, err := scanRetirementSources(ctx, start.Add(time.Duration(week)*retirementDiscoveryInterval), fetch)
+		require.NoError(t, err)
 	}
 	var rows []model.ModelRetirement
 	require.NoError(t, db.Find(&rows).Error)
@@ -45,7 +47,8 @@ func TestRetirementDiscoveryIsReviewOnly(t *testing.T) {
 	require.Equal(t, int64(len(retirementSources)-1), failed)
 	require.NoError(t, model.DecideRetirement(row.ID, 1, 99, "retire_now", 0, time.Now().Unix()))
 	require.NoError(t, model.RefreshRetirements(ctx))
-	require.NoError(t, scanRetirementSources(ctx, fetch))
+	_, scanErr := scanRetirementSources(ctx, start.Add(2*retirementDiscoveryInterval), fetch)
+	require.NoError(t, scanErr)
 	require.NoError(t, model.RefreshRetirements(ctx))
 	require.True(t, model.ModelRetired(row.ModelName))
 	added, _ := collectPendingUpstreamModelChangesFromModels(nil, []string{"old-1", "old-10"}, nil, nil)
@@ -82,4 +85,40 @@ func TestRetirementDeepSeekUndatedAliases(t *testing.T) {
 	require.Equal(t, "deepseek-flash", entries[1].Replacement)
 	_, err = parseRetirementTable([]byte(`<p>Use deepseek-flash as the model name.</p>`), deepSeekRetirementSource)
 	require.Error(t, err)
+}
+
+func TestRetirementWeeklyDiscoveryResumesAfterRestart(t *testing.T) {
+	db := setupModelSyncTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Model{}, &model.Ability{}, &model.RetirementSourceCheck{}))
+	const week = 168 * time.Hour
+	start := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
+	var calls []string
+	fetch := func(_ context.Context, src string) ([]byte, error) {
+		calls = append(calls, src)
+		if src == retirementSources[0] {
+			return []byte("| Model | Retirement date |\n| old | 2027-01-01 |"), nil
+		}
+		return nil, errors.New("offline")
+	}
+	check := func(at, next time.Time, want ...string) {
+		t.Helper()
+		calls = nil
+		got, err := scanRetirementSources(context.Background(), at, fetch)
+		require.NoError(t, err)
+		require.True(t, next.Equal(got), "next check: want %v, got %v", next, got)
+		require.Equal(t, want, calls)
+	}
+	check(start, start.Add(week), retirementSources...)
+	check(start.Add(24*time.Hour), start.Add(week))
+	check(start.Add(week-time.Second), start.Add(week))
+	check(start.Add(week), start.Add(2*week), retirementSources...)
+	// Simulate an interrupted scan: only the source with no persisted check
+	// should be fetched, and it should not postpone the others' next run.
+	missing := retirementSources[1]
+	require.NoError(t, db.Where("source = ?", missing).Delete(&model.RetirementSourceCheck{}).Error)
+	check(start.Add(week+time.Hour), start.Add(2*week), missing)
+	check(start.Add(2*week), start.Add(2*week+time.Hour), retirementSources[0], retirementSources[2], retirementSources[3])
+	check(start.Add(2*week+time.Hour), start.Add(3*week), missing)
+	// A long outage produces one catch-up, not a replay for each missed week.
+	check(start.Add(6*week), start.Add(7*week), retirementSources...)
 }
