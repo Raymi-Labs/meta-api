@@ -42,7 +42,34 @@ const renderTimestamp = (text) => (text ? timestamp2string(text) : '-');
 /**
  * 渲染用户角色。
  */
-const renderRole = (role, t) => {
+const renderRole = (role, record, t) => {
+  if (role === 100) {
+    return (
+      <Tag color='orange' shape='circle'>
+        {t('超级管理员')}
+      </Tag>
+    );
+  }
+  const adminRoles = Array.isArray(record?.admin_roles)
+    ? record.admin_roles
+    : [];
+  if (adminRoles.length > 0) {
+    return (
+      <Space wrap spacing={4}>
+        {adminRoles.map((item) => (
+          <Tag
+            key={item.id}
+            color={item.enabled === false ? 'grey' : 'violet'}
+            shape='circle'
+          >
+            {item.enabled === false
+              ? `${item.name} (${t('已停用')})`
+              : item.name}
+          </Tag>
+        ))}
+      </Space>
+    );
+  }
   switch (role) {
     case 1:
       return (
@@ -54,12 +81,6 @@ const renderRole = (role, t) => {
       return (
         <Tag color='yellow' shape='circle'>
           {t('管理员')}
-        </Tag>
-      );
-    case 100:
-      return (
-        <Tag color='orange' shape='circle'>
-          {t('超级管理员')}
         </Tag>
       );
     default:
@@ -619,14 +640,14 @@ const renderOperations = (
   {
     setEditingUser,
     setShowEditUser,
-    showPromoteModal,
-    showDemoteModal,
+    showAssignRolesModal,
     showEnableDisableModal,
     showDeleteModal,
     showResetPasskeyModal,
     showResetTwoFAModal,
     showUserSubscriptionsModal,
     blacklistUserIP,
+    permissions = {},
     t,
   },
 ) => {
@@ -634,16 +655,26 @@ const renderOperations = (
     return <></>;
   }
 
-  const moreMenu = [
-    {
+  const {
+    isRoot = false,
+    canManageUser = true,
+    canDeleteUser = true,
+    canManageRisk = true,
+    canViewSub = true,
+  } = permissions;
+  const canOperateTarget = isRoot || Number(record.role || 0) < 10;
+
+  const moreMenu = [];
+  if (canViewSub) {
+    moreMenu.push({
       node: 'item',
       name: t('订阅管理'),
       onClick: () => showUserSubscriptionsModal(record),
-    },
-    {
-      node: 'divider',
-    },
-    {
+    });
+  }
+  if (canManageRisk && canOperateTarget) {
+    if (moreMenu.length > 0) moreMenu.push({ node: 'divider' });
+    moreMenu.push({
       node: 'item',
       name: t('拉黑注册 IP'),
       disabled: !record?.register_ip,
@@ -653,76 +684,81 @@ const renderOperations = (
           blacklistUserIP?.(record);
         }
       },
-    },
-    {
-      node: 'divider',
-    },
-    {
-      node: 'item',
-      name: t('重置 Passkey'),
-      onClick: () => showResetPasskeyModal(record),
-    },
-    {
-      node: 'item',
-      name: t('重置 2FA'),
-      onClick: () => showResetTwoFAModal(record),
-    },
-    {
-      node: 'divider',
-    },
-    {
+    });
+  }
+  if (canManageUser && canOperateTarget) {
+    if (moreMenu.length > 0) moreMenu.push({ node: 'divider' });
+    moreMenu.push(
+      {
+        node: 'item',
+        name: t('重置 Passkey'),
+        onClick: () => showResetPasskeyModal(record),
+      },
+      {
+        node: 'item',
+        name: t('重置 2FA'),
+        onClick: () => showResetTwoFAModal(record),
+      },
+    );
+  }
+  if (canDeleteUser && canOperateTarget && record.role < 100) {
+    if (moreMenu.length > 0) moreMenu.push({ node: 'divider' });
+    moreMenu.push({
       node: 'item',
       name: t('注销'),
       type: 'danger',
       onClick: () => showDeleteModal(record),
-    },
-  ];
+    });
+  }
 
   return (
     <Space>
-      {record.status === 1 ? (
+      {canManageUser && canOperateTarget && record.role < 100 && (
+        <>
+          {record.status === 1 ? (
+            <Button
+              type='danger'
+              size='small'
+              onClick={() => showEnableDisableModal(record, 'disable')}
+            >
+              {t('禁用')}
+            </Button>
+          ) : (
+            <Button
+              size='small'
+              onClick={() => showEnableDisableModal(record, 'enable')}
+            >
+              {t('启用')}
+            </Button>
+          )}
+        </>
+      )}
+      {canManageUser && canOperateTarget && (
         <Button
-          type='danger'
+          type='tertiary'
           size='small'
-          onClick={() => showEnableDisableModal(record, 'disable')}
+          onClick={() => {
+            setEditingUser(record);
+            setShowEditUser(true);
+          }}
         >
-          {t('禁用')}
-        </Button>
-      ) : (
-        <Button
-          size='small'
-          onClick={() => showEnableDisableModal(record, 'enable')}
-        >
-          {t('启用')}
+          {t('编辑')}
         </Button>
       )}
-      <Button
-        type='tertiary'
-        size='small'
-        onClick={() => {
-          setEditingUser(record);
-          setShowEditUser(true);
-        }}
-      >
-        {t('编辑')}
-      </Button>
-      <Button
-        type='warning'
-        size='small'
-        onClick={() => showPromoteModal(record)}
-      >
-        {t('提升')}
-      </Button>
-      <Button
-        type='secondary'
-        size='small'
-        onClick={() => showDemoteModal(record)}
-      >
-        {t('降级')}
-      </Button>
-      <Dropdown menu={moreMenu} trigger='click' position='bottomRight'>
-        <Button type='tertiary' size='small' icon={<IconMore />} />
-      </Dropdown>
+      {isRoot && record.role < 100 && (
+        <Button
+          type='warning'
+          size='small'
+          onClick={() => showAssignRolesModal(record)}
+        >
+          {t('分配角色')}
+        </Button>
+      )}
+      {moreMenu.length > 0 && (
+        <Dropdown menu={moreMenu} trigger='click' position='bottomRight'>
+          <Button type='tertiary' size='small' icon={<IconMore />} />
+        </Dropdown>
+      )}
     </Space>
   );
 };
@@ -734,8 +770,7 @@ export const getUsersColumns = ({
   t,
   setEditingUser,
   setShowEditUser,
-  showPromoteModal,
-  showDemoteModal,
+  showAssignRolesModal,
   showEnableDisableModal,
   showDeleteModal,
   showResetPasskeyModal,
@@ -745,6 +780,7 @@ export const getUsersColumns = ({
   showInviteRelationsModal,
   openInviteRelationsUser,
   blacklistUserIP,
+  permissions = {},
 }) => {
   return [
     {
@@ -825,8 +861,8 @@ export const getUsersColumns = ({
     {
       title: t('角色'),
       dataIndex: 'role',
-      render: (text, record, index) => {
-        return <div>{renderRole(text, t)}</div>;
+      render: (text, record) => {
+        return <div>{renderRole(text, record, t)}</div>;
       },
     },
     {
@@ -856,18 +892,18 @@ export const getUsersColumns = ({
       dataIndex: 'operate',
       fixed: 'right',
       width: 200,
-      render: (text, record, index) =>
+      render: (text, record) =>
         renderOperations(text, record, {
           setEditingUser,
           setShowEditUser,
-          showPromoteModal,
-          showDemoteModal,
+          showAssignRolesModal,
           showEnableDisableModal,
           showDeleteModal,
           showResetPasskeyModal,
           showResetTwoFAModal,
           showUserSubscriptionsModal,
           blacklistUserIP,
+          permissions,
           t,
         }),
     },

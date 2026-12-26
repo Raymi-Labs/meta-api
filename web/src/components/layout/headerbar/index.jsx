@@ -64,7 +64,8 @@ const HeaderBar = ({ onMobileMenuToggle, drawerOpen, notifications }) => {
     pendingWithdrawals,
     pendingInvoiceCount,
     pendingInvoices,
-    isAdminUser,
+    canViewStaffQueues,
+    canViewBilling,
     handleNoticeOpen,
     handleNoticeClose,
     getUnreadKeys,
@@ -86,14 +87,14 @@ const HeaderBar = ({ onMobileMenuToggle, drawerOpen, notifications }) => {
             staffTicketPendingCount={staffTicketPendingCount}
             partnerPendingCount={partnerPendingCount}
             desktopFeedbackPendingCount={desktopFeedbackPendingCount}
-            showStaffQueues={isAdminUser}
+            showStaffQueues={canViewStaffQueues}
             showTicketTab={!!userState?.user?.id}
             onClose={handleNoticeClose}
             isMobile={isMobile}
             defaultTab={
-              isAdminUser && pendingWithdrawalCount > 0
+              canViewBilling && pendingWithdrawalCount > 0
                 ? 'withdrawals'
-                : isAdminUser && pendingInvoiceCount > 0
+                : canViewBilling && pendingInvoiceCount > 0
                   ? 'invoices'
                   : announcementUnread > 0
                     ? 'system'
@@ -104,8 +105,8 @@ const HeaderBar = ({ onMobileMenuToggle, drawerOpen, notifications }) => {
             pendingWithdrawals={pendingWithdrawals}
             pendingInvoiceCount={pendingInvoiceCount}
             pendingInvoices={pendingInvoices}
-            showWithdrawalTab={isAdminUser}
-            showInvoiceTab={isAdminUser}
+            showWithdrawalTab={canViewBilling}
+            showInvoiceTab={canViewBilling}
           />
         </Suspense>
       )}

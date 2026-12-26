@@ -29,9 +29,10 @@ import Loading from './components/common/ui/Loading';
 import {
   AuthRedirect,
   PrivateRoute,
-  AdminRoute,
+  PermissionRoute,
   buildAuthPathWithNext,
 } from './helpers/auth';
+import { ADMIN_MODULE_PERMISSIONS } from './helpers/adminPermissions';
 import NotFound from './pages/NotFound';
 import Forbidden from './pages/Forbidden';
 import { StatusContext } from './context/Status';
@@ -103,6 +104,7 @@ const EnterpriseSettings = lazy(
 );
 const EnterpriseInvite = lazy(() => import('./pages/EnterpriseInvite'));
 const EnterpriseAdmin = lazy(() => import('./pages/EnterpriseAdmin'));
+const InviteAdmin = lazy(() => import('./pages/InviteAdmin'));
 const Ticket = lazy(() => import('./pages/Ticket'));
 const TicketAdmin = lazy(() => import('./pages/Ticket/TicketAdmin'));
 const Appeal = lazy(() => import('./pages/Ticket/Appeal'));
@@ -213,59 +215,59 @@ function App() {
         <Route
           path='/console/models'
           element={
-            <AdminRoute>
+            <PermissionRoute anyOf={ADMIN_MODULE_PERMISSIONS.models}>
               <Suspense fallback={<Loading></Loading>} key={location.pathname}>
                 <ModelPage />
               </Suspense>
-            </AdminRoute>
+            </PermissionRoute>
           }
         />
         <Route
           path='/console/deployment'
           element={
-            <AdminRoute>
+            <PermissionRoute anyOf={ADMIN_MODULE_PERMISSIONS.deployment}>
               <Suspense fallback={<Loading></Loading>} key={location.pathname}>
                 <ModelDeploymentPage />
               </Suspense>
-            </AdminRoute>
+            </PermissionRoute>
           }
         />
         <Route
           path='/console/subscription'
           element={
-            <AdminRoute>
+            <PermissionRoute anyOf={ADMIN_MODULE_PERMISSIONS.subscription}>
               <Suspense fallback={<Loading></Loading>} key={location.pathname}>
                 <Subscription />
               </Suspense>
-            </AdminRoute>
+            </PermissionRoute>
           }
         />
         <Route
           path='/console/upstream-accounts'
           element={
-            <AdminRoute>
+            <PermissionRoute anyOf={ADMIN_MODULE_PERMISSIONS.upstreamAccounts}>
               <Suspense fallback={<Loading></Loading>} key={location.pathname}>
                 <UpstreamAccounts />
               </Suspense>
-            </AdminRoute>
+            </PermissionRoute>
           }
         />
         <Route
           path='/console/profit-board'
           element={
-            <AdminRoute>
+            <PermissionRoute anyOf={ADMIN_MODULE_PERMISSIONS.upstreamAccounts}>
               <Navigate to='/console/upstream-accounts' replace />
-            </AdminRoute>
+            </PermissionRoute>
           }
         />
         <Route
           path='/console/channel'
           element={
-            <AdminRoute>
+            <PermissionRoute anyOf={ADMIN_MODULE_PERMISSIONS.channel}>
               <Suspense fallback={<Loading></Loading>} key={location.pathname}>
                 <Channel />
               </Suspense>
-            </AdminRoute>
+            </PermissionRoute>
           }
         />
         <Route
@@ -289,11 +291,21 @@ function App() {
         <Route
           path='/console/enterprise-admin'
           element={
-            <AdminRoute>
+            <PermissionRoute anyOf={ADMIN_MODULE_PERMISSIONS.enterpriseAdmin}>
               <Suspense fallback={<Loading></Loading>} key={location.pathname}>
                 <EnterpriseAdmin />
               </Suspense>
-            </AdminRoute>
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path='/console/invite-admin'
+          element={
+            <PermissionRoute anyOf={ADMIN_MODULE_PERMISSIONS.inviteAdmin}>
+              <Suspense fallback={<Loading></Loading>} key={location.pathname}>
+                <InviteAdmin />
+              </Suspense>
+            </PermissionRoute>
           }
         />
         <Route
@@ -394,21 +406,21 @@ function App() {
         <Route
           path='/console/redemption'
           element={
-            <AdminRoute>
+            <PermissionRoute anyOf={ADMIN_MODULE_PERMISSIONS.redemption}>
               <Suspense fallback={<Loading></Loading>} key={location.pathname}>
                 <Redemption />
               </Suspense>
-            </AdminRoute>
+            </PermissionRoute>
           }
         />
         <Route
           path='/console/user'
           element={
-            <AdminRoute>
+            <PermissionRoute anyOf={ADMIN_MODULE_PERMISSIONS.user}>
               <Suspense fallback={<Loading></Loading>} key={location.pathname}>
                 <User />
               </Suspense>
-            </AdminRoute>
+            </PermissionRoute>
           }
         />
         <Route
@@ -506,11 +518,11 @@ function App() {
         <Route
           path='/console/setting'
           element={
-            <AdminRoute>
+            <PermissionRoute rootOnly>
               <Suspense fallback={<Loading></Loading>} key={location.pathname}>
                 <Setting />
               </Suspense>
-            </AdminRoute>
+            </PermissionRoute>
           }
         />
         <Route
@@ -576,17 +588,17 @@ function App() {
         <Route
           path='/console/smart-routing'
           element={
-            <AdminRoute>
+            <PermissionRoute anyOf={ADMIN_MODULE_PERMISSIONS.smartRouting}>
               <Suspense fallback={<Loading />} key={location.pathname}>
                 <SmartRouting />
               </Suspense>
-            </AdminRoute>
+            </PermissionRoute>
           }
         />
         <Route
           path='/console/desktop-feedback'
           element={
-            <AdminRoute>
+            <PermissionRoute anyOf={ADMIN_MODULE_PERMISSIONS.ticketAdmin}>
               <Navigate
                 replace
                 to={{
@@ -599,7 +611,7 @@ function App() {
                   hash: location.hash,
                 }}
               />
-            </AdminRoute>
+            </PermissionRoute>
           }
         />
         <Route
@@ -638,11 +650,11 @@ function App() {
         <Route
           path='/console/ticket-admin'
           element={
-            <AdminRoute>
+            <PermissionRoute anyOf={ADMIN_MODULE_PERMISSIONS.ticketAdmin}>
               <Suspense fallback={<Loading></Loading>} key={location.pathname}>
                 <TicketAdmin />
               </Suspense>
-            </AdminRoute>
+            </PermissionRoute>
           }
         />
         <Route

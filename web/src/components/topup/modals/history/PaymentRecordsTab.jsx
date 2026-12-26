@@ -237,6 +237,7 @@ export default function PaymentRecordsTab({
           const actionButtons = [];
 
           if (
+            typeof confirmAdminComplete === 'function' &&
             record?.record_type === 'topup' &&
             record?.status === 'pending' &&
             !record?.risk_case_id

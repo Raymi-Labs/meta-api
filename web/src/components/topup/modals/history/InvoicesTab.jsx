@@ -404,7 +404,8 @@ export default function InvoicesTab({
         return (
           <div className='flex flex-col gap-2' style={wrapStyle}>
             <Space wrap spacing={6}>
-              {record?.status === 'pending' ? (
+              {record?.status === 'pending' &&
+              typeof openInvoiceReviewModal === 'function' ? (
                 <>
                   <Button
                     size='small'
@@ -425,7 +426,9 @@ export default function InvoicesTab({
                 </>
               ) : null}
               {detailButton(record)}
-              {record?.status === 'invoiced' && record?.invoice_file_name ? (
+              {record?.status === 'invoiced' &&
+              record?.invoice_file_name &&
+              typeof openResendInvoiceEmailModal === 'function' ? (
                 <Button
                   size='small'
                   type='warning'

@@ -225,6 +225,11 @@ export default function SettingsSidebarModulesAdmin(props) {
           description: t('线路观测'),
         },
         {
+          key: 'inviteAdmin',
+          title: t('邀请层级'),
+          description: t('邀请层级管理'),
+        },
+        {
           key: 'setting',
           title: t('系统设置'),
           description: t('系统参数配置'),

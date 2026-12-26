@@ -1,9 +1,16 @@
+import {
+  ADMIN_MODULE_PERMISSIONS,
+  hasAnyAdminPerm,
+  isRootUser,
+} from '../../helpers/adminPermissions.js';
+
 // Display routing only. Every destination still enforces its own server permissions.
 export function getEnterpriseEntry(user, workspace) {
   const platform =
     Boolean(user?.id) &&
-    (Number(user.role) >= 100 ||
-      (Number(user.role) >= 10 && workspace.enabled));
+    (isRootUser(user) ||
+      (hasAnyAdminPerm(ADMIN_MODULE_PERMISSIONS.enterpriseAdmin, user) &&
+        workspace.enabled));
   const contact = platform
     ? {
         state: 'platform',

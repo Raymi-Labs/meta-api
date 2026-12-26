@@ -134,16 +134,20 @@ func setupLogin(user *model.User, c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgUserSessionSaveFailed)
 		return
 	}
+	isRoot, adminRoles, adminPermissions := resolveUserLoginAdminPayload(user)
 	c.JSON(http.StatusOK, gin.H{
 		"message": "",
 		"success": true,
 		"data": map[string]any{
-			"id":           user.Id,
-			"username":     user.Username,
-			"display_name": user.DisplayName,
-			"role":         user.Role,
-			"status":       user.Status,
-			"group":        user.Group,
+			"id":                user.Id,
+			"username":          user.Username,
+			"display_name":      user.DisplayName,
+			"role":              user.Role,
+			"status":            user.Status,
+			"group":             user.Group,
+			"is_root":           isRoot,
+			"admin_roles":       adminRoles,
+			"admin_permissions": adminPermissions,
 		},
 	})
 }
@@ -340,6 +344,11 @@ func SearchUsers(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	adminRoleID, err := parseOptionalIntQuery(c.Query("admin_role_id"), "admin_role_id")
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	status, err := parseOptionalIntQuery(c.Query("status"), "status")
 	if err != nil {
 		common.ApiError(c, err)
@@ -457,6 +466,7 @@ func SearchUsers(c *gin.Context) {
 		Keyword:                keyword,
 		Group:                  group,
 		Role:                   role,
+		AdminRoleID:            adminRoleID,
 		Status:                 status,
 		InviterID:              inviterID,
 		InviteeUserID:          inviteeUserID,
@@ -731,6 +741,7 @@ func GetUser(c *gin.Context) {
 	// 补充套餐和令牌元数据，确保管理页面刷新单行或详情时显示一致。
 	_ = model.AttachUserSubscriptionMetadata(model.DB, []*model.User{user})
 	_ = model.AttachUserSellableTokenMetadata(model.DB, []*model.User{user})
+	_ = model.AttachUsersAdminRoles([]*model.User{user})
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -875,6 +886,7 @@ func GetSelf(c *gin.Context) {
 		currentQuota = quota
 	}
 
+	isRoot, adminRoles, adminPermissions := resolveUserLoginAdminPayload(user)
 	// 构建响应数据，包含用户信息和权限
 	responseData := map[string]interface{}{
 		"id":           user.Id,
@@ -906,6 +918,9 @@ func GetSelf(c *gin.Context) {
 		"stripe_customer":   user.StripeCustomer,
 		"sidebar_modules":   userSetting.SidebarModules, // 正确提取sidebar_modules字段
 		"permissions":       permissions,                // 新增权限字段
+		"is_root":           isRoot,
+		"admin_roles":       adminRoles,
+		"admin_permissions": adminPermissions,
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -1043,7 +1058,7 @@ func GetUserModels(c *gin.Context) {
 		} else {
 			models = model.GetGroupEnabledModels(requestedGroup)
 		}
-		models = model.FilterModelsByVisibility(models, user.Role)
+		models = model.FilterModelsByVisibility(models, model.EffectiveModelPermissionRole(user.Id, user.Role))
 		writeUserModels(c, models, routeGroups)
 		return
 	}
@@ -1058,7 +1073,7 @@ func GetUserModels(c *gin.Context) {
 			}
 		}
 	}
-	models = model.FilterModelsByVisibility(models, user.Role)
+	models = model.FilterModelsByVisibility(models, model.EffectiveModelPermissionRole(user.Id, user.Role))
 	writeUserModels(c, models, routeGroups, user.Group)
 }
 
@@ -1121,6 +1136,13 @@ func UpdateUser(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgUserCannotCreateHigherLevel)
 		return
 	}
+	canEditQuota := contextHasAdminPermission(c, constant.PermUserQuota)
+	if !canEditQuota {
+		// Operators without user.quota never change balances. The form still
+		// carries the value it loaded, which may be stale after consumption, so
+		// ignore it instead of rejecting the whole profile edit.
+		updatedUser.Quota = originUser.Quota
+	}
 	updatedUser.Group = strings.TrimSpace(updatedUser.Group)
 	if err := validateUserGroupAssignment(originUser.Group, updatedUser.Group); err != nil {
 		common.ApiErrorMsg(c, err.Error())
@@ -1130,7 +1152,11 @@ func UpdateUser(c *gin.Context) {
 		updatedUser.Password = "" // rollback to what it should be
 	}
 	updatePassword := updatedUser.Password != ""
-	if err := updatedUser.Edit(updatePassword); err != nil {
+	editUser := updatedUser.Edit
+	if !canEditQuota {
+		editUser = updatedUser.EditWithoutQuota
+	}
+	if err := editUser(updatePassword); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -1164,6 +1190,7 @@ func UpdateUser(c *gin.Context) {
 	// 补充套餐和令牌元数据，确保管理页面执行更新用户操作后，返回的对象带有完整的状态，防止表格因数据覆盖而显示异常。
 	_ = model.AttachUserSubscriptionMetadata(model.DB, []*model.User{&updatedUser})
 	_ = model.AttachUserSellableTokenMetadata(model.DB, []*model.User{&updatedUser})
+	_ = model.AttachUsersAdminRoles([]*model.User{&updatedUser})
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -1445,7 +1472,25 @@ type ManageBatchRequest struct {
 
 // applyManageAction 处理单个用户的管理动作。
 // 单用户和批量接口都会走这里，避免两边规则不一致。
-func applyManageAction(user *model.User, action string, myRole int) error {
+func checkManageActionPermission(c *gin.Context, action string, myRole int) error {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "enable", "disable":
+		if !contextHasAdminPermission(c, constant.PermUserManage) {
+			return errors.New("无权进行此操作，权限不足")
+		}
+	case "delete":
+		if !contextHasAdminPermission(c, constant.PermUserDelete) {
+			return errors.New("无权删除用户，权限不足")
+		}
+	case "promote", "demote":
+		if myRole != common.RoleRootUser {
+			return errors.New("仅超级管理员可变更管理员身份")
+		}
+	}
+	return nil
+}
+
+func applyManageAction(user *model.User, action string, myRole int, actorID int) error {
 	normalizedAction := strings.ToLower(strings.TrimSpace(action))
 	switch normalizedAction {
 	case "disable":
@@ -1475,9 +1520,15 @@ func applyManageAction(user *model.User, action string, myRole int) error {
 			return errors.New("用户已是管理员")
 		}
 		user.Role = common.RoleAdminUser
-		return user.Update(false)
+		if err := user.Update(false); err != nil {
+			return err
+		}
+		return model.EnsureUserHasLegacyAdminRole(user.Id, actorID)
 	case "demote":
 		// root 用户不可降级；普通用户已是最低角色无需重复降级。
+		if myRole != common.RoleRootUser {
+			return errors.New("仅 root 用户可降级管理员")
+		}
 		if user.Role == common.RoleRootUser {
 			return errors.New("不能降级 root 用户")
 		}
@@ -1485,7 +1536,14 @@ func applyManageAction(user *model.User, action string, myRole int) error {
 			return errors.New("用户已是普通用户")
 		}
 		user.Role = common.RoleCommonUser
-		return user.Update(false)
+		if err := user.Update(false); err != nil {
+			return err
+		}
+		if err := model.ClearUserAdminRolesTx(model.DB, user.Id); err != nil {
+			return err
+		}
+		model.InvalidateUserAdminAccess(user.Id)
+		return nil
 	default:
 		return errors.New("不支持的操作类型")
 	}
@@ -1519,11 +1577,15 @@ func ManageUser(c *gin.Context) {
 		return
 	}
 	myRole := c.GetInt("role")
+	if err := checkManageActionPermission(c, req.Action, myRole); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	if myRole <= user.Role && myRole != common.RoleRootUser {
 		common.ApiErrorI18n(c, i18n.MsgUserNoPermissionHigherLevel)
 		return
 	}
-	if err := applyManageAction(&user, req.Action, myRole); err != nil {
+	if err := applyManageAction(&user, req.Action, myRole, c.GetInt("id")); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -1537,11 +1599,13 @@ func ManageUser(c *gin.Context) {
 	// 补充套餐和令牌元数据，确保管理页面执行单条禁用/启用等操作后，该行的套餐状态不会因数据覆盖而显示为“无套餐”。
 	_ = model.AttachUserSubscriptionMetadata(model.DB, []*model.User{&user})
 	_ = model.AttachUserSellableTokenMetadata(model.DB, []*model.User{&user})
+	_ = model.AttachUsersAdminRoles([]*model.User{&user})
 
 	clearUser := model.User{
 		Id:                               user.Id,
 		Role:                             user.Role,
 		Status:                           user.Status,
+		AdminRoles:                       user.AdminRoles,
 		HasActiveSubscription:            user.HasActiveSubscription,
 		ActiveSubscriptionCount:          user.ActiveSubscriptionCount,
 		PendingSubscriptionIssuanceCount: user.PendingSubscriptionIssuanceCount,
@@ -1572,6 +1636,10 @@ func ManageUserBatch(c *gin.Context) {
 	}
 
 	myRole := c.GetInt("role")
+	if err := checkManageActionPermission(c, action, myRole); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	seen := make(map[int]struct{}, len(req.Ids))
 	updatedUsers := make([]*model.User, 0, len(req.Ids))
 	failed := make([]gin.H, 0)
@@ -1607,7 +1675,7 @@ func ManageUserBatch(c *gin.Context) {
 			continue
 		}
 
-		if err := applyManageAction(&user, action, myRole); err != nil {
+		if err := applyManageAction(&user, action, myRole, c.GetInt("id")); err != nil {
 			failed = append(failed, gin.H{
 				"id":      id,
 				"message": err.Error(),
@@ -1631,6 +1699,7 @@ func ManageUserBatch(c *gin.Context) {
 	if len(updatedUsers) > 0 {
 		_ = model.AttachUserSubscriptionMetadata(model.DB, updatedUsers)
 		_ = model.AttachUserSellableTokenMetadata(model.DB, updatedUsers)
+		_ = model.AttachUsersAdminRoles(updatedUsers)
 	}
 
 	updated := make([]gin.H, 0, len(updatedUsers))
@@ -1639,6 +1708,7 @@ func ManageUserBatch(c *gin.Context) {
 			"id":                                  u.Id,
 			"role":                                u.Role,
 			"status":                              u.Status,
+			"admin_roles":                         u.AdminRoles,
 			"has_active_subscription":             u.HasActiveSubscription,
 			"active_subscription_count":           u.ActiveSubscriptionCount,
 			"pending_subscription_issuance_count": u.PendingSubscriptionIssuanceCount,
@@ -1994,7 +2064,7 @@ func UpdateUserSetting(c *gin.Context) {
 	}
 	existingSettings := user.GetSetting()
 	upstreamModelUpdateNotifyEnabled := existingSettings.UpstreamModelUpdateNotifyEnabled
-	if user.Role >= common.RoleAdminUser && req.UpstreamModelUpdateNotifyEnabled != nil {
+	if model.UserHasAdminPermission(user.Id, constant.PermChannelRead) && req.UpstreamModelUpdateNotifyEnabled != nil {
 		upstreamModelUpdateNotifyEnabled = *req.UpstreamModelUpdateNotifyEnabled
 	}
 

@@ -563,7 +563,7 @@ func GetEnterpriseModelOptions(c *gin.Context) {
 		enterpriseApiError(c, err)
 		return
 	}
-	common.ApiSuccess(c, service.EnterprisePlatformModels(user.Group, user.Role))
+	common.ApiSuccess(c, service.EnterprisePlatformModels(user.Group, model.EffectiveModelPermissionRole(user.Id, user.Role)))
 }
 
 func UpdateEnterpriseSettings(c *gin.Context) {

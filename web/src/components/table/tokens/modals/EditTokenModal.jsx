@@ -25,7 +25,8 @@ import {
   showSuccess,
   timestamp2string,
   getModelCategories,
-  isAdmin,
+  ADMIN_PERMISSIONS,
+  hasAdminPerm,
 } from '../../../../helpers';
 import { quotaToUSDAmount, usdAmountToQuota } from '../../../../helpers/quota';
 import { useIsMobile } from '../../../../hooks/common/useIsMobile';
@@ -125,7 +126,7 @@ const EditTokenModal = (props) => {
   );
   const [channelOptions, setChannelOptions] = useState([]);
   const [tokenMode, setTokenMode] = useState('standard');
-  const isAdminUser = isAdmin();
+  const isAdminUser = hasAdminPerm(ADMIN_PERMISSIONS.RELAY_SPECIFY_CHANNEL);
   const isEdit = props.editingToken.id !== undefined;
   const isSellableToken = props.editingToken?.source_type === 'sellable_token';
   const channelRequestRef = useRef(0);

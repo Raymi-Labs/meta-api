@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
@@ -120,7 +121,7 @@ func notifyTicketUserReply(ticketID int) {
 	}
 	if ticket.Assignee > 0 {
 		user, err := model.GetUserById(ticket.Assignee, false)
-		if err == nil && user.Status == common.UserStatusEnabled && user.Role >= common.RoleAdminUser {
+		if err == nil && user.Status == common.UserStatusEnabled && model.UserHasAdminPermission(user.Id, constant.PermTicketWrite) {
 			notifyTicketReply(ticket, user.Id, user.Email, user.GetSetting())
 			return
 		}

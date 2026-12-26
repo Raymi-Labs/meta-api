@@ -95,15 +95,16 @@ func RequestModelRoutingGroups(c *gin.Context, group, name string) []string {
 }
 
 func RequestModelPermissionRole(c *gin.Context) int {
+	userId := c.GetInt("id")
 	if role := common.GetContextKeyInt(c, constant.ContextKeyUserRole); role != common.RoleGuestUser {
-		return role
+		return model.EffectiveModelPermissionRole(userId, role)
 	}
 	if role := c.GetInt("role"); role != common.RoleGuestUser {
-		return role
+		return model.EffectiveModelPermissionRole(userId, role)
 	}
-	if userId := c.GetInt("id"); userId > 0 {
+	if userId > 0 {
 		if userCache, err := model.GetUserCache(userId); err == nil {
-			return userCache.Role
+			return model.EffectiveModelPermissionRole(userId, userCache.Role)
 		}
 	}
 	return common.RoleGuestUser

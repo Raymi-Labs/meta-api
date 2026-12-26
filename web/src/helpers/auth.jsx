@@ -17,13 +17,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React from 'react';
+import React, { useContext } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { history } from './history';
 import {
   getSafeLoginRedirectPath,
   isBackendLoginRedirectPath,
 } from './authRedirect';
+import { UserContext } from '../context/User';
+import {
+  hasAnyAdminAccess,
+  hasAnyAdminPerm,
+  isRootUser,
+} from './adminPermissions';
+import { getStoredUser } from './storage';
 
 export * from './authRedirect';
 
@@ -63,20 +70,32 @@ function PrivateRoute({ children, loginPath = '/login' }) {
   return children;
 }
 
-export function AdminRoute({ children }) {
-  const raw = localStorage.getItem('user');
-  if (!raw) {
+export function PermissionRoute({ children, anyOf = null, rootOnly = false }) {
+  const [userState] = useContext(UserContext);
+  const stored = getStoredUser();
+  const user = userState?.user || stored;
+  if (!user) {
     return <Navigate to='/login' state={{ from: history.location }} />;
   }
-  try {
-    const user = JSON.parse(raw);
-    if (user && typeof user.role === 'number' && user.role >= 10) {
-      return children;
-    }
-  } catch (e) {
-    // ignore
+  if (rootOnly) {
+    return isRootUser(user) ? children : <Navigate to='/forbidden' replace />;
   }
-  return <Navigate to='/forbidden' replace />;
+  if (Array.isArray(anyOf) && anyOf.length > 0) {
+    return hasAnyAdminPerm(anyOf, user) ? (
+      children
+    ) : (
+      <Navigate to='/forbidden' replace />
+    );
+  }
+  return hasAnyAdminAccess(user) ? (
+    children
+  ) : (
+    <Navigate to='/forbidden' replace />
+  );
+}
+
+export function AdminRoute({ children }) {
+  return <PermissionRoute>{children}</PermissionRoute>;
 }
 
 export { PrivateRoute };

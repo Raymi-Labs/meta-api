@@ -17,8 +17,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React from 'react';
+import React, { useContext } from 'react';
 import { Button, Modal } from '@douyinfe/semi-ui';
+import { useNavigate } from 'react-router-dom';
+import { UserContext } from '../../../context/User';
+import {
+  ADMIN_PERMISSIONS,
+  hasAdminPerm,
+  isRootUser,
+} from '../../../helpers/adminPermissions';
+import { getStoredUser } from '../../../helpers/storage';
 
 const UsersActions = ({
   setShowAddUser,
@@ -29,6 +37,14 @@ const UsersActions = ({
   loading = false,
   t,
 }) => {
+  const navigate = useNavigate();
+  const [userState] = useContext(UserContext);
+  const currentUser = userState?.user || getStoredUser();
+  const rootUser = isRootUser(currentUser);
+  const canManageUser = hasAdminPerm(ADMIN_PERMISSIONS.USER_MANAGE, currentUser);
+  const canDeleteUser = hasAdminPerm(ADMIN_PERMISSIONS.USER_DELETE, currentUser);
+  const canManageRisk = hasAdminPerm(ADMIN_PERMISSIONS.USER_RISK, currentUser);
+
   // Add new user
   const handleAddUser = () => {
     setShowAddUser(true);
@@ -66,57 +82,83 @@ const UsersActions = ({
 
   return (
     <div className='flex flex-wrap gap-2 w-full md:w-auto order-2 md:order-1'>
-      <Button className='w-full md:w-auto' onClick={handleAddUser} size='small'>
-        {t('添加用户')}
-      </Button>
-      <Button
-        type='tertiary'
-        className='w-full md:w-auto'
-        onClick={() => setShowIPBlacklist?.(true)}
-        size='small'
-      >
-        {t('IP 黑名单')}
-      </Button>
-      <Button
-        type='tertiary'
-        className='flex-1 md:flex-initial'
-        onClick={() => batchManageUsers?.('enable')}
-        disabled={selectedKeys.length === 0 || loading}
-        loading={loading}
-        size='small'
-      >
-        {t('批量启用')}
-      </Button>
-      <Button
-        type='tertiary'
-        className='flex-1 md:flex-initial'
-        onClick={() => batchManageUsers?.('disable')}
-        disabled={selectedKeys.length === 0 || loading}
-        loading={loading}
-        size='small'
-      >
-        {t('批量禁用')}
-      </Button>
-      <Button
-        type='danger'
-        className='flex-1 md:flex-initial'
-        onClick={handleBatchBlacklistIP}
-        disabled={selectedKeys.length === 0 || loading}
-        loading={loading}
-        size='small'
-      >
-        {t('批量拉黑IP')}
-      </Button>
-      <Button
-        type='danger'
-        className='w-full md:w-auto'
-        onClick={handleBatchDelete}
-        disabled={selectedKeys.length === 0 || loading}
-        loading={loading}
-        size='small'
-      >
-        {t('批量删除')}
-      </Button>
+      {canManageUser && (
+        <Button
+          className='w-full md:w-auto'
+          onClick={handleAddUser}
+          size='small'
+        >
+          {t('添加用户')}
+        </Button>
+      )}
+      {rootUser && (
+        <Button
+          type='tertiary'
+          className='w-full md:w-auto'
+          onClick={() => navigate('/console/setting?tab=roles')}
+          size='small'
+        >
+          {t('角色与权限')}
+        </Button>
+      )}
+      {canManageRisk && (
+        <Button
+          type='tertiary'
+          className='w-full md:w-auto'
+          onClick={() => setShowIPBlacklist?.(true)}
+          size='small'
+        >
+          {t('IP 黑名单')}
+        </Button>
+      )}
+      {canManageUser && (
+        <>
+          <Button
+            type='tertiary'
+            className='flex-1 md:flex-initial'
+            onClick={() => batchManageUsers?.('enable')}
+            disabled={selectedKeys.length === 0 || loading}
+            loading={loading}
+            size='small'
+          >
+            {t('批量启用')}
+          </Button>
+          <Button
+            type='tertiary'
+            className='flex-1 md:flex-initial'
+            onClick={() => batchManageUsers?.('disable')}
+            disabled={selectedKeys.length === 0 || loading}
+            loading={loading}
+            size='small'
+          >
+            {t('批量禁用')}
+          </Button>
+        </>
+      )}
+      {canManageRisk && (
+        <Button
+          type='danger'
+          className='flex-1 md:flex-initial'
+          onClick={handleBatchBlacklistIP}
+          disabled={selectedKeys.length === 0 || loading}
+          loading={loading}
+          size='small'
+        >
+          {t('批量拉黑IP')}
+        </Button>
+      )}
+      {canDeleteUser && (
+        <Button
+          type='danger'
+          className='w-full md:w-auto'
+          onClick={handleBatchDelete}
+          disabled={selectedKeys.length === 0 || loading}
+          loading={loading}
+          size='small'
+        >
+          {t('批量删除')}
+        </Button>
+      )}
     </div>
   );
 };

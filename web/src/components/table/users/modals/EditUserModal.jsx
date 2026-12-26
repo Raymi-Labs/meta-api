@@ -27,6 +27,8 @@ import {
   renderQuota,
   renderQuotaWithPrompt,
   getCurrencyConfig,
+  ADMIN_PERMISSIONS,
+  hasAdminPerm,
 } from '../../../../helpers';
 import { buildUserGroupOptions } from '../../../../helpers/userGroups';
 import {
@@ -77,6 +79,7 @@ const EditUserModal = (props) => {
   const formApiRef = useRef(null);
 
   const isEdit = Boolean(userId);
+  const canEditQuota = hasAdminPerm(ADMIN_PERMISSIONS.USER_QUOTA);
 
   const getInitValues = () => ({
     username: '',
@@ -320,20 +323,27 @@ const EditUserModal = (props) => {
                           label={t('剩余额度')}
                           placeholder={t('请输入新的剩余额度')}
                           step={500000}
-                          extraText={renderQuotaWithPrompt(values.quota || 0)}
+                          disabled={!canEditQuota}
+                          extraText={
+                            canEditQuota
+                              ? renderQuotaWithPrompt(values.quota || 0)
+                              : `${renderQuotaWithPrompt(values.quota || 0)} · ${t('需要修改用户余额权限')}`
+                          }
                           rules={[{ required: true, message: t('请输入额度') }]}
                           style={{ width: '100%' }}
                         />
                       </Col>
 
-                      <Col span={14}>
-                        <Form.Slot label={t('添加额度')}>
-                          <Button
-                            icon={<IconPlus />}
-                            onClick={() => setIsModalOpen(true)}
-                          />
-                        </Form.Slot>
-                      </Col>
+                      {canEditQuota && (
+                        <Col span={14}>
+                          <Form.Slot label={t('添加额度')}>
+                            <Button
+                              icon={<IconPlus />}
+                              onClick={() => setIsModalOpen(true)}
+                            />
+                          </Form.Slot>
+                        </Col>
+                      )}
                     </Row>
                   </Card>
                 )}

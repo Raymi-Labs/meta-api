@@ -29,6 +29,7 @@ const LogsActions = ({
   compactMode,
   setCompactMode,
   isAdminUser,
+  canExportAllLogs = true,
   openTopUsersDrawer,
   openGroupSummary,
   refresh,
@@ -101,16 +102,18 @@ const LogsActions = ({
               </Button>
             </>
           )}
-          <Button
-            size='small'
-            theme='light'
-            icon={<Download size={15} />}
-            loading={exporting}
-            disabled={exporting}
-            onClick={exportLogs}
-          >
-            {t('导出日志')}
-          </Button>
+          {(!isAdminUser || canExportAllLogs) && (
+            <Button
+              size='small'
+              theme='light'
+              icon={<Download size={15} />}
+              loading={exporting}
+              disabled={exporting}
+              onClick={exportLogs}
+            >
+              {t('导出日志')}
+            </Button>
+          )}
           <CompactModeToggle
             compactMode={compactMode}
             setCompactMode={setCompactMode}

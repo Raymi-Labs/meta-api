@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
@@ -135,7 +136,7 @@ func MarkQuotaNoticeAuthRejection(c *gin.Context, token *model.Token, err error)
 		return
 	}
 	// Channel overrides require the same admin privilege as SetupContextForToken.
-	if c.GetString("quota_notice_specific_channel") != "" && !model.IsAdmin(token.UserId) {
+	if c.GetString("quota_notice_specific_channel") != "" && !model.UserHasAdminPermission(token.UserId, constant.PermRelaySpecifyChannel) {
 		return
 	}
 	MarkTokenQuotaIdentity(c, token)

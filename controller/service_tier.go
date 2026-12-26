@@ -30,7 +30,7 @@ func GetUserServiceTiers(c *gin.Context) {
 		c.JSON(503, gin.H{"success": false})
 		return
 	}
-	if _, ok := service.GetUserUsableGroups(user.Group)[group]; !ok || !model.IsModelCallableByRole(name, user.Role) {
+	if _, ok := service.GetUserUsableGroups(user.Group)[group]; !ok || !model.IsModelCallableByRole(name, model.EffectiveModelPermissionRole(user.Id, user.Role)) {
 		c.JSON(403, gin.H{"success": false})
 		return
 	}

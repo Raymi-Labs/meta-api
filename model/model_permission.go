@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 )
 
 const (
@@ -274,6 +275,25 @@ func permissionScopeAllowsCall(scope int, role int) bool {
 	default:
 		return true
 	}
+}
+
+// EffectiveModelPermissionRole maps a user's stored role to the role used for
+// model visibility/call rules: staff members (RoleAdminUser) only receive admin
+// model privileges when their assigned RBAC roles include relay.admin_models.
+func EffectiveModelPermissionRole(userID int, role int) int {
+	if role >= common.RoleRootUser {
+		return common.RoleRootUser
+	}
+	if role < common.RoleAdminUser {
+		return role
+	}
+	if userID > 0 && HasAdminRBACTables() {
+		if UserHasAdminPermission(userID, constant.PermRelayAdminModels) {
+			return common.RoleAdminUser
+		}
+		return common.RoleCommonUser
+	}
+	return role
 }
 
 func IsModelPermissionScopeCallableByRole(scope int, role int) bool {

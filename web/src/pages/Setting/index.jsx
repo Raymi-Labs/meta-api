@@ -35,9 +35,11 @@ import {
   Server,
   Activity,
   PackageOpen,
+  ShieldCheck,
 } from 'lucide-react';
 
 import SystemSetting from '../../components/settings/SystemSetting';
+import RoleSetting from '../../components/settings/RoleSetting';
 import { isRoot } from '../../helpers';
 import OtherSetting from '../../components/settings/OtherSetting';
 import OperationSetting from '../../components/settings/OperationSetting';
@@ -159,6 +161,16 @@ const Setting = () => {
       ),
       content: <PerformanceSetting />,
       itemKey: 'performance',
+    });
+    panes.push({
+      tab: (
+        <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+          <ShieldCheck size={18} />
+          {t('角色与权限')}
+        </span>
+      ),
+      content: <RoleSetting />,
+      itemKey: 'roles',
     });
     panes.push({
       tab: (

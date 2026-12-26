@@ -21,7 +21,9 @@ import React, {
   lazy,
   Suspense,
   useCallback,
+  useContext,
   useEffect,
+  useMemo,
   useState,
   useRef,
 } from 'react';
@@ -43,6 +45,13 @@ import { API } from '../../helpers/apiCore';
 import { showError } from '../../helpers/toast';
 import { IconRefresh } from '@douyinfe/semi-icons';
 import { TICKET_QUEUE_CHANGED } from '../../hooks/common/useNotifications';
+import { UserContext } from '../../context/User';
+import {
+  ADMIN_PERMISSIONS,
+  hasAdminPerm,
+  hasAnyAdminPerm,
+} from '../../helpers/adminPermissions';
+import { getStoredUser } from '../../helpers/storage';
 import TicketAdminDetail from './TicketAdminDetail';
 import '../PartnerApply/partner-apply.css';
 
@@ -286,8 +295,31 @@ function TicketQueue({ initialId, onIdChange }) {
 // 管理端统一工作台：工单、供货商申请与客户端反馈共用一个侧栏入口与一次计数查询。
 function TicketAdmin() {
   const { t } = useTranslation();
+  const [userState] = useContext(UserContext);
+  const currentUser = userState?.user || getStoredUser();
+  const allowedTabs = useMemo(() => {
+    const tabs = [];
+    if (
+      hasAnyAdminPerm(
+        [ADMIN_PERMISSIONS.TICKET_READ, ADMIN_PERMISSIONS.TICKET_WRITE],
+        currentUser,
+      )
+    ) {
+      tabs.push('tickets');
+    }
+    if (hasAdminPerm(ADMIN_PERMISSIONS.PARTNER_APPLY_MANAGE, currentUser)) {
+      tabs.push('partner');
+    }
+    if (hasAdminPerm(ADMIN_PERMISSIONS.DESKTOP_FEEDBACK_MANAGE, currentUser)) {
+      tabs.push('desktop-feedback');
+    }
+    return tabs;
+  }, [currentUser]);
   const [params, setParams] = useSearchParams();
-  const tab = resolveTicketAdminTab(params.get('tab'));
+  const requestedTab = resolveTicketAdminTab(params.get('tab'));
+  const tab = allowedTabs.includes(requestedTab)
+    ? requestedTab
+    : allowedTabs[0] || 'tickets';
   const initialId = positiveId(params.get('id'));
   const [counts, setCounts] = useState(null);
   const countRequest = useRef(0);
@@ -381,15 +413,21 @@ function TicketAdmin() {
           lazyRender
           keepDOM={false}
         >
-          <TabPane itemKey='tickets' tab={tabLabel('tickets', t('工单'))} />
-          <TabPane
-            itemKey='partner'
-            tab={tabLabel('partner', t('供货商申请'))}
-          />
-          <TabPane
-            itemKey='desktop-feedback'
-            tab={tabLabel('desktop-feedback', t('客户端反馈'))}
-          />
+          {allowedTabs.includes('tickets') && (
+            <TabPane itemKey='tickets' tab={tabLabel('tickets', t('工单'))} />
+          )}
+          {allowedTabs.includes('partner') && (
+            <TabPane
+              itemKey='partner'
+              tab={tabLabel('partner', t('供货商申请'))}
+            />
+          )}
+          {allowedTabs.includes('desktop-feedback') && (
+            <TabPane
+              itemKey='desktop-feedback'
+              tab={tabLabel('desktop-feedback', t('客户端反馈'))}
+            />
+          )}
         </Tabs>
         {/* 仅挂载当前页签，避免非激活列表请求或干扰页面选择器；key 让深链切换时重新挂载。 */}
         {tab === 'tickets' && (

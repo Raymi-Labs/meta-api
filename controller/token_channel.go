@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
@@ -269,7 +270,15 @@ func normalizeTokenChannelLimitsForSave(userID int, role int, group string, mode
 
 func normalizeTokenChannelLimitsForToken(userID, role int, token *model.Token, existingChannelLimits string) (bool, string, error) {
 	normalizedIDs := normalizeChannelLimitIDs(token.ChannelLimits)
-	if role < common.RoleAdminUser {
+	canSpecifyChannel := role >= common.RoleRootUser
+	if !canSpecifyChannel {
+		if !model.HasAdminRBACTables() {
+			canSpecifyChannel = role >= common.RoleAdminUser
+		} else {
+			canSpecifyChannel = model.UserHasAdminPermission(userID, constant.PermRelaySpecifyChannel)
+		}
+	}
+	if !canSpecifyChannel {
 		if token.ChannelLimitsEnabled || len(normalizedIDs) > 0 || strings.TrimSpace(token.ChannelLimits) != "" {
 			return false, "", fmt.Errorf("仅管理员可配置渠道限制")
 		}
@@ -305,7 +314,7 @@ func normalizeTokenChannelLimitsForToken(userID, role int, token *model.Token, e
 }
 
 func GetTokenChannels(c *gin.Context) {
-	if c.GetInt("role") < common.RoleAdminUser {
+	if !contextHasAdminPermission(c, constant.PermRelaySpecifyChannel) {
 		common.ApiError(c, fmt.Errorf("无权进行此操作，权限不足"))
 		return
 	}

@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/service"
@@ -35,7 +35,7 @@ func GetDashboardPerfMetricsSummary(c *gin.Context) {
 	if user == nil {
 		return
 	}
-	if user.Role < common.RoleAdminUser {
+	if !model.UserHasAdminPermission(user.Id, constant.PermDashboardRead) {
 		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "无权进行此操作，权限不足"})
 		return
 	}

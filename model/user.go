@@ -136,35 +136,37 @@ type User struct {
 	// 1) 直接收益：按当前配置口径（QuotaForInviter）估算每个被邀请人贡献；
 	// 2) 充值返佣：从返佣台账（InviteCommissionLedger）按 invitee 聚合已结算金额；
 	// 3) 总收益：直接收益 + 充值返佣。
-	InviteDirectIncomeQuota       int    `json:"invite_direct_income_quota" gorm:"-"`
-	InviteRechargeCommissionQuota int    `json:"invite_recharge_commission_quota" gorm:"-"`
-	InviteTotalIncomeQuota        int    `json:"invite_total_income_quota" gorm:"-"`
-	RegisterIPBlacklisted         bool   `json:"register_ip_blacklisted" gorm:"-"`
-	RegisterIPBlacklistRuleID     int    `json:"register_ip_blacklist_rule_id,omitempty" gorm:"-"`
-	RegisterIPBlacklistCIDR       string `json:"register_ip_blacklist_cidr,omitempty" gorm:"-"`
-	RegisterIPBlacklistReason     string `json:"register_ip_blacklist_reason,omitempty" gorm:"-"`
-	ContentSafetyWhitelisted      bool   `json:"content_safety_whitelisted" gorm:"not null;default:false"`
-	ContentSafetyCount            int    `json:"content_safety_count" gorm:"-"`
-	ContentSafetyLevel            string `json:"content_safety_level" gorm:"-"`
-	ContentSafetyLastAt           int64  `json:"content_safety_last_at" gorm:"-"`
-	ContentSafetyLastCode         string `json:"content_safety_last_code" gorm:"-"`
-	ContentSafetyLastModel        string `json:"content_safety_last_model" gorm:"-"`
-	ContentSafetyLastChannelID    int    `json:"content_safety_last_channel_id" gorm:"-"`
-	ContentSafetyLastRequestID    string `json:"content_safety_last_request_id" gorm:"-"`
-	ContentSafetyBurstCount       int    `json:"content_safety_burst_count" gorm:"-"`
-	ContentSafetyCooldownCount    int    `json:"content_safety_cooldown_count" gorm:"-"`
-	ContentSafetyCooldownUntil    int64  `json:"content_safety_cooldown_until" gorm:"-"`
-	ContentSafetyReviewCaseID     int64  `json:"content_safety_review_case_id" gorm:"-"`
-	ContentSafetyLastCategory     string `json:"content_safety_last_category" gorm:"-"`
-	ContentSafetyReasonSource     string `json:"content_safety_reason_source" gorm:"-"`
-	ContentSafetyReasonConfidence string `json:"content_safety_reason_confidence" gorm:"-"`
-	ContentSafetyReasonSummary    string `json:"content_safety_reason_summary" gorm:"-"`
+	InviteDirectIncomeQuota       int                `json:"invite_direct_income_quota" gorm:"-"`
+	InviteRechargeCommissionQuota int                `json:"invite_recharge_commission_quota" gorm:"-"`
+	InviteTotalIncomeQuota        int                `json:"invite_total_income_quota" gorm:"-"`
+	RegisterIPBlacklisted         bool               `json:"register_ip_blacklisted" gorm:"-"`
+	RegisterIPBlacklistRuleID     int                `json:"register_ip_blacklist_rule_id,omitempty" gorm:"-"`
+	RegisterIPBlacklistCIDR       string             `json:"register_ip_blacklist_cidr,omitempty" gorm:"-"`
+	RegisterIPBlacklistReason     string             `json:"register_ip_blacklist_reason,omitempty" gorm:"-"`
+	ContentSafetyWhitelisted      bool               `json:"content_safety_whitelisted" gorm:"not null;default:false"`
+	ContentSafetyCount            int                `json:"content_safety_count" gorm:"-"`
+	ContentSafetyLevel            string             `json:"content_safety_level" gorm:"-"`
+	ContentSafetyLastAt           int64              `json:"content_safety_last_at" gorm:"-"`
+	ContentSafetyLastCode         string             `json:"content_safety_last_code" gorm:"-"`
+	ContentSafetyLastModel        string             `json:"content_safety_last_model" gorm:"-"`
+	ContentSafetyLastChannelID    int                `json:"content_safety_last_channel_id" gorm:"-"`
+	ContentSafetyLastRequestID    string             `json:"content_safety_last_request_id" gorm:"-"`
+	ContentSafetyBurstCount       int                `json:"content_safety_burst_count" gorm:"-"`
+	ContentSafetyCooldownCount    int                `json:"content_safety_cooldown_count" gorm:"-"`
+	ContentSafetyCooldownUntil    int64              `json:"content_safety_cooldown_until" gorm:"-"`
+	ContentSafetyReviewCaseID     int64              `json:"content_safety_review_case_id" gorm:"-"`
+	ContentSafetyLastCategory     string             `json:"content_safety_last_category" gorm:"-"`
+	ContentSafetyReasonSource     string             `json:"content_safety_reason_source" gorm:"-"`
+	ContentSafetyReasonConfidence string             `json:"content_safety_reason_confidence" gorm:"-"`
+	AdminRoles                    []AdminRoleSummary `json:"admin_roles,omitempty" gorm:"-"`
+	ContentSafetyReasonSummary    string             `json:"content_safety_reason_summary" gorm:"-"`
 }
 
 type UserSearchParams struct {
 	Keyword                string
 	Group                  string
 	Role                   *int
+	AdminRoleID            *int
 	Status                 *int
 	InviterID              *int
 	InviteeUserID          *int
@@ -539,6 +541,10 @@ func GetAllUsers(pageInfo *common.PageInfo, sortBy string, sortOrder string, idS
 		tx.Rollback()
 		return nil, 0, err
 	}
+	if err = AttachUsersAdminRolesTx(tx, users); err != nil {
+		tx.Rollback()
+		return nil, 0, err
+	}
 
 	// Commit transaction
 	if err = tx.Commit().Error; err != nil {
@@ -619,6 +625,9 @@ func SearchUsersWithParams(params UserSearchParams) ([]*User, int64, error) {
 	}
 	if params.Role != nil {
 		query = query.Where("role = ?", *params.Role)
+	}
+	if params.AdminRoleID != nil && *params.AdminRoleID > 0 && hasAdminRBACTables(tx) {
+		query = query.Where("EXISTS (SELECT 1 FROM user_admin_roles uar WHERE uar.user_id = users.id AND uar.role_id = ?)", *params.AdminRoleID)
 	}
 	if params.Status != nil {
 		query = query.Where("status = ?", *params.Status)
@@ -741,6 +750,10 @@ func SearchUsersWithParams(params UserSearchParams) ([]*User, int64, error) {
 		return nil, 0, err
 	}
 	if err = AttachUserContentSafetyMetadata(tx, users); err != nil {
+		tx.Rollback()
+		return nil, 0, err
+	}
+	if err = AttachUsersAdminRolesTx(tx, users); err != nil {
 		tx.Rollback()
 		return nil, 0, err
 	}
@@ -1705,10 +1718,23 @@ func (user *User) Update(updatePassword bool) error {
 	}
 
 	// Update cache
+	InvalidateUserAdminAccess(user.Id)
 	return syncUserCacheByID(user.Id)
 }
 
 func (user *User) Edit(updatePassword bool) error {
+	return user.edit(updatePassword, true)
+}
+
+// EditWithoutQuota updates profile fields but leaves quota and
+// transferable_quota untouched, for operators lacking the user.quota permission.
+// Skipping the columns (rather than re-writing a previously read value) avoids
+// overwriting consumption that happened after the edit form was loaded.
+func (user *User) EditWithoutQuota(updatePassword bool) error {
+	return user.edit(updatePassword, false)
+}
+
+func (user *User) edit(updatePassword bool, includeQuota bool) error {
 	var err error
 	if updatePassword {
 		user.Password, err = common.Password2Hash(user.Password)
@@ -1722,31 +1748,35 @@ func (user *User) Edit(updatePassword bool) error {
 		"username":     newUser.Username,
 		"display_name": newUser.DisplayName,
 		"group":        newUser.Group,
-		"quota":        newUser.Quota,
 		"remark":       newUser.Remark,
 	}
 	if updatePassword {
 		updates["password"] = newUser.Password
 	}
 
-	currentUser := &User{}
-	if err = DB.Select("id", "quota", "transferable_quota").First(currentUser, user.Id).Error; err != nil {
-		return err
-	}
-	transferableQuota := EffectiveTransferableQuota(currentUser.Quota, currentUser.TransferableQuota)
-	if newUser.Quota > currentUser.Quota {
-		transferableQuota += newUser.Quota - currentUser.Quota
-	}
-	if transferableQuota > newUser.Quota {
-		transferableQuota = newUser.Quota
-	}
-	if transferableQuota < 0 {
-		transferableQuota = 0
-	}
-	updates["transferable_quota"] = transferableQuota
-	if err = DB.Transaction(func(tx *gorm.DB) error {
-		if err := InvalidatePulsePaidFundingTx(tx, user.Id, "admin_user_edit"); err != nil {
+	if includeQuota {
+		updates["quota"] = newUser.Quota
+		currentUser := &User{}
+		if err = DB.Select("id", "quota", "transferable_quota").First(currentUser, user.Id).Error; err != nil {
 			return err
+		}
+		transferableQuota := EffectiveTransferableQuota(currentUser.Quota, currentUser.TransferableQuota)
+		if newUser.Quota > currentUser.Quota {
+			transferableQuota += newUser.Quota - currentUser.Quota
+		}
+		if transferableQuota > newUser.Quota {
+			transferableQuota = newUser.Quota
+		}
+		if transferableQuota < 0 {
+			transferableQuota = 0
+		}
+		updates["transferable_quota"] = transferableQuota
+	}
+	if err = DB.Transaction(func(tx *gorm.DB) error {
+		if includeQuota {
+			if err := InvalidatePulsePaidFundingTx(tx, user.Id, "admin_user_edit"); err != nil {
+				return err
+			}
 		}
 		return tx.Model(&User{}).Where("id = ?", user.Id).Omit("pulse_paid_quota", "pulse_funding_epoch", "pulse_reward_hold", "content_safety_whitelisted").Updates(updates).Error
 	}); err != nil {
@@ -1754,6 +1784,7 @@ func (user *User) Edit(updatePassword bool) error {
 	}
 
 	// Update cache
+	InvalidateUserAdminAccess(user.Id)
 	return syncUserCacheByID(user.Id)
 }
 
@@ -1795,9 +1826,15 @@ func (user *User) Delete() error {
 	// Inspect schema before BEGIN: MySQL 8 metadata reads can establish a stale
 	// repeatable-read snapshot before the account lock is acquired.
 	hasEnterprise := DB.Migrator().HasTable(&Enterprise{})
+	hasAdminRBAC := hasAdminRBACTables(DB)
 	if err := DB.Transaction(func(tx *gorm.DB) error {
 		if hasEnterprise {
 			if err := protectEnterpriseOwnerDeletionTx(tx, user.Id); err != nil {
+				return err
+			}
+		}
+		if hasAdminRBAC {
+			if err := tx.Where("user_id = ?", user.Id).Delete(&UserAdminRole{}).Error; err != nil {
 				return err
 			}
 		}
@@ -1807,6 +1844,7 @@ func (user *User) Delete() error {
 	}
 
 	// 清除缓存
+	InvalidateUserAdminAccess(user.Id)
 	return InvalidateUserAndTokenCaches(user.Id)
 }
 
@@ -1816,9 +1854,15 @@ func (user *User) HardDelete() error {
 	}
 	var tokens []Token
 	hasEnterprise := DB.Migrator().HasTable(&Enterprise{})
+	hasAdminRBAC := hasAdminRBACTables(DB)
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		if hasEnterprise {
 			if err := protectEnterpriseOwnerDeletionTx(tx, user.Id); err != nil {
+				return err
+			}
+		}
+		if hasAdminRBAC {
+			if err := tx.Where("user_id = ?", user.Id).Delete(&UserAdminRole{}).Error; err != nil {
 				return err
 			}
 		}
@@ -1835,6 +1879,7 @@ func (user *User) HardDelete() error {
 	if err != nil {
 		return err
 	}
+	InvalidateUserAdminAccess(user.Id)
 	if err := invalidateTokensCache(tokens); err != nil {
 		common.SysError(fmt.Sprintf("failed to invalidate token cache after hard deleting user %d: %v", user.Id, err))
 	}

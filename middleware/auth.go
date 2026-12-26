@@ -33,7 +33,7 @@ func validUserInfo(username string, role int) bool {
 	return true
 }
 
-func authHelper(c *gin.Context, minRole int) {
+func authenticateRequest(c *gin.Context, minRole int) bool {
 	session := sessions.Default(c)
 	username := session.Get("username")
 	role := session.Get("role")
@@ -49,7 +49,7 @@ func authHelper(c *gin.Context, minRole int) {
 				"message": "无权进行此操作，未登录且未提供 access token",
 			})
 			c.Abort()
-			return
+			return false
 		}
 		user := model.ValidateAccessToken(accessToken)
 		if user != nil && user.Username != "" {
@@ -59,7 +59,7 @@ func authHelper(c *gin.Context, minRole int) {
 					"message": "无权进行此操作，用户信息无效",
 				})
 				c.Abort()
-				return
+				return false
 			}
 			// Token is valid
 			username = user.Username
@@ -73,7 +73,7 @@ func authHelper(c *gin.Context, minRole int) {
 				"message": "无权进行此操作，access token 无效",
 			})
 			c.Abort()
-			return
+			return false
 		}
 	}
 	// get header New-Api-User
@@ -84,7 +84,7 @@ func authHelper(c *gin.Context, minRole int) {
 			"message": "无权进行此操作，未提供 New-Api-User",
 		})
 		c.Abort()
-		return
+		return false
 	}
 	apiUserId, err := strconv.Atoi(apiUserIdStr)
 	if err != nil {
@@ -93,8 +93,7 @@ func authHelper(c *gin.Context, minRole int) {
 			"message": "无权进行此操作，New-Api-User 格式错误",
 		})
 		c.Abort()
-		return
-
+		return false
 	}
 	if id != apiUserId {
 		c.JSON(http.StatusUnauthorized, gin.H{
@@ -102,7 +101,7 @@ func authHelper(c *gin.Context, minRole int) {
 			"message": "无权进行此操作，New-Api-User 与登录用户不匹配",
 		})
 		c.Abort()
-		return
+		return false
 	}
 	if status.(int) == common.UserStatusDisabled {
 		c.JSON(http.StatusOK, gin.H{
@@ -110,7 +109,7 @@ func authHelper(c *gin.Context, minRole int) {
 			"message": "用户已被封禁",
 		})
 		c.Abort()
-		return
+		return false
 	}
 	if role.(int) < minRole {
 		c.JSON(http.StatusOK, gin.H{
@@ -118,7 +117,7 @@ func authHelper(c *gin.Context, minRole int) {
 			"message": "无权进行此操作，权限不足",
 		})
 		c.Abort()
-		return
+		return false
 	}
 	if !validUserInfo(username.(string), role.(int)) {
 		c.JSON(http.StatusOK, gin.H{
@@ -126,7 +125,7 @@ func authHelper(c *gin.Context, minRole int) {
 			"message": "无权进行此操作，用户信息无效",
 		})
 		c.Abort()
-		return
+		return false
 	}
 	// 防止不同newapi版本冲突，导致数据不通用
 	c.Header("Auth-Version", "864b7076dbcd0a3c01b5520316720ebf")
@@ -137,8 +136,13 @@ func authHelper(c *gin.Context, minRole int) {
 	c.Set("user_group", session.Get("group"))
 	c.Set("use_access_token", useAccessToken)
 	common.SetContextKey(c, constant.ContextKeyUserRole, role.(int))
+	return true
+}
 
-	c.Next()
+func authHelper(c *gin.Context, minRole int) {
+	if authenticateRequest(c, minRole) {
+		c.Next()
+	}
 }
 
 func TryUserAuth() func(c *gin.Context) {
@@ -166,7 +170,24 @@ func AdminAuth() func(c *gin.Context) {
 
 func RootAuth() func(c *gin.Context) {
 	return func(c *gin.Context) {
-		authHelper(c, common.RoleRootUser)
+		if !authenticateRequest(c, common.RoleRootUser) {
+			return
+		}
+		if model.HasAdminRBACTables() {
+			access, ok := resolveAndApplyAdminAccess(c)
+			if !ok {
+				return
+			}
+			if !access.IsRoot {
+				c.JSON(http.StatusForbidden, gin.H{
+					"success": false,
+					"message": "无权进行此操作，仅超级管理员可执行",
+				})
+				c.Abort()
+				return
+			}
+		}
+		c.Next()
 	}
 }
 
@@ -452,7 +473,7 @@ func SetupContextForToken(c *gin.Context, token *model.Token, parts ...string) e
 	common.SetContextKey(c, constant.ContextKeyTokenCrossGroupRetry, token.CrossGroupRetry)
 	common.SetContextKey(c, constant.ContextKeyTokenAutoGroupFallback, token.AllowsGroupFallback())
 	if len(parts) > 1 {
-		if model.IsAdmin(token.UserId) {
+		if model.UserHasAdminPermission(token.UserId, constant.PermRelaySpecifyChannel) {
 			c.Set("specific_channel_id", parts[1])
 		} else {
 			c.Header("specific_channel_version", "701e3ae1dc3f7975556d354e0675168d004891c8")

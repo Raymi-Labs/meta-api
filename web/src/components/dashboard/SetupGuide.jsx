@@ -29,6 +29,10 @@ import {
   Terminal,
 } from 'lucide-react';
 import { API } from '../../helpers/apiCore';
+import {
+  ADMIN_MODULE_PERMISSIONS,
+  hasAnyAdminPerm,
+} from '../../helpers/adminPermissions';
 import { copy } from '../../helpers/clipboard';
 import { renderQuota } from '../../helpers/render';
 import { showError, showSuccess } from '../../helpers/utils';
@@ -293,7 +297,8 @@ export default function SetupGuide({
     [
       t('渠道管理'),
       '/console/channel',
-      user.role >= 10 && isModuleVisible('admin', 'channel'),
+      hasAnyAdminPerm(ADMIN_MODULE_PERMISSIONS.channel, user) &&
+        isModuleVisible('admin', 'channel'),
     ],
     [t('使用日志'), '/console/log', isModuleVisible('console', 'log')],
     [t('模型广场'), '/pricing', hasTopLink('pricing')],

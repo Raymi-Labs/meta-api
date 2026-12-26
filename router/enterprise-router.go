@@ -1,6 +1,7 @@
 package router
 
 import (
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
@@ -60,16 +61,16 @@ func setEnterpriseRoutes(apiRouter *gin.RouterGroup) {
 	}
 
 	// 平台后台：开通与冻结、入账与调账、待对账预留。动钱的操作要求超级管理员。
-	adminRoute := apiRouter.Group("/enterprise/admin", enabled, middleware.AdminAuth())
+	adminRoute := apiRouter.Group("/enterprise/admin", enabled)
 	{
-		adminRoute.GET("/applications", controller.AdminListEnterpriseApplications)
-		adminRoute.POST("/applications/:application_id/review", controller.AdminReviewEnterpriseApplication)
-		adminRoute.GET("/enterprises", controller.AdminListEnterprises)
-		adminRoute.POST("/enterprises", controller.AdminCreateEnterprise)
-		adminRoute.GET("/reservations", controller.AdminListEnterpriseReservations)
+		adminRoute.GET("/applications", middleware.RequireAdminPermission(constant.PermEnterpriseRead), controller.AdminListEnterpriseApplications)
+		adminRoute.POST("/applications/:application_id/review", middleware.RequireAdminPermission(constant.PermEnterpriseManage), controller.AdminReviewEnterpriseApplication)
+		adminRoute.GET("/enterprises", middleware.RequireAdminPermission(constant.PermEnterpriseRead), controller.AdminListEnterprises)
+		adminRoute.POST("/enterprises", middleware.RequireAdminPermission(constant.PermEnterpriseManage), controller.AdminCreateEnterprise)
+		adminRoute.GET("/reservations", middleware.RequireAdminPermission(constant.PermEnterpriseRead), controller.AdminListEnterpriseReservations)
 		adminRoute.POST("/reservations/:reservation_id/resolve", middleware.RootAuth(), controller.AdminResolveEnterpriseReservation)
 
-		scoped := adminRoute.Group("/enterprises/:id", middleware.EnterprisePlatformScope())
+		scoped := adminRoute.Group("/enterprises/:id", middleware.RequireAdminPermission(constant.PermEnterpriseRead), middleware.EnterprisePlatformScope())
 		scoped.GET("/overview", controller.GetEnterpriseOverview)
 		scoped.GET("/operations/:operation_key", middleware.RootAuth(), controller.GetEnterpriseOperation)
 		scoped.GET("/members", controller.ListEnterpriseMembers)
@@ -79,8 +80,8 @@ func setEnterpriseRoutes(apiRouter *gin.RouterGroup) {
 		scoped.GET("/tokens", controller.ListEnterpriseTokens)
 		scoped.GET("/ledger", controller.ListEnterpriseLedger)
 		scoped.GET("/audit", controller.ListEnterpriseAudit)
-		scoped.PUT("", controller.AdminUpdateEnterprise)
-		scoped.POST("/status", controller.AdminSetEnterpriseStatus)
+		scoped.PUT("", middleware.RequireAdminPermission(constant.PermEnterpriseManage), controller.AdminUpdateEnterprise)
+		scoped.POST("/status", middleware.RequireAdminPermission(constant.PermEnterpriseManage), controller.AdminSetEnterpriseStatus)
 		scoped.POST("/credit", middleware.RootAuth(), controller.AdminCreditEnterprise)
 		scoped.POST("/adjust", middleware.RootAuth(), controller.AdminAdjustEnterprise)
 		scoped.GET("/archive-preview", middleware.RootAuth(), controller.AdminPreviewEnterpriseArchive)

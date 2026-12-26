@@ -156,7 +156,7 @@ func filterModelsVisibleToUser(userId int, models []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return model.FilterModelsByVisibility(models, userCache.Role), nil
+	return model.FilterModelsByVisibility(models, model.EffectiveModelPermissionRole(userId, userCache.Role)), nil
 }
 
 func resolveRequestedTokenModels(userId int, requestedGroup string, fallback ...bool) ([]string, error) {
@@ -207,8 +207,9 @@ func buildTokenModelOptions(userId int, token *model.Token, requestedGroup strin
 			return nil, err
 		}
 		visible := make([]tokenModelOption, 0, len(options))
+		effectiveRole := model.EffectiveModelPermissionRole(userId, user.Role)
 		for _, option := range options {
-			if model.IsModelVisibleToRole(option.Name, user.Role) {
+			if model.IsModelVisibleToRole(option.Name, effectiveRole) {
 				visible = append(visible, option)
 			}
 		}

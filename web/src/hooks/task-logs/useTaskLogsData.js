@@ -23,7 +23,8 @@ import { Modal } from '@douyinfe/semi-ui';
 import {
   API,
   copy,
-  isAdmin,
+  ADMIN_PERMISSIONS,
+  hasAdminPerm,
   showError,
   showSuccess,
   timestamp2string,
@@ -58,7 +59,7 @@ export const useTaskLogsData = () => {
   const [pageSize, setPageSize] = useState(ITEMS_PER_PAGE);
 
   // User and admin
-  const isAdminUser = isAdmin();
+  const isAdminUser = hasAdminPerm(ADMIN_PERMISSIONS.LOG_READ);
   // Role-specific storage key to prevent different roles from overwriting each other
   const STORAGE_KEY = isAdminUser
     ? 'task-logs-table-columns-admin'
@@ -263,7 +264,8 @@ export const useTaskLogsData = () => {
 
   // User info function
   const showUserInfoFunc = async (userId) => {
-    if (!isAdminUser) {
+    // Global log access does not imply user directory access.
+    if (!isAdminUser || !hasAdminPerm(ADMIN_PERMISSIONS.USER_READ)) {
       return;
     }
     const res = await API.get(`/api/user/${userId}`);

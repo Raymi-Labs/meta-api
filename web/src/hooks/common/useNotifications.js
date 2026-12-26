@@ -20,6 +20,12 @@ For commercial licensing, please contact support@quantumnous.com
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { API } from '../../helpers/apiCore';
 import {
+  ADMIN_MODULE_PERMISSIONS,
+  ADMIN_PERMISSIONS,
+  hasAdminPerm,
+  hasAnyAdminPerm,
+} from '../../helpers/adminPermissions';
+import {
   getAnnouncementKey,
   getReadAnnouncementKeys,
   markAnnouncementKeysRead,
@@ -38,16 +44,29 @@ export const useNotifications = (statusState, userState) => {
   const [pendingInvoices, setPendingInvoices] = useState([]);
   const [pendingInvoiceCount, setPendingInvoiceCount] = useState(0);
   const [ticketUnread, setTicketUnread] = useState(0);
-  const userID = userState?.user?.id;
-  const admin = Number(userState?.user?.role) >= 10;
+  // Standalone pages pass a null state to disable staff polling; never fall
+  // back to the localStorage user in that case.
+  const currentUser = userState?.user ?? null;
+  const userID = currentUser?.id;
+  const canViewStaffQueues = hasAnyAdminPerm(
+    ADMIN_MODULE_PERMISSIONS.ticketAdmin,
+    currentUser,
+  );
+  const canViewBilling = hasAdminPerm(
+    ADMIN_PERMISSIONS.BILLING_READ,
+    currentUser,
+  );
+  const admin = canViewStaffQueues || canViewBilling;
   const ticketRequest = useRef(0);
   const ticketAbort = useRef(null);
-  const identity = `${userID || ''}:${admin}`;
+  const identity = `${userID || ''}:${canViewStaffQueues}:${canViewBilling}`;
   const currentIdentity = useRef(identity);
   currentIdentity.current = identity;
   const [staffCounts, setStaffCounts] = useState(null);
   const currentStaffCounts =
-    admin && staffCounts?.identity === identity ? staffCounts : null;
+    canViewStaffQueues && staffCounts?.identity === identity
+      ? staffCounts
+      : null;
   // staffTicketUnread 保持“工单未读”原义；供货商申请与客户端反馈待办单独计数。
   const staffTicketUnread = currentStaffCounts?.unread || 0;
   const staffTicketPendingCount = currentStaffCounts?.pending || 0;
@@ -67,7 +86,11 @@ export const useNotifications = (statusState, userState) => {
   );
 
   const fetchPendingWithdrawals = async () => {
-    if (!admin) return;
+    if (!canViewBilling) {
+      setPendingWithdrawals([]);
+      setPendingWithdrawalCount(0);
+      return;
+    }
     try {
       const res = await API.get(
         '/api/user/aff-withdrawals?status=pending&p=1&page_size=5',
@@ -83,7 +106,11 @@ export const useNotifications = (statusState, userState) => {
   };
 
   const fetchPendingInvoices = async () => {
-    if (!admin) return;
+    if (!canViewBilling) {
+      setPendingInvoices([]);
+      setPendingInvoiceCount(0);
+      return;
+    }
     try {
       const res = await API.get(
         '/api/user/invoices?status=pending&p=1&page_size=5',
@@ -131,7 +158,7 @@ export const useNotifications = (statusState, userState) => {
     const userRequest = readCount('/api/ticket/unread', (data) =>
       setTicketUnread(Number(data?.count) || 0),
     );
-    if (admin) {
+    if (canViewStaffQueues) {
       await readCount('/api/admin/ticket/unread', (data) =>
         setStaffCounts({
           identity,
@@ -157,7 +184,7 @@ export const useNotifications = (statusState, userState) => {
   useEffect(() => {
     fetchPendingWithdrawals();
     fetchPendingInvoices();
-  }, [admin]);
+  }, [canViewBilling]);
 
   useEffect(() => {
     setTicketUnread(0);
@@ -172,7 +199,7 @@ export const useNotifications = (statusState, userState) => {
       window.removeEventListener(TICKET_QUEUE_CHANGED, fetchTicketUnread);
       clearInterval(timer);
     };
-  }, [userID, admin]);
+  }, [userID, canViewStaffQueues]);
 
   // 操作函数
   const handleNoticeOpen = () => {
@@ -194,12 +221,10 @@ export const useNotifications = (statusState, userState) => {
       announcementUnread +
       ticketUnread +
       staffTicketUnread +
-      (admin
-        ? partnerPendingCount +
-          desktopFeedbackPendingCount +
-          pendingWithdrawalCount +
-          pendingInvoiceCount
-        : 0),
+      (canViewStaffQueues
+        ? partnerPendingCount + desktopFeedbackPendingCount
+        : 0) +
+      (canViewBilling ? pendingWithdrawalCount + pendingInvoiceCount : 0),
     announcementUnread,
     ticketUnread,
     staffTicketUnread,
@@ -217,6 +242,8 @@ export const useNotifications = (statusState, userState) => {
     pendingInvoiceCount,
     pendingInvoices,
     isAdminUser: admin,
+    canViewStaffQueues,
+    canViewBilling,
     announcements,
     handleNoticeOpen,
     handleNoticeClose,

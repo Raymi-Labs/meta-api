@@ -236,7 +236,7 @@ func CreateWalletFundedRedemption(userID int, quota int, requestID string) (*Wal
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		if creator.Role < common.RoleAdminUser && quota < MinimumWalletRedemptionQuota() {
+		if !isWalletRedemptionLimitExemptTx(tx, creator.Role) && quota < MinimumWalletRedemptionQuota() {
 			return ErrRedemptionBelowMinimum
 		}
 		var activeCount int64
@@ -249,7 +249,7 @@ func CreateWalletFundedRedemption(userID int, quota int, requestID string) (*Wal
 		if common.WalletRedemptionActiveLimit > 0 && activeCount >= int64(common.WalletRedemptionActiveLimit) {
 			return ErrRedemptionActiveLimit
 		}
-		if creator.Role < common.RoleAdminUser {
+		if !isWalletRedemptionLimitExemptTx(tx, creator.Role) {
 			_, dayStart, dayEnd := walletRedemptionLocalDayRange(time.Now())
 			var daily struct {
 				Count int64 `gorm:"column:count"`
@@ -337,6 +337,20 @@ func CreateWalletFundedRedemption(userID int, quota int, requestID string) (*Wal
 	}, nil
 }
 
+func isWalletRedemptionLimitExemptTx(q *gorm.DB, userRole int) bool {
+	if userRole >= common.RoleRootUser {
+		return true
+	}
+	if !hasAdminRBACTables(q) {
+		return userRole >= common.RoleAdminUser
+	}
+	return false
+}
+
+func isWalletRedemptionLimitExempt(userRole int) bool {
+	return isWalletRedemptionLimitExemptTx(DB, userRole)
+}
+
 func GetWalletRedemptionUsageSummary(userID int) (*WalletRedemptionUsageSummary, error) {
 	if userID <= 0 {
 		return nil, errors.New("invalid user id")
@@ -367,7 +381,7 @@ func GetWalletRedemptionUsageSummary(userID int) (*WalletRedemptionUsageSummary,
 	dailyCreateLimit := common.WalletRedemptionDailyCreateLimit
 	dailyQuotaLimit := 0
 	minimumQuota := 1
-	if user.Role < common.RoleAdminUser {
+	if !isWalletRedemptionLimitExempt(user.Role) {
 		minimumQuota = MinimumWalletRedemptionQuota()
 		if common.WalletRedemptionDailyQuotaLimit > 0 {
 			converted, err := walletRedemptionQuotaFromUnits(common.WalletRedemptionDailyQuotaLimit)

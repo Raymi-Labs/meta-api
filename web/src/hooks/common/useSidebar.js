@@ -59,6 +59,7 @@ export const DEFAULT_ADMIN_CONFIG = {
     subscription: true,
     smartRouting: true,
     enterpriseAdmin: true,
+    inviteAdmin: true,
     setting: true,
   },
 };

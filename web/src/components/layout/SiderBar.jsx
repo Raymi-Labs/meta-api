@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useContext, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { getLucideIcon } from './sidebarIcons';
@@ -26,7 +26,13 @@ import { useSidebarCollapsed } from '../../hooks/common/useSidebarCollapsed';
 import { useSidebar } from '../../hooks/common/useSidebar';
 import { useEnterpriseSelf } from '../../hooks/enterprise/useEnterpriseSelf';
 import { API } from '../../helpers/apiCore';
-import { isAdmin, isRoot } from '../../helpers/storage';
+import { getStoredUser } from '../../helpers/storage';
+import {
+  ADMIN_MODULE_PERMISSIONS,
+  hasAnyAdminPerm,
+  isRootUser,
+} from '../../helpers/adminPermissions';
+import { UserContext } from '../../context/User';
 import { showError } from '../../helpers/toast';
 import SkeletonWrapper from './components/SkeletonWrapper';
 
@@ -59,6 +65,7 @@ const routerMap = {
   enterpriseQuota: '/console/enterprise',
   enterpriseWorkspace: '/enterprise/console',
   enterpriseAdmin: '/console/enterprise-admin',
+  inviteAdmin: '/console/invite-admin',
   tickets: '/console/tickets',
   ticketAdmin: '/console/ticket-admin',
 };
@@ -69,6 +76,9 @@ const SiderBar = ({
   hasPendingStaffTickets,
 }) => {
   const { t } = useTranslation();
+  const [userState] = useContext(UserContext);
+  const currentUser = userState?.user || getStoredUser();
+  const rootUser = isRootUser(currentUser);
   const [desktopCollapsed, toggleCollapsed] = useSidebarCollapsed();
   const collapsed = !isMobile && desktopCollapsed;
   const {
@@ -224,68 +234,124 @@ const SiderBar = ({
         text: t('账户管理'),
         itemKey: 'upstreamAccounts',
         to: '/upstream-accounts',
-        className: isAdmin() ? '' : 'tableHiddle',
+        className: hasAnyAdminPerm(
+          ADMIN_MODULE_PERMISSIONS.upstreamAccounts,
+          currentUser,
+        )
+          ? ''
+          : 'tableHiddle',
       },
       {
         text: t('渠道管理'),
         itemKey: 'channel',
         to: '/channel',
-        className: isAdmin() ? '' : 'tableHiddle',
+        className: hasAnyAdminPerm(
+          ADMIN_MODULE_PERMISSIONS.channel,
+          currentUser,
+        )
+          ? ''
+          : 'tableHiddle',
       },
       {
         text: t('订阅管理'),
         itemKey: 'subscription',
         to: '/subscription',
-        className: isAdmin() ? '' : 'tableHiddle',
+        className: hasAnyAdminPerm(
+          ADMIN_MODULE_PERMISSIONS.subscription,
+          currentUser,
+        )
+          ? ''
+          : 'tableHiddle',
       },
       {
         text: t('模型管理'),
         itemKey: 'models',
         to: '/console/models',
-        className: isAdmin() ? '' : 'tableHiddle',
+        className: hasAnyAdminPerm(ADMIN_MODULE_PERMISSIONS.models, currentUser)
+          ? ''
+          : 'tableHiddle',
       },
       {
         text: t('模型部署'),
         itemKey: 'deployment',
         to: '/deployment',
-        className: isAdmin() ? '' : 'tableHiddle',
+        className: hasAnyAdminPerm(
+          ADMIN_MODULE_PERMISSIONS.deployment,
+          currentUser,
+        )
+          ? ''
+          : 'tableHiddle',
       },
       {
         text: t('兑换码管理'),
         itemKey: 'redemption',
         to: '/redemption',
-        className: isAdmin() ? '' : 'tableHiddle',
+        className: hasAnyAdminPerm(
+          ADMIN_MODULE_PERMISSIONS.redemption,
+          currentUser,
+        )
+          ? ''
+          : 'tableHiddle',
       },
       {
         text: t('用户管理'),
         itemKey: 'user',
         to: '/user',
-        className: isAdmin() ? '' : 'tableHiddle',
+        className: hasAnyAdminPerm(ADMIN_MODULE_PERMISSIONS.user, currentUser)
+          ? ''
+          : 'tableHiddle',
       },
       {
         text: t('工单管理'),
         itemKey: 'ticketAdmin',
         to: '/ticket-admin',
-        className: isAdmin() ? '' : 'tableHiddle',
+        className: hasAnyAdminPerm(
+          ADMIN_MODULE_PERMISSIONS.ticketAdmin,
+          currentUser,
+        )
+          ? ''
+          : 'tableHiddle',
       },
       {
         text: t('智能路由'),
         itemKey: 'smartRouting',
         to: '/smart-routing',
-        className: isAdmin() ? '' : 'tableHiddle',
+        className: hasAnyAdminPerm(
+          ADMIN_MODULE_PERMISSIONS.smartRouting,
+          currentUser,
+        )
+          ? ''
+          : 'tableHiddle',
       },
       {
         text: t('企业管理'),
         itemKey: 'enterpriseAdmin',
         to: '/console/enterprise-admin',
         className:
-          isRoot() || (isAdmin() && enterprise.enabled) ? '' : 'tableHiddle',
+          rootUser ||
+          (hasAnyAdminPerm(
+            ADMIN_MODULE_PERMISSIONS.enterpriseAdmin,
+            currentUser,
+          ) &&
+            enterprise.enabled)
+            ? ''
+            : 'tableHiddle',
+      },
+      {
+        text: t('邀请层级'),
+        itemKey: 'inviteAdmin',
+        to: '/console/invite-admin',
+        className:
+          !rootUser &&
+          hasAnyAdminPerm(ADMIN_MODULE_PERMISSIONS.inviteAdmin, currentUser)
+            ? ''
+            : 'tableHiddle',
       },
       {
         text: t('系统设置'),
         itemKey: 'setting',
         to: '/setting',
-        className: isRoot() ? '' : 'tableHiddle',
+        className: rootUser ? '' : 'tableHiddle',
       },
     ];
 
@@ -296,7 +362,12 @@ const SiderBar = ({
     });
 
     return filteredItems;
-  }, [isAdmin(), isRoot(), t, isModuleVisible, enterprise.enabled]);
+  }, [currentUser, rootUser, t, isModuleVisible, enterprise.enabled]);
+
+  const hasVisibleAdminItems = useMemo(
+    () => adminItems.some((item) => item.className !== 'tableHiddle'),
+    [adminItems],
+  );
 
   const toolMenuItems = useMemo(() => {
     const items = [
@@ -417,7 +488,7 @@ const SiderBar = ({
         type='sidebar'
         className=''
         collapsed={collapsed}
-        showAdmin={isAdmin()}
+        showAdmin={hasVisibleAdminItems}
       >
         <Nav
           className='sidebar-nav'
@@ -524,8 +595,8 @@ const SiderBar = ({
             </>
           )}
 
-          {/* 管理员区域 - 只在管理员时显示且配置允许时显示 */}
-          {isAdmin() && hasSectionVisibleModules('admin') && (
+          {/* 管理员区域 - 只在拥有可见管理模块且配置允许时显示 */}
+          {hasVisibleAdminItems && hasSectionVisibleModules('admin') && (
             <>
               <Divider className='sidebar-divider' />
               <div>

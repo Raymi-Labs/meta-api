@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
@@ -44,7 +45,7 @@ func ticketAccess(c *gin.Context, ticketID int) (*model.Ticket, bool) {
 	if appealID > 0 {
 		allowed = ticket.UserID == appealID && ticket.Category == model.TicketCategoryAppeal
 	} else {
-		allowed = ticket.UserID == c.GetInt("id") || c.GetInt("role") >= common.RoleAdminUser
+		allowed = ticket.UserID == c.GetInt("id") || contextHasAdminPermission(c, constant.PermTicketRead)
 	}
 	if !allowed {
 		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "无权访问此工单"})
@@ -57,7 +58,7 @@ func attachmentAccess(c *gin.Context, attachment *model.TicketAttachment) bool {
 	if _, ok := ticketAccess(c, attachment.TicketID); !ok {
 		return false
 	}
-	if attachment.MessageID != nil && (c.GetInt("appeal_user_id") > 0 || c.GetInt("role") < common.RoleAdminUser) {
+	if attachment.MessageID != nil && (c.GetInt("appeal_user_id") > 0 || !contextHasAdminPermission(c, constant.PermTicketRead)) {
 		var message model.TicketMessage
 		err := model.DB.WithContext(c.Request.Context()).Where("id = ? AND ticket_id = ? AND is_internal = ?", *attachment.MessageID, attachment.TicketID, false).First(&message).Error
 		if err != nil {
@@ -294,7 +295,7 @@ func DeleteTicketAttachment(c *gin.Context) {
 	if c.GetInt("appeal_user_id") > 0 {
 		actorID = c.GetInt("appeal_user_id")
 	}
-	isAdmin := c.GetInt("appeal_user_id") == 0 && c.GetInt("role") >= common.RoleAdminUser
+	isAdmin := c.GetInt("appeal_user_id") == 0 && contextHasAdminPermission(c, constant.PermTicketWrite)
 	attachment, err = model.DeleteTicketAttachment(ctx, attachmentID, actorID, isAdmin)
 	if err != nil {
 		status, message := http.StatusInternalServerError, "删除附件失败"
@@ -350,7 +351,7 @@ func ListTicketAttachments(c *gin.Context) {
 	if _, ok := ticketAccess(c, ticketID); !ok {
 		return
 	}
-	isAdmin := c.GetInt("appeal_user_id") == 0 && c.GetInt("role") >= common.RoleAdminUser
+	isAdmin := c.GetInt("appeal_user_id") == 0 && contextHasAdminPermission(c, constant.PermTicketRead)
 	// 管理员可以看到所有附件，用户只能看到非内部消息的附件
 	attachments, err := model.GetTicketAttachments(ctx, ticketID, isAdmin)
 	if err != nil {

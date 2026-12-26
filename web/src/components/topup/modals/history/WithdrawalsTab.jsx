@@ -161,7 +161,7 @@ export default function WithdrawalsTab({
       },
     );
 
-    if (isReviewMode) {
+    if (isReviewMode && typeof confirmApproveWithdrawal === 'function') {
       columns.push({
         title: t('操作'),
         key: 'action',
@@ -195,7 +195,7 @@ export default function WithdrawalsTab({
     }
 
     return columns;
-  }, [userIsAdmin, isReviewMode, withdrawalFilters, t]);
+  }, [userIsAdmin, isReviewMode, withdrawalFilters, t, confirmApproveWithdrawal]);
 
   return (
     <>

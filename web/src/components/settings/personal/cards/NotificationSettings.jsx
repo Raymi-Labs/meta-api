@@ -36,6 +36,10 @@ import {
 } from '../../../../helpers';
 import CodeViewer from '../../../playground/CodeViewer';
 import QuotaNoticeHistory from '../../../common/QuotaNoticeHistory';
+import {
+  ADMIN_PERMISSIONS,
+  hasAdminPerm,
+} from '../../../../helpers/adminPermissions';
 import { StatusContext } from '../../../../context/Status';
 import { UserContext } from '../../../../context/User';
 import {
@@ -56,7 +60,10 @@ const NotificationSettings = ({
   const formApiRef = useRef(null);
   const [statusState] = useContext(StatusContext);
   const [userState] = useContext(UserContext);
-  const isAdminOrRoot = (userState?.user?.role || 0) >= 10;
+  const isAdminOrRoot = hasAdminPerm(
+    ADMIN_PERMISSIONS.CHANNEL_READ,
+    userState?.user,
+  );
 
   // 左侧边栏设置相关状态
   const [sidebarModulesUser, setSidebarModulesUser] = useState(() =>

@@ -417,6 +417,9 @@ func migrateDB() error {
 	if err := MigrateWalletRedemptionTransferPolicy(); err != nil {
 		return fmt.Errorf("failed to migrate wallet redemption transfer policy: %w", err)
 	}
+	if err := MigrateAdminRBAC(DB); err != nil {
+		return fmt.Errorf("failed to migrate admin RBAC: %w", err)
+	}
 	migrateSubscriptionPlanPriceAmount()
 	common.SysLog("database migration finished")
 	return nil

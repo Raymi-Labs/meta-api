@@ -26,6 +26,7 @@ import { usePaginatedList } from '../common/usePaginatedList';
 
 const DEFAULT_ADVANCED_FILTERS = {
   searchRole: '',
+  searchAdminRoleId: '',
   searchStatus: '',
   searchInviterId: '',
   searchInviteeUserId: '',
@@ -115,6 +116,7 @@ export const useUsersData = () => {
   // 状态管理
   const [users, setUsers] = useState([]);
   const [groupOptions, setGroupOptions] = useState([]);
+  const [adminRoles, setAdminRoles] = useState([]);
   const [userCount, setUserCount] = useState(0);
   const [advancedFilters, setAdvancedFilters] = useState(
     getInitialAdvancedFilters,
@@ -151,6 +153,7 @@ export const useUsersData = () => {
     const next = { ...DEFAULT_ADVANCED_FILTERS, ...(filters || {}) };
     const normalized = {
       searchRole: next.searchRole ?? '',
+      searchAdminRoleId: next.searchAdminRoleId ?? '',
       searchStatus: next.searchStatus ?? '',
       searchInviterId: next.searchInviterId ?? '',
       searchInviteeUserId: next.searchInviteeUserId ?? '',
@@ -363,6 +366,13 @@ export const useUsersData = () => {
       }
       if (resolvedAdvanced.searchRole !== '') {
         params.role = resolvedAdvanced.searchRole;
+      }
+      if (
+        resolvedAdvanced.searchAdminRoleId !== '' &&
+        resolvedAdvanced.searchAdminRoleId !== null &&
+        resolvedAdvanced.searchAdminRoleId !== undefined
+      ) {
+        params.admin_role_id = resolvedAdvanced.searchAdminRoleId;
       }
       if (resolvedAdvanced.searchStatus !== '') {
         params.status = resolvedAdvanced.searchStatus;
@@ -816,6 +826,47 @@ export const useUsersData = () => {
     }
   };
 
+  const fetchAdminRoles = async () => {
+    try {
+      const res = await API.get('/api/admin/roles');
+      if (res?.data?.success && Array.isArray(res.data.data)) {
+        setAdminRoles(res.data.data);
+      }
+    } catch (_) {
+      // Optional metadata; ignore if unavailable.
+    }
+  };
+
+  const assignUserRoles = async (userId, roleIds) => {
+    try {
+      const res = await API.put(`/api/user/${userId}/admin-roles`, {
+        role_ids: Array.isArray(roleIds) ? roleIds : [],
+      });
+      if (res?.data?.success) {
+        const updated = res.data.data || {};
+        setUsers((prev) =>
+          prev.map((u) =>
+            u.id === userId
+              ? {
+                  ...u,
+                  role: updated.role ?? u.role,
+                  admin_roles: updated.admin_roles || [],
+                }
+              : u,
+          ),
+        );
+        showSuccess(t('后台角色分配已更新'));
+        fetchAdminRoles();
+        return true;
+      }
+      showError(res?.data?.message || t('分配角色失败'));
+      return false;
+    } catch (error) {
+      showError(error?.message || t('分配角色失败'));
+      return false;
+    }
+  };
+
   // 弹窗控制函数
   const closeAddUser = () => {
     setShowAddUser(false);
@@ -846,6 +897,7 @@ export const useUsersData = () => {
         });
     }
     fetchGroups().then();
+    fetchAdminRoles().then();
   }, []);
 
   useEffect(() => {
@@ -867,6 +919,7 @@ export const useUsersData = () => {
     userCount,
     searching,
     groupOptions,
+    adminRoles,
 
     // 弹窗状态
     showAddUser,
@@ -895,6 +948,7 @@ export const useUsersData = () => {
     loadUsers,
     searchUsers,
     manageUser,
+    assignUserRoles,
     batchManageUsers,
     blacklistUserIP,
     batchBlacklistSelectedIPs,

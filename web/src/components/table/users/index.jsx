@@ -116,6 +116,7 @@ const UsersPage = () => {
               searchUsers={searchUsers}
               pageSize={pageSize}
               groupOptions={groupOptions}
+              adminRoles={usersData.adminRoles}
               advancedFilters={advancedFilters}
               defaultAdvancedFilters={defaultAdvancedFilters}
               applyAdvancedFilters={applyAdvancedFilters}

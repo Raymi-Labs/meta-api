@@ -103,7 +103,7 @@ func catalogViewer(c *gin.Context) (int, string) {
 		if err != nil || user.Status != common.UserStatusEnabled {
 			return common.RoleGuestUser, ""
 		}
-		return user.Role, user.Group
+		return model.EffectiveModelPermissionRole(user.Id, user.Role), user.Group
 	}
 	return getRequestRole(c), ""
 }

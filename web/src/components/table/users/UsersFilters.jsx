@@ -37,6 +37,7 @@ const UsersFilters = ({
   searchUsers,
   pageSize,
   groupOptions,
+  adminRoles = [],
   advancedFilters,
   defaultAdvancedFilters,
   applyAdvancedFilters,
@@ -61,6 +62,18 @@ const UsersFilters = ({
       { label: t('超级管理员'), value: '100' },
     ],
     [t],
+  );
+  const adminRoleOptions = useMemo(
+    () => [
+      { label: t('全部后台角色'), value: '' },
+      ...(Array.isArray(adminRoles)
+        ? adminRoles.map((role) => ({
+            label: role.name,
+            value: String(role.id),
+          }))
+        : []),
+    ],
+    [adminRoles, t],
   );
   const statusOptions = useMemo(
     () => [
@@ -328,6 +341,20 @@ const UsersFilters = ({
                 placeholder={t('角色')}
                 showClear
               />
+              {adminRoles.length > 0 && (
+                <Select
+                  value={draftAdvancedFilters.searchAdminRoleId}
+                  onChange={(value) =>
+                    setDraftAdvancedFilters((prev) => ({
+                      ...prev,
+                      searchAdminRoleId: value,
+                    }))
+                  }
+                  optionList={adminRoleOptions}
+                  placeholder={t('后台角色')}
+                  showClear
+                />
+              )}
               <Select
                 value={draftAdvancedFilters.searchStatus}
                 onChange={(value) =>

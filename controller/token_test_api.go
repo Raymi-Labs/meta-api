@@ -181,7 +181,7 @@ func TestToken(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if !model.IsModelCallableByRole(req.Model, userCache.Role) {
+	if !model.IsModelCallableByRole(req.Model, model.EffectiveModelPermissionRole(userId, userCache.Role)) {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"message": "无权调用此模型",

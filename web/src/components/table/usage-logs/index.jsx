@@ -34,6 +34,10 @@ import LogGroupSummaryModal from './modals/LogGroupSummaryModal';
 import { useLogsData } from '../../../hooks/usage-logs/useUsageLogsData';
 import { useIsMobile } from '../../../hooks/common/useIsMobile';
 import { createCardProPagination } from '../../../helpers/utils';
+import {
+  ADMIN_PERMISSIONS,
+  hasAdminPerm,
+} from '../../../helpers/adminPermissions';
 
 const LogsPageContent = ({ admin }) => {
   const logsData = useLogsData(admin);
@@ -94,10 +98,14 @@ const LogsPageContent = ({ admin }) => {
 
 const LogsPage = () => {
   const [userState] = useContext(UserContext);
+  const canReadAllLogs = hasAdminPerm(
+    ADMIN_PERMISSIONS.LOG_READ,
+    userState?.user,
+  );
   return (
     <LogsPageContent
-      admin={Number(userState?.user?.role) >= 10}
-      key={`${userState?.user?.id}:${userState?.user?.role}`}
+      admin={canReadAllLogs}
+      key={`${userState?.user?.id}:${userState?.user?.role}:${canReadAllLogs ? '1' : '0'}`}
     />
   );
 };

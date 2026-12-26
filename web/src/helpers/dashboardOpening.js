@@ -79,7 +79,9 @@ export function requestDashboardUsage(url, userId) {
 }
 
 export function dashboardOwner(user) {
-  return user?.id ? `${user.id}:${user.role}:${user.group || ''}` : null;
+  return user?.id
+    ? `${user.id}:${user.role}:${user.group || ''}:${isDashboardAdmin(user) ? '1' : '0'}`
+    : null;
 }
 
 // A single hand-off per route entry. Loading the console shell on a public

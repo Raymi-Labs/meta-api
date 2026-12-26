@@ -58,15 +58,17 @@ const (
 	ContextKeyAutoGroupRetryIndex ContextKey = "auto_group_retry_index"
 
 	/* user related keys */
-	ContextKeyUserId      ContextKey = "id"
-	ContextKeyUserSetting ContextKey = "user_setting"
-	ContextKeyUserQuota   ContextKey = "user_quota"
-	ContextKeyUserStatus  ContextKey = "user_status"
-	ContextKeyUserEmail   ContextKey = "user_email"
-	ContextKeyUserGroup   ContextKey = "user_group"
-	ContextKeyUserRole    ContextKey = "user_role"
-	ContextKeyUsingGroup  ContextKey = "group"
-	ContextKeyUserName    ContextKey = "username"
+	ContextKeyUserId           ContextKey = "id"
+	ContextKeyUserSetting      ContextKey = "user_setting"
+	ContextKeyUserQuota        ContextKey = "user_quota"
+	ContextKeyUserStatus       ContextKey = "user_status"
+	ContextKeyUserEmail        ContextKey = "user_email"
+	ContextKeyUserGroup        ContextKey = "user_group"
+	ContextKeyUserRole         ContextKey = "user_role"
+	ContextKeyUsingGroup       ContextKey = "group"
+	ContextKeyUserName         ContextKey = "username"
+	ContextKeyAdminPermissions ContextKey = "admin_permissions"
+	ContextKeyAdminRoles       ContextKey = "admin_roles"
 
 	/* enterprise related keys */
 	// 企业令牌请求与企业后台接口共用：付款企业、成员关系与企业内角色。

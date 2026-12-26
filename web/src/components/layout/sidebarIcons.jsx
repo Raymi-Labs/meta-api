@@ -40,6 +40,7 @@ import {
   WalletCards,
   Landmark,
   Handshake,
+  Users,
 } from 'lucide-react';
 
 export function getLucideIcon(key, selected = false) {
@@ -98,6 +99,8 @@ export function getLucideIcon(key, selected = false) {
       return <Building2 {...commonProps} color={iconColor} />;
     case 'enterpriseAdmin':
       return <Landmark {...commonProps} color={iconColor} />;
+    case 'inviteAdmin':
+      return <Users {...commonProps} color={iconColor} />;
     case 'setting':
       return <Settings {...commonProps} color={iconColor} />;
     default:

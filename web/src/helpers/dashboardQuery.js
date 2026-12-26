@@ -17,6 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
+import { ADMIN_PERMISSIONS, hasAdminPerm } from './adminPermissions.js';
+
 // Filters shown in the overview describe the last applied query, not a modal draft.
 export function validateDashboardQuery(inputs, grain, isAdmin) {
   const start = new Date(inputs.start_timestamp).getTime();
@@ -62,8 +64,9 @@ export function dashboardQuotaRows(data, now = Date.now()) {
   return [...data].sort((a, b) => a.created_at - b.created_at);
 }
 
-// Same role threshold as AdminAuth and the existing sidebar (10=admin, 100=root).
-export const isDashboardAdmin = (user) => Number(user?.role) >= 10;
+// Dashboard admin mode follows the granular dashboard.read permission.
+export const isDashboardAdmin = (user) =>
+  hasAdminPerm(ADMIN_PERMISSIONS.DASHBOARD_READ, user);
 
 // Calendar "today" follows the displayed browser timezone. Rolling ranges use
 // exact elapsed seconds, so a DST boundary cannot exceed the self API's 30 days.

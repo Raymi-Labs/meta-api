@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 )
@@ -20,7 +21,7 @@ const invoicePaymentRefsSyncTimeout = 30 * time.Second
 // system orders included in an invoice request. Upstream failures are returned
 // as safe warnings so a partial sync never changes the invoice review state.
 func SyncInvoicePaymentRefs(c *gin.Context) {
-	if c.GetInt("role") < common.RoleAdminUser {
+	if !contextHasAdminPermission(c, constant.PermBillingInvoice) {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": "无权进行此操作，权限不足"})
 		return
 	}

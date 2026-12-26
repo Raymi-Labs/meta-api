@@ -37,6 +37,7 @@ import {
   getQuotaPerUnit,
   setUserData,
   timestamp2string,
+  isRootUser,
 } from '../../helpers';
 import {
   displayAmountToQuota,
@@ -1311,7 +1312,7 @@ const TopUpContent = () => {
         onCancel={() => setOpenWalletRedemption(false)}
         walletQuota={userState?.user?.quota || 0}
         transferableQuota={userState?.user?.transferable_quota || 0}
-        isAdmin={Number(userState?.user?.role || 0) >= 10}
+        isAdmin={isRootUser(userState?.user)}
         onQuotaChanged={updateWalletQuota}
         t={t}
       />

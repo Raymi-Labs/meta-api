@@ -134,6 +134,7 @@ const PaymentRiskCaseDetailModal = ({
   initialRiskCase,
   onCancel,
   onResolved,
+  canResolve = true,
   t,
 }) => {
   const isMobile = useIsMobile();
@@ -316,21 +317,24 @@ const PaymentRiskCaseDetailModal = ({
       footer={
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <Text type='tertiary' size='small'>
-            {riskCase ? `${t('可执行动作')}：${availableActions.length}` : ''}
+            {canResolve && riskCase
+              ? `${t('可执行动作')}：${availableActions.length}`
+              : ''}
           </Text>
           <Space wrap>
             <Button onClick={onCancel}>{t('关闭')}</Button>
-            {availableActions.map((action) => (
-              <Button
-                key={action}
-                type={action === 'reverse' ? 'danger' : 'primary'}
-                theme={action === 'confirm' ? 'solid' : 'outline'}
-                loading={submitting}
-                onClick={() => confirmResolve(action)}
-              >
-                {t(ACTION_LABELS[action] || action)}
-              </Button>
-            ))}
+            {canResolve &&
+              availableActions.map((action) => (
+                <Button
+                  key={action}
+                  type={action === 'reverse' ? 'danger' : 'primary'}
+                  theme={action === 'confirm' ? 'solid' : 'outline'}
+                  loading={submitting}
+                  onClick={() => confirmResolve(action)}
+                >
+                  {t(ACTION_LABELS[action] || action)}
+                </Button>
+              ))}
           </Space>
         </div>
       }

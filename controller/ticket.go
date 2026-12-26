@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 
@@ -616,11 +617,11 @@ func AdminAssignTicket(c *gin.Context) {
 			})
 			return
 		}
-		// 只能分配给管理员
-		if assignee.Role < common.RoleAdminUser {
+		// 只能分配给有工单处理权限的管理员
+		if assignee.Status != common.UserStatusEnabled || !model.UserHasAdminPermission(assignee.Id, constant.PermTicketWrite) {
 			c.JSON(http.StatusOK, gin.H{
 				"success": false,
-				"message": "只能将工单分配给管理员",
+				"message": "只能将工单分配给拥有工单处理权限的管理员",
 			})
 			return
 		}
@@ -686,6 +687,16 @@ func AdminGetUnreadTicketCount(c *gin.Context) {
 			"message": fmt.Sprintf("获取未读数量失败：%v", err),
 		})
 		return
+	}
+	if !contextHasAdminPermission(c, constant.PermTicketRead) {
+		counts.UnreadCount = 0
+		counts.PendingCount = 0
+	}
+	if !contextHasAdminPermission(c, constant.PermPartnerApplyManage) {
+		counts.PartnerPendingCount = 0
+	}
+	if !contextHasAdminPermission(c, constant.PermDesktopFeedbackManage) {
+		counts.DesktopFeedbackPendingCount = 0
 	}
 
 	c.JSON(http.StatusOK, gin.H{

@@ -27,7 +27,8 @@ import { Modal } from '@douyinfe/semi-ui';
 import {
   API,
   getTodayStartTimestamp,
-  isAdmin,
+  ADMIN_PERMISSIONS,
+  hasAdminPerm,
   showError,
   showSuccess,
   timestamp2string,
@@ -70,7 +71,10 @@ import {
 import { ITEMS_PER_PAGE } from '../../constants';
 import { useTableCompactMode } from '../common/useTableCompactMode';
 
-export const useLogsData = (admin = isAdmin()) => {
+export const useLogsData = (
+  admin = hasAdminPerm(ADMIN_PERMISSIONS.LOG_READ),
+) => {
+  const canExportAllLogs = hasAdminPerm(ADMIN_PERMISSIONS.LOG_EXPORT);
   const { t } = useTranslation();
 
   // Define column keys for selection
@@ -514,7 +518,8 @@ export const useLogsData = (admin = isAdmin()) => {
 
   // User info function
   const showUserInfoFunc = async (userId) => {
-    if (!isAdminUser) {
+    // Global log access does not imply user directory access.
+    if (!isAdminUser || !hasAdminPerm(ADMIN_PERMISSIONS.USER_READ)) {
       return;
     }
     const res = await API.get(`/api/user/${userId}`);
@@ -1200,6 +1205,7 @@ export const useLogsData = (admin = isAdmin()) => {
     stat,
     statError,
     isAdminUser,
+    canExportAllLogs,
     groupOptions,
 
     // Form state

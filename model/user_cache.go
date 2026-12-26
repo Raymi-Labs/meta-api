@@ -78,6 +78,9 @@ func updateUserCache(user User) error {
 }
 
 func syncUserCacheByID(userId int) error {
+	// Every caller just changed persisted user state (status, role, profile);
+	// drop cached admin permissions so a ban or demotion applies immediately.
+	InvalidateUserAdminAccess(userId)
 	if !common.RedisEnabled {
 		return nil
 	}
@@ -90,6 +93,7 @@ func syncUserCacheByID(userId int) error {
 }
 
 func InvalidateUserAndTokenCaches(userId int) error {
+	InvalidateUserAdminAccess(userId)
 	if !common.RedisEnabled {
 		return nil
 	}

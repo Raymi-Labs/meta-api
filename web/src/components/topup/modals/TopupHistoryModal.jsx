@@ -40,7 +40,10 @@ import {
   parseCachedSiteStatus,
   readRawSiteStatus,
 } from '../../../helpers/siteStatusRequest';
-import { isAdmin } from '../../../helpers/utils';
+import {
+  ADMIN_PERMISSIONS,
+  hasAdminPerm,
+} from '../../../helpers/adminPermissions';
 import { getQuotaPerUnit } from '../../../helpers/quota';
 import { StatusContext } from '../../../context/Status';
 import {
@@ -1110,7 +1113,21 @@ const TopupHistoryModal = ({
   const invoiceReceiptSeq = useRef(0);
 
   const isMobile = useIsMobile();
-  const userIsAdmin = useMemo(() => isAdmin(), []);
+  const userIsAdmin = useMemo(
+    () => hasAdminPerm(ADMIN_PERMISSIONS.BILLING_READ),
+    [],
+  );
+  // Read access shows the global view; each write action needs its own grant
+  // so staff never see buttons the backend would reject.
+  const billingPerms = useMemo(
+    () => ({
+      topupComplete: hasAdminPerm(ADMIN_PERMISSIONS.BILLING_TOPUP_COMPLETE),
+      withdrawal: hasAdminPerm(ADMIN_PERMISSIONS.BILLING_WITHDRAWAL),
+      invoice: hasAdminPerm(ADMIN_PERMISSIONS.BILLING_INVOICE),
+      risk: hasAdminPerm(ADMIN_PERMISSIONS.BILLING_RISK),
+    }),
+    [],
+  );
   const activeTab =
     selectedTab ??
     (!userIsAdmin && initialTab === 'withdrawals'
@@ -1471,7 +1488,7 @@ const TopupHistoryModal = ({
   };
 
   const canCreateRiskCase = (record) => {
-    if (!userIsAdmin || record?.risk_case_id) {
+    if (!userIsAdmin || !billingPerms.risk || record?.risk_case_id) {
       return false;
     }
     return resolveRiskRecordType(record) !== '';
@@ -3428,7 +3445,9 @@ const TopupHistoryModal = ({
               renderStatusBadge={renderStatusBadge}
               renderInvoiceRecordStatus={renderInvoiceRecordStatus}
               renderRiskSummary={renderRiskSummary}
-              confirmAdminComplete={confirmAdminComplete}
+              confirmAdminComplete={
+                billingPerms.topupComplete ? confirmAdminComplete : undefined
+              }
               openRiskCaseDetail={openRiskCaseDetail}
               resolveRiskRecordType={resolveRiskRecordType}
               canCreateRiskCase={canCreateRiskCase}
@@ -3454,8 +3473,12 @@ const TopupHistoryModal = ({
               viewInvoiceDetailBill={viewInvoiceDetailBill}
               viewInvoiceServiceConfirmation={viewInvoiceServiceConfirmation}
               openInvoiceDetail={openInvoiceDetail}
-              openInvoiceReviewModal={openInvoiceReviewModal}
-              openResendInvoiceEmailModal={requestResendInvoiceEmail}
+              openInvoiceReviewModal={
+                billingPerms.invoice ? openInvoiceReviewModal : undefined
+              }
+              openResendInvoiceEmailModal={
+                billingPerms.invoice ? requestResendInvoiceEmail : undefined
+              }
               openInvoiceApplyModal={openInvoiceApplyModal}
               list={invoiceList}
               isMobile={isMobile}
@@ -3485,8 +3508,12 @@ const TopupHistoryModal = ({
                 t={t}
                 renderWithdrawalStatusTag={renderWithdrawalStatusTag}
                 formatAmountCents={formatAmountCents}
-                confirmApproveWithdrawal={confirmApproveWithdrawal}
-                confirmRejectWithdrawal={confirmRejectWithdrawal}
+                confirmApproveWithdrawal={
+                  billingPerms.withdrawal ? confirmApproveWithdrawal : undefined
+                }
+                confirmRejectWithdrawal={
+                  billingPerms.withdrawal ? confirmRejectWithdrawal : undefined
+                }
                 list={withdrawalReviews}
                 buildTableEmpty={buildTableEmpty}
               />
@@ -3537,6 +3564,7 @@ const TopupHistoryModal = ({
         initialRiskCase={selectedRiskCaseSeed}
         onCancel={() => setRiskDetailVisible(false)}
         onResolved={handleRiskCaseResolved}
+        canResolve={billingPerms.risk}
         t={t}
       />
 
@@ -3569,7 +3597,9 @@ const TopupHistoryModal = ({
         printInvoiceDetail={printInvoiceDetail}
         formatInvoiceTradeReferences={formatInvoiceTradeReferences}
         isAdmin={userIsAdmin}
-        onSyncPaymentRefs={syncInvoicePaymentRefs}
+        onSyncPaymentRefs={
+          billingPerms.invoice ? syncInvoicePaymentRefs : undefined
+        }
         syncPaymentRefsLoading={syncPaymentRefsLoading}
       />
 

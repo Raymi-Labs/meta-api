@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, { useMemo, useState } from 'react';
+import React, { useContext, useMemo, useState } from 'react';
 import { Empty } from '@douyinfe/semi-ui';
 import CardTable from '../../common/ui/CardTable';
 import {
@@ -25,8 +25,7 @@ import {
   IllustrationNoResultDark,
 } from '@douyinfe/semi-illustrations';
 import { getUsersColumns } from './UsersColumnDefs';
-import PromoteUserModal from './modals/PromoteUserModal';
-import DemoteUserModal from './modals/DemoteUserModal';
+import AssignUserRolesModal from './modals/AssignUserRolesModal';
 import EnableDisableUserModal from './modals/EnableDisableUserModal';
 import DeleteUserModal from './modals/DeleteUserModal';
 import ResetPasskeyModal from './modals/ResetPasskeyModal';
@@ -34,6 +33,14 @@ import ResetTwoFAModal from './modals/ResetTwoFAModal';
 import UserSubscriptionsModal from './modals/UserSubscriptionsModal';
 import UserInviteRelationsSheet from './modals/UserInviteRelationsSheet';
 import ContentSafetyReviewModal from './modals/ContentSafetyReviewModal';
+import { UserContext } from '../../../context/User';
+import {
+  ADMIN_PERMISSIONS,
+  hasAdminPerm,
+  hasAnyAdminPerm,
+  isRootUser,
+} from '../../../helpers/adminPermissions';
+import { getStoredUser } from '../../../helpers/storage';
 
 const initialInviteRelationsState = {
   visible: false,
@@ -56,6 +63,8 @@ const UsersTable = (usersData) => {
     setEditingUser,
     setShowEditUser,
     manageUser,
+    assignUserRoles,
+    adminRoles = [],
     refresh,
     resetUserPasskey,
     resetUserTwoFA,
@@ -63,9 +72,28 @@ const UsersTable = (usersData) => {
     t,
   } = usersData;
 
+  const [userState] = useContext(UserContext);
+  const currentUser = userState?.user || getStoredUser();
+  const permissions = useMemo(
+    () => ({
+      isRoot: isRootUser(currentUser),
+      canManageUser: hasAdminPerm(ADMIN_PERMISSIONS.USER_MANAGE, currentUser),
+      canDeleteUser: hasAdminPerm(ADMIN_PERMISSIONS.USER_DELETE, currentUser),
+      canManageRisk: hasAdminPerm(ADMIN_PERMISSIONS.USER_RISK, currentUser),
+      canViewSub: hasAnyAdminPerm(
+        [
+          ADMIN_PERMISSIONS.SUBSCRIPTION_READ,
+          ADMIN_PERMISSIONS.SUBSCRIPTION_MANAGE,
+          ADMIN_PERMISSIONS.USER_READ,
+        ],
+        currentUser,
+      ),
+    }),
+    [currentUser],
+  );
+
   // 弹窗状态
-  const [showPromoteModal, setShowPromoteModal] = useState(false);
-  const [showDemoteModal, setShowDemoteModal] = useState(false);
+  const [showAssignRolesModal, setShowAssignRolesModal] = useState(false);
   const [showEnableDisableModal, setShowEnableDisableModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [modalUser, setModalUser] = useState(null);
@@ -81,14 +109,9 @@ const UsersTable = (usersData) => {
   );
 
   // Modal handlers
-  const showPromoteUserModal = (user) => {
+  const showAssignRolesUserModal = (user) => {
     setModalUser(user);
-    setShowPromoteModal(true);
-  };
-
-  const showDemoteUserModal = (user) => {
-    setModalUser(user);
-    setShowDemoteModal(true);
+    setShowAssignRolesModal(true);
   };
 
   const showEnableDisableUserModal = (user, action) => {
@@ -176,16 +199,6 @@ const UsersTable = (usersData) => {
   };
 
   // Modal confirm handlers
-  const handlePromoteConfirm = () => {
-    manageUser(modalUser.id, 'promote', modalUser);
-    setShowPromoteModal(false);
-  };
-
-  const handleDemoteConfirm = () => {
-    manageUser(modalUser.id, 'demote', modalUser);
-    setShowDemoteModal(false);
-  };
-
   const handleEnableDisableConfirm = () => {
     manageUser(modalUser.id, enableDisableAction, modalUser);
     setShowEnableDisableModal(false);
@@ -207,8 +220,7 @@ const UsersTable = (usersData) => {
       t,
       setEditingUser,
       setShowEditUser,
-      showPromoteModal: showPromoteUserModal,
-      showDemoteModal: showDemoteUserModal,
+      showAssignRolesModal: showAssignRolesUserModal,
       showEnableDisableModal: showEnableDisableUserModal,
       showDeleteModal: showDeleteUserModal,
       showResetPasskeyModal: showResetPasskeyUserModal,
@@ -218,13 +230,13 @@ const UsersTable = (usersData) => {
       showInviteRelationsModal: showInviteRelationsUserModal,
       openInviteRelationsUser: showInviteRelationsUserModal,
       blacklistUserIP,
+      permissions,
     });
   }, [
     t,
     setEditingUser,
     setShowEditUser,
-    showPromoteUserModal,
-    showDemoteUserModal,
+    showAssignRolesUserModal,
     showEnableDisableUserModal,
     showDeleteUserModal,
     showResetPasskeyUserModal,
@@ -233,6 +245,7 @@ const UsersTable = (usersData) => {
     showContentSafetyReviewUserModal,
     showInviteRelationsUserModal,
     blacklistUserIP,
+    permissions,
   ]);
 
   // Handle compact mode by removing fixed positioning
@@ -282,19 +295,12 @@ const UsersTable = (usersData) => {
       />
 
       {/* Modal components */}
-      <PromoteUserModal
-        visible={showPromoteModal}
-        onCancel={() => setShowPromoteModal(false)}
-        onConfirm={handlePromoteConfirm}
+      <AssignUserRolesModal
+        visible={showAssignRolesModal}
+        onCancel={() => setShowAssignRolesModal(false)}
+        onConfirm={assignUserRoles}
         user={modalUser}
-        t={t}
-      />
-
-      <DemoteUserModal
-        visible={showDemoteModal}
-        onCancel={() => setShowDemoteModal(false)}
-        onConfirm={handleDemoteConfirm}
-        user={modalUser}
+        adminRoles={adminRoles}
         t={t}
       />
 

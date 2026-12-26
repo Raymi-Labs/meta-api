@@ -20,11 +20,24 @@ For commercial licensing, please contact support@quantumnous.com
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { Tag } from '@douyinfe/semi-ui';
-import { isRoot, isAdmin, renderQuota } from '../../../../helpers';
+import {
+  getUserAdminRoles,
+  isRootUser,
+  isAdmin,
+  renderQuota,
+} from '../../../../helpers';
 
 const UserInfoHeader = ({ t, userState }) => {
   const user = userState?.user;
   const name = user?.username || '—';
+  const adminRoles = getUserAdminRoles(user);
+  const roleLabel = isRootUser(user)
+    ? t('超级管理员')
+    : adminRoles.length > 0
+      ? adminRoles.map((r) => r.name).join(' / ')
+      : isAdmin()
+        ? t('管理员')
+        : t('普通用户');
   return (
     <header className='personal-panel personal-identity'>
       <div className='personal-identity-main'>
@@ -34,13 +47,7 @@ const UserInfoHeader = ({ t, userState }) => {
         <div className='min-w-0'>
           <h1>{name}</h1>
           <div className='personal-meta'>
-            <Tag>
-              {isRoot()
-                ? t('超级管理员')
-                : isAdmin()
-                  ? t('管理员')
-                  : t('普通用户')}
-            </Tag>
+            <Tag>{roleLabel}</Tag>
             <span>ID: {user?.id ?? '—'}</span>
             <span>
               {t('用户分组')}: {user?.group || t('默认')}

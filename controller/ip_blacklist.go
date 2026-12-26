@@ -150,6 +150,12 @@ func ManageIPBlacklistUsers(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
 	}
+	// The route only requires user.risk; disabling or deleting the matched
+	// accounts still needs the same permission as the user management API.
+	if err := checkManageActionPermission(c, action, c.GetInt("role")); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	scope := strings.ToLower(strings.TrimSpace(req.Scope))
 	if scope == "" {
 		scope = "selected"
@@ -331,7 +337,7 @@ func manageMatchedUsers(c *gin.Context, targetIDs []int, allowedIDs map[int]stru
 			})
 			continue
 		}
-		if err := applyManageAction(&user, action, myRole); err != nil {
+		if err := applyManageAction(&user, action, myRole, c.GetInt("id")); err != nil {
 			failed = append(failed, gin.H{
 				"id":      id,
 				"message": err.Error(),

@@ -2,6 +2,7 @@ package router
 
 import (
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
 
@@ -52,19 +53,18 @@ func SetupTicketRouter(router *gin.RouterGroup) {
 
 	// 管理员工单路由
 	adminGroup := router.Group("/admin/ticket")
-	adminGroup.Use(middleware.AdminAuth(), middleware.TicketAccountAuth(common.RoleAdminUser))
 	{
-		adminGroup.GET("", controller.AdminGetTickets)
-		adminGroup.GET("/unread", controller.AdminGetUnreadTicketCount)
-		adminGroup.GET("/:id", controller.AdminGetTicket)
-		adminGroup.POST("/:id/reply", replyLimit, controller.AdminReplyTicket)
-		adminGroup.PUT("/:id/status", jsonBodyLimit, controller.AdminUpdateTicketStatus)
-		adminGroup.PUT("/:id/assign", jsonBodyLimit, controller.AdminAssignTicket)
+		adminGroup.GET("", middleware.RequireAdminPermission(constant.PermTicketRead), middleware.TicketAccountAuth(common.RoleAdminUser), controller.AdminGetTickets)
+		adminGroup.GET("/unread", middleware.RequireAdminPermission(constant.PermTicketRead, constant.PermPartnerApplyManage, constant.PermDesktopFeedbackManage), middleware.TicketAccountAuth(common.RoleAdminUser), controller.AdminGetUnreadTicketCount)
+		adminGroup.GET("/:id", middleware.RequireAdminPermission(constant.PermTicketRead), middleware.TicketAccountAuth(common.RoleAdminUser), controller.AdminGetTicket)
+		adminGroup.POST("/:id/reply", middleware.RequireAdminPermission(constant.PermTicketWrite), middleware.TicketAccountAuth(common.RoleAdminUser), replyLimit, controller.AdminReplyTicket)
+		adminGroup.PUT("/:id/status", middleware.RequireAdminPermission(constant.PermTicketWrite), middleware.TicketAccountAuth(common.RoleAdminUser), jsonBodyLimit, controller.AdminUpdateTicketStatus)
+		adminGroup.PUT("/:id/assign", middleware.RequireAdminPermission(constant.PermTicketWrite), middleware.TicketAccountAuth(common.RoleAdminUser), jsonBodyLimit, controller.AdminAssignTicket)
 	}
 
 	// 管理员处理供货商申请
 	adminPartnerApplyGroup := router.Group("/admin/partner-apply")
-	adminPartnerApplyGroup.Use(middleware.AdminAuth(), middleware.TicketAccountAuth(common.RoleAdminUser))
+	adminPartnerApplyGroup.Use(middleware.RequireAdminPermission(constant.PermPartnerApplyManage), middleware.TicketAccountAuth(common.RoleAdminUser))
 	{
 		adminPartnerApplyGroup.GET("", controller.AdminGetPartnerApplications)
 		adminPartnerApplyGroup.GET("/:id", controller.AdminGetPartnerApplication)
@@ -83,10 +83,9 @@ func SetupTicketRouter(router *gin.RouterGroup) {
 
 	// 管理员附件路由
 	adminAttachmentGroup := router.Group("/admin/ticket")
-	adminAttachmentGroup.Use(middleware.AdminAuth(), middleware.TicketAccountAuth(common.RoleAdminUser))
 	{
-		adminAttachmentGroup.GET("/:id/attachments", controller.ListTicketAttachments)
-		adminAttachmentGroup.GET("/attachment/:id/download", controller.DownloadTicketAttachment)
-		adminAttachmentGroup.DELETE("/attachment/:id", controller.DeleteTicketAttachment)
+		adminAttachmentGroup.GET("/:id/attachments", middleware.RequireAdminPermission(constant.PermTicketRead), middleware.TicketAccountAuth(common.RoleAdminUser), controller.ListTicketAttachments)
+		adminAttachmentGroup.GET("/attachment/:id/download", middleware.RequireAdminPermission(constant.PermTicketRead), middleware.TicketAccountAuth(common.RoleAdminUser), controller.DownloadTicketAttachment)
+		adminAttachmentGroup.DELETE("/attachment/:id", middleware.RequireAdminPermission(constant.PermTicketWrite), middleware.TicketAccountAuth(common.RoleAdminUser), controller.DeleteTicketAttachment)
 	}
 }
