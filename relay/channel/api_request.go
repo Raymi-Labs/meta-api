@@ -18,6 +18,7 @@ import (
 	appconstant "github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -27,6 +28,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"github.com/tidwall/gjson"
 )
 
 func SetupApiRequestHeader(info *common.RelayInfo, c *gin.Context, req *http.Header) {
@@ -345,6 +347,11 @@ func DoApiRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 	if buf, ok := requestBody.(*bytes.Buffer); ok {
 		wire = buf.Bytes()
 	}
+	// A channel parameter override can replace the original mapping. Inspect
+	// the serialized top-level target, never an occurrence in message content.
+	if model.HasRetirementRules() && len(wire) > 0 && model.ModelRetired(gjson.GetBytes(wire, "model").String()) {
+		return nil, service.RetiredModelError()
+	}
 	originalReader := requestBody
 	var tierErr error
 	requestBody, tierErr = common.ValidatePaidServiceTierBody(info, requestBody)
@@ -420,6 +427,11 @@ func DoFormRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBod
 	return resp, nil
 }
 
+// The deadline may pass during queueing, a retry or an internal continuation.
+func retiredRelayTarget(info *common.RelayInfo) bool {
+	return info != nil && (model.ModelRetired(info.OriginModelName) || info.ChannelMeta != nil && model.ModelRetired(info.UpstreamModelName))
+}
+
 func DoWssRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody io.Reader) (*websocket.Conn, error) {
 	fullRequestURL, err := a.GetRequestURL(info)
 	if err != nil {
@@ -446,6 +458,9 @@ func DoWssRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 	}
 	// Keep the existing OpenAI transport unchanged; Ali TTS uses the configured
 	// channel proxy/TLS transport and request cancellation during the handshake.
+	if retiredRelayTarget(info) {
+		return nil, service.RetiredModelError()
+	}
 	dialer := *websocket.DefaultDialer
 	if info.RelayFormat == types.RelayFormatAliTTS || (info.ChannelType == appconstant.ChannelTypeAli && info.RelayMode == constant.RelayModeAudioSpeech) {
 		client, clientErr := service.GetHttpClientWithProxy(info.ChannelSetting.Proxy)
@@ -568,6 +583,9 @@ func channelResponseHeaderTimeout(info *common.RelayInfo) time.Duration {
 }
 
 func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http.Response, error) {
+	if req.Method == http.MethodPost && retiredRelayTarget(info) {
+		return nil, service.RetiredModelError()
+	}
 	if err := applyCPAIdentity(req.Header, info); err != nil {
 		return nil, err
 	}

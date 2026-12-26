@@ -48,6 +48,7 @@ import { useLocation } from 'react-router-dom';
 import { isModelDetailPath } from '../../helpers/modelDetailNavigation';
 import GlobalTopProgress from '../common/ui/GlobalTopProgress';
 import UserOnboarding from '../onboarding/UserOnboarding';
+import RetirementNotices from './RetirementNotices';
 import ContentSafetyNotice from '../content-safety/ContentSafetyNotice';
 const { Sider, Content, Header } = Layout;
 const SiderBar = lazy(() => import('./SiderBar'));
@@ -278,6 +279,12 @@ const PageLayout = () => {
           }}
         >
           <ContentSafetyNotice />
+          {isConsoleRoute && userState?.user?.id && (
+            <RetirementNotices
+              key={userState.user.id}
+              userId={userState.user.id}
+            />
+          )}
           <Content
             className={
               isPersonalSettings ? 'console-workspace-content' : undefined

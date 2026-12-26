@@ -49,7 +49,7 @@ func IsBadRequest(err *types.NewAPIError) bool {
 // in the availability denominator. A disconnect does not prove user intent.
 func OutcomeForError(err *types.NewAPIError) Outcome {
 	if err != nil && err.GetErrorType() == types.ErrorTypeNewAPIError && err.UpstreamStatusCode == 0 {
-		if (err.GetErrorCode() == types.ErrorCodeInvalidRequest && err.StatusCode == http.StatusBadRequest) ||
+		if err.GetErrorCode() == types.ErrorCodeModelRetired || (err.GetErrorCode() == types.ErrorCodeInvalidRequest && err.StatusCode == http.StatusBadRequest) ||
 			(err.GetErrorCode() == types.ErrorCodeAccessDenied && err.StatusCode == http.StatusForbidden) {
 			return OutcomeUserError
 		}

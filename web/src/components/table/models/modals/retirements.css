@@ -1,0 +1,90 @@
+.retire-sheet,
+.retire-review,
+.retire-review label,
+.retire-checks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  color: var(--semi-color-text-0);
+  overflow-wrap: anywhere;
+}
+.retire-sheet a,
+.retire-review a {
+  color: var(--semi-color-link);
+}
+.retire-actions,
+.retire-row,
+.retire-decisions,
+.retire-checks > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.retire-actions > :first-child,
+.retire-row > :first-child {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.retire-row {
+  border-bottom: 1px solid var(--semi-color-border);
+  padding: 15px 0;
+}
+.retire-meta,
+.retire-checks {
+  color: var(--semi-color-text-1);
+  font-size: 13px;
+  margin-top: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.retire-checks,
+.retire-review label {
+  gap: 8px;
+}
+.retire-error {
+  color: var(--semi-color-danger);
+}
+.retire-review {
+  max-height: 70vh;
+  overflow: auto;
+}
+.retire-review input {
+  color: inherit;
+  background: var(--semi-color-fill-0);
+  border-radius: var(--semi-border-radius-small);
+  padding: 8px;
+  min-width: 0;
+}
+.retire-review input:focus-visible {
+  outline: 2px solid var(--semi-color-primary);
+  outline-offset: -2px;
+}
+.retire-decisions {
+  justify-content: flex-end;
+}
+.retire-review summary {
+  cursor: pointer;
+}
+@media (max-width: 520px) {
+  .retire-row > :first-child,
+  .retire-actions > :first-child {
+    flex-basis: 100%;
+  }
+  .retire-checks > div {
+    gap: 4px;
+  }
+}
+
+@media (max-width: 520px) {
+  .retire-sheet .semi-tabs-bar {
+    display: flex;
+    gap: 16px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .retire-sheet .semi-tabs-tab {
+    margin: 0;
+    flex: none;
+  }
+}

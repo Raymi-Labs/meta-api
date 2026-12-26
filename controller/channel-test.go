@@ -53,7 +53,7 @@ type testResult struct {
 
 // Neither a local preflight nor an unconfirmed tool call is channel health evidence.
 func (r testResult) skipHealthCheck() bool {
-	return r.preflight != nil || r.manualTool
+	return r.preflight != nil || r.manualTool || (r.newAPIError != nil && r.newAPIError.GetErrorCode() == types.ErrorCodeModelRetired)
 }
 
 type testExecutionOptions struct {
@@ -707,6 +707,10 @@ func executeChannelStyleTest(
 func testChannel(channel *model.Channel, testUserID int, testModel string, endpointType string, streamOverride *bool, forcedKeyIndex *int) testResult {
 	tik := time.Now()
 	testModel = channelTestModel(channel, testModel)
+	if model.ChannelModelRetired(channel, testModel) {
+		err := service.RetiredModelError()
+		return testResult{localErr: err, newAPIError: err}
+	}
 	if common.DeepSeekToolPath(testModel) != "" {
 		return testResult{manualTool: true}
 	}

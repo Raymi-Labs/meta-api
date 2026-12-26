@@ -302,12 +302,12 @@ func IsModelPermissionScopeCallableByRole(scope int, role int) bool {
 
 func IsModelVisibleToRole(modelName string, role int) bool {
 	access := GetModelAccess(modelName)
-	return permissionScopeAllowsVisibility(access.VisibilityScope, role)
+	return !ModelRetired(modelName) && permissionScopeAllowsVisibility(access.VisibilityScope, role)
 }
 
 func IsModelCallableByRole(modelName string, role int) bool {
 	access := GetModelAccess(modelName)
-	return permissionScopeAllowsCall(access.CallScope, role)
+	return !ModelRetired(modelName) && permissionScopeAllowsCall(access.CallScope, role)
 }
 
 func FilterModelsByVisibility(models []string, role int) []string {

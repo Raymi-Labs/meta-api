@@ -372,6 +372,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = relayDeadlineError(longOutput)
 			break
 		}
+		if channelErr != nil && channelErr.GetErrorCode() == types.ErrorCodeModelRetired {
+			newAPIError = channelErr
+			break
+		}
 		if channelErr != nil {
 			healthRequest.ObserveFailure(relayInfo.UsingGroup, channelErr)
 			logger.LogError(c, channelErr.Error())
@@ -396,6 +400,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		func() {
 			if releaseSlot != nil {
 				defer releaseSlot()
+			}
+			// A retirement deadline may pass during admission or a previous attempt.
+			if model.ChannelModelRetired(channel, retryParam.ModelName) {
+				newAPIError = service.RetiredModelError()
+				breakLoop = true
+				return
 			}
 			// Shadow routing sees the same permitted candidates before this attempt
 			// changes retry exclusions. Observation only; the selection stands.
@@ -444,7 +454,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		// Health sampling also inspects the underlying writer's status. Join
 		// before that observation; a subsequent attempt resumes keepalive.
 		helper.StopStreamKeepAlive(c)
-		if breakLoop {
+		if breakLoop || (newAPIError.GetErrorType() == types.ErrorTypeNewAPIError && newAPIError.GetErrorCode() == types.ErrorCodeModelRetired) {
 			break
 		}
 		if longOutput && newAPIError != nil {

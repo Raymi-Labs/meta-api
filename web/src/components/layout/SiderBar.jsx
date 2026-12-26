@@ -23,6 +23,7 @@ import { useTranslation } from 'react-i18next';
 import { getLucideIcon } from './sidebarIcons';
 import { ChevronLeft } from 'lucide-react';
 import { useSidebarCollapsed } from '../../hooks/common/useSidebarCollapsed';
+import { useRetirementCount } from '../../hooks/common/useRetirementCount';
 import { useSidebar } from '../../hooks/common/useSidebar';
 import { useEnterpriseSelf } from '../../hooks/enterprise/useEnterpriseSelf';
 import { API } from '../../helpers/apiCore';
@@ -79,6 +80,7 @@ const SiderBar = ({
   const [userState] = useContext(UserContext);
   const currentUser = userState?.user || getStoredUser();
   const rootUser = isRootUser(currentUser);
+  const retirementCount = useRetirementCount();
   const [desktopCollapsed, toggleCollapsed] = useSidebarCollapsed();
   const collapsed = !isMobile && desktopCollapsed;
   const {
@@ -266,6 +268,7 @@ const SiderBar = ({
       {
         text: t('模型管理'),
         itemKey: 'models',
+        badge: retirementCount,
         to: '/console/models',
         className: hasAnyAdminPerm(ADMIN_MODULE_PERMISSIONS.models, currentUser)
           ? ''
@@ -362,7 +365,14 @@ const SiderBar = ({
     });
 
     return filteredItems;
-  }, [currentUser, rootUser, t, isModuleVisible, enterprise.enabled]);
+  }, [
+    currentUser,
+    rootUser,
+    t,
+    isModuleVisible,
+    enterprise.enabled,
+    retirementCount,
+  ]);
 
   const hasVisibleAdminItems = useMemo(
     () => adminItems.some((item) => item.className !== 'tableHiddle'),

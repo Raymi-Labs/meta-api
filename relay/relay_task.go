@@ -185,6 +185,9 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	if err := helper.ModelMappedHelper(c, info, nil); err != nil {
 		return nil, service.TaskErrorWrapperLocal(err, "model_mapping_failed", http.StatusBadRequest)
 	}
+	if model.ModelRetired(info.OriginModelName) || model.ModelRetired(info.UpstreamModelName) {
+		return nil, service.TaskErrorWrapperLocal(service.RetiredModelError(), "model_retired", http.StatusGone)
+	}
 	if preparer, ok := adaptor.(interface {
 		PrepareTaskRequest(*gin.Context, *relaycommon.RelayInfo) error
 	}); ok {
