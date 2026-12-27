@@ -48,12 +48,14 @@ const ChannelsPage = () => {
       {/* Modals */}
       <ColumnSelectorModal {...channelsData} />
       <EditTagModal
+        groupCatalog={channelsData.groupCatalog}
         visible={channelsData.showEditTag}
         tag={channelsData.editingTag}
         handleClose={() => channelsData.setShowEditTag(false)}
         refresh={channelsData.refresh}
       />
       <EditChannelModal
+        groupCatalog={channelsData.groupCatalog}
         refresh={channelsData.refresh}
         visible={channelsData.showEdit}
         handleClose={channelsData.closeEdit}

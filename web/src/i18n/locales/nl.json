@@ -8127,6 +8127,11 @@
     "归属人": "Eigenaar",
     "请先选择要指派归属人的渠道！": "Selecteer eerst de kanalen om een eigenaar toe te wijzen!",
     "已更新 ${count} 个渠道的归属人！": "Eigenaar bijgewerkt voor ${count} kanalen!",
-    "更新渠道归属人失败": "Bijwerken van kanaaleigenaar mislukt"
+    "更新渠道归属人失败": "Bijwerken van kanaaleigenaar mislukt",
+    "模型分组": "Modelgroepen",
+    "搜索厂商、模型或分组": "Zoek op aanbieder, model of groep",
+    "点击分组可筛选你有权查看的渠道。": "Selecteer een groep om de kanalen die je kunt zien te filteren.",
+    "指派": "Toewijzen",
+    "指派归属人": "Eigenaar toewijzen"
   }
 }

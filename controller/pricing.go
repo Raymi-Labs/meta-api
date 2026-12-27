@@ -72,6 +72,12 @@ func pricingVendorsForModels(pricing []model.Pricing, vendors []model.PricingVen
 	return result
 }
 
+// "all" is shared across users with at least one usable group.
+func pricingGroupVisible(usable map[string]string, group string) bool {
+	_, ok := usable[group]
+	return ok || (group == "all" && len(usable) > 0)
+}
+
 func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string]string) []model.Pricing {
 	if len(pricing) == 0 {
 		return pricing
@@ -85,7 +91,7 @@ func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string
 		// The pricing cache is shared by all viewers.
 		groups := make([]string, 0, len(item.EnableGroup))
 		for _, group := range item.EnableGroup {
-			if _, ok := usableGroup[group]; ok || group == "all" {
+			if pricingGroupVisible(usableGroup, group) {
 				groups = append(groups, group)
 			}
 		}

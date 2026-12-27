@@ -18,14 +18,16 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React from 'react';
-import { Card, Form } from '@douyinfe/semi-ui';
+import { Card } from '@douyinfe/semi-ui';
+import { ChannelGroupPicker } from './ChannelGroupSection';
 import { IconUser } from '@douyinfe/semi-icons';
 
 export default function TagGroupsSection({
   setGroupsSettingsOpen,
   groupsSummary,
   groupsSettingsOpen,
-  groupOptions,
+  catalog,
+  selected,
   handleInputChange,
   t,
 }) {
@@ -43,7 +45,7 @@ export default function TagGroupsSection({
           <span className='channel-editor-disclosure-label'>
             {t('分组设置')}
             <span className='channel-editor-disclosure-description'>
-              {t('用户分组配置')}
+              {t('渠道分组')}
             </span>
           </span>
           <span className='channel-editor-disclosure-count'>
@@ -51,21 +53,13 @@ export default function TagGroupsSection({
           </span>
         </summary>
         <div className='channel-editor-disclosure-content'>
-          {/* Header: Group Settings */}
-
-          <div className='space-y-4'>
-            <Form.Select
-              field='groups'
-              label={t('分组')}
-              placeholder={t('请选择可以使用该渠道的分组，留空则不更改')}
-              multiple
-              allowAdditions
-              additionLabel={t('请在系统设置页面编辑分组倍率以添加新的分组：')}
-              optionList={groupOptions}
-              style={{ width: '100%' }}
-              onChange={(value) => handleInputChange('groups', value)}
-            />
-          </div>
+          <ChannelGroupPicker
+            catalog={catalog}
+            selected={selected}
+            handleInputChange={handleInputChange}
+            placeholder={t('请选择可以使用该渠道的分组，留空则不更改')}
+            t={t}
+          />
         </div>
       </details>
     </Card>

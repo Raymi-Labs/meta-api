@@ -22,13 +22,7 @@ import { Button, Form, Select } from '@douyinfe/semi-ui';
 import { IconSearch } from '@douyinfe/semi-icons';
 import { selectFilter } from '../../../helpers';
 import { resolveChannelCategoryGroupVendor } from '../../../helpers/channelCategory';
-import {
-  TOKEN_GROUP_OTHER_VENDOR,
-  buildTokenGroupVendorOptions,
-  filterTokenGroupsByVendor,
-  resolveTokenGroupVendor,
-  sortTokenGroupOptions,
-} from '../tokens/tokenGroupUtils';
+import ChannelModelGroupsModal from './modals/ChannelModelGroupsModal';
 
 const ChannelsFilters = ({
   usageOptions,
@@ -47,7 +41,7 @@ const ChannelsFilters = ({
   searchChannels,
   enableTagMode,
   formApi,
-  groupOptions,
+  groupCatalog,
   loading,
   searching,
   activeCategoryKey,
@@ -68,14 +62,8 @@ const ChannelsFilters = ({
     [ownerOptions, t],
   );
   const [groupVendor, setGroupVendor] = React.useState('');
-  const orderedGroupOptions = React.useMemo(
-    () => sortTokenGroupOptions(groupOptions),
-    [groupOptions],
-  );
-  const groupVendorOptions = React.useMemo(
-    () => buildTokenGroupVendorOptions(orderedGroupOptions, t('多厂商通用')),
-    [orderedGroupOptions, t],
-  );
+  const [showModelGroups, setShowModelGroups] = React.useState(false);
+  const { vendorOptions: groupVendorOptions, options, byVendor } = groupCatalog;
   const categoryGroupVendor = React.useMemo(
     () =>
       resolveChannelCategoryGroupVendor(
@@ -85,24 +73,14 @@ const ChannelsFilters = ({
       ),
     [activeCategoryKey, enableTagMode, groupVendorOptions],
   );
-  const visibleGroupOptions = React.useMemo(
-    () =>
-      filterTokenGroupsByVendor(orderedGroupOptions, groupVendor, true).map(
-        (option) => {
-          if (
-            groupVendor !== TOKEN_GROUP_OTHER_VENDOR &&
-            resolveTokenGroupVendor(option.value) === TOKEN_GROUP_OTHER_VENDOR
-          ) {
-            return {
-              ...option,
-              label: `${t('多厂商通用')} · ${option.label}`,
-            };
-          }
-          return option;
-        },
-      ),
-    [groupVendor, orderedGroupOptions, t],
-  );
+  const visibleGroupOptions = byVendor.get(groupVendor) || options;
+  const pickGroup = (vendor, group) => {
+    setGroupVendor(vendor);
+    formApi.setValue('searchGroup', group);
+    setShowModelGroups(false);
+    setActivePage(1);
+    searchChannels(enableTagMode);
+  };
 
   React.useEffect(() => {
     setGroupVendor(categoryGroupVendor || '');
@@ -117,8 +95,16 @@ const ChannelsFilters = ({
   };
 
   return (
-    <div className='flex flex-col md:flex-row justify-between items-center gap-2 w-full'>
-      <div className='flex gap-2 w-full md:w-auto order-2 md:order-1'>
+    <div className='flex flex-col md:flex-row flex-wrap justify-between items-center gap-2 w-full'>
+      {showModelGroups && (
+        <ChannelModelGroupsModal
+          catalog={groupCatalog}
+          onClose={() => setShowModelGroups(false)}
+          onPick={pickGroup}
+          t={t}
+        />
+      )}
+      <div className='flex flex-wrap gap-2 w-full md:w-auto order-2 md:order-1'>
         {canManageAny && (
           <Button
             size='small'
@@ -136,6 +122,14 @@ const ChannelsFilters = ({
           </Button>
         )}
 
+        <Button
+          size='small'
+          theme='light'
+          className='w-full md:w-auto'
+          onClick={() => setShowModelGroups(true)}
+        >
+          {t('模型分组')}
+        </Button>
         <Button
           size='small'
           type='tertiary'
@@ -191,7 +185,7 @@ const ChannelsFilters = ({
             <Select
               size='small'
               value={groupVendor || undefined}
-              placeholder={t('全部供应商')}
+              placeholder={t('全部厂商')}
               optionList={groupVendorOptions}
               className='w-full'
               showClear
@@ -204,14 +198,14 @@ const ChannelsFilters = ({
             <Form.Select
               size='small'
               field='searchGroup'
-              placeholder={groupVendor ? t('全部分组') : t('先选择供应商')}
+              placeholder={t('全部分组')}
               optionList={[
                 { label: t('全部分组'), value: null },
                 ...visibleGroupOptions,
               ]}
               className='w-full'
               showClear
-              disabled={!groupVendor}
+              loading={groupCatalog.loading}
               filter={selectFilter}
               pure
               onChange={() => {

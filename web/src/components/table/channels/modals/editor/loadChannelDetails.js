@@ -36,7 +36,6 @@ export const loadChannelDetails = async ({
   setBasicModels,
   setBatch,
   setChannelSettings,
-  setGroupVendor,
   setInputs,
   setIonetMetadata,
   setIsEnterpriseAccount,
@@ -288,7 +287,6 @@ export const loadChannelDetails = async ({
 
     data.channel_vendor = data.channel_vendor || 'auto';
 
-    setGroupVendor('');
     const disclosure = getChannelEditorDisclosureState(data);
     setMappingOpen(disclosure.mapping);
     setAdvancedSettingsOpen(disclosure.advanced);

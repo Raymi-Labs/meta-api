@@ -36,8 +36,7 @@ const ChannelsActions = ({
   enableBatchDelete,
   batchDeleteChannels,
   setShowBatchSetTag,
-  setShowBatchSetOwner,
-  setBatchSetOwnerValue,
+  openOwnerAssignment,
   selectedChannels,
   testAllChannels,
   fixChannelsAbilities,
@@ -107,10 +106,7 @@ const ChannelsActions = ({
               size='small'
               disabled={!enableBatchDelete || selectedChannels.length === 0}
               type='tertiary'
-              onClick={() => {
-                setBatchSetOwnerValue(null);
-                setShowBatchSetOwner(true);
-              }}
+              onClick={() => openOwnerAssignment(selectedChannels)}
               className='w-full md:w-auto'
             >
               {t('批量指派归属人')}

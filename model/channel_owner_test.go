@@ -96,9 +96,20 @@ func TestChannelOwnerMigrationAndTransfer(t *testing.T) {
 	require.NoError(t, DB.First(other, other.Id).Error)
 	require.Equal(t, common.ChannelStatusManuallyDisabled, other.Status)
 	result.Name = "changed"
+	result.Group = "shared,internal"
+	result.Models = "example"
 	require.ErrorIs(t, result.UpdateForOwner(&wrong), ErrChannelScope)
 	require.NoError(t, result.UpdateForOwner(&staff.Id))
 	require.Equal(t, "changed", result.Name)
+	pairs, err := EnabledChannelModelGroupsForOwner(staff.Id)
+	require.NoError(t, err)
+	require.Equal(t, map[ChannelModelGroup]bool{
+		{Model: "example", Group: "shared"}:   true,
+		{Model: "example", Group: "internal"}: true,
+	}, pairs)
+	others, err := EnabledChannelModelGroupsForOwner(wrong)
+	require.NoError(t, err)
+	require.Empty(t, others)
 	require.ErrorIs(t, BatchDeleteChannelsForOwner([]int{prior.Id}, &wrong), ErrChannelScope)
 	require.True(t, IsChannelOwnedByUser(prior.Id, staff.Id))
 	require.NoError(t, BatchDeleteChannelsForOwner([]int{prior.Id}, &staff.Id))

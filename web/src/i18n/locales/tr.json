@@ -8127,6 +8127,11 @@
     "归属人": "Sahip",
     "请先选择要指派归属人的渠道！": "Lütfen önce sahip atanacak kanalları seçin!",
     "已更新 ${count} 个渠道的归属人！": "${count} kanalın sahibi güncellendi!",
-    "更新渠道归属人失败": "Kanal sahibi güncellenemedi"
+    "更新渠道归属人失败": "Kanal sahibi güncellenemedi",
+    "模型分组": "Model grupları",
+    "搜索厂商、模型或分组": "Sağlayıcı, model veya grup ara",
+    "点击分组可筛选你有权查看的渠道。": "Görebildiğiniz kanalları filtrelemek için bir grup seçin.",
+    "指派": "Ata",
+    "指派归属人": "Sahip ata"
   }
 }

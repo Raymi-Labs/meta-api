@@ -8339,6 +8339,11 @@
     "归属人": "Owner",
     "请先选择要指派归属人的渠道！": "Please select channels to assign an owner first!",
     "已更新 ${count} 个渠道的归属人！": "Updated owner for ${count} channels!",
-    "更新渠道归属人失败": "Failed to update channel owner"
+    "更新渠道归属人失败": "Failed to update channel owner",
+    "模型分组": "Model groups",
+    "搜索厂商、模型或分组": "Search by vendor, model or group",
+    "点击分组可筛选你有权查看的渠道。": "Select a group to filter the channels you can view.",
+    "指派": "Assign",
+    "指派归属人": "Assign owner"
   }
 }

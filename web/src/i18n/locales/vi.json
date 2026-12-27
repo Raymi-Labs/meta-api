@@ -8729,6 +8729,11 @@
     "归属人": "Chủ sở hữu",
     "请先选择要指派归属人的渠道！": "Vui lòng chọn các kênh cần gán chủ sở hữu trước!",
     "已更新 ${count} 个渠道的归属人！": "Đã cập nhật chủ sở hữu cho ${count} kênh!",
-    "更新渠道归属人失败": "Cập nhật chủ sở hữu kênh thất bại"
+    "更新渠道归属人失败": "Cập nhật chủ sở hữu kênh thất bại",
+    "模型分组": "Nhóm mô hình",
+    "搜索厂商、模型或分组": "Tìm nhà cung cấp, mô hình hoặc nhóm",
+    "点击分组可筛选你有权查看的渠道。": "Chọn nhóm để lọc các kênh bạn có thể xem.",
+    "指派": "Gán",
+    "指派归属人": "Gán chủ sở hữu"
   }
 }

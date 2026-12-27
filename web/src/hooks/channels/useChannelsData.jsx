@@ -56,6 +56,7 @@ import {
 } from '../../constants';
 import { useIsMobile } from '../common/useIsMobile';
 import { useTableCompactMode } from '../common/useTableCompactMode';
+import { useChannelGroupCatalog } from './useChannelGroupCatalog';
 import { useChannelUpstreamUpdates } from './useChannelUpstreamUpdates';
 import { parseUpstreamUpdateMeta } from './upstreamUpdateUtils';
 import { getTagAggregationStatus } from '../../components/table/channels/tagAggregationStatus';
@@ -107,7 +108,7 @@ export const useChannelsData = () => {
   const [searching, setSearching] = useState(false);
   const [pageSize, setPageSize] = useState(ITEMS_PER_PAGE);
   const [channelCount, setChannelCount] = useState(0);
-  const [groupOptions, setGroupOptions] = useState([]);
+  const groupCatalog = useChannelGroupCatalog();
 
   // UI 状态s
   const [showEdit, setShowEdit] = useState(false);
@@ -119,7 +120,8 @@ export const useChannelsData = () => {
   const [enableTagMode, setEnableTagMode] = useState(false);
   const [showBatchSetTag, setShowBatchSetTag] = useState(false);
   const [batchSetTagValue, setBatchSetTagValue] = useState('');
-  const [showBatchSetOwner, setShowBatchSetOwner] = useState(false);
+  const [ownerTargets, setOwnerTargets] = useState([]);
+  const [assigningOwner, setAssigningOwner] = useState(false);
   const [batchSetOwnerValue, setBatchSetOwnerValue] = useState(null);
   const [ownerOptions, setOwnerOptions] = useState([]);
   const [ownerFilter, setOwnerFilter] = useState('');
@@ -313,7 +315,6 @@ export const useChannelsData = () => {
       .catch((reason) => {
         showError(reason);
       });
-    fetchGroups().then();
     loadChannelModels().then();
     fetchGlobalPassThroughEnabled().then();
     fetchChannelConcurrencyStats().then();
@@ -828,7 +829,11 @@ export const useChannelsData = () => {
         ownerOverride,
       );
     }
-    await Promise.all([channelsRequest, fetchChannelConcurrencyStats()]);
+    await Promise.all([
+      channelsRequest,
+      fetchChannelConcurrencyStats(),
+      groupCatalog.reload(),
+    ]);
   };
 
   // Channel management
@@ -940,22 +945,6 @@ export const useChannelsData = () => {
         size,
         idSort,
       );
-    }
-  };
-
-  // Fetch groups
-  const fetchGroups = async () => {
-    try {
-      let res = await API.get(`/api/group/`);
-      if (res === undefined) return;
-      setGroupOptions(
-        res.data.data.map((group) => ({
-          label: group,
-          value: group,
-        })),
-      );
-    } catch (error) {
-      showError(error.message);
     }
   };
 
@@ -1079,15 +1068,19 @@ export const useChannelsData = () => {
     }
   };
 
+  // Snapshot the exact target rows. A single-row assignment must never pick
+  // up the table's unrelated batch selection.
+  const openOwnerAssignment = (targets) => {
+    if (!canManageAll || !targets.length) return;
+    setOwnerTargets(targets);
+    setBatchSetOwnerValue(null);
+    fetchOwnerOptions();
+  };
+
   const batchSetChannelOwner = async () => {
-    if (selectedChannels.length === 0) {
-      showError(t('请先选择要指派归属人的渠道！'));
-      return;
-    }
-    const ids = selectedChannels
-      .map((channel) => channel.id)
-      .filter((id) => Number.isInteger(id) && id > 0);
-    if (ids.length === 0) {
+    if (!canManageAll || assigningOwner) return;
+    const ids = ownerTargets.map((channel) => channel.id);
+    if (!ids.length || ids.some((id) => !Number.isInteger(id) || id <= 0)) {
       showError(t('请先选择要指派归属人的渠道！'));
       return;
     }
@@ -1095,24 +1088,31 @@ export const useChannelsData = () => {
       showError(t('请选择归属人'));
       return;
     }
-    const ownerId = batchSetOwnerValue;
-    const res = await API.post('/api/channel/batch/owner', {
-      ids,
-      owner_id: ownerId,
-    });
-    if (res?.data?.success) {
+    setAssigningOwner(true);
+    try {
+      const res = await API.post('/api/channel/batch/owner', {
+        ids,
+        owner_id: batchSetOwnerValue,
+      });
+      if (!res?.data?.success) {
+        showError(res?.data?.message || t('更新渠道归属人失败'));
+        return;
+      }
       showSuccess(
         t('已更新 ${count} 个渠道的归属人！').replace(
           '${count}',
           res.data.data?.affected ?? ids.length,
         ),
       );
-      setShowBatchSetOwner(false);
+      setOwnerTargets([]);
       setBatchSetOwnerValue(null);
       setSelectedChannels([]);
       await Promise.all([refresh(), fetchOwnerOptions()]);
-    } else {
-      showError(res?.data?.message || t('更新渠道归属人失败'));
+    } catch {
+      // The API interceptor reports request errors. Keep a failed assignment
+      // open so the operator can review the target and retry.
+    } finally {
+      setAssigningOwner(false);
     }
   };
 
@@ -1882,7 +1882,7 @@ export const useChannelsData = () => {
     activePage,
     pageSize,
     channelCount,
-    groupOptions,
+    groupCatalog,
     idSort,
     enableTagMode,
     enableBatchDelete,
@@ -1903,8 +1903,10 @@ export const useChannelsData = () => {
     ownerOptions,
     ownerFilter,
     handleOwnerFilterChange,
-    showBatchSetOwner,
-    setShowBatchSetOwner,
+    ownerTargets,
+    setOwnerTargets,
+    assigningOwner,
+    openOwnerAssignment,
     batchSetOwnerValue,
     setBatchSetOwnerValue,
 

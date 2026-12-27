@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
@@ -29,6 +31,10 @@ func sortedGroupNames(groupRatios map[string]float64) []string {
 func GetGroups(c *gin.Context) {
 	groupRatios := ratio_setting.GetGroupRatioCopy()
 	groupNames := sortedGroupNames(groupRatios)
+	if c.Query("with_models") == "true" {
+		getChannelModelGroups(c, groupNames)
+		return
+	}
 	// Existing consumers keep the name-only response; enterprise editing asks
 	// for the same groups together with their base multiplier.
 	if c.Query("with_ratio") == "true" {
@@ -52,6 +58,67 @@ func GetGroups(c *gin.Context) {
 		"message": "",
 		"data":    groupNames,
 	})
+}
+
+type channelGroupModel struct {
+	Name   string   `json:"name"`
+	Vendor string   `json:"vendor"`
+	Groups []string `json:"groups"`
+}
+
+// Keep the configuration choices (including empty groups) separate from
+// the enabled model/group associations the current operator may inspect.
+func getChannelModelGroups(c *gin.Context, groups []string) {
+	c.Header("Cache-Control", "private, no-store")
+	all := canReadAllChannels(c)
+	if !all && !contextHasAdminPermission(c, constant.PermChannelReadOwn) {
+		rejectChannelScopeForbidden(c, "无权查看渠道分组")
+		return
+	}
+	role, userGroup := catalogViewer(c)
+	if role == common.RoleGuestUser {
+		rejectChannelScopeForbidden(c, "无权查看渠道分组")
+		return
+	}
+	usable := service.GetUserUsableGroups(userGroup)
+	var own map[model.ChannelModelGroup]bool
+	if !all {
+		var err error
+		own, err = model.EnabledChannelModelGroupsForOwner(c.GetInt("id"))
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+	// Reuse the model square's visibility rules and vendor metadata without
+	// returning prices, descriptions, endpoints or the channels themselves.
+	pricing := model.FilterPricingByVisibility(model.GetPricing(), role)
+	_, vendors := model.PublicPricingMetadata(nil, model.GetVendors())
+	names := make(map[int]string, len(vendors))
+	for _, v := range vendors {
+		names[v.ID] = v.Name
+	}
+	items := make([]channelGroupModel, 0, len(pricing))
+	for _, p := range pricing {
+		item := channelGroupModel{Name: p.ModelName, Vendor: names[p.VendorID]}
+		for _, group := range p.EnableGroup {
+			if group == "" || group == "auto" {
+				continue
+			}
+			if _, known := slices.BinarySearch(groups, group); !known {
+				continue
+			}
+			if all || pricingGroupVisible(usable, group) || own[model.ChannelModelGroup{Model: p.ModelName, Group: group}] {
+				item.Groups = append(item.Groups, group)
+			}
+		}
+		if len(item.Groups) > 0 {
+			sort.Strings(item.Groups)
+			items = append(items, item)
+		}
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
+	common.ApiSuccess(c, gin.H{"groups": groups, "models": items})
 }
 
 func GetUserGroups(c *gin.Context) {

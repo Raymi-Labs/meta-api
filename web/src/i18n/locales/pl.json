@@ -8127,6 +8127,11 @@
     "归属人": "Właściciel",
     "请先选择要指派归属人的渠道！": "Najpierw wybierz kanały do przypisania właściciela!",
     "已更新 ${count} 个渠道的归属人！": "Zaktualizowano właściciela dla ${count} kanałów!",
-    "更新渠道归属人失败": "Nie udało się zaktualizować właściciela kanału"
+    "更新渠道归属人失败": "Nie udało się zaktualizować właściciela kanału",
+    "模型分组": "Grupy modeli",
+    "搜索厂商、模型或分组": "Szukaj dostawcy, modelu lub grupy",
+    "点击分组可筛选你有权查看的渠道。": "Wybierz grupę, aby filtrować widoczne dla Ciebie kanały.",
+    "指派": "Przypisz",
+    "指派归属人": "Przypisz właściciela"
   }
 }

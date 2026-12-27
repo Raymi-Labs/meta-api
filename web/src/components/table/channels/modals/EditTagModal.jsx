@@ -26,6 +26,7 @@ import TagQuotaSection from './editor/TagQuotaSection';
 import TagModelSection from './editor/TagModelSection';
 import TagAdvancedSection from './editor/TagAdvancedSection';
 import TagGroupsSection from './editor/TagGroupsSection';
+import { useChannelGroupCatalog } from '../../../../hooks/channels/useChannelGroupCatalog';
 import {
   API,
   showError,
@@ -66,7 +67,10 @@ const EditTagModal = (props) => {
   const [loading, setLoading] = useState(false);
   const [originModelOptions, setOriginModelOptions] = useState([]);
   const [modelOptions, setModelOptions] = useState([]);
-  const [groupOptions, setGroupOptions] = useState([]);
+  const groupCatalog = useChannelGroupCatalog({
+    shared: props.groupCatalog,
+    enabled: visible,
+  });
   const [customModel, setCustomModel] = useState('');
   const [modelSearchValue, setModelSearchValue] = useState('');
   const originInputs = {
@@ -229,23 +233,6 @@ const EditTagModal = (props) => {
     }
   };
 
-  const fetchGroups = async () => {
-    try {
-      let res = await API.get(`/api/group/`);
-      if (res === undefined) {
-        return;
-      }
-      setGroupOptions(
-        res.data.data.map((group) => ({
-          label: group,
-          value: group,
-        })),
-      );
-    } catch (error) {
-      showError(error.message);
-    }
-  };
-
   const handleSave = async (values) => {
     setLoading(true);
     const formVals = values || formApiRef.current?.getValues() || {};
@@ -269,8 +256,8 @@ const EditTagModal = (props) => {
     ) {
       data.base_url = String(formVals.base_url).trim().replace(/\/+$/, '');
     }
-    if (formVals.groups && formVals.groups.length > 0) {
-      data.groups = formVals.groups.join(',');
+    if (inputs.groups?.length) {
+      data.groups = inputs.groups.join(',');
     }
     if (formVals.models && formVals.models.length > 0) {
       data.models = formVals.models.join(',');
@@ -554,7 +541,6 @@ const EditTagModal = (props) => {
     };
 
     fetchModels().then();
-    fetchGroups().then();
     fetchTagModels().then();
     fetchQuotaPolicy().then();
     fetchQuotaUsage().then();
@@ -737,7 +723,8 @@ const EditTagModal = (props) => {
 
               <TagGroupsSection
                 {...{
-                  groupOptions,
+                  catalog: groupCatalog,
+                  selected: inputs.groups,
                   handleInputChange,
                   t,
                   groupsSettingsOpen: tagSectionsOpen.groups,

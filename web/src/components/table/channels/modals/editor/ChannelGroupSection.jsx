@@ -17,65 +17,98 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React from 'react';
-import { Card, Form, Select, Space } from '@douyinfe/semi-ui';
+import React, { useState } from 'react';
+import { Button, Card, Form, Select, Tag } from '@douyinfe/semi-ui';
 import { IconUser } from '@douyinfe/semi-icons';
-import { renderGroupOption, selectFilter } from '../../../../../helpers';
-import { resolveTokenGroupVendor } from '../../../tokens/tokenGroupUtils';
+import { selectFilter } from '../../../../../helpers';
+import { normalizeChannelGroups } from '../channelFormUtils';
 
-export default function ChannelGroupSection({
-  groupVendor,
-  groupVendorOptions,
+export function ChannelGroupPicker({
+  catalog,
+  selected,
   handleInputChange,
-  renderGroupOption,
-  resolveTokenGroupVendor,
-  selectFilter,
-  selectedGroupValues,
-  setGroupVendor,
+  placeholder,
   t,
-  visibleGroupOptions,
-  visibleSelectedGroupValues,
 }) {
+  const [vendor, setVendor] = useState('');
+  const { options, vendorOptions, byVendor, loading, error, reload } = catalog;
+  const filter = byVendor.get(vendor);
+  const values = normalizeChannelGroups(selected);
+  const visible = new Set((filter || options).map((option) => option.value));
+  // A vendor is just a view. Keep selections outside it, including old
+  // groups that have since been removed from system settings.
+  const hidden = values.filter((name) => !visible.has(name));
+
+  return (
+    <Form.Slot label={t('分组')}>
+      <div className='channel-editor-group-picker flex flex-col gap-2 w-full'>
+        {error && (
+          <Button type='warning' onClick={reload}>
+            {t('加载失败，请重试')}
+          </Button>
+        )}
+        <Select
+          value={filter ? vendor : undefined}
+          placeholder={t('全部厂商')}
+          optionList={vendorOptions}
+          filter={selectFilter}
+          onChange={setVendor}
+          showClear
+          style={{ width: '100%' }}
+        />
+        <Select
+          value={values.filter((name) => visible.has(name))}
+          placeholder={placeholder || t('请选择分组')}
+          multiple
+          loading={loading}
+          allowAdditions={!filter}
+          additionLabel={t('请在系统设置页面编辑分组倍率以添加新的分组：')}
+          optionList={filter || options}
+          filter={selectFilter}
+          onChange={(next) => {
+            const keep = values.filter(
+              (name) => !visible.has(name) || next.includes(name),
+            );
+            handleInputChange(
+              'groups',
+              normalizeChannelGroups([...keep, ...next]),
+            );
+          }}
+          style={{ width: '100%' }}
+        />
+        {hidden.length > 0 && (
+          <div className='flex flex-wrap gap-1'>
+            {hidden.map((name) => (
+              <Tag
+                key={name}
+                closable
+                onClose={() =>
+                  handleInputChange(
+                    'groups',
+                    values.filter((value) => value !== name),
+                  )
+                }
+              >
+                {name}
+              </Tag>
+            ))}
+          </div>
+        )}
+      </div>
+    </Form.Slot>
+  );
+}
+
+export default function ChannelGroupSection(props) {
   return (
     <Card className='channel-editor-card channel-editor-group-section mb-6'>
       <div className='channel-editor-section-head'>
         <span className='channel-editor-section-icon'>
           <IconUser size={16} />
         </span>
-        <span className='text-lg font-medium'>{t('分组与路由')}</span>
+        <span className='text-lg font-medium'>{props.t('分组与路由')}</span>
       </div>
-      <Form.Slot label={t('分组')}>
-        <Space vertical align='start' spacing='tight' style={{ width: '100%' }}>
-          <Select
-            value={groupVendor}
-            placeholder={t('先选择供应商')}
-            optionList={groupVendorOptions}
-            filter={selectFilter}
-            onChange={setGroupVendor}
-            style={{ width: '100%' }}
-          />
-          <Select
-            value={visibleSelectedGroupValues}
-            placeholder={
-              groupVendor ? t('请选择该供应商下的分组') : t('先选择供应商')
-            }
-            multiple
-            disabled={!groupVendor}
-            allowAdditions
-            additionLabel={t('请在系统设置页面编辑分组倍率以添加新的分组：')}
-            optionList={visibleGroupOptions}
-            filter={selectFilter}
-            renderOptionItem={renderGroupOption}
-            onChange={(value) => {
-              const hiddenGroups = selectedGroupValues.filter(
-                (group) => resolveTokenGroupVendor(group) !== groupVendor,
-              );
-              handleInputChange('groups', [...hiddenGroups, ...value]);
-            }}
-            style={{ width: '100%' }}
-          />
-        </Space>
-      </Form.Slot>
+      <ChannelGroupPicker {...props} />
     </Card>
   );
 }

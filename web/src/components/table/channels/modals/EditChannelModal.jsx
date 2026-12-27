@@ -79,7 +79,6 @@ import {
 import {
   getChannelModels,
   getModelCategories,
-  renderGroupOption,
   selectFilter,
 } from '../../../../helpers';
 import { normalizeVMCapacitySettings } from '../../../../helpers/channelCapacity';
@@ -98,12 +97,7 @@ import ChannelKeyDisplay from '../../../common/ui/ChannelKeyDisplay';
 import { useSecureVerification } from '../../../../hooks/common/useSecureVerification';
 import { parseChannelConnectionString } from '../../../../helpers/token';
 import { createApiCalls } from '../../../../services/secureVerification';
-import {
-  buildTokenGroupVendorOptions,
-  filterTokenGroupsByVendor,
-  resolveTokenGroupVendor,
-  sortTokenGroupOptions,
-} from '../../tokens/tokenGroupUtils';
+import { useChannelGroupCatalog } from '../../../../hooks/channels/useChannelGroupCatalog';
 import {
   collectInvalidStatusCodeEntries,
   collectNewDisallowedStatusCodeRedirects,
@@ -210,8 +204,10 @@ const EditChannelModal = (props) => {
   const [inputs, setInputs] = useState(originInputs);
   const [originModelOptions, setOriginModelOptions] = useState([]);
   const [modelOptions, setModelOptions] = useState([]);
-  const [groupOptions, setGroupOptions] = useState([]);
-  const [groupVendor, setGroupVendor] = useState('');
+  const groupCatalog = useChannelGroupCatalog({
+    shared: props.groupCatalog,
+    enabled: props.visible,
+  });
   const [basicModels, setBasicModels] = useState([]);
   const [fullModels, setFullModels] = useState([]);
   const [modelGroups, setModelGroups] = useState([]);
@@ -260,38 +256,6 @@ const EditChannelModal = (props) => {
   const [useManualInput, setUseManualInput] = useState(false); // 是否使用手动输入模式
   const [keyMode, setKeyMode] = useState('append'); // 密钥模式：replace（覆盖）或 append（追加）
 
-  const orderedGroupOptions = useMemo(() => {
-    return sortTokenGroupOptions(groupOptions);
-  }, [groupOptions]);
-
-  const groupVendorOptions = useMemo(
-    () => buildTokenGroupVendorOptions(orderedGroupOptions, t('多厂商通用')),
-    [orderedGroupOptions, t],
-  );
-
-  const selectedGroupValues = useMemo(() => {
-    if (Array.isArray(inputs.groups)) return inputs.groups;
-    if (typeof inputs.groups === 'string') {
-      return inputs.groups
-        .split(',')
-        .map((group) => group.trim())
-        .filter(Boolean);
-    }
-    return [];
-  }, [inputs.groups]);
-
-  const visibleGroupOptions = useMemo(
-    () => filterTokenGroupsByVendor(orderedGroupOptions, groupVendor),
-    [orderedGroupOptions, groupVendor],
-  );
-
-  const visibleSelectedGroupValues = useMemo(
-    () =>
-      selectedGroupValues.filter(
-        (group) => resolveTokenGroupVendor(group) === groupVendor,
-      ),
-    [selectedGroupValues, groupVendor],
-  );
   const [isEnterpriseAccount, setIsEnterpriseAccount] = useState(false); // 是否为企业账户
   const [doubaoApiEditUnlocked, setDoubaoApiEditUnlocked] = useState(false); // 豆包渠道自定义 API 地址隐藏入口
   const redirectModelList = useMemo(() => {
@@ -694,7 +658,6 @@ const EditChannelModal = (props) => {
       setBasicModels,
       setBatch,
       setChannelSettings,
-      setGroupVendor,
       setInputs,
       setMappingOpen,
       setAdvancedSettingsOpen,
@@ -815,41 +778,6 @@ const EditChannelModal = (props) => {
     }
   };
 
-  const fetchGroups = async () => {
-    try {
-      let res = await API.get(`/api/group/`);
-      if (res === undefined) {
-        return;
-      }
-      setGroupOptions(
-        res.data.data.map((group) => ({
-          label: group,
-          value: group,
-        })),
-      );
-    } catch (error) {
-      showError(error.message);
-    }
-  };
-
-  useEffect(() => {
-    if (groupVendorOptions.length === 0) {
-      setGroupVendor('');
-      return;
-    }
-
-    if (groupVendorOptions.some((option) => option.value === groupVendor)) {
-      return;
-    }
-
-    const firstSelectedVendor = selectedGroupValues
-      .map((group) => resolveTokenGroupVendor(group))
-      .find((vendor) =>
-        groupVendorOptions.some((option) => option.value === vendor),
-      );
-    setGroupVendor(firstSelectedVendor || groupVendorOptions[0].value);
-  }, [groupVendor, groupVendorOptions, selectedGroupValues]);
-
   const fetchModelGroups = async () => {
     try {
       const res = await API.get('/api/prefill_group?type=model');
@@ -968,9 +896,7 @@ const EditChannelModal = (props) => {
 
   useEffect(() => {
     fetchModels().then();
-    fetchGroups().then();
     if (!isEdit) {
-      setGroupVendor('');
       setInputs(originInputs);
       if (formApiRef.current) {
         formApiRef.current.setValues(originInputs);
@@ -1005,7 +931,6 @@ const EditChannelModal = (props) => {
         setAdvancedSettingsOpen(false);
         setQuotaSettingsOpen(false);
         setChannelExtraSettingsOpen(false);
-        setGroupVendor('');
         try {
           navigator?.clipboard
             ?.readText?.()
@@ -1733,19 +1658,11 @@ const EditChannelModal = (props) => {
                   ref={(el) => (formSectionRefs.current.advancedSettings = el)}
                 >
                   <ChannelGroupSection
-                    {...{
-                      groupVendor,
-                      groupVendorOptions,
-                      handleInputChange,
-                      renderGroupOption,
-                      resolveTokenGroupVendor,
-                      selectFilter,
-                      selectedGroupValues,
-                      setGroupVendor,
-                      t,
-                      visibleGroupOptions,
-                      visibleSelectedGroupValues,
-                    }}
+                    key={channelId}
+                    catalog={groupCatalog}
+                    selected={inputs.groups}
+                    handleInputChange={handleInputChange}
+                    t={t}
                   />
                   <ChannelAdvancedSection
                     {...{

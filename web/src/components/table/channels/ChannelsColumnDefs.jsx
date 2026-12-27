@@ -541,6 +541,8 @@ export const getChannelsColumns = ({
   t,
   COLUMN_KEYS,
   canReadAll = true,
+  canManageAll = false,
+  openOwnerAssignment,
   canTestChannel = () => false,
   canManageChannel = () => false,
   updateChannelBalance,
@@ -724,17 +726,27 @@ export const getChannelsColumns = ({
               if (record.children !== undefined) {
                 return null;
               }
-              if (record.created_by > 0) {
-                return (
-                  <Tag color='blue' type='light' shape='circle'>
-                    {text || `#${record.created_by}`}
-                  </Tag>
-                );
-              }
               return (
-                <Typography.Text type='tertiary' size='small'>
-                  {t('未指派')}
-                </Typography.Text>
+                <Space wrap spacing={4}>
+                  {record.created_by > 0 ? (
+                    <Tag color='blue' type='light' shape='circle'>
+                      {text || `#${record.created_by}`}
+                    </Tag>
+                  ) : (
+                    <Typography.Text type='tertiary' size='small'>
+                      {t('未指派')}
+                    </Typography.Text>
+                  )}
+                  {canManageAll && (
+                    <Button
+                      size='small'
+                      theme='borderless'
+                      onClick={() => openOwnerAssignment([record])}
+                    >
+                      {t('指派')}
+                    </Button>
+                  )}
+                </Space>
               );
             },
           },

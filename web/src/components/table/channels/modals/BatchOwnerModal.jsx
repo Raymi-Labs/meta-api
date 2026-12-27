@@ -21,15 +21,18 @@ import React from 'react';
 import { Modal, Select, Typography } from '@douyinfe/semi-ui';
 
 const BatchOwnerModal = ({
-  showBatchSetOwner,
-  setShowBatchSetOwner,
+  ownerTargets,
+  setOwnerTargets,
+  assigningOwner,
+  canManageAll,
   batchSetChannelOwner,
   batchSetOwnerValue,
   setBatchSetOwnerValue,
   ownerOptions,
-  selectedChannels,
   t,
 }) => {
+  if (!canManageAll || !ownerTargets.length) return null;
+  const single = ownerTargets.length === 1 ? ownerTargets[0] : null;
   const optionList = [
     {
       label: t('未指派（仅全站管理员可见）'),
@@ -48,13 +51,14 @@ const BatchOwnerModal = ({
 
   return (
     <Modal
-      title={t('批量指派归属人')}
-      visible={showBatchSetOwner}
+      title={single ? t('指派归属人') : t('批量指派归属人')}
+      visible
+      confirmLoading={assigningOwner}
       onOk={batchSetChannelOwner}
       okButtonProps={{
-        disabled: batchSetOwnerValue == null || selectedChannels.length === 0,
+        disabled: batchSetOwnerValue == null || assigningOwner,
       }}
-      onCancel={() => setShowBatchSetOwner(false)}
+      onCancel={() => !assigningOwner && setOwnerTargets([])}
       maskClosable={false}
       centered={true}
       size='small'
@@ -68,6 +72,7 @@ const BatchOwnerModal = ({
       <Select
         style={{ width: '100%' }}
         filter
+        disabled={assigningOwner}
         placeholder={t('请选择归属人')}
         value={batchSetOwnerValue}
         optionList={optionList}
@@ -75,10 +80,12 @@ const BatchOwnerModal = ({
       />
       <div className='mt-4'>
         <Typography.Text type='secondary'>
-          {t('已选择 ${count} 个渠道').replace(
-            '${count}',
-            selectedChannels.length,
-          )}
+          {single
+            ? `#${single.id} · ${single.name}`
+            : t('已选择 ${count} 个渠道').replace(
+                '${count}',
+                ownerTargets.length,
+              )}
         </Typography.Text>
       </div>
     </Modal>
