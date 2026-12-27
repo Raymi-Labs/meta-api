@@ -18,8 +18,22 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React from 'react';
-import { Button, Space, Typography, Form, Col, Row } from '@douyinfe/semi-ui';
+import {
+  Button,
+  DatePicker,
+  Space,
+  Typography,
+  Form,
+  Col,
+  Row,
+  withField,
+} from '@douyinfe/semi-ui';
 import { IconCreditCard } from '@douyinfe/semi-icons';
+
+// Keep -1 in the form and API. Passing it to DatePicker selects the Unix epoch.
+const ExpiryField = withField(function ExpiryPicker({ value, ...props }) {
+  return <DatePicker {...props} value={value === -1 ? null : value} />;
+});
 
 export default function TokenQuotaExpirySection({
   quotaSectionRef,
@@ -84,11 +98,16 @@ export default function TokenQuotaExpirySection({
           {!isSellableToken && (
             <>
               <Col xs={24} sm={24} md={24} lg={10} xl={10}>
-                <Form.DatePicker
+                <ExpiryField
                   field='expired_time'
                   label={t('过期时间')}
                   type='dateTime'
-                  placeholder={t('请选择过期时间')}
+                  dropdownClassName='token-editor__expiry-popup'
+                  placeholder={
+                    values.expired_time === -1
+                      ? t('永不过期')
+                      : t('请选择过期时间')
+                  }
                   rules={[
                     {
                       required: true,

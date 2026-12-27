@@ -147,3 +147,266 @@ test('token creation and group selection', () =>
       'Token creation, picker, sessions and edit restrictions passed',
     );
   }));
+
+async function waitForDialog(page, root) {
+  await page.waitForSelector(root + ' .token-group-multi', { visible: true });
+  await page.$eval(root, async (dialog) => {
+    // SideSheet slides in. Wait for its transition, ignoring looping spinners.
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+    await Promise.allSettled(
+      dialog
+        .getAnimations({ subtree: true })
+        .filter((a) => a.effect.getTiming().iterations !== Infinity)
+        .map((a) => a.finished),
+    );
+  });
+}
+
+async function checkPicker(page, width, height, edit, columns) {
+  await page.setViewport({ width, height });
+  await openToken(page, edit ? 99 : undefined);
+  const root = edit ? '.token-edit-dialog' : '.token-create-dialog';
+  await waitForDialog(page, root);
+  const state = await page.$eval(root, (dialog) => {
+    const find = (sel) => dialog.querySelector(sel);
+    const rect = (sel) => find(sel).getBoundingClientRect().toJSON();
+    const list = find('.token-group-multi__model-list');
+    const controls = [
+      '.semi-modal, .semi-sidesheet-inner',
+      '.semi-modal-header, .semi-sidesheet-header',
+      '.semi-modal-close, .semi-sidesheet-close',
+      '.semi-modal-footer, .semi-sidesheet-footer',
+      '.token-editor__submit',
+    ];
+    const containers = [
+      '.semi-modal-body, .semi-sidesheet-body',
+      '.token-group-multi',
+      '.token-group-multi__shortcuts',
+      '.token-group-picker__list',
+    ];
+    return {
+      offscreen: controls.filter((selector) => {
+        const b = rect(selector);
+        return (
+          !b.width ||
+          !b.height ||
+          b.left < -1 ||
+          b.top < -1 ||
+          b.right > innerWidth + 1 ||
+          b.bottom > innerHeight + 1
+        );
+      }),
+      overflow: containers.filter((selector) => {
+        const el = find(selector);
+        return el.scrollWidth > el.clientWidth + 1;
+      }),
+      pageOverflow: document.documentElement.scrollWidth > innerWidth,
+      direction: getComputedStyle(list).flexDirection,
+      models: rect('.token-group-multi__models'),
+      groups: rect('.token-group-multi__groups'),
+      order: rect('.token-group-multi__order'),
+    };
+  });
+  const context = `${root} at ${width}×${height}`;
+  assert.deepEqual(state.offscreen, [], context);
+  assert.deepEqual(state.overflow, [], context);
+  assert.equal(state.pageOverflow, false, context);
+  assert.equal(state.direction, columns === 1 ? 'row' : 'column', context);
+  const { models, groups, order } = state;
+  assert.ok(groups.width >= 220, context);
+  assert.ok(
+    columns === 1
+      ? models.bottom <= groups.top + 1
+      : models.right <= groups.left + 1 &&
+          Math.abs(models.top - groups.top) < 1,
+    context,
+  );
+  assert.ok(
+    columns === 3
+      ? groups.right <= order.left + 1
+      : Math.max(groups.bottom, models.bottom) <= order.top + 1,
+    context,
+  );
+}
+
+test('token picker keeps the vendor list and grid in sync across breakpoints', () =>
+  withTokenFixture(async (page) => {
+    await page.waitForSelector(choice('default'));
+    await page.evaluate(() => window.qa.language('de'));
+    for (const edit of [false, true]) {
+      await checkPicker(page, 320, 568, edit, 1);
+      await checkPicker(page, 360, 800, edit, 1);
+      await checkPicker(page, 568, 320, edit, 1);
+      await checkPicker(page, 599, 375, edit, 1);
+      await checkPicker(page, 600, 375, edit, 2);
+      await checkPicker(page, 667, 375, edit, 2);
+      await checkPicker(page, 820, 900, edit, 2);
+      await checkPicker(page, 1440, 960, edit, edit ? 2 : 3);
+    }
+    // Exercise actual container constraints independently of viewport width.
+    const narrow = await page.addStyleTag({
+      content: '.token-group-multi-wrap { max-width: 500px }',
+    });
+    await checkPicker(page, 1440, 960, false, 1);
+    await narrow.evaluate((el) => el.remove());
+    // Prevent even nested @container rules from matching, as in older WebViews.
+    await page.addStyleTag({
+      content: '.token-group-multi-wrap { container-type: normal !important }',
+    });
+    for (const edit of [false, true]) {
+      await checkPicker(page, 360, 800, edit, 1);
+      await checkPicker(page, 568, 320, edit, 1);
+      await checkPicker(page, 667, 375, edit, 2);
+      await checkPicker(page, 1440, 960, edit, edit ? 2 : 3);
+    }
+  }));
+
+test('touch search, retry, ordering and expiry survive rotation and save', () =>
+  withTokenFixture(async (page) => {
+    const rotate = (width, height) =>
+      page.setViewport({ width, height, isMobile: true, hasTouch: true });
+    await rotate(320, 568);
+    await page.waitForSelector('.token-group-multi__vendor-button');
+    await page.evaluate(() => {
+      window.qa.failCatalog = true;
+      window.qa.switch(902);
+    });
+    const expectVisibleResult = async (selector) => {
+      const el = await page.waitForSelector(
+        '.token-group-multi__model-list ' + selector,
+        { visible: true },
+      );
+      assert.ok(
+        await el.evaluate((target) => {
+          const list = target
+            .closest('.token-group-multi__model-list')
+            .getBoundingClientRect();
+          const b = target.getBoundingClientRect();
+          return (
+            b.left >= list.left &&
+            b.right <= list.right + 1 &&
+            target.contains(
+              document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2),
+            )
+          );
+        }),
+        selector,
+      );
+      return el;
+    };
+    await (await expectVisibleResult('[role="alert"] button')).tap();
+    await page.waitForSelector('.token-group-multi__vendor-button');
+    await page.type('#name', 'mobile');
+    const expand = '.token-group-picker__expand';
+    await page.tap(expand);
+    await page.waitForSelector(expand + '[aria-expanded="true"]');
+    assert.ok(
+      await page.$eval(
+        '.token-group-picker__description:not(.is-clamped)',
+        (el) => el.scrollHeight <= el.clientHeight + 1,
+      ),
+    );
+    await page.tap(expand);
+    assert.equal(await page.$eval(choice('free'), (el) => el.checked), false);
+    const search = page.locator('[aria-label="搜索厂商或模型"]');
+    await search.fill('missing');
+    await expectVisibleResult('p');
+    await search.fill('long-model-id');
+    await (
+      await expectVisibleResult('.token-group-multi__vendor-button')
+    ).tap();
+    await page.waitForSelector(choice('unknown'));
+    assert.ok(
+      await page.$eval(
+        '.token-group-multi',
+        (e) => e.scrollWidth === e.clientWidth,
+      ),
+    );
+    await search.fill('model-a');
+    await (
+      await expectVisibleResult('.token-group-multi__vendor-button')
+    ).tap();
+    await page.tap(choice('default'));
+    await page.tap(choice('vip'));
+    await page.tap('[aria-label="上移 vip"]');
+    await page.tap('.token-editor__section:first-of-type summary');
+    const date = '[x-field-id="expired_time"] input';
+    await rotate(568, 320);
+    await page.tap(date);
+    const popup = await page.waitForSelector(
+      '.semi-popover-wrapper-show .token-editor__expiry-popup',
+      { visible: true },
+    );
+    assert.ok(
+      await popup.evaluate(async (el) => {
+        const wrapper = el.closest('.semi-popover-wrapper');
+        await Promise.allSettled(
+          wrapper.getAnimations().map((a) => a.finished),
+        );
+        el.scrollTop = el.scrollHeight;
+        const rect = el.getBoundingClientRect();
+        const time = el.querySelector('.semi-datepicker-switch-time');
+        return (
+          rect.top >= 0 &&
+          rect.bottom <= innerHeight &&
+          time.getBoundingClientRect().bottom <= rect.bottom + 1 &&
+          el.innerText.includes(String(new Date().getFullYear()))
+        );
+      }),
+    );
+    // Dismiss the calendar outside its bounds without hitting a date.
+    const box = await popup.boundingBox();
+    await page.touchscreen.tap(box.x + box.width + 40, box.y + 20);
+    await page.waitForSelector('.token-editor__expiry-popup', {
+      hidden: true,
+      timeout: 3000,
+    });
+    await rotate(320, 568);
+    const shortcut = async (text) => {
+      const button = await page.waitForFunction(
+        (label) =>
+          [...document.querySelectorAll('.token-editor__section button')].find(
+            (b) => b.textContent === label,
+          ),
+        {},
+        text,
+      );
+      await button.asElement().tap();
+    };
+    await shortcut('一天');
+    await page.waitForFunction(
+      (date) => !!document.querySelector(date).value,
+      {},
+      date,
+    );
+    await shortcut('永不过期');
+    await page.waitForFunction(
+      (date) => !document.querySelector(date).value,
+      {},
+      date,
+    );
+    await page.tap('.token-editor__submit:not(:disabled)');
+    await page.waitForFunction(() => window.qa.writes.length);
+    const [saved] = await page.evaluate(() => window.qa.writes);
+    assert.equal(saved.name, 'mobile');
+    assert.equal(saved.expired_time, -1);
+    assert.equal(saved.group, 'vip');
+    assert.deepEqual(JSON.parse(saved.routing_config).groups, [
+      'vip',
+      'default',
+    ]);
+    await page.waitForSelector('#name', { hidden: true });
+    await openToken(page, 99);
+    await waitForDialog(page, '.token-edit-dialog');
+    await page.tap('.token-editor__section:first-of-type summary');
+    await shortcut('一天');
+    await page.waitForFunction(
+      (date) => Date.parse(document.querySelector(date).value) > Date.now(),
+      { timeout: 3000 },
+      date,
+    );
+    const nextDay = await page.$eval(date, (el) => Date.parse(el.value) / 1000);
+    assert.equal((await saveToken(page)).expired_time, nextDay);
+  }));

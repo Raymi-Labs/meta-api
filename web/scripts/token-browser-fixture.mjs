@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { initReactI18next } from 'react-i18next';
 import i18n from 'i18next';
+import de from '/src/i18n/locales/de.json';
 import { API } from '/src/helpers/apiCore';
 import { UserContext } from '/src/context/User';
 import { StatusContext } from '/src/context/Status';
@@ -16,8 +17,9 @@ import '/src/index.css';
 localStorage.setItem('user', JSON.stringify({ id: 901, role: 100 }));
 i18n
   .use(initReactI18next)
-  .init({ lng: 'zh', resources: { zh: { translation: {} } } });
+  .init({ lng: 'zh', resources: { zh: { translation: {} }, de } });
 const qa = (window.qa = {
+  language: (lng) => i18n.changeLanguage(lng),
   writes: [],
   tests: [],
   user: 901,
@@ -37,6 +39,7 @@ const response = (data) => ({ data: { success: true, data } });
 const models = [
   { name: 'model-a', groups: ['default', 'vip'], vendor: 'Alpha' },
   { name: 'model-b', groups: ['vip'], vendor: 'Beta' },
+  { name: 'long-model-id', groups: ['unknown'], vendor: 'LongVendor'.repeat(8) },
 ];
 const groups = {
   default: { ratio: 1, desc: 'primary' },
@@ -78,6 +81,10 @@ API.get = async (url, { params = {} } = {}) => {
       ],
     });
   if (url === '/api/token/models') {
+    if (qa.failCatalog && params.routing_config) {
+      qa.failCatalog = false;
+      return { data: { success: false } };
+    }
     const allowed =
       JSON.parse(params.routing_config || '{}').groups ||
       (params.group ? [params.group] : ['default', 'vip']);

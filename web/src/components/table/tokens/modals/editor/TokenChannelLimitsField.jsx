@@ -49,14 +49,15 @@ export default function TokenChannelLimitsField({
     <Col span={24}>
       <Form.Slot
         label={
-          <div className='flex w-full items-center justify-between gap-3'>
+          <div className='flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1'>
             <span>{t('渠道限制列表')}</span>
-            <div className='flex items-center gap-2'>
+            <div className='flex min-w-0 items-center gap-2'>
               <Text className='text-xs text-[var(--semi-color-text-2)]'>
                 {t('标签聚合显示')}
               </Text>
               <Switch
                 size='small'
+                className='shrink-0'
                 checked={channelLimitTagMode}
                 onChange={updateChannelLimitTagMode}
               />

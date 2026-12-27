@@ -1,16 +1,20 @@
-.token-create-dialog {
-  max-width: calc(100vw - 32px);
+.token-create-dialog .semi-modal {
+  max-width: calc(100% - 32px);
 }
 .token-create-dialog .semi-modal-content {
   height: auto;
+  max-height: calc(100vh - 32px);
   max-height: calc(100dvh - 32px);
 }
 .token-create-dialog .semi-modal-body {
   height: auto;
   min-height: 0;
   flex: 0 1 auto;
+  max-height: calc(100vh - 180px);
   max-height: calc(100dvh - 180px);
+  overflow-x: hidden;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 .token-create-dialog .token-editor__name .semi-form-field {
   padding: 12px 14px;
@@ -67,6 +71,11 @@
 }
 .token-editor {
   color: var(--semi-color-text-0);
+}
+.token-editor__expiry-popup {
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
 }
 .token-editor__section {
   border: 1px solid var(--semi-color-border);
@@ -135,6 +144,8 @@
 }
 .token-group-picker button:focus-visible,
 .token-group-picker input:focus-visible,
+.token-group-multi button:focus-visible,
+.token-group-multi input:focus-visible,
 .token-editor summary:focus-visible {
   outline: 2px solid var(--semi-color-primary);
   outline-offset: -2px;
@@ -146,13 +157,19 @@
   overflow-wrap: anywhere;
 }
 .token-group-picker__vendors button[aria-pressed='true'],
-.token-group-picker .is-selected {
+.token-group-picker .is-selected,
+.token-group-multi .is-selected {
   background: var(--semi-color-primary-light-default);
+}
+.token-group-multi .is-selected .token-group-picker__price-label,
+.token-group-multi .is-selected .token-group-multi__order-badge {
+  background: var(--semi-color-bg-0);
 }
 .token-group-picker__main {
   min-width: 0;
 }
 .token-group-picker__search {
+  box-sizing: border-box;
   width: calc(100% - 24px);
   margin: 12px;
   padding: 8px 12px;
@@ -194,7 +211,8 @@
   gap: 6px;
   margin-top: 6px;
 }
-.token-group-picker .token-model-copy-list button {
+.token-group-picker .token-model-copy-list button,
+.token-group-multi .token-model-copy-list button {
   border: 1px solid var(--semi-color-border);
   border-radius: 5px;
   padding: 4px 8px;
@@ -244,20 +262,21 @@
 }
 .token-group-picker__description {
   display: block;
-  margin-top: 4px;
+  overflow-wrap: anywhere;
   font-size: 12px;
   line-height: 1.6;
   color: var(--semi-color-text-2);
   white-space: pre-wrap;
 }
 .token-group-picker__description-wrap {
-  grid-column: 1;
+  grid-column: 1 / -1;
   min-width: 0;
-  margin: -6px 0 0 24px;
+  margin-left: 24px;
 }
 .token-group-picker__description-wrap .token-group-picker__expand {
-  margin-left: 0;
-  padding: 4px 0 0;
+  padding: 6px 0;
+  font-size: 12px;
+  color: var(--semi-color-primary);
 }
 .token-group-picker__description.is-clamped {
   display: -webkit-box;
@@ -271,20 +290,21 @@
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-.token-group-picker .token-group-picker__star {
-  font-size: 22px;
+.token-group-picker .token-group-picker__star,
+.token-group-multi .token-group-picker__star {
+  font-size: 20px;
+  line-height: 1;
   color: var(--semi-color-text-2);
   padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
 }
-.token-group-picker__star[aria-pressed='true'] {
+.token-group-picker__star[aria-pressed='true'],
+.token-group-multi .token-group-picker__star[aria-pressed='true'] {
   color: var(--semi-color-primary);
-}
-.token-group-picker .token-group-picker__expand {
-  grid-column: 1;
-  justify-self: start;
-  font-size: 12px;
-  color: var(--semi-color-primary);
-  margin-left: 24px;
 }
 .token-group-picker__selection {
   display: flex;
@@ -304,10 +324,6 @@
   font-size: 12px;
 }
 @media (max-width: 767px) {
-  .token-create-dialog {
-    max-width: calc(100vw - 16px);
-    margin: 8px auto;
-  }
   .token-group-picker {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -322,17 +338,15 @@
     flex-shrink: 0;
   }
   .token-group-picker__row {
-    grid-template-columns: minmax(0, 1fr) 64px 28px;
+    grid-template-columns: minmax(0, 1fr) 60px 30px;
     gap: 6px;
     padding: 10px;
   }
-  .token-editor__section > summary {
-    padding: 12px 8px;
-  }
 }
+/* Start stacked so WebViews without container queries keep the picker usable. */
 .token-group-multi {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr) 260px;
+  grid-template-columns: minmax(0, 1fr);
   border: 1px solid var(--semi-color-border);
   border-radius: 8px;
   overflow: hidden;
@@ -353,32 +367,59 @@
   flex-direction: column;
   gap: 8px;
   padding: 10px;
-  border-right: 1px solid var(--semi-color-border);
+  border-right: 0;
+  border-bottom: 1px solid var(--semi-color-border);
   min-width: 0;
 }
+.token-group-multi__models .token-group-picker__search {
+  width: 100%;
+  margin: 0;
+}
+/* Keep search results and retry actions in view even when the shortcuts
+   fill the entire width. Only the list of vendors scrolls. */
+.token-group-multi__shortcuts,
 .token-group-multi__model-list {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-height: 400px;
-  overflow-y: auto;
+  gap: 6px;
 }
-.token-group-multi__model-list > button,
-.token-group-multi__section > button {
+.token-group-multi__model-list {
+  overflow: auto;
+  max-height: 320px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+.token-group-multi__model-list:empty {
+  display: none;
+}
+.token-group-multi__model-list > p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--semi-color-text-2);
+}
+.token-group-multi__shortcuts > button,
+.token-group-multi__model-list > button {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 100%;
   padding: 6px 8px;
+  border: 1px solid var(--semi-color-border);
   border-radius: 6px;
+  background: var(--semi-color-bg-0);
   text-align: left;
 }
-.token-group-multi__model-list button[aria-pressed='true'] {
+.token-group-multi__shortcuts > button {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: center;
+  overflow-wrap: anywhere;
+}
+.token-group-multi__models button:hover {
+  background: var(--semi-color-fill-0);
+}
+.token-group-multi__models button[aria-pressed='true'] {
+  border-color: var(--semi-color-primary);
   background: var(--semi-color-primary-light-default);
   color: var(--semi-color-primary);
-}
-.token-group-multi__model-list button:hover {
-  background: var(--semi-color-fill-0);
 }
 .token-group-multi__model-name {
   flex: 1;
@@ -391,10 +432,14 @@
 .token-group-multi__count {
   font-size: 12px;
   color: var(--semi-color-text-2);
+  flex-shrink: 0;
 }
 .token-group-multi__model-list > .token-group-multi__vendor-button {
+  flex: 0 0 auto;
+  max-width: min(220px, 100%);
   flex-direction: column;
   align-items: stretch;
+  justify-content: center;
   gap: 2px;
 }
 .token-group-multi__vendor-row {
@@ -412,6 +457,10 @@
 .token-group-multi__groups {
   min-width: 0;
 }
+.token-group-multi__filter-note,
+.token-group-multi__hint {
+  overflow-wrap: anywhere;
+}
 .token-group-multi__filter-note {
   margin: 0 12px 6px;
   font-size: 12px;
@@ -422,7 +471,8 @@
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  border-left: 1px solid var(--semi-color-border);
+  border-left: 0;
+  border-top: 1px solid var(--semi-color-border);
   background: var(--semi-color-fill-0);
   min-width: 0;
 }
@@ -430,6 +480,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .token-group-multi__link {
@@ -455,6 +506,7 @@
 }
 .token-group-multi__index {
   width: 18px;
+  flex-shrink: 0;
   text-align: center;
   font-size: 12px;
   color: var(--semi-color-text-2);
@@ -474,6 +526,7 @@
 .token-group-multi__order-actions {
   display: flex;
   gap: 2px;
+  flex-shrink: 0;
 }
 .token-group-multi__order-actions button {
   width: 24px;
@@ -515,27 +568,167 @@
 .token-group-multi-wrap {
   container-type: inline-size;
 }
-/* Layout follows the picker's own width: the edit dialog is narrower than
-   the create dialog, and phones are narrower still. */
-@container (max-width: 860px) {
+/* The viewport rules work on their own. Container queries can only
+   reduce the column count when the available space is smaller. */
+@media (min-width: 600px) {
   .token-group-multi {
     grid-template-columns: 170px minmax(0, 1fr);
   }
+  .token-group-multi__models {
+    border-right: 1px solid var(--semi-color-border);
+    border-bottom: 0;
+  }
+  .token-group-multi__shortcuts,
+  .token-group-multi__model-list {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .token-group-multi__shortcuts > button {
+    justify-content: flex-start;
+  }
   .token-group-multi__order {
     grid-column: 1 / -1;
-    border-left: 0;
-    border-top: 1px solid var(--semi-color-border);
+  }
+}
+@media (min-width: 980px) {
+  .token-create-dialog .token-group-multi {
+    grid-template-columns: 200px minmax(0, 1fr) 260px;
+  }
+  .token-create-dialog .token-group-multi__order {
+    grid-column: auto;
+    border-left: 1px solid var(--semi-color-border);
+    border-top: 0;
+  }
+  @container (max-width: 860px) {
+    .token-create-dialog .token-group-multi {
+      grid-template-columns: 170px minmax(0, 1fr);
+    }
+    .token-create-dialog .token-group-multi__order {
+      grid-column: 1 / -1;
+      border-left: 0;
+      border-top: 1px solid var(--semi-color-border);
+    }
   }
 }
 @container (max-width: 520px) {
-  .token-group-multi {
+  .token-group-multi-wrap .token-group-multi {
     grid-template-columns: minmax(0, 1fr);
   }
   .token-group-multi__models {
     border-right: 0;
     border-bottom: 1px solid var(--semi-color-border);
   }
+  .token-group-multi__shortcuts,
   .token-group-multi__model-list {
-    max-height: 180px;
+    flex-direction: row;
+    gap: 6px;
+  }
+  .token-group-multi__shortcuts > button {
+    justify-content: center;
+  }
+}
+@media (max-width: 767px) {
+  .token-create-dialog .semi-modal {
+    max-width: calc(100% - 16px);
+    margin: 8px auto;
+  }
+  .token-create-dialog .semi-modal-content {
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+    padding: 0 12px;
+  }
+  .token-create-dialog .semi-modal-header {
+    margin: 14px 0 10px;
+  }
+  .token-edit-dialog .semi-sidesheet-header {
+    padding: 14px 12px 10px;
+  }
+  .token-edit-dialog .semi-sidesheet-title {
+    flex: 1 1 auto;
+  }
+  .token-create-dialog .semi-modal-title,
+  .token-edit-dialog .semi-sidesheet-title,
+  .token-create-dialog .semi-modal-title > .semi-space,
+  .token-edit-dialog .semi-sidesheet-title > .semi-space {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .token-create-dialog .semi-modal-header .semi-tag,
+  .token-edit-dialog .semi-sidesheet-header .semi-tag {
+    flex-shrink: 0;
+  }
+  .token-create-dialog .semi-modal-header h4,
+  .token-edit-dialog .semi-sidesheet-header h4 {
+    font-size: 17px;
+    line-height: 24px;
+  }
+  .token-edit-dialog .semi-sidesheet-footer {
+    padding: 12px;
+  }
+  .token-create-dialog .semi-modal-body {
+    max-height: calc(100vh - 132px);
+    max-height: calc(100dvh - 132px);
+  }
+  .token-create-dialog .semi-modal-footer {
+    margin: 10px 0 12px;
+  }
+  .token-create-dialog .token-editor {
+    padding: 4px 0;
+  }
+  .token-edit-dialog .token-editor {
+    padding: 8px 12px;
+  }
+  .token-create-dialog .token-editor__basic,
+  .token-edit-dialog .token-editor__basic {
+    border: 0;
+  }
+  .token-create-dialog .token-editor__basic .semi-card-body,
+  .token-edit-dialog .token-editor__basic .semi-card-body {
+    padding: 0 0 4px !important;
+  }
+  .token-create-dialog .token-editor__name .semi-form-field {
+    padding: 10px 12px;
+    margin-bottom: 10px;
+  }
+  .token-group-multi__groups .token-group-picker__search {
+    width: calc(100% - 20px);
+    margin: 10px;
+  }
+  .token-group-multi__filter-note {
+    margin: 0 10px 6px;
+  }
+  .token-group-picker__head {
+    padding: 0 46px 8px 10px;
+  }
+  .token-group-picker__list {
+    max-height: 280px;
+  }
+  .token-group-multi__order-actions {
+    gap: 4px;
+  }
+  .token-group-multi__order-actions button {
+    width: 30px;
+    height: 30px;
+  }
+  .token-editor__block {
+    margin: 0 8px 8px;
+    padding: 10px;
+  }
+  .token-editor__section > summary {
+    padding: 12px 10px;
+    gap: 8px;
+  }
+  .token-editor__section > summary > span {
+    text-align: right;
+    min-width: 0;
+  }
+}
+@media (max-height: 500px) {
+  .token-group-multi__model-list {
+    max-height: 200px;
+  }
+  .token-group-picker__list {
+    max-height: 200px;
   }
 }

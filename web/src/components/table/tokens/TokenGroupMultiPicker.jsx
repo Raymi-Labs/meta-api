@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   prioritizeTokenGroups,
@@ -38,6 +38,46 @@ import './tokenGroupPicker.css';
 
 const ALL = '';
 const FAVORITES = '__favorites__';
+
+function GroupDescription({ text }) {
+  const { t } = useTranslation();
+  const ref = useRef(null);
+  const [expanded, setExpanded] = useState(false);
+  const [overflow, setOverflow] = useState(false);
+  useEffect(() => {
+    if (expanded) return;
+    const el = ref.current;
+    const measure = () => setOverflow(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    if (!window.ResizeObserver) {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text, expanded]);
+  return (
+    <div className='token-group-picker__description-wrap'>
+      <span
+        ref={ref}
+        className={`token-group-picker__description${expanded ? '' : ' is-clamped'}`}
+      >
+        {text}
+      </span>
+      {(expanded || overflow) && (
+        <button
+          type='button'
+          className='token-group-picker__expand'
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? t('收起说明') : t('展开说明')}
+        </button>
+      )}
+    </div>
+  );
+}
 
 // Vendor-first group selection. The vendor column only filters the group list;
 // the ordered selection on the right is what the token stores. In single mode
@@ -168,7 +208,7 @@ export default function TokenGroupMultiPicker({
             value={vendorSearch}
             onChange={(event) => setVendorSearch(event.target.value)}
           />
-          <div className='token-group-multi__model-list'>
+          <div className='token-group-multi__shortcuts'>
             <button
               type='button'
               aria-pressed={vendorFilter === ALL}
@@ -183,6 +223,11 @@ export default function TokenGroupMultiPicker({
             >
               {`☆ ${t('我的收藏分组')}`}
             </button>
+          </div>
+          <div
+            className='token-group-multi__model-list'
+            key={vendorSearch.trim()}
+          >
             {catalogLoading ? (
               <p role='status'>{t('加载中...')}</p>
             ) : catalogError ? (
@@ -322,11 +367,7 @@ export default function TokenGroupMultiPicker({
                     >
                       {favorite ? '★' : '☆'}
                     </button>
-                    {description && (
-                      <span className='token-group-picker__description is-clamped'>
-                        {description}
-                      </span>
-                    )}
+                    {description && <GroupDescription text={description} />}
                   </div>
                 );
               })
@@ -353,9 +394,7 @@ export default function TokenGroupMultiPicker({
             )}
           </div>
           {!selected.length ? (
-            <p className='token-group-multi__empty'>
-              {multiple ? t('在中间勾选至少一个分组') : t('请选择令牌分组')}
-            </p>
+            <p className='token-group-multi__empty'>{t('请选择令牌分组')}</p>
           ) : (
             <ol className='token-group-multi__order-list'>
               {selected.map((name, index) => {
