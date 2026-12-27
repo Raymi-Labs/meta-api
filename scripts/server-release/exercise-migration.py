@@ -6,10 +6,12 @@ All resources have random names and are removed; no published ports or host data
 mounts are used. The real release entrypoint runs twice against schema clones.
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import runpy
 import secrets
 import shlex
 import subprocess
@@ -20,20 +22,79 @@ import uuid
 RELEASE = Path(__file__).resolve().parents[1] / "newapi-release"
 
 
+def schema_scope(sql):
+    """Read the same normalized SHOW CREATE hashes as the independent seed audit."""
+    import pitr_audit
+    rows = sql("SELECT TABLE_NAME,TABLE_TYPE FROM information_schema.TABLES "
+               "WHERE TABLE_SCHEMA='new-api' ORDER BY BINARY TABLE_NAME;").splitlines()
+    tables = []
+    for row in rows:
+        name, kind = row.split("\t")
+        if not re.fullmatch(r"[a-zA-Z0-9_]+", name) or kind != "BASE TABLE":
+            raise RuntimeError("unsupported schema fixture object")
+        tables.append(name)
+    # mysql --batch --raw preserves quotes, tabs and line breaks in SHOW CREATE.
+    marker = "\n__fixture_table_end__\n"
+    statements = [f"SHOW CREATE TABLE {pitr_audit.ident(name)}; SELECT '__fixture_table_end__';" for name in tables]
+    definitions = (sql("\n".join(statements)) + "\n").split(marker)
+    if not tables or len(definitions) != len(tables) + 1 or definitions.pop():
+        raise RuntimeError("incomplete fixture schema")
+    scope = {}
+    for table, definition in zip(tables, definitions):
+        name, ddl = definition.split("\t", 1)
+        if name != table or not ddl:
+            raise RuntimeError("unexpected fixture schema")
+        scope[name] = hashlib.sha256(pitr_audit.normalize_create(ddl).encode()).hexdigest()
+    return scope
+
+
+def rehearse_transition(sql, initialize, images, mysql, root):
+    # No data, network endpoint or credentials from the live servers are used.
+    tools = runpy.run_path(str(RELEASE.parent / "server-migration/audit-source-binlog.py"))
+    import pitr_audit
+
+    def position():
+        name, offset = sql("SHOW MASTER STATUS;").split("\t")[:2]
+        if not re.fullmatch(r"mysql-bin\.[0-9]{6}", name):
+            raise RuntimeError("unexpected fixture binlog")
+        return {"file": name, "position": int(offset)}
+
+    before = schema_scope(sql)
+    start = position()
+    for image in images:
+        initialize(image)
+    stop = position()
+    after = schema_scope(sql)
+    # The small, isolated schema upgrade must fit in one binlog.
+    if start["file"] != stop["file"]:
+        raise RuntimeError("unexpected rotation during fixture upgrade")
+    name = start["file"]
+    with (root / name).open("xb") as output:
+        subprocess.run(["docker", "exec", mysql, "cat", "/var/lib/mysql/" + name],
+                       stdout=output, stderr=subprocess.DEVNULL, check=True, timeout=30)
+    chain = tools["audit"](root, start, stop)
+    return {"before_sha256": hashlib.sha256(pitr_audit.canonical(before)).hexdigest(),
+            "after_scope": after, "images": images, "business_ddl_sha256": chain["business_ddl_sha256"]}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--image", required=True, help="already-local app repo@sha256 digest")
     parser.add_argument("--mysql-image", required=True, help="already-local MySQL 8.0.46 digest")
     parser.add_argument("--schema-file", type=Path, help="schema-only dump without rows, database/user DDL or routines")
+    parser.add_argument("--upgrade-via-image", action="append", default=[],
+                        help="rehearse intermediate pinned releases, then --image, on the original schema only")
     parser.add_argument("--deploy-mode", choices=("single", "blue-green"), default="single",
                         help="exercise single-container or blue-green migration entrypoints")
     args = parser.parse_args()
     if not args.execute or os.geteuid() != 0:
         parser.error("run as root on Linux with --execute after reviewing the fixture")
-    for image in (args.image, args.mysql_image):
+    if args.upgrade_via_image and (not args.schema_file or args.deploy_mode != "blue-green" or not __debug__):
+        parser.error("upgrade rehearsal requires a baseline schema, blue-green mode and enabled assertions")
+    for image in (args.image, args.mysql_image, *args.upgrade_via_image):
         if not re.fullmatch(r"[^\s]+@sha256:[a-f0-9]{64}", image):
-            parser.error("both images must be immutable digests already present locally")
+            parser.error("all images must be immutable digests already present locally")
     schema = None
     if args.schema_file:
         schema = args.schema_file.read_text()
@@ -55,6 +116,8 @@ def main():
     phase = "validate local images"
     app_id = docker("image", "inspect", "-f", "{{.Id}}", args.image)
     docker("image", "inspect", args.mysql_image)
+    for image in args.upgrade_via_image:
+        docker("image", "inspect", image)
     name = "newapi-migration-e2e-" + uuid.uuid4().hex[:12]
     blue_green = args.deploy_mode == "blue-green"
     network, mysql, initializer = [name + suffix for suffix in ("-net", "-mysql", "-init")]
@@ -133,7 +196,7 @@ def main():
 
         def sql(query):
             return docker("exec", "-i", mysql, "sh", "-c",
-                          'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --user=root --protocol=SOCKET --batch --skip-column-names new-api', data=query)
+                          'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --user=root --protocol=SOCKET --batch --raw --skip-column-names --default-character-set=utf8mb4 new-api', data=query)
 
         def invoke(*arguments, expected=0):
             return run(["bash", str(RELEASE), *arguments], env=env, expected=expected, timeout=180)
@@ -153,6 +216,15 @@ def main():
 
         def snapshot(container):
             return docker("inspect", "-f", "{{.Id}} {{.Image}} {{.State.Status}} {{.State.StartedAt}}", container)
+
+        def initialize(image):
+            created.add(initializer)
+            docker("run", "-d", "--pull=never", "--name", initializer, "--network", network,
+                   "--env-file", str(app_env), "--memory=512m", "--restart=no", image)
+            health(initializer)
+            docker("stop", "--time", "40", initializer, timeout=60)
+            docker("rm", "-v", initializer)
+            created.remove(initializer)
 
         try:
             phase = "create private MySQL"
@@ -178,16 +250,16 @@ def main():
             assert sql("SELECT VERSION();").startswith("8.0.46")
             mysql_before = snapshot(mysql)
             phase = "initialize synthetic schema"
+            extra = {}
             if schema is not None:
                 sql(schema)
+                if args.upgrade_via_image:
+                    phase = "reproduce schema transition on isolated baseline"
+                    images = [*args.upgrade_via_image, args.image]
+                    extra["schema_transition"] = rehearse_transition(sql, initialize, images, mysql, root)
+                    extra["mysql_image"] = args.mysql_image
             else:
-                created.add(initializer)
-                docker("run", "-d", "--pull=never", "--name", initializer, "--network", network,
-                       "--env-file", str(app_env), "--memory=512m", "--restart=no", args.image)
-                health(initializer)
-                docker("stop", "--time", "40", initializer, timeout=60)
-                docker("rm", "-v", initializer)
-                created.remove(initializer)
+                initialize(args.image)
             source_schema = fingerprint()
             assert re.fullmatch("[a-f0-9]{64}", source_schema)
             phase = "two real MySQL schema-clone application passes"
@@ -268,7 +340,7 @@ def main():
                               "image": args.image,
                               "schema_source": "provided-schema-only" if schema is not None else "synthetic-initialized",
                               "schema_sha256": source_schema, "preflight_passes": 2,
-                              "checks": checks}, ensure_ascii=False))
+                              "checks": checks, **extra}, ensure_ascii=False))
         finally:
             if holding is not None:
                 holding.terminate()

@@ -51,3 +51,5 @@ Status: implemented
 
 - **收益**：蓝绿生产源站与目标机均可通过受保护 `newapi-release migration-stop` / `migration-create` 完成同版本停写与初始建槽，保留共用发布锁、双槽单写约束、自动重启禁用收据和 schema 指纹门禁；单容器模式保持完全兼容。
 - **边界与代价**：`migration-stop` 遇到运行中或重启中的待命槽会主动拒绝并要求先排查双活根因；目标端仅创建活跃槽，首次切流后的常规蓝绿更新仍依赖 `NGINX_UPSTREAM_SNIPPET` 指向的活跃端口。相关操作清单见 [RISE-4 迁移说明](../../../../docs/installation/rise4-migration.md)。
+
+复制期间生产版本变化时，按[表结构重新验收](2026-12-28-rise4-schema-transition.md)重放固定镜像序列，原始备份和导入回执继续保留。

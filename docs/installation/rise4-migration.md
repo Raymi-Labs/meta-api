@@ -48,19 +48,37 @@ python3 -I -B scripts/server-migration/mysql-target-seed.py seed \
 
 ## 增量追平与蓝绿迁移准备
 
-1. **源端约束与只读追平**：确认 B 之后无未审计 DDL，先用 [源端 binlog 审计](../../scripts/server-migration/audit-source-binlog.py) 覆盖 B 锚点到当前源端位点并核对 138 张表规范化结构摘要与 B 完全一致。在源库创建最小权限复制账号（仅 `REPLICATION SLAVE`）时必须在单次会话设置 `SET SESSION sql_log_bin=0;`，避免把临时账号 DDL 写入源端 binlog 审计链。经 WireGuard 加密私网与受限端口转发（目标仅开放 Docker internal 网桥网关至源私网），调用 `mysql-target-seed.py start-replica --source-ddl-audited-and-frozen` 启动单向只读复制，核对真实源 UUID、`REPLICATE_DO_DB=new-api`、`Auto_Position=0`、`skip_replica_start=ON`、双只读及零 IO/SQL 错误。
+1. **源端约束与只读追平**：确认 B 之后无未审计 DDL，先用 [源端 binlog 审计](../../scripts/server-migration/audit-source-binlog.py) 覆盖 B 锚点到当前源端位点并核对启动复制时的完整规范化结构与 B 完全一致。在源库创建最小权限复制账号（仅 `REPLICATION SLAVE`）时必须在单次会话设置 `SET SESSION sql_log_bin=0;`，避免把临时账号 DDL 写入源端 binlog 审计链。经 WireGuard 加密私网与受限端口转发（目标仅开放 Docker internal 网桥网关至源私网），调用 `mysql-target-seed.py start-replica --source-ddl-audited-and-frozen` 启动单向只读复制，核对真实源 UUID、`REPLICATE_DO_DB=new-api`、`Auto_Position=0`、`skip_replica_start=ON`、双只读及零 IO/SQL 错误。
 2. **蓝绿迁移入口**：[受保护发布入口](../../scripts/newapi-release) 已原生支持 `NEWAPI_DEPLOY_MODE=blue-green` 下的 `migration-stop` 与 `migration-create`，不再要求退回单槽或手工停容器。
    - `migration-stop` 在共用发布锁下以 `NGINX_UPSTREAM_SNIPPET` 确定权威活跃槽，校验 `state.env` 未漂移、待命槽非运行态、Compose 容器绑定一致、无快照 `BACKUP LOCK` 且入站连接连续两次归零；先在私有收据中记录原重启策略并确保待命槽重启策略为 `no`，再禁用活跃槽自启并按 `DRAIN_TIMEOUT` 优雅停机，复核退出码 0、无 OOM、无 `HTTP shutdown exceeded grace period:` 日志且待命槽仍为 `no`。
    - `migration-create` 校验无发布状态、蓝绿双槽均不存在、双槽 Compose 镜像均为本地不可变 `@sha256:` 摘要且目标单业务 InnoDB 库结构与源端一致，仅以 `--no-start --no-deps --pull never` 创建当前活跃槽，待命槽保持不存在；切换解除只读后沿用 `newapi-restart` 与 `newapi-release init`。
-   - 上线前通过 `exercise-migration.py --execute --deploy-mode blue-green` 配合生产同版固定镜像与 138 表纯结构副本完成隔离双槽演练。
+   - 上线前通过 `exercise-migration.py --execute --deploy-mode blue-green` 配合当前生产同版固定镜像与最新纯结构副本完成隔离双槽演练。
 3. **预置目标静态资产与未启用服务**：在保持 RISE-4 公网 80/443/8989 关闭、现行 Nginx 仅监听回环 `127.0.0.1:8080` 且所有新机定时器/Pulse socket 处于 `disabled/inactive` 的前提下，提前同步同版本生产应用镜像、`rclone v1.75.0`、`php8.5-fpm`、`certbot`、现有 Let's Encrypt 证书、静态文档与 LibreSpeed 站点、脱敏重绑新库/Redis 凭据的 `.env.app` 预置文件、蓝绿切流 Compose 模板、受检离线的完整 Nginx 配置（LibreSpeed 源 IP 改为 `15.204.103.111`，维护片段保持 `503`）、`pulse-logdb`/`pulse-newapi-api` 单元、PITR 单元（不复制旧 checkpoint）以及 `relay-dns-switch` 控制器。
+
+### 复制期间发生应用升级
+
+原始 B、独立比对结果和只读导入回执始终对应同一快照。不得为匹配新表数重写这些文件。无升级证明时，最终对账仍严格要求所有表定义与 B 一致。
+
+1. 按源端真实更新次序核对每个不可变镜像，包括中间构建。固定源 UUID、server-id 和当前 binlog 位点，按上文的文件清单和摘要核对完整区间。源端保留期有限，保留私有验证副本。末文件仍在增长时，下一次采集须复核已有前缀，不能将两份重叠文件拼接。
+2. 用 `audit-source-binlog.py --directory "$RANGE" --start "$B" --stop "$END" --workers 4` 在隔离副本上审计。位点格式为 `文件名:位置`。默认单进程，可按机器余量使用 1 至 16 个进程。每个文件独立验证 CRC、事务和边界，按文件顺序汇总业务 DDL 原文摘要，保留重复项。工具不验证实时 UUID，仍须与来源清单和复制状态核对。
+3. 在隔离机设 `umask 077`。用原始 B 的纯结构副本与同版本、同排序规则 MySQL 执行以下演练。示例只列两个中间版本，每次中间更新都要按顺序追加一个 `--upgrade-via-image`，最后一个镜像用 `--image` 指定。另用当前结构跑一次不带中间版本的同版演练。
+
+```bash
+python3 -I -B scripts/server-release/exercise-migration.py --execute --deploy-mode blue-green \
+  --schema-file "$BASE_SCHEMA" --mysql-image "$MYSQL_DIGEST" \
+  --upgrade-via-image "$FIRST_DIGEST" --upgrade-via-image "$SECOND_DIGEST" \
+  --image "$LIVE_DIGEST" > "$PRIVATE_DIR/upgrade.json"
+```
+
+4. 仅接受本次 138 表基线新增 `admin_roles`、`user_admin_roles`，并变更 `channels`。核对升级前结构与 B、升级后每张表与两端实际结构、逐条原始 DDL 摘要及顺序，单独保管通过检查的演练文件和 SHA-256。GORM 建表时可能按不同次序声明索引。出现差异先核对具体定义，不对 DDL 排序、不改写摘要。表数一致不足以验收。
+5. 只更新离线模板，两槽指向同一生产摘要。核对目标独立凭据和本机端口，保持实际 Compose 无应用。源端再次升级、出现尚未验证的 DDL 或任一证据不匹配时，重新验收或重新建立基线。准备阶段不冻结生产或停止复制。
 
 ## 正式切换窗口清单一览
 
 1. **前置核对与暂停自动 DNS 调度**：确认 RISE-4 复制追平至实时（`Seconds_Behind_Source=0`、无错误），暂停旧源站上的 `relay-dns-switch.timer`，避免维护期 503 触发误切 DNS。同步记录源端最新业务文件增量。
 2. **冻结写入并排空长连接**：在源站将 `newapi-api-maintenance.conf` 切为 `503`（覆盖公网 API、支付回调、webhook 和 docs 公开 API），停止 Pulse 私有 `3000` 入口，等待老 worker、SSE/WebSocket 连接自然排空；超窗口时评估延期，不强杀计费中请求。
 3. **受保护蓝绿停写与双端冻结**：在源站运行 `newapi-release migration-stop <ACTIVE_CONTAINER_ID> <IMAGE_ID> --ingress-frozen` 停掉活跃槽并确认双槽均 `restart=no`。将源库设为持久双只读、记录最终 binlog 坐标，在 RISE-4 等待 `SOURCE_POS_WAIT` 追平至精确坐标后 `STOP REPLICA`。同步补齐业务文件差量、日志尾部，并按 [Redis 对账工具](../../scripts/server-migration/redis-migration-audit.py) 完成冻结态 RDB/AOF 迁移与 v2 核对。
-4. **最终 138 表停写对账**：在源端跑通锚点 B 到最终坐标的 `audit-source-binlog.py`，再按 [最终对账](../../scripts/server-migration/mysql-final-audit.py) 绑定 B 清单、导入回执与连续 binlog 证据完成双端快照与比对（要求 0 差异）。表增删、改名、结构变化或回执数量不一致时立即停止。
+4. **最终停写对账**需重新审计锚点 B 至冻结坐标的连续 binlog，使用同一份完整审计回执在两端执行[最终对账](../../scripts/server-migration/mysql-final-audit.py)。已验证上述升级时，两个 `snapshot` 命令均追加 `--schema-transition "$PRIVATE_DIR/upgrade.json" --schema-transition-sha256 "$REVIEWED_SHA256" --app-image "$LIVE_DIGEST"`。任一缺失或与原始 B、部署镜像、完整 DDL 序列、实际结构不符时停止。两端的 `compare` 必须为零差异。仍须核对所有非日志表和日志新增范围，旧日志前缀依赖原始 B、连续复制及计数，不会逐行重算。
 5. **激活 RISE-4 蓝绿应用与私网**：启用预置的蓝绿 `docker-compose.yml`、`.env.app` 与完整 Nginx（仍保持 `503` 维护页、回环 `127.0.0.1:3000` 就绪），运行 `newapi-release migration-create <IMAGE_DIGEST> <SCHEMA_SHA256>` 创建活跃槽；解除 RISE-4 MySQL 双只读并重建只读账号 `'pulse_reader'@'172.18.0.1'`（仅 `SELECT ON new-api.logs`），执行 `newapi-restart` 启动活跃槽并通过回环验活后执行 `newapi-release init`。先停旧机 `wg0`，再启用 RISE-4 `wg0` 与 Pulse 两个 socket，并把 `104.168.114.150` 上的 `wg-metar` 对端切到 `15.204.103.111:51820` 验收日志查询与私有 API。
 6. **放开入口、双跳板同步切流与 DNS 切换**：
    - 在 RISE-4 开放防火墙 `80`/`443`/`8989`（及 Pulse `51820/udp`）并移除 `newapi-api-maintenance.conf` 的 `503`，验证 `nan.meta-api.vip`、`ai.meta-api.vip`、`ai.meta-api.com`、`docs.meta-api.vip`、`docs.meta-api.com` TLS 证书与 `/api/status`。

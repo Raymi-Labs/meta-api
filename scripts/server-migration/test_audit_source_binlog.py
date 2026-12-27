@@ -1,6 +1,10 @@
+import hashlib
 import importlib.util
+import json
 from pathlib import Path
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 import zlib
@@ -47,7 +51,33 @@ class SourceBinlogAuditTests(unittest.TestCase):
         value = ddl(value, b"CREATE TABLE `users` (id INT)", b"newapi_preflight_20261026000000_9")
         result = self.run_audit(value, len(initial))
         self.assertEqual(result["selected_transactions"], 3)
+        self.assertEqual(result["business_ddl_sha256"], [])
         self.assertNotIn("fixture", str(result))
+
+    def test_workers_bind_original_statement_bytes_in_file_order_and_reject_gaps(self):
+        initial = ddl(fixture(1), b"ALTER TABLE users ADD ignored_before_anchor INT")
+        one = b"ALTER TABLE users ADD x VARCHAR(32) DEFAULT 'Case'"
+        two = one.replace(b"Case", b"case")
+        first = ddl(initial, one)
+        first += event(4, struct.pack("<Q", 4) + b"binlog.000187", len(first))
+        second = ddl(ddl(fixture(1), two), one)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path / "binlog.000186").write_bytes(first)
+            (path / "binlog.000187").write_bytes(second)
+            argv = [sys.executable, "-I", "-B", audit.__file__, "--directory", directory,
+                    "--start", f"binlog.000186:{len(initial)}", "--stop", f"binlog.000187:{len(second)}"]
+            sequential = json.loads(subprocess.check_output(argv))
+            parallel = json.loads(subprocess.check_output(argv + ["--workers", "2"]))
+            self.assertEqual(sequential, parallel)
+            self.assertEqual(parallel["business_ddl_sha256"],
+                             [hashlib.sha256(stmt).hexdigest() for stmt in (one, two, one)])
+            (path / "binlog.000187").unlink()
+            for workers in ("0", "2", "17"):
+                failed = subprocess.run(argv + ["--workers", workers], capture_output=True)
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertEqual(failed.stdout, b"")
+                self.assertNotIn(b"ALTER", failed.stderr)
 
     def test_business_default_account_and_cross_database_ddl_rejected(self):
         initial = fixture(1)

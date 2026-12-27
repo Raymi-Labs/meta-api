@@ -49,7 +49,36 @@ def table_scope(tables):
     return {name: item["schema_sha256"] for name, item in tables.items()}
 
 
-def bind_evidence(reference, receipt, chain, source_uuid, final):
+def transition_scope(before, chain, report, app_image, mysql_id):
+    """Accept only the reviewed role/ownership migration, independently reproduced on B."""
+    require(isinstance(report, dict) and isinstance(report.get("schema_transition"), dict)
+            and re.fullmatch("sha256:[0-9a-f]{64}", mysql_id or "")
+            and report.get("result") == "passed" and report.get("deploy_mode") == "blue-green"
+            and report.get("schema_source") == "provided-schema-only" and report.get("preflight_passes") == 2
+            and report.get("mysql") == "8.0.46" and report.get("mysql_image") == "mysql@" + mysql_id
+            and report.get("image") == app_image, "wrong upgrade rehearsal or image")
+    rehearsal = report["schema_transition"]
+    images = rehearsal["images"]
+    require(isinstance(images, list) and len(images) >= 2 and images[-1] == app_image
+            and all(re.fullmatch(r"ghcr\.io/raymi-labs/meta-api@sha256:[0-9a-f]{64}", image)
+                    for image in images), "upgrade sequence is not pinned")
+    require(rehearsal.get("before_sha256") == hashlib.sha256(audit.canonical(before)).hexdigest(),
+            "upgrade rehearsal does not start from the verified B schema")
+    statements = rehearsal["business_ddl_sha256"]
+    require(isinstance(statements, list) and 1 <= len(statements) <= 4096
+            and all(re.fullmatch("[0-9a-f]{64}", item) for item in statements)
+            and statements == chain.get("business_ddl_sha256"), "business DDL sequence differs from rehearsal")
+    after = rehearsal["after_scope"]
+    require(isinstance(after, dict) and len(before) == 138
+            and after.keys() - before.keys() == {"admin_roles", "user_admin_roles"}
+            and not before.keys() - after.keys()
+            and {name for name in before if before[name] != after[name]} == {"channels"}
+            and all(re.fullmatch("[0-9a-f]{64}", digest) for digest in after.values()),
+            "unreviewed schema transition")
+    return after
+
+
+def bind_evidence(reference, receipt, chain, source_uuid, final, *, transition=None, app_image=None, mysql_id=None):
     require(reference.get("status") == "success" and reference.get("verification") == "independent-snapshot-comparison"
             and reference.get("source_uuid") == source_uuid and reference.get("database") == DB
             and reference.get("differences") == [], "baseline independent recovery was not verified")
@@ -78,6 +107,10 @@ def bind_evidence(reference, receipt, chain, source_uuid, final):
     server_ids = set(chain.get("server_ids", [])) - {0}
     require(len(server_ids) == 1 and all(type(value) is int and value > 0 for value in server_ids),
             "continuous binlog server identity is ambiguous")
+    # The receipt still describes B, never the later schema. Only change the
+    # expected final scope after B and the entire source range are bound.
+    if transition is not None:
+        scope = transition_scope(scope, chain, transition, app_image, mysql_id)
     return {"baseline_point": baseline_point, "logs_after_id": high, "table_scope": scope,
             "baseline_logs_count": baseline["tables"]["logs"]["count"],
             "baseline_manifest_sha256": reference["backup_b_manifest_sha256"],
@@ -179,7 +212,7 @@ def collect(transport, binding, final):
     scoped = LogsSuffix(transport, binding["logs_after_id"])
     result = audit.audit_database(scoped.query, scoped.lines, DB)
     require(table_scope(result["tables"]) == binding["table_scope"],
-            "final business schema differs from verified B")
+            "final business schema differs from verified scope")
     high = binding["logs_after_id"]
     indexes = [row[0] for row in transport.query("SELECT JSON_ARRAY(INDEX_NAME) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA='new-api' AND TABLE_NAME='logs' AND COLUMN_NAME='id' AND SEQ_IN_INDEX=1 AND INDEX_NAME<>'PRIMARY' AND IS_VISIBLE='YES' ORDER BY INDEX_NAME")]
     require(indexes, "logs count requires an existing visible id-leading secondary index")
@@ -227,6 +260,9 @@ def main(argv=None):
         snapshot.add_argument("--" + name, required=True)
     snapshot.add_argument("--final-position", type=int, required=True)
     snapshot.add_argument("--container", default="newapi-mysql")
+    snapshot.add_argument("--schema-transition", help="private blue-green upgrade rehearsal JSON")
+    snapshot.add_argument("--schema-transition-sha256", help="independently recorded rehearsal fingerprint")
+    snapshot.add_argument("--app-image", help="verified immutable source image for the upgrade rehearsal")
     diff = commands.add_parser("compare")
     diff.add_argument("--source", required=True)
     diff.add_argument("--target", required=True)
@@ -241,7 +277,13 @@ def main(argv=None):
         receipt = read_bound(args.seed_receipt, args.seed_receipt_sha256)
         chain = read_bound(args.binlog_audit, args.binlog_audit_sha256)
         final = seed.restore.coordinate({"file": args.final_file, "position": args.final_position})
-        binding = bind_evidence(reference, receipt, chain, args.source_uuid, final)
+        transition = None
+        options = (args.schema_transition, args.schema_transition_sha256, args.app_image)
+        if any(value is not None for value in options):
+            require(all(options), "all upgrade evidence arguments are required together")
+            transition = read_bound(args.schema_transition, args.schema_transition_sha256)
+        binding = bind_evidence(reference, receipt, chain, args.source_uuid, final,
+                                transition=transition, app_image=args.app_image, mysql_id=args.image_id)
         require(args.role != "target" or args.expected_uuid == binding["target_uuid"], "target UUID differs from seed receipt")
         transport = FrozenDatabase(args.role, args.expected_uuid, args.source_uuid, args.container,
                                    args.container_id, args.image_id, final, binding["source_server_id"])
@@ -252,6 +294,9 @@ def main(argv=None):
                       "no_write_transactions": True, "replication_stopped": True, "final_coordinate_matched": True},
                       binding=binding, evidence={"reference_sha256": args.reference_sha256,
                       "seed_receipt_sha256": args.seed_receipt_sha256, "binlog_audit_sha256": args.binlog_audit_sha256})
+        if transition is not None:
+            report["evidence"].update(schema_transition_sha256=args.schema_transition_sha256,
+                                      app_image=args.app_image)
         seed.write_json(args.output, report)
         print(json.dumps({"private_report_saved": True, "role": args.role, "tables": len(binding["table_scope"]),
                           "old_logs_prefix_rehashed": False}))

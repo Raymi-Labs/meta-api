@@ -64,6 +64,56 @@ class Transport:
 
 
 class FinalAuditTests(unittest.TestCase):
+    def test_upgrade_rehearsal_preserves_original_seed_and_matches_only_reviewed_schema(self):
+        ref, receipt, chain = evidence()
+        for baseline in (ref["reference_audit"], ref["incremental_audit"]):
+            for name in ["channels", *[f"extra{i}" for i in range(61)]]:
+                baseline["tables"][name] = dict(baseline["tables"]["users"])
+        receipt["table_count"] = 138
+        prior = final.table_scope(ref["reference_audit"]["tables"])
+        expected = dict(prior, admin_roles="1" * 64, user_admin_roles="2" * 64, channels="3" * 64)
+        images = ["ghcr.io/raymi-labs/meta-api@sha256:" + x * 64 for x in ("4", "5")]
+        mysql_id = "sha256:" + "6" * 64
+        statements = ["7" * 64, "8" * 64, "9" * 64]
+        chain["business_ddl_sha256"] = list(statements)
+        report = {"result": "passed", "deploy_mode": "blue-green", "schema_source": "provided-schema-only",
+                  "mysql": "8.0.46", "mysql_image": "mysql@" + mysql_id, "preflight_passes": 2,
+                  "image": images[-1], "schema_transition": {"images": images, "after_scope": expected,
+                  "before_sha256": hashlib.sha256(final.audit.canonical(prior)).hexdigest(),
+                  "business_ddl_sha256": statements}}
+
+        def bind(proof=report, source_chain=chain, seed=receipt):
+            return final.bind_evidence(ref, seed, source_chain, SOURCE, STOP, transition=proof,
+                                       app_image=images[-1], mysql_id=mysql_id)
+
+        self.assertEqual(bind(None)["table_scope"], prior)
+        self.assertEqual(bind()["table_scope"], expected)
+        after = copy.deepcopy(ref["reference_audit"])
+        for name, digest in expected.items():
+            after["tables"][name] = dict(after["tables"]["users"], schema_sha256=digest)
+        with patch.object(final.audit, "audit_database", return_value=after):
+            with self.assertRaises(final.seed.MigrationError):
+                final.collect(Transport(), bind(None), STOP)
+            self.assertEqual(len(final.collect(Transport(), bind(), STOP)["audit"]["tables"]), 140)
+            after["tables"]["channels"]["schema_sha256"] = "0" * 64
+            with self.assertRaises(final.seed.MigrationError):
+                final.collect(Transport(), bind(), STOP)
+        with self.assertRaises(final.seed.MigrationError):
+            bind(seed=dict(receipt, table_count=140))
+        for value in (None, [], list(reversed(statements)), statements + statements[:1]):
+            with self.assertRaises(final.seed.MigrationError):
+                bind(source_chain=dict(chain, business_ddl_sha256=value))
+        for change in ({"result": "failed"}, {"image": images[0]}, {"mysql_image": "mysql:latest"},
+                       {"preflight_passes": 1}, {"deploy_mode": "single"}):
+            with self.assertRaises(final.seed.MigrationError):
+                bind(dict(report, **change))
+        for change in ({"images": ["latest", images[-1]]}, {"before_sha256": "a" * 64},
+                       {"after_scope": dict(expected, logs="0" * 64)}, {"after_scope": dict(expected, users="c" * 64)},
+                       {"after_scope": dict(expected, extra="0" * 64)}, {"after_scope": dict(expected, channels="x")},
+                       {"after_scope": {k: v for k, v in expected.items() if k != "users"}}):
+            with self.assertRaises(final.seed.MigrationError):
+                bind(dict(report, schema_transition=dict(report["schema_transition"], **change)))
+
     def test_expanded_schema_binds_exact_table_set_and_normalized_ddl(self):
         ref, receipt, chain = evidence()
         for baseline in (ref["reference_audit"], ref["incremental_audit"]):

@@ -123,7 +123,7 @@ String literals never act as identifiers.
     return scoped_table_ddl(sql, default_db, database.encode())
 
 
-def validate_query_scope(data, file, start, anchor, target, database):
+def validate_query_scope(data, file, start, anchor, target, database, *, business_ddl=None):
     """ROW filtering is table-based; QUERY/DDL filtering uses its default DB.
 
 Do not infer the target of arbitrary SQL. Reject DDL with any other default
@@ -149,6 +149,13 @@ business-database scope, and those must also have a non-business default DB.
                     if default_db == database.encode():
                         if not scoped_table_ddl(sql, default_db):
                             raise RestoreError("business DDL is ambiguous or references a different database")
+                        if business_ddl is not None:
+                            # Hash original bytes, including case-sensitive literals. Never
+                            # record account statements, disposable schemas or SQL text.
+                            if len(business_ddl) >= 4096:
+                                raise RestoreError("too many business DDL events for migration audit")
+                            raw = payload[14 + status_length + payload[8]:]
+                            business_ddl.append(hashlib.sha256(raw).hexdigest())
                     elif not safe_preflight_ddl(sql, default_db, database):
                         raise RestoreError("business DDL default database is outside the recovery scope")
         offset += length
