@@ -133,14 +133,21 @@ func buildTokenChannelOptions(userID int, requestedGroup string, modelLimits str
 	if common.UsingPostgreSQL {
 		groupSelect = `abilities."group" as ability_group`
 	}
+	ownOnly, err := model.TokenChannelOwnOnly(userID)
+	if err != nil {
+		return nil, err
+	}
 	query := model.DB.Table("abilities").
 		Select("channels.id as channel_id, channels.name, channels.tag, channels.type, channels.status, channels.base_url, " + groupSelect + ", abilities.model").
 		Joins("left join channels on abilities.channel_id = channels.id").
 		Where(clause.Eq{Column: clause.Column{Table: "abilities", Name: "enabled"}, Value: true}).
 		Where(clause.Eq{Column: clause.Column{Table: "channels", Name: "status"}, Value: common.ChannelStatusEnabled}).
 		Where(clause.IN{Column: clause.Column{Table: "abilities", Name: "group"}, Values: stringSliceToAny(groups)}).
-		Where(clause.IN{Column: clause.Column{Table: "abilities", Name: "model"}, Values: stringSliceToAny(models)}).
-		Order("channels.id desc")
+		Where(clause.IN{Column: clause.Column{Table: "abilities", Name: "model"}, Values: stringSliceToAny(models)})
+	if ownOnly {
+		query = query.Where(clause.Eq{Column: clause.Column{Table: "channels", Name: "created_by"}, Value: userID})
+	}
+	query = query.Order("channels.id desc")
 	if err := query.Scan(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -202,7 +209,7 @@ func sortedStringKeys(values map[string]struct{}) []string {
 	return items
 }
 
-func mergePersistedTokenChannelOptions(options []tokenChannelOption, channelLimitIDs []int) ([]tokenChannelOption, error) {
+func mergePersistedTokenChannelOptions(userID int, options []tokenChannelOption, channelLimitIDs []int) ([]tokenChannelOption, error) {
 	if len(channelLimitIDs) == 0 {
 		return options, nil
 	}
@@ -224,10 +231,17 @@ func mergePersistedTokenChannelOptions(options []tokenChannelOption, channelLimi
 	}
 
 	rows := make([]tokenChannelMetaRow, 0, len(missingIDs))
-	if err := model.DB.Table("channels").
+	query := model.DB.Table("channels").
 		Select("id, name, tag, type, status, base_url").
-		Where("id IN ?", missingIDs).
-		Scan(&rows).Error; err != nil {
+		Where("id IN ?", missingIDs)
+	ownOnly, err := model.TokenChannelOwnOnly(userID)
+	if err != nil {
+		return nil, err
+	}
+	if ownOnly {
+		query = query.Where("created_by = ?", userID)
+	}
+	if err := query.Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 
@@ -285,6 +299,9 @@ func normalizeTokenChannelLimitsForToken(userID, role int, token *model.Token, e
 		return false, "", nil
 	}
 	if len(normalizedIDs) == 0 {
+		if token.ChannelLimitsEnabled {
+			return false, "", fmt.Errorf("已开启渠道限制，请选择可用的渠道")
+		}
 		return false, "", nil
 	}
 	options, err := buildTokenChannelOptionsForToken(userID, token)
@@ -299,6 +316,19 @@ func normalizeTokenChannelLimitsForToken(userID, role int, token *model.Token, e
 	for _, channelID := range normalizeChannelLimitIDs(existingChannelLimits) {
 		existingSet[channelID] = struct{}{}
 	}
+	ownOnly, err := model.TokenChannelOwnOnly(userID)
+	if err != nil {
+		return false, "", err
+	}
+	if ownOnly {
+		owned, err := model.OwnedChannelIDs(normalizedIDs, userID)
+		if err != nil {
+			return false, "", err
+		}
+		if len(owned) != len(normalizedIDs) {
+			return false, "", model.ErrChannelScope
+		}
+	}
 	for _, channelID := range normalizedIDs {
 		if _, ok := allowedSet[channelID]; ok {
 			continue
@@ -306,9 +336,7 @@ func normalizeTokenChannelLimitsForToken(userID, role int, token *model.Token, e
 		if _, ok := existingSet[channelID]; ok {
 			continue
 		}
-		if _, ok := allowedSet[channelID]; !ok {
-			return false, "", fmt.Errorf("渠道 %d 与当前令牌分组或模型限制不匹配", channelID)
-		}
+		return false, "", fmt.Errorf("渠道 %d 与当前令牌分组或模型限制不匹配", channelID)
 	}
 	return true, serializeChannelLimitIDs(normalizedIDs), nil
 }
@@ -367,7 +395,7 @@ func GetTokenChannels(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	options, err = mergePersistedTokenChannelOptions(options, tokenChannelLimitIDs)
+	options, err = mergePersistedTokenChannelOptions(userID, options, tokenChannelLimitIDs)
 	if err != nil {
 		common.ApiError(c, err)
 		return

@@ -147,7 +147,7 @@ func GetChannelMonitorStats(startTime, endTime int64, groupBy, username string, 
 		return cached, nil
 	}
 
-	stats, err := loadChannelMonitorStats(startTime, endTime, groupBy, username, exact)
+	stats, err := loadChannelMonitorStatsWithChannelIDs(startTime, endTime, groupBy, username, nil, exact)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +155,25 @@ func GetChannelMonitorStats(startTime, endTime int64, groupBy, username string, 
 	return stats, nil
 }
 
+// GetChannelMonitorStatsForChannelIDs 返回限定在 channelIDs 范围内的渠道监控统计。
+func GetChannelMonitorStatsForChannelIDs(startTime, endTime int64, groupBy, username string, channelIDs []int, exactRange ...bool) ([]ChannelMonitorStats, error) {
+	if len(channelIDs) == 0 {
+		return []ChannelMonitorStats{}, nil
+	}
+	exact := len(exactRange) > 0 && exactRange[0]
+	if !exact {
+		startTime, endTime = normalizeMonitorRange(startTime, endTime)
+	}
+	groupBy = strings.TrimSpace(groupBy)
+	username = strings.TrimSpace(username)
+	return loadChannelMonitorStatsWithChannelIDs(startTime, endTime, groupBy, username, channelIDs, exact)
+}
+
 func loadChannelMonitorStats(startTime, endTime int64, groupBy, username string, exactRange ...bool) ([]ChannelMonitorStats, error) {
+	return loadChannelMonitorStatsWithChannelIDs(startTime, endTime, groupBy, username, nil, exactRange...)
+}
+
+func loadChannelMonitorStatsWithChannelIDs(startTime, endTime int64, groupBy, username string, channelIDs []int, exactRange ...bool) ([]ChannelMonitorStats, error) {
 	groupCol := logGroupCol
 	if groupCol == "" {
 		groupCol = commonGroupCol
@@ -178,6 +196,10 @@ func loadChannelMonitorStats(startTime, endTime int64, groupBy, username string,
 		Where("type IN (?, ?)", LogTypeConsume, LogTypeError).
 		Group(groupClause).
 		Order("total_requests DESC")
+
+	if len(channelIDs) > 0 {
+		query = query.Where("channel_id IN ?", channelIDs)
+	}
 
 	if len(exactRange) > 0 && exactRange[0] {
 		query = query.Where("created_at < ?", endTime)

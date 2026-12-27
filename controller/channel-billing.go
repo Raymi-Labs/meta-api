@@ -483,9 +483,8 @@ func UpdateChannelBalance(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	channel, err := model.CacheGetChannel(id)
-	if err != nil {
-		common.ApiError(c, err)
+	channel, ok := loadScopedChannelForTest(c, id, true)
+	if !ok {
 		return
 	}
 	if channel.ChannelInfo.IsMultiKey {
@@ -508,11 +507,26 @@ func UpdateChannelBalance(c *gin.Context) {
 }
 
 func updateAllChannelsBalance() error {
-	channels, err := model.GetAllChannels(0, 0, true, false)
+	return updateAllChannelsBalanceForOwner(nil)
+}
+
+func updateAllChannelsBalanceForOwner(ownerID *int) error {
+	var (
+		channels []*model.Channel
+		err      error
+	)
+	if ownerID != nil {
+		channels, err = model.GetAllChannelsForOwner(*ownerID, true)
+	} else {
+		channels, err = model.GetAllChannels(0, 0, true, false)
+	}
 	if err != nil {
 		return err
 	}
 	for _, channel := range channels {
+		if ownerID != nil && !model.IsChannelOwnedByUser(channel.Id, *ownerID) {
+			continue
+		}
 		if channel.Status != common.ChannelStatusEnabled {
 			continue
 		}
@@ -528,7 +542,7 @@ func updateAllChannelsBalance() error {
 			continue
 		} else {
 			// err is nil & balance <= 0 means quota is used up
-			if balance <= 0 {
+			if balance <= 0 && (ownerID == nil || model.IsChannelOwnedByUser(channel.Id, *ownerID)) {
 				service.DisableChannel(*types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, "", channel.GetAutoBan()), "余额不足")
 			}
 		}
@@ -539,7 +553,12 @@ func updateAllChannelsBalance() error {
 
 func UpdateAllChannelsBalance(c *gin.Context) {
 	// TODO: make it async
-	err := updateAllChannelsBalance()
+	var err error
+	if ownerID, scoped := channelTestScopeOwnerID(c); scoped {
+		err = updateAllChannelsBalanceForOwner(&ownerID)
+	} else {
+		err = updateAllChannelsBalanceForOwner(nil)
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return

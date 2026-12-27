@@ -8328,6 +8328,17 @@
     "后台角色": "Admin Role",
     "角色与权限": "Roles & Permissions",
     "后台角色分配已更新": "Admin role assignment updated",
-    "分配角色失败": "Failed to assign roles"
+    "分配角色失败": "Failed to assign roles",
+    "这里只显示归属你的渠道，包括其他管理员指派给你的渠道。": "You can only see channels you own, including those assigned to you.",
+    "批量指派归属人": "Batch Assign Owner",
+    "请选择新的渠道归属人。可执行的操作由其角色权限决定。": "Select a new owner. Their role determines what they can do with these channels.",
+    "请选择归属人": "Select owner",
+    "未指派（仅全站管理员可见）": "Unassigned (visible to global admins only)",
+    "未指派": "Unassigned",
+    "全部归属人": "All owners",
+    "归属人": "Owner",
+    "请先选择要指派归属人的渠道！": "Please select channels to assign an owner first!",
+    "已更新 ${count} 个渠道的归属人！": "Updated owner for ${count} channels!",
+    "更新渠道归属人失败": "Failed to update channel owner"
   }
 }

@@ -462,9 +462,34 @@ func SetupContextForToken(c *gin.Context, token *model.Token, parts ...string) e
 	} else {
 		c.Set("token_model_limit_enabled", false)
 	}
+	ownOnly := false
+	if token.ChannelLimitsEnabled || len(parts) > 1 {
+		var err error
+		ownOnly, err = model.TokenChannelOwnOnly(token.UserId)
+		if err != nil || (len(parts) > 1 && !model.HasAdminRBACTables() && !model.UserHasAdminPermission(token.UserId, constant.PermRelaySpecifyChannel)) {
+			c.Header("specific_channel_version", "701e3ae1dc3f7975556d354e0675168d004891c8")
+			abortWithOpenAiMessage(c, http.StatusForbidden, "无权指定渠道")
+			return errors.New("无权指定渠道")
+		}
+	}
 	if token.ChannelLimitsEnabled {
+		limitMap := token.GetChannelLimitsMap()
+		if ownOnly {
+			var err error
+			limitMap, err = model.OwnedChannelIDs(token.GetChannelLimitIDs(), token.UserId)
+			if err != nil {
+				abortWithOpenAiMessage(c, http.StatusInternalServerError, "渠道权限校验失败")
+				return err
+			}
+		}
+		// Some routing paths treat an empty list as unbounded. Stop here
+		// when the final allowed channel was transferred or deleted.
+		if len(limitMap) == 0 {
+			abortWithOpenAiMessage(c, http.StatusForbidden, "令牌没有可用的指定渠道")
+			return model.ErrChannelScope
+		}
 		common.SetContextKey(c, constant.ContextKeyTokenChannelLimitEnabled, true)
-		common.SetContextKey(c, constant.ContextKeyTokenChannelLimit, token.GetChannelLimitsMap())
+		common.SetContextKey(c, constant.ContextKeyTokenChannelLimit, limitMap)
 	} else {
 		common.SetContextKey(c, constant.ContextKeyTokenChannelLimitEnabled, false)
 	}
@@ -473,13 +498,14 @@ func SetupContextForToken(c *gin.Context, token *model.Token, parts ...string) e
 	common.SetContextKey(c, constant.ContextKeyTokenCrossGroupRetry, token.CrossGroupRetry)
 	common.SetContextKey(c, constant.ContextKeyTokenAutoGroupFallback, token.AllowsGroupFallback())
 	if len(parts) > 1 {
-		if model.UserHasAdminPermission(token.UserId, constant.PermRelaySpecifyChannel) {
-			c.Set("specific_channel_id", parts[1])
-		} else {
-			c.Header("specific_channel_version", "701e3ae1dc3f7975556d354e0675168d004891c8")
-			abortWithOpenAiMessage(c, http.StatusForbidden, "普通用户不支持指定渠道")
-			return fmt.Errorf("普通用户不支持指定渠道")
+		if ownOnly {
+			chID, parseErr := strconv.Atoi(parts[1])
+			if parseErr != nil || !model.IsChannelOwnedByUser(chID, token.UserId) {
+				abortWithOpenAiMessage(c, http.StatusForbidden, model.ErrChannelScope.Error())
+				return model.ErrChannelScope
+			}
 		}
+		c.Set("specific_channel_id", parts[1])
 	}
 	return nil
 }

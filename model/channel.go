@@ -16,6 +16,7 @@ import (
 
 	"github.com/samber/lo"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var PostUpdateChannelUsedQuotaHook func(channelId, quotaDelta int)
@@ -55,9 +56,13 @@ type Channel struct {
 	ChannelInfo ChannelInfo `json:"channel_info" gorm:"type:json"`
 
 	OtherSettings string `json:"settings" gorm:"column:settings"` // 其他设置，存储azure版本等不需要检索的信息，详见dto.ChannelOtherSettings
+	CreatedBy     int    `json:"created_by" gorm:"default:0;index:idx_channels_created_by"`
 
 	// cache info
 	Keys []string `json:"-" gorm:"-"`
+
+	// runtime-only creator metadata for list/detail APIs
+	CreatedByUsername string `json:"created_by_username,omitempty" gorm:"-"`
 
 	// runtime-only availability metadata for list/detail APIs
 	EffectiveAvailable          bool   `json:"effective_available" gorm:"-"`
@@ -83,13 +88,30 @@ type ChannelInfo struct {
 
 // Value implements driver.Valuer interface
 func (c ChannelInfo) Value() (driver.Value, error) {
-	return common.Marshal(&c)
+	data, err := common.Marshal(&c)
+	if err != nil {
+		return nil, err
+	}
+	// pgx simple protocol encodes []byte as bytea, which is invalid JSON.
+	if common.UsingPostgreSQL {
+		return string(data), nil
+	}
+	return data, nil
 }
 
 // Scan implements sql.Scanner interface
 func (c *ChannelInfo) Scan(value interface{}) error {
-	bytesValue, _ := value.([]byte)
-	return common.Unmarshal(bytesValue, c)
+	switch v := value.(type) {
+	case []byte:
+		return common.Unmarshal(v, c)
+	case string:
+		return common.UnmarshalJsonStr(v, c)
+	case nil:
+		*c = ChannelInfo{}
+		return nil
+	default:
+		return fmt.Errorf("unsupported channel_info type %T", value)
+	}
 }
 
 func (channel *Channel) GetKeys() []string {
@@ -273,7 +295,10 @@ func (channel *Channel) GetAutoBan() bool {
 }
 
 func (channel *Channel) Save() error {
-	return DB.Save(channel).Error
+	if channel.Id == 0 {
+		return DB.Create(channel).Error
+	}
+	return DB.Model(channel).Select("*").Omit("id", "created_by").Updates(channel).Error
 }
 
 func (channel *Channel) SaveWithoutKey() error {
@@ -285,7 +310,7 @@ func (channel *Channel) SaveWithoutKey() error {
 	return DB.Model(&Channel{}).
 		Where("id = ?", channel.Id).
 		Select("*").
-		Omit("id", "key").
+		Omit("id", "key", "created_by").
 		Updates(channel).Error
 }
 
@@ -435,25 +460,33 @@ func BatchInsertChannels(channels []Channel) error {
 }
 
 func BatchDeleteChannels(ids []int) error {
+	return BatchDeleteChannelsForOwner(ids, nil)
+}
+
+func BatchDeleteChannelsForOwner(ids []int, owner *int) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	// 使用事务 分批删除channel表和abilities表
-	tx := DB.Begin()
-	if tx.Error != nil {
-		return tx.Error
-	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if owner != nil {
+			if err := lockChannelIDs(tx, ids, owner); err != nil {
+				return err
+			}
+		}
+		return deleteChannelsTx(tx, ids)
+	})
+}
+
+func deleteChannelsTx(tx *gorm.DB, ids []int) error {
 	for _, chunk := range lo.Chunk(ids, 200) {
-		if err := tx.Where("id in (?)", chunk).Delete(&Channel{}).Error; err != nil {
-			tx.Rollback()
+		if err := tx.Where("id IN ?", chunk).Delete(&Channel{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("channel_id in (?)", chunk).Delete(&Ability{}).Error; err != nil {
-			tx.Rollback()
+		if err := tx.Where("channel_id IN ?", chunk).Delete(&Ability{}).Error; err != nil {
 			return err
 		}
 	}
-	return tx.Commit().Error
+	return nil
 }
 
 func (channel *Channel) GetPriority() int64 {
@@ -506,6 +539,12 @@ func (channel *Channel) Insert() error {
 }
 
 func (channel *Channel) Update() error {
+	return channel.UpdateForOwner(nil)
+}
+
+// UpdateForOwner rechecks ownership under the same lock as the write. A
+// transfer may have completed while the controller validated the request.
+func (channel *Channel) UpdateForOwner(owner *int) error {
 	// If this is a multi-key channel, recalculate MultiKeySize based on the current key list to avoid inconsistency after editing keys
 	if channel.ChannelInfo.IsMultiKey {
 		var keyStr string
@@ -558,18 +597,24 @@ func (channel *Channel) Update() error {
 			}
 		}
 	}
-	var err error
-	err = DB.Model(channel).Updates(channel).Error
-	if err != nil {
-		return err
-	}
-	DB.Model(channel).First(channel, "id = ?", channel.Id)
-	err = channel.UpdateAbilities(nil)
-	return err
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if owner != nil {
+			if err := lockChannelIDs(tx, []int{channel.Id}, owner); err != nil {
+				return err
+			}
+		}
+		if err := tx.Model(channel).Omit("created_by").Updates(channel).Error; err != nil {
+			return err
+		}
+		if err := tx.First(channel, "id = ?", channel.Id).Error; err != nil {
+			return err
+		}
+		return channel.UpdateAbilities(tx)
+	})
 }
 
 func (channel *Channel) UpdateResponseTime(responseTime int64) {
-	err := DB.Model(channel).Select("response_time", "test_time").Updates(Channel{
+	err := DB.Model(channel).Where("created_by = ?", channel.CreatedBy).Select("response_time", "test_time").Updates(Channel{
 		TestTime:     common.GetTimestamp(),
 		ResponseTime: int(responseTime),
 	}).Error
@@ -579,7 +624,7 @@ func (channel *Channel) UpdateResponseTime(responseTime int64) {
 }
 
 func (channel *Channel) UpdateBalance(balance float64) {
-	err := DB.Model(channel).Select("balance_updated_time", "balance").Updates(Channel{
+	err := DB.Model(channel).Where("created_by = ?", channel.CreatedBy).Select("balance_updated_time", "balance").Updates(Channel{
 		BalanceUpdatedTime: common.GetTimestamp(),
 		Balance:            balance,
 	}).Error
@@ -799,13 +844,40 @@ func EnableChannelByTag(tag string) error {
 	return RecoverChannelsByTagForManualEnable(tag)
 }
 
+func EnableChannelByTagForOwner(tag string, createdBy *int) error {
+	return RecoverChannelsByTagForManualEnableForOwner(tag, createdBy)
+}
+
 func DisableChannelByTag(tag string) error {
-	err := DB.Model(&Channel{}).Where("tag = ?", tag).Update("status", common.ChannelStatusManuallyDisabled).Error
-	if err != nil {
-		return err
-	}
-	err = UpdateAbilityStatusByTag(tag, false)
-	return err
+	return DisableChannelByTagForOwner(tag, nil)
+}
+
+// Keep the same locked channel set for the channel and ability writes.
+// A tag may belong to several people and can be renamed while editing.
+func withTagChannels(tag string, createdBy *int, write func(*gorm.DB, []int) error) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var ids []int
+		q := applyChannelOwnerFilter(tx.Model(&Channel{}), createdBy)
+		if err := q.Where("tag = ?", tag).Clauses(clause.Locking{Strength: "UPDATE"}).Order("id").Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			if createdBy != nil {
+				return ErrChannelScope
+			}
+			return nil
+		}
+		return write(tx, ids)
+	})
+}
+
+func DisableChannelByTagForOwner(tag string, createdBy *int) error {
+	return withTagChannels(tag, createdBy, func(tx *gorm.DB, ids []int) error {
+		if err := tx.Model(&Channel{}).Where("id IN ?", ids).Update("status", common.ChannelStatusManuallyDisabled).Error; err != nil {
+			return err
+		}
+		return tx.Model(&Ability{}).Where("channel_id IN ?", ids).Update("enabled", false).Error
+	})
 }
 
 func AutoDisableChannelsByTagWithReason(tag, reason string, periodEnd int64) error {
@@ -825,13 +897,15 @@ func AutoDisableChannelsByTagWithReason(tag, reason string, periodEnd int64) err
 }
 
 func EditChannelByTag(tag string, newTag *string, modelMapping *string, models *string, group *string, priority *int64, weight *uint, autoBan *int, paramOverride *string, headerOverride *string, baseURL *string) error {
+	return EditChannelByTagForOwner(tag, nil, newTag, modelMapping, models, group, priority, weight, autoBan, paramOverride, headerOverride, baseURL, nil, nil)
+}
+
+func EditChannelByTagForOwner(tag string, createdBy *int, newTag *string, modelMapping *string, models *string, group *string, priority *int64, weight *uint, autoBan *int, paramOverride *string, headerOverride *string, baseURL *string, mode *string, clients []string) error {
 	updateData := Channel{}
 	shouldReCreateAbilities := false
-	updatedTag := tag
 	// 如果 newTag 不为空且不等于 tag，则更新 tag
 	if newTag != nil && *newTag != tag {
 		updateData.Tag = newTag
-		updatedTag = *newTag
 	}
 	if modelMapping != nil {
 		updateData.ModelMapping = modelMapping
@@ -863,49 +937,54 @@ func EditChannelByTag(tag string, newTag *string, modelMapping *string, models *
 		updateData.BaseURL = baseURL
 	}
 
-	err := DB.Model(&Channel{}).Where("tag = ?", tag).Updates(updateData).Error
-	if err != nil {
-		return err
-	}
-	if shouldReCreateAbilities {
-		channels, err := GetChannelsByTag(updatedTag, false, false)
-		if err == nil {
-			for _, channel := range channels {
-				err = channel.UpdateAbilities(nil)
-				if err != nil {
-					common.SysLog(fmt.Sprintf("failed to update abilities: channel_id=%d, tag=%s, error=%v", channel.Id, channel.GetTag(), err))
-				}
-			}
-		}
-	} else {
-		err := UpdateAbilityByTag(tag, newTag, priority, weight)
-		if err != nil {
+	return withTagChannels(tag, createdBy, func(tx *gorm.DB, ids []int) error {
+		if err := tx.Model(&Channel{}).Where("id IN ?", ids).Updates(updateData).Error; err != nil {
 			return err
 		}
-	}
-	return nil
+		if mode != nil {
+			if err := updateChannelClientRestrictions(tx, ids, mode, clients); err != nil {
+				return err
+			}
+		}
+		if shouldReCreateAbilities {
+			channels, err := getChannelsByIDsWithDB(tx, ids)
+			if err != nil {
+				return err
+			}
+			return replaceAbilitiesForChannels(tx, channels)
+		}
+		updates := map[string]any{}
+		if newTag != nil {
+			updates["tag"] = *newTag
+		}
+		if priority != nil {
+			updates["priority"] = *priority
+		}
+		if weight != nil {
+			updates["weight"] = *weight
+		}
+		if len(updates) == 0 {
+			return nil
+		}
+		return tx.Model(&Ability{}).Where("channel_id IN ?", ids).Updates(updates).Error
+	})
 }
 
-// UpdateChannelClientRestrictionByTag merges client restriction settings into
-// each channel's Setting JSON for all channels with the given tag.
-// This uses a merge strategy to avoid overwriting other ChannelSettings fields.
+// UpdateChannelClientRestrictionByTag merges client settings into an existing tag.
 func UpdateChannelClientRestrictionByTag(tag string, newTag *string, mode *string, clients []string) error {
-	// Use the updated tag if newTag was provided and differs
-	targetTag := tag
-	if newTag != nil && *newTag != tag {
-		targetTag = *newTag
+	if newTag != nil {
+		tag = *newTag
 	}
+	return withTagChannels(tag, nil, func(tx *gorm.DB, ids []int) error {
+		return updateChannelClientRestrictions(tx, ids, mode, clients)
+	})
+}
 
+func updateChannelClientRestrictions(tx *gorm.DB, ids []int, mode *string, clients []string) error {
 	var channels []*Channel
-	err := DB.Model(&Channel{}).
-		Select("id", "setting").
-		Where("tag = ?", targetTag).
-		Order("priority desc").
-		Find(&channels).Error
-	if err != nil {
+	if err := tx.Select("id", "setting").Where("id IN ?", ids).Find(&channels).Error; err != nil {
 		return err
 	}
-
 	normalizedClients := dto.NormalizeClientRestrictionClients(clients)
 	for _, chunk := range lo.Chunk(channels, 100) {
 		updates := make(map[int]string, len(chunk))
@@ -917,10 +996,9 @@ func UpdateChannelClientRestrictionByTag(tag string, newTag *string, mode *strin
 			updates[channel.Id] = settingStr
 		}
 		expr, args, ids := buildBatchStringCaseExpr("id", "setting", updates)
-		if err := DB.Model(&Channel{}).
+		if err := tx.Model(&Channel{}).
 			Where("id IN ?", ids).
 			Update("setting", gorm.Expr(expr, args...)).Error; err != nil {
-			common.SysLog(fmt.Sprintf("failed to batch update client restriction: tag=%s, error=%v", targetTag, err))
 			return err
 		}
 	}
@@ -972,8 +1050,20 @@ func DeleteChannelByStatus(status int64) (int64, error) {
 }
 
 func DeleteDisabledChannel() (int64, error) {
-	result := DB.Where("status = ? or status = ?", common.ChannelStatusAutoDisabled, common.ChannelStatusManuallyDisabled).Delete(&Channel{})
-	return result.RowsAffected, result.Error
+	return DeleteDisabledChannelForOwner(nil)
+}
+
+func DeleteDisabledChannelForOwner(createdBy *int) (int64, error) {
+	var ids []int
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		query := applyChannelOwnerFilter(tx.Model(&Channel{}), createdBy).
+			Where("status IN ?", []int{common.ChannelStatusAutoDisabled, common.ChannelStatusManuallyDisabled})
+		if err := query.Clauses(clause.Locking{Strength: "UPDATE"}).Order("id").Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		return deleteChannelsTx(tx, ids)
+	})
+	return int64(len(ids)), err
 }
 
 func GetPaginatedTags(offset int, limit int) ([]*string, error) {
@@ -1017,8 +1107,9 @@ func (channel *Channel) GetSetting() dto.ChannelSettings {
 		err := common.Unmarshal([]byte(*channel.Setting), &setting)
 		if err != nil {
 			common.SysLog(fmt.Sprintf("failed to unmarshal setting: channel_id=%d, error=%v", channel.Id, err))
-			channel.Setting = nil // 清空设置以避免后续错误
-			_ = channel.Save()    // 保存修改
+			// A read may operate on a partial projection or untrusted draft.
+			// Never persist it as a side effect of parsing settings.
+			return dto.ChannelSettings{}
 		}
 	}
 	return setting
@@ -1039,8 +1130,7 @@ func (channel *Channel) GetOtherSettings() dto.ChannelOtherSettings {
 		err := common.UnmarshalJsonStr(channel.OtherSettings, &setting)
 		if err != nil {
 			common.SysLog(fmt.Sprintf("failed to unmarshal setting: channel_id=%d, error=%v", channel.Id, err))
-			channel.OtherSettings = "{}" // 清空设置以避免后续错误
-			_ = channel.Save()           // 保存修改
+			return dto.ChannelOtherSettings{}
 		}
 	}
 	return setting
@@ -1088,32 +1178,25 @@ func getChannelsByIDsWithDB(db *gorm.DB, ids []int) ([]*Channel, error) {
 }
 
 func BatchSetChannelTag(ids []int, tag *string) error {
-	// 开启事务
-	tx := DB.Begin()
-	if tx.Error != nil {
-		return tx.Error
-	}
+	return BatchSetChannelTagForOwner(ids, tag, nil)
+}
 
-	// 更新标签
-	err := tx.Model(&Channel{}).Where("id IN ?", ids).Update("tag", tag).Error
-	if err != nil {
-		tx.Rollback()
-		return err
-	}
-
-	channels, err := getChannelsByIDsWithDB(tx, ids)
-	if err != nil {
-		tx.Rollback()
-		return err
-	}
-
-	if err = replaceAbilitiesForChannels(tx, channels); err != nil {
-		tx.Rollback()
-		return err
-	}
-
-	// 提交事务
-	return tx.Commit().Error
+func BatchSetChannelTagForOwner(ids []int, tag *string, owner *int) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if owner != nil {
+			if err := lockChannelIDs(tx, ids, owner); err != nil {
+				return err
+			}
+		}
+		if err := tx.Model(&Channel{}).Where("id IN ?", ids).Update("tag", tag).Error; err != nil {
+			return err
+		}
+		channels, err := getChannelsByIDsWithDB(tx, ids)
+		if err != nil {
+			return err
+		}
+		return replaceAbilitiesForChannels(tx, channels)
+	})
 }
 
 // CountAllChannels returns total channels in DB

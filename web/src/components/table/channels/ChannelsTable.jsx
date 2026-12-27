@@ -27,6 +27,7 @@ import {
   IllustrationNoResult,
   IllustrationNoResultDark,
 } from '@douyinfe/semi-illustrations';
+import { selectedChannelRows } from '../../../helpers/adminPermissions';
 import { getChannelsColumns } from './ChannelsColumnDefs';
 
 const ChannelsTable = (channelsData) => {
@@ -50,6 +51,11 @@ const ChannelsTable = (channelsData) => {
     handleRow,
     t,
     COLUMN_KEYS,
+    canReadAll,
+    canTestChannel,
+    canManageChannel,
+    canManageAny,
+    canReadLogs,
     // Column functions and data
     updateChannelBalance,
     manageChannel,
@@ -79,6 +85,9 @@ const ChannelsTable = (channelsData) => {
     return getChannelsColumns({
       t,
       COLUMN_KEYS,
+      canReadAll,
+      canTestChannel,
+      canManageChannel,
       updateChannelBalance,
       manageChannel,
       manageTag,
@@ -105,6 +114,9 @@ const ChannelsTable = (channelsData) => {
   }, [
     t,
     COLUMN_KEYS,
+    canReadAll,
+    canTestChannel,
+    canManageChannel,
     updateChannelBalance,
     manageChannel,
     manageTag,
@@ -138,10 +150,11 @@ const ChannelsTable = (channelsData) => {
     if (!usageOptions.enabled) return getVisibleColumns();
     const keep = [
       COLUMN_KEYS.NAME,
+      ...(canReadAll ? [COLUMN_KEYS.CREATED_BY] : []),
       COLUMN_KEYS.STATUS,
       COLUMN_KEYS.PRIORITY,
       COLUMN_KEYS.WEIGHT,
-      COLUMN_KEYS.OPERATE,
+      ...(canManageAny ? [COLUMN_KEYS.OPERATE] : []),
     ];
     const cols = allColumns
       .filter((col) => keep.includes(col.key))
@@ -151,22 +164,23 @@ const ChannelsTable = (channelsData) => {
               key: col.key,
               title: '',
               width: 76,
-              render: (_, row) => (
-                <Button
-                  size='small'
-                  onClick={() => {
-                    if (row.children) {
-                      setEditingTag(row.tag);
-                      setShowEditTag(true);
-                    } else {
-                      setEditingChannel(row);
-                      setShowEdit(true);
-                    }
-                  }}
-                >
-                  {t('编辑')}
-                </Button>
-              ),
+              render: (_, row) =>
+                canManageChannel(row) && (
+                  <Button
+                    size='small'
+                    onClick={() => {
+                      if (row.children) {
+                        setEditingTag(row.tag);
+                        setShowEditTag(true);
+                      } else {
+                        setEditingChannel(row);
+                        setShowEdit(true);
+                      }
+                    }}
+                  >
+                    {t('编辑')}
+                  </Button>
+                ),
             }
           : col,
       );
@@ -178,7 +192,11 @@ const ChannelsTable = (channelsData) => {
         key: 'period_usage',
         render: (_, row) =>
           usageMeta && row.usage ? (
-            row.children?.length > 200 ? (
+            !canReadLogs ? (
+              <Typography.Text>
+                {renderQuota(row.usage.total_quota, 4)}
+              </Typography.Text>
+            ) : row.children?.length > 200 ? (
               <Typography.Text
                 title={t('标签超过200个渠道，请展开后查看单渠道日志')}
               >
@@ -241,7 +259,17 @@ const ChannelsTable = (channelsData) => {
       },
     );
     return cols;
-  }, [visibleColumns, allColumns, usageOptions.enabled, usageMeta, t]);
+  }, [
+    visibleColumns,
+    allColumns,
+    usageOptions.enabled,
+    usageMeta,
+    canReadAll,
+    canManageAny,
+    canReadLogs,
+    canManageChannel,
+    t,
+  ]);
 
   const tableColumns = useMemo(() => {
     return compactMode
@@ -267,11 +295,14 @@ const ChannelsTable = (channelsData) => {
       expandAllRows={false}
       onRow={handleRow}
       rowSelection={
-        enableBatchDelete
+        canManageAny && enableBatchDelete
           ? {
               selectedRowKeys: selectedChannels.map((row) => row.key),
-              onChange: (selectedRowKeys, selectedRows) => {
-                setSelectedChannels(selectedRows);
+              getCheckboxProps: (row) => ({ disabled: !canManageChannel(row) }),
+              onChange: (_, selectedRows) => {
+                setSelectedChannels(
+                  selectedChannelRows(selectedRows, canManageChannel),
+                );
               },
             }
           : null

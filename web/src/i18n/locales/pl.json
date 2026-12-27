@@ -8116,6 +8116,17 @@
     "后台角色": "Rola administratora",
     "角色与权限": "Role i uprawnienia",
     "后台角色分配已更新": "Zaktualizowano przypisanie ról",
-    "分配角色失败": "Nie udało się przypisać ról"
+    "分配角色失败": "Nie udało się przypisać ról",
+    "这里只显示归属你的渠道，包括其他管理员指派给你的渠道。": "Widzisz tylko swoje kanały, w tym kanały przypisane do Ciebie.",
+    "批量指派归属人": "Zbiorczo przypisz właściciela",
+    "请选择新的渠道归属人。可执行的操作由其角色权限决定。": "Wybierz nowego właściciela. Jego rola określa dozwolone działania.",
+    "请选择归属人": "Wybierz właściciela",
+    "未指派（仅全站管理员可见）": "Nieprzypisane (widoczne tylko dla administratorów globalnych)",
+    "未指派": "Nieprzypisane",
+    "全部归属人": "Wszyscy właściciele",
+    "归属人": "Właściciel",
+    "请先选择要指派归属人的渠道！": "Najpierw wybierz kanały do przypisania właściciela!",
+    "已更新 ${count} 个渠道的归属人！": "Zaktualizowano właściciela dla ${count} kanałów!",
+    "更新渠道归属人失败": "Nie udało się zaktualizować właściciela kanału"
   }
 }

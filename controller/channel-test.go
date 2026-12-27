@@ -1196,13 +1196,9 @@ func TestChannel(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	channel, err := model.CacheGetChannel(channelId)
-	if err != nil {
-		channel, err = model.GetChannelById(channelId, true)
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
+	channel, ok := loadScopedChannelForTest(c, channelId, true)
+	if !ok {
+		return
 	}
 	testModel := strings.TrimSpace(c.Query("model"))
 	if c.Request.Method == http.MethodPost {
@@ -1257,6 +1253,7 @@ func TestChannel(c *gin.Context) {
 
 var testAllChannelsLock sync.Mutex
 var testAllChannelsRunning bool = false
+var scopedTestAllChannelsRunning sync.Map
 
 // Evaluate the original response before latency can turn it into a 408.
 // A per-model throttle is independent of the channel's automatic ban policy.
@@ -1275,20 +1272,54 @@ func automaticChannelTestDecision(channel *model.Channel, apiErr *types.NewAPIEr
 }
 
 func testAllChannels(notify bool) error {
-	testUserID, err := resolveChannelTestUserID(nil)
-	if err != nil {
-		return err
+	return testAllChannelsForOwner(notify, nil, 0)
+}
+
+func testAllChannelsForOwner(notify bool, ownerID *int, callerUserID int) error {
+	var (
+		testUserID int
+		err        error
+	)
+	if callerUserID > 0 {
+		testUserID = callerUserID
+	} else {
+		testUserID, err = resolveChannelTestUserID(nil)
+		if err != nil {
+			return err
+		}
 	}
 
-	testAllChannelsLock.Lock()
-	if testAllChannelsRunning {
+	if ownerID != nil {
+		if _, loaded := scopedTestAllChannelsRunning.LoadOrStore(*ownerID, true); loaded {
+			return errors.New("测试已在运行中")
+		}
+	} else {
+		testAllChannelsLock.Lock()
+		if testAllChannelsRunning {
+			testAllChannelsLock.Unlock()
+			return errors.New("测试已在运行中")
+		}
+		testAllChannelsRunning = true
 		testAllChannelsLock.Unlock()
-		return errors.New("测试已在运行中")
 	}
-	testAllChannelsRunning = true
-	testAllChannelsLock.Unlock()
-	channels, getChannelErr := model.GetAllChannels(0, 0, true, false)
+
+	var (
+		channels      []*model.Channel
+		getChannelErr error
+	)
+	if ownerID != nil {
+		channels, getChannelErr = model.GetAllChannelsForOwner(*ownerID, true)
+	} else {
+		channels, getChannelErr = model.GetAllChannels(0, 0, true, false)
+	}
 	if getChannelErr != nil {
+		if ownerID != nil {
+			scopedTestAllChannelsRunning.Delete(*ownerID)
+		} else {
+			testAllChannelsLock.Lock()
+			testAllChannelsRunning = false
+			testAllChannelsLock.Unlock()
+		}
 		return getChannelErr
 	}
 	var disableThreshold = int64(common.ChannelDisableThreshold * 1000)
@@ -1298,12 +1329,19 @@ func testAllChannels(notify bool) error {
 	gopool.Go(func() {
 		// 使用 defer 确保无论如何都会重置运行状态，防止死锁
 		defer func() {
-			testAllChannelsLock.Lock()
-			testAllChannelsRunning = false
-			testAllChannelsLock.Unlock()
+			if ownerID != nil {
+				scopedTestAllChannelsRunning.Delete(*ownerID)
+			} else {
+				testAllChannelsLock.Lock()
+				testAllChannelsRunning = false
+				testAllChannelsLock.Unlock()
+			}
 		}()
 
 		for _, channel := range channels {
+			if ownerID != nil && !model.IsChannelOwnedByUser(channel.Id, *ownerID) {
+				continue
+			}
 			if channel.Status == common.ChannelStatusManuallyDisabled {
 				continue
 			}
@@ -1318,6 +1356,9 @@ func testAllChannels(notify bool) error {
 				streamOverride = common.GetPointer(true)
 			}
 			result := testChannel(channel, testUserID, "", "", streamOverride, nil)
+			if ownerID != nil && !model.IsChannelOwnedByUser(channel.Id, *ownerID) {
+				continue
+			}
 			if result.skipHealthCheck() {
 				continue
 			} // Local checks are not channel health probes.
@@ -1345,7 +1386,7 @@ func testAllChannels(notify bool) error {
 			time.Sleep(common.RequestInterval)
 		}
 
-		if notify {
+		if notify && ownerID == nil {
 			service.NotifyRootUser(dto.NotifyTypeChannelTest, "通道测试完成", "所有通道测试已完成")
 		}
 	})
@@ -1353,7 +1394,12 @@ func testAllChannels(notify bool) error {
 }
 
 func TestAllChannels(c *gin.Context) {
-	err := testAllChannels(true)
+	var err error
+	if ownerID, scoped := channelTestScopeOwnerID(c); scoped {
+		err = testAllChannelsForOwner(false, &ownerID, ownerID)
+	} else {
+		err = testAllChannelsForOwner(true, nil, c.GetInt("id"))
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return

@@ -107,6 +107,10 @@ type LogChannelOption struct {
 
 // Query the primary DB separately: LOG_DB may be on another server.
 func FindLogChannels(keyword string) ([]LogChannelOption, error) {
+	return FindLogChannelsForOwner(keyword, nil)
+}
+
+func FindLogChannelsForOwner(keyword string, createdBy *int) ([]LogChannelOption, error) {
 	pattern, err := sanitizeContainsLikePattern(keyword)
 	if err != nil {
 		return nil, err
@@ -115,9 +119,12 @@ func FindLogChannels(keyword string) ([]LogChannelOption, error) {
 		return []LogChannelOption{}, nil
 	}
 	result := []LogChannelOption{}
-	err = DB.Model(&Channel{}).Select("id, name, status").
-		Where("LOWER(name) LIKE ? ESCAPE '!'", strings.ToLower(pattern)).
-		Order("id ASC").Limit(201).Find(&result).Error
+	query := DB.Model(&Channel{}).Select("id, name, status").
+		Where("LOWER(name) LIKE ? ESCAPE '!'", strings.ToLower(pattern))
+	if createdBy != nil {
+		query = query.Where("created_by = ?", *createdBy)
+	}
+	err = query.Order("id ASC").Limit(201).Find(&result).Error
 	return result, err
 }
 

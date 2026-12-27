@@ -29,6 +29,9 @@ const ColumnSelectorModal = ({
   handleSelectAll,
   initDefaultColumns,
   COLUMN_KEYS,
+  canReadAll,
+  canTestChannel,
+  canManageChannel,
   t,
   // Props needed for getChannelsColumns
   updateChannelBalance,
@@ -58,6 +61,9 @@ const ColumnSelectorModal = ({
   const allColumns = getChannelsColumns({
     t,
     COLUMN_KEYS,
+    canReadAll,
+    canTestChannel,
+    canManageChannel,
     updateChannelBalance,
     manageChannel,
     manageTag,

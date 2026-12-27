@@ -8116,6 +8116,17 @@
     "后台角色": "Ruolo amministratore",
     "角色与权限": "Ruoli e permessi",
     "后台角色分配已更新": "Assegnazione ruoli aggiornata",
-    "分配角色失败": "Impossibile assegnare i ruoli"
+    "分配角色失败": "Impossibile assegnare i ruoli",
+    "这里只显示归属你的渠道，包括其他管理员指派给你的渠道。": "Vedi solo i tuoi canali, inclusi quelli che ti sono stati assegnati.",
+    "批量指派归属人": "Assegna proprietario in blocco",
+    "请选择新的渠道归属人。可执行的操作由其角色权限决定。": "Scegli un nuovo proprietario. Il suo ruolo determina le azioni consentite.",
+    "请选择归属人": "Seleziona proprietario",
+    "未指派（仅全站管理员可见）": "Non assegnato (visibile solo agli amministratori globali)",
+    "未指派": "Non assegnato",
+    "全部归属人": "Tutti i proprietari",
+    "归属人": "Proprietario",
+    "请先选择要指派归属人的渠道！": "Seleziona prima i canali a cui assegnare un proprietario!",
+    "已更新 ${count} 个渠道的归属人！": "Proprietario aggiornato per ${count} canali!",
+    "更新渠道归属人失败": "Aggiornamento del proprietario del canale non riuscito"
   }
 }

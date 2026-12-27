@@ -83,7 +83,7 @@ API.get=async (url)=>{
   if(url==='/api/crs/sites')return {data:{success:true,data:[]}};
   if(url==='/api/channel/901/quota_usage')return {data:{success:true,data:{found:true,usage:{period:'month',used_quota:400000,used_count:3},policy:{period:'month',quota_limit:2000000,count_limit:20}}}};
   if(url.includes('/api/channel/tag/models'))return {data:{success:true,data:'gpt-4.1,gpt-4o-mini'}};
-  if(url.includes('/api/channel/tag/quota_policy'))return {data:{success:true,data:{found:true,quota_policy:JSON.parse(sessionStorage.getItem('tag-quota-policy')||'null')??{enabled:true,period:'month',quota_limit:50000000,count_limit:10}}}};
+  if(url.includes('/api/channel/tag/quota_policy'))return {data:{success:true,data:{found:true,can_manage:true,quota_policy:JSON.parse(sessionStorage.getItem('tag-quota-policy')||'null')??{enabled:true,period:'month',quota_limit:50000000,count_limit:10}}}};
   if(url.includes('/api/channel/tag/quota_usage'))return {data:{success:true,data:{found:true,usage:{period:'month',used_quota:1000000,used_count:4},policy:{period:'month',quota_limit:50000000,count_limit:10}}}};
   return {data:{success:true,data:[]}};
 };

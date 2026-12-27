@@ -1176,8 +1176,12 @@ const EditTokenModal = (props) => {
           localInputs.model_limits_enabled =
             localInputs.model_limits.length > 0;
           localInputs.channel_limits = localInputs.channel_limits.join(',');
+          // An empty effective list after a transfer still blocks routing.
+          // Do not remove that restriction while editing an unrelated field.
+          const loaded = loadedTokenValuesRef.current;
           localInputs.channel_limits_enabled =
-            localInputs.channel_limits.length > 0;
+            localInputs.channel_limits.length > 0 ||
+            (loaded?.channel_limits_enabled === true && !loaded.channel_limits?.length);
           localInputs.routing_config = tokenRoutingPayload(values);
           delete localInputs.routing_enabled;
           delete localInputs.group_vendor;

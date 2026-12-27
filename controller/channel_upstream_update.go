@@ -40,6 +40,7 @@ var (
 	}{}
 	channelUpstreamModelUpdateSelectFields = []string{
 		"id",
+		"created_by",
 		"name",
 		"type",
 		"key",
@@ -265,13 +266,7 @@ func getUpstreamModelUpdateMinCheckIntervalSeconds() int64 {
 
 func updateChannelUpstreamModelSettings(channel *model.Channel, settings dto.ChannelOtherSettings, updateModels bool) error {
 	channel.SetOtherSettings(settings)
-	updates := map[string]interface{}{
-		"settings": channel.OtherSettings,
-	}
-	if updateModels {
-		updates["models"] = channel.Models
-	}
-	return model.DB.Model(&model.Channel{}).Where("id = ?", channel.Id).Updates(updates).Error
+	return channel.SaveUpstreamModels(updateModels)
 }
 
 func checkAndPersistChannelUpstreamModelUpdates(
@@ -314,11 +309,6 @@ func checkAndPersistChannelUpstreamModelUpdates(
 
 	if err = updateChannelUpstreamModelSettings(channel, *settings, modelsChanged); err != nil {
 		return false, autoAdded, err
-	}
-	if modelsChanged {
-		if err = channel.UpdateAbilities(nil); err != nil {
-			return true, autoAdded, err
-		}
 	}
 	return modelsChanged, autoAdded, nil
 }
@@ -611,9 +601,8 @@ func ApplyChannelUpstreamModelUpdates(c *gin.Context) {
 		return
 	}
 
-	channel, err := model.GetChannelById(req.ID, true)
-	if err != nil {
-		common.ApiError(c, err)
+	channel, ok := loadScopedChannelForManage(c, req.ID, true)
+	if !ok {
 		return
 	}
 	beforeSettings := channel.GetOtherSettings()
@@ -626,7 +615,7 @@ func ApplyChannelUpstreamModelUpdates(c *gin.Context) {
 		req.RemoveModels,
 	)
 	if err != nil {
-		common.ApiError(c, err)
+		channelWriteError(c, err)
 		return
 	}
 
@@ -664,16 +653,15 @@ func DetectChannelUpstreamModelUpdates(c *gin.Context) {
 		return
 	}
 
-	channel, err := model.GetChannelById(req.ID, true)
-	if err != nil {
-		common.ApiError(c, err)
+	channel, ok := loadScopedChannelForTest(c, req.ID, true)
+	if !ok {
 		return
 	}
 
 	settings := channel.GetOtherSettings()
 	modelsChanged, autoAdded, err := checkAndPersistChannelUpstreamModelUpdates(channel, &settings, true, false)
 	if err != nil {
-		common.ApiError(c, err)
+		channelWriteError(c, err)
 		return
 	}
 	if modelsChanged {
@@ -736,11 +724,6 @@ func applyChannelUpstreamModelUpdates(
 		return nil, nil, nil, nil, false, err
 	}
 
-	if modelsChanged {
-		if err := channel.UpdateAbilities(nil); err != nil {
-			return addModels, removeModels, remainingModels, remainingRemoveModels, true, err
-		}
-	}
 	return addModels, removeModels, remainingModels, remainingRemoveModels, modelsChanged, nil
 }
 
@@ -748,7 +731,7 @@ func collectPendingApplyUpstreamModelChanges(settings dto.ChannelOtherSettings) 
 	return normalizeModelNames(settings.UpstreamModelUpdateLastDetectedModels), normalizeModelNames(settings.UpstreamModelUpdateLastRemovedModels)
 }
 
-func findEnabledChannelsAfterID(lastID int, batchSize int) ([]*model.Channel, error) {
+func findEnabledChannelsAfterID(lastID int, batchSize int, createdBy *int) ([]*model.Channel, error) {
 	var channels []*model.Channel
 	query := model.DB.
 		Select(channelUpstreamModelUpdateSelectFields).
@@ -757,6 +740,9 @@ func findEnabledChannelsAfterID(lastID int, batchSize int) ([]*model.Channel, er
 		Limit(batchSize)
 	if lastID > 0 {
 		query = query.Where("id > ?", lastID)
+	}
+	if createdBy != nil {
+		query = query.Where("created_by = ?", *createdBy)
 	}
 	return channels, query.Find(&channels).Error
 }
@@ -768,9 +754,14 @@ func ApplyAllChannelUpstreamModelUpdates(c *gin.Context) {
 	addedModelCount := 0
 	removedModelCount := 0
 
+	var ownerFilter *int
+	if ownerID, scoped := channelManageScopeOwnerID(c); scoped {
+		ownerFilter = &ownerID
+	}
+
 	lastID := 0
 	for {
-		channels, err := findEnabledChannelsAfterID(lastID, channelUpstreamModelUpdateTaskBatchSize)
+		channels, err := findEnabledChannelsAfterID(lastID, channelUpstreamModelUpdateTaskBatchSize, ownerFilter)
 		if err != nil {
 			common.ApiError(c, err)
 			return
@@ -849,9 +840,14 @@ func DetectAllChannelUpstreamModelUpdates(c *gin.Context) {
 	detectedRemoveCount := 0
 	refreshNeeded := false
 
+	var ownerFilter *int
+	if ownerID, scoped := channelTestScopeOwnerID(c); scoped {
+		ownerFilter = &ownerID
+	}
+
 	lastID := 0
 	for {
-		channels, err := findEnabledChannelsAfterID(lastID, channelUpstreamModelUpdateTaskBatchSize)
+		channels, err := findEnabledChannelsAfterID(lastID, channelUpstreamModelUpdateTaskBatchSize, ownerFilter)
 		if err != nil {
 			common.ApiError(c, err)
 			return

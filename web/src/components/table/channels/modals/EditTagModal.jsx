@@ -88,6 +88,7 @@ const EditTagModal = (props) => {
   };
   const [inputs, setInputs] = useState(originInputs);
   const [quotaPolicyOriginal, setQuotaPolicyOriginal] = useState(null);
+  const [canEditQuota, setCanEditQuota] = useState(false);
   const [tagQuotaUsage, setTagQuotaUsage] = useState(null);
   const [modelMappingClearRequested, setModelMappingClearRequested] =
     useState(false);
@@ -358,6 +359,7 @@ const EditTagModal = (props) => {
   };
 
   const quotaPolicyChanged = (formVals) => {
+    if (!canEditQuota) return false;
     const original = quotaPolicyOriginal || {
       enabled: false,
       period: 'day',
@@ -395,7 +397,7 @@ const EditTagModal = (props) => {
       let policyOk = true;
       if (formVals && quotaPolicyChanged(formVals)) {
         const policyRes = await API.put('/api/channel/tag/quota_policy', {
-          tag,
+          tag: data.new_tag ?? tag,
           quota_policy: {
             enabled: !!formVals.quota_policy_enabled,
             period: formVals.quota_policy_period || 'day',
@@ -436,11 +438,19 @@ const EditTagModal = (props) => {
   }, [originModelOptions, inputs.models]);
 
   useEffect(() => {
+    if (!visible || !tag) return;
+    let cancelled = false;
+    setCanEditQuota(false);
+    setQuotaPolicyOriginal(null);
+    setTagQuotaUsage(null);
     const fetchTagModels = async () => {
       if (!tag) return;
       setLoading(true);
       try {
-        const res = await API.get(`/api/channel/tag/models?tag=${tag}`);
+        const res = await API.get(
+          `/api/channel/tag/models?tag=${encodeURIComponent(tag)}`,
+        );
+        if (cancelled) return;
         if (res?.data?.success) {
           const models = res.data.data ? res.data.data.split(',') : [];
           handleInputChange('models', models);
@@ -466,9 +476,12 @@ const EditTagModal = (props) => {
       try {
         const res = await API.get(
           `/api/channel/tag/quota_policy?tag=${encodeURIComponent(tag)}`,
+          { skipErrorHandler: true },
         );
+        if (cancelled) return;
         if (res?.data?.success) {
           const payload = res.data.data || {};
+          setCanEditQuota(payload.can_manage === true);
           const policy = payload.found ? payload.quota_policy : null;
           const displayPolicy = policy
             ? {
@@ -514,7 +527,9 @@ const EditTagModal = (props) => {
       try {
         const res = await API.get(
           `/api/channel/tag/quota_usage?tag=${encodeURIComponent(tag)}`,
+          { skipErrorHandler: true },
         );
+        if (cancelled) return;
         if (res?.data?.success) {
           const payload = res.data.data || {};
           if (!payload.found) {
@@ -565,6 +580,9 @@ const EditTagModal = (props) => {
       tag: tag,
       new_tag: tag,
     });
+    return () => {
+      cancelled = true;
+    };
   }, [visible, tag]);
 
   useEffect(() => {
@@ -663,19 +681,24 @@ const EditTagModal = (props) => {
                 {...{ Text, clearBaseURL, handleInputChange, t }}
               />
 
-              <TagQuotaSection
-                {...{
-                  Text,
-                  handleInputChange,
-                  inputs,
-                  t,
-                  tagQuotaUsage,
-                  quotaSettingsOpen: tagSectionsOpen.quota,
-                  setQuotaSettingsOpen: (open) =>
-                    setTagSectionsOpen((state) => ({ ...state, quota: open })),
-                  quotaSummary: tagDisclosureSummary.quotaSummary,
-                }}
-              />
+              {canEditQuota && (
+                <TagQuotaSection
+                  {...{
+                    Text,
+                    handleInputChange,
+                    inputs,
+                    t,
+                    tagQuotaUsage,
+                    quotaSettingsOpen: tagSectionsOpen.quota,
+                    setQuotaSettingsOpen: (open) =>
+                      setTagSectionsOpen((state) => ({
+                        ...state,
+                        quota: open,
+                      })),
+                    quotaSummary: tagDisclosureSummary.quotaSummary,
+                  }}
+                />
+              )}
 
               <TagModelSection
                 {...{

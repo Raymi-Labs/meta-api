@@ -45,7 +45,23 @@ func GetChannelMonitor(c *gin.Context) {
 		return
 	}
 	// 查询监控数据
-	stats, err := model.GetChannelMonitorStats(startTime, endTime, groupBy, username, exact)
+	var (
+		stats []model.ChannelMonitorStats
+		err   error
+	)
+	if ownerID, scoped := channelReadScopeOwnerID(c); scoped {
+		ownedIDs, idErr := model.GetChannelIDsByOwner(ownerID)
+		if idErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{
+				"success": false,
+				"message": "查询监控数据失败: " + idErr.Error(),
+			})
+			return
+		}
+		stats, err = model.GetChannelMonitorStatsForChannelIDs(startTime, endTime, groupBy, username, ownedIDs, exact)
+	} else {
+		stats, err = model.GetChannelMonitorStats(startTime, endTime, groupBy, username, exact)
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,

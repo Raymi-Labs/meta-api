@@ -37,6 +37,9 @@ const (
 	PermSubscriptionManage = "subscription.manage"
 
 	// 5. 渠道与路由 (Channel, Upstream Account & Routing)
+	PermChannelReadOwn        = "channel.read_own"
+	PermChannelTestOwn        = "channel.test_own"
+	PermChannelManageOwn      = "channel.manage_own"
 	PermChannelRead           = "channel.read"
 	PermChannelTest           = "channel.test"
 	PermChannelManage         = "channel.manage"
@@ -127,9 +130,12 @@ var adminPermissionCatalog = []AdminPermissionMeta{
 	{Code: PermSubscriptionManage, Group: "redemption", GroupLabel: "兑换码与订阅", Label: "管理与绑定订阅", Description: "创建/修改套餐，给用户绑定、赠送、作废或删除订阅", Risk: AdminPermissionRiskHigh, DependsOn: []string{PermSubscriptionRead}},
 
 	// 渠道与路由
-	{Code: PermChannelRead, Group: "channel", GroupLabel: "渠道与路由", Label: "查看渠道", Description: "查看渠道列表、用量、额度策略、标签与监控（不含明文 Key）", Risk: AdminPermissionRiskNormal},
-	{Code: PermChannelTest, Group: "channel", GroupLabel: "渠道与路由", Label: "测试与诊断渠道", Description: "渠道测速、刷新余额、视频预检、探测模型更新与参数覆盖试运行", Risk: AdminPermissionRiskNormal, DependsOn: []string{PermChannelRead}},
-	{Code: PermChannelManage, Group: "channel", GroupLabel: "渠道与路由", Label: "管理渠道配置", Description: "增删改/复制渠道、启停、多 Key、标签批量操作、Codex/Ollama 管理（不含查看明文 Key）", Risk: AdminPermissionRiskHigh, DependsOn: []string{PermChannelRead}},
+	{Code: PermChannelReadOwn, Group: "channel", GroupLabel: "渠道与路由", Label: "查看本人渠道", Description: "仅查看归属本人的渠道列表、用量、标签与监控（不可见他人渠道，不含明文 Key）", Risk: AdminPermissionRiskNormal},
+	{Code: PermChannelTestOwn, Group: "channel", GroupLabel: "渠道与路由", Label: "测试本人渠道", Description: "仅对归属本人的渠道执行测速、刷新余额、视频预检、探测模型更新与参数覆盖试运行", Risk: AdminPermissionRiskNormal, DependsOn: []string{PermChannelReadOwn}},
+	{Code: PermChannelManageOwn, Group: "channel", GroupLabel: "渠道与路由", Label: "管理本人渠道", Description: "新增渠道，并对归属本人的渠道执行编辑、启停、复制、删除、多 Key、标签与 Codex/Ollama 管理", Risk: AdminPermissionRiskSensitive, DependsOn: []string{PermChannelReadOwn}},
+	{Code: PermChannelRead, Group: "channel", GroupLabel: "渠道与路由", Label: "查看全部渠道", Description: "查看全站所有渠道列表、归属人、用量、额度策略、标签与监控（不含明文 Key）", Risk: AdminPermissionRiskNormal},
+	{Code: PermChannelTest, Group: "channel", GroupLabel: "渠道与路由", Label: "测试与诊断全部渠道", Description: "对全站渠道执行测速、刷新余额、视频预检、探测模型更新与参数覆盖试运行", Risk: AdminPermissionRiskNormal, DependsOn: []string{PermChannelRead}},
+	{Code: PermChannelManage, Group: "channel", GroupLabel: "渠道与路由", Label: "管理全部渠道", Description: "增删改/复制全站渠道、启停、多 Key、全局标签策略、转交归属与修复一致性（不含查看明文 Key）", Risk: AdminPermissionRiskHigh, DependsOn: []string{PermChannelRead}},
 	{Code: PermUpstreamAccountRead, Group: "channel", GroupLabel: "渠道与路由", Label: "查看上游账户", Description: "查看上游钱包账户、OpenRouter 财务、CRS/CPA 与只读现金报表", Risk: AdminPermissionRiskSensitive},
 	{Code: PermUpstreamAccountManage, Group: "channel", GroupLabel: "渠道与路由", Label: "管理上游账户", Description: "增删改/同步上游账户、CRS/CPA 站点及余额预警设置（不含现金记账写入）", Risk: AdminPermissionRiskSensitive, DependsOn: []string{PermUpstreamAccountRead}},
 	{Code: PermRoutingRead, Group: "channel", GroupLabel: "渠道与路由", Label: "查看智能路由与并发", Description: "只读查看渠道健康观测、分组概览、影子决策与并发状态", Risk: AdminPermissionRiskNormal},
@@ -198,16 +204,13 @@ var adminRoleTemplates = []AdminRoleTemplate{
 	{
 		Code:        AdminRoleCodeChannelOps,
 		Name:        "渠道运维",
-		Description: "负责渠道、模型与智能路由观测排查，支持测试与指定渠道调试",
+		Description: "负责添加渠道，测试和维护归属本人的渠道及模型配置",
 		Permissions: []string{
-			PermChannelRead,
-			PermChannelTest,
-			PermChannelManage,
-			PermRoutingRead,
-			PermUpstreamAccountRead,
+			PermChannelReadOwn,
+			PermChannelTestOwn,
+			PermChannelManageOwn,
 			PermModelRead,
 			PermModelManage,
-			PermLogRead,
 			PermRelaySpecifyChannel,
 			PermRelayAdminModels,
 		},
@@ -292,6 +295,24 @@ func GetAdminRoleTemplates() []AdminRoleTemplate {
 		out[i] = cp
 	}
 	return out
+}
+
+// LegacyChannelOpsTemplatePermissions returns the pre-own-scope default permission
+// set of the built-in channel_ops template so upgrades can migrate unmodified
+// channel_ops roles to own-channel scope without overwriting Root customizations.
+func LegacyChannelOpsTemplatePermissions() []string {
+	return []string{
+		PermChannelRead,
+		PermChannelTest,
+		PermChannelManage,
+		PermRoutingRead,
+		PermUpstreamAccountRead,
+		PermModelRead,
+		PermModelManage,
+		PermLogRead,
+		PermRelaySpecifyChannel,
+		PermRelayAdminModels,
+	}
 }
 
 func IsValidAdminPermission(code string) bool {

@@ -74,13 +74,8 @@ func StartCodexOAuthForChannel(c *gin.Context) {
 
 func startCodexOAuthWithChannelID(c *gin.Context, channelID int) {
 	if channelID > 0 {
-		ch, err := model.GetChannelById(channelID, false)
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		if ch == nil {
-			c.JSON(http.StatusOK, gin.H{"success": false, "message": "channel not found"})
+		ch, ok := loadScopedChannelForManage(c, channelID, false)
+		if !ok {
 			return
 		}
 		if ch.Type != constant.ChannelTypeCodex {
@@ -146,20 +141,17 @@ func completeCodexOAuthWithChannelID(c *gin.Context, channelID int) {
 	}
 
 	channelProxy := ""
+	var target *model.Channel
 	if channelID > 0 {
-		ch, err := model.GetChannelById(channelID, false)
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		if ch == nil {
-			c.JSON(http.StatusOK, gin.H{"success": false, "message": "channel not found"})
+		ch, ok := loadScopedChannelForManage(c, channelID, false)
+		if !ok {
 			return
 		}
 		if ch.Type != constant.ChannelTypeCodex {
 			c.JSON(http.StatusOK, gin.H{"success": false, "message": "channel type is not Codex"})
 			return
 		}
+		target = ch
 		channelProxy = ch.GetSetting().Proxy
 	}
 
@@ -212,9 +204,9 @@ func completeCodexOAuthWithChannelID(c *gin.Context, channelID int) {
 	session.Delete(codexOAuthSessionKey(channelID, "created_at"))
 	_ = session.Save()
 
-	if channelID > 0 {
-		if err := model.DB.Model(&model.Channel{}).Where("id = ?", channelID).Update("key", string(encoded)).Error; err != nil {
-			common.ApiError(c, err)
+	if target != nil {
+		if err := target.SaveUpstreamKey(string(encoded)); err != nil {
+			channelWriteError(c, err)
 			return
 		}
 		model.InitChannelCache()

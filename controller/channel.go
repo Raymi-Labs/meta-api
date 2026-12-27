@@ -75,8 +75,16 @@ func populateChannelRuntimeState(channel *model.Channel) {
 	channel.PopulateRuntimeAvailability()
 }
 
+func validChannelPage(page *common.PageInfo) bool {
+	return page.GetPage() > 0 && page.GetPageSize() > 0 && page.GetPage() <= int(^uint(0)>>1)/page.GetPageSize()
+}
+
 func GetAllChannels(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
+	if !validChannelPage(pageInfo) {
+		common.ApiErrorMsg(c, "无效的分页参数")
+		return
+	}
 	channelData := make([]*model.Channel, 0)
 	idSort, _ := strconv.ParseBool(c.Query("id_sort"))
 	enableTagMode, _ := strconv.ParseBool(c.Query("tag_mode"))
@@ -105,10 +113,16 @@ func GetAllChannels(c *gin.Context) {
 		}
 	}
 
+	ownerFilter, _, ownerErr := parseRequestedChannelOwnerFilter(c)
+	if ownerErr != nil {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": ownerErr.Error()})
+		return
+	}
+
 	// Vendor facets intentionally ignore the active protocol type, just as
 	// protocol counts ignore the active protocol tab. Their intersection is
 	// applied only to the result list.
-	facetChannels, err := model.SearchChannelsWithFilters("", "", "", idSort, statusFilter, -1)
+	facetChannels, err := model.SearchChannelsWithFiltersForOwner("", "", "", idSort, statusFilter, -1, ownerFilter)
 	if err != nil {
 		common.SysError("failed to get channel vendor facets: " + err.Error())
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "获取渠道厂商失败，请稍后重试"})
@@ -121,7 +135,7 @@ func GetAllChannels(c *gin.Context) {
 	var total int64
 
 	if enableTagMode {
-		tags, err := model.GetPaginatedTagsWithFilters(pageInfo.GetStartIdx(), pageInfo.GetPageSize(), statusFilter, typeFilter)
+		tags, err := model.GetPaginatedTagsWithFiltersForOwner(pageInfo.GetStartIdx(), pageInfo.GetPageSize(), statusFilter, typeFilter, ownerFilter)
 		if err != nil {
 			common.SysError("failed to get paginated tags: " + err.Error())
 			c.JSON(http.StatusOK, gin.H{"success": false, "message": "获取标签失败，请稍后重试"})
@@ -131,13 +145,18 @@ func GetAllChannels(c *gin.Context) {
 			if tag == nil || *tag == "" {
 				continue
 			}
-			tagChannels, err := model.GetChannelsByTagWithFilters(*tag, idSort, false, statusFilter, typeFilter)
+			tagChannels, err := model.GetChannelsByTagWithFiltersForOwner(*tag, idSort, false, statusFilter, typeFilter, ownerFilter)
 			if err != nil {
-				continue
+				common.ApiError(c, err)
+				return
 			}
 			channelData = append(channelData, tagChannels...)
 		}
-		total, _ = model.CountAllTagsWithFilters(statusFilter, typeFilter)
+		total, err = model.CountAllTagsWithFiltersForOwner(statusFilter, typeFilter, ownerFilter)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
 	} else if vendorFilter != model.ChannelVendorAll || !category.IsAll() {
 		filteredChannels := facetChannels
 		filteredChannels = model.FilterChannelsByCategory(filteredChannels, category)
@@ -157,6 +176,9 @@ func GetAllChannels(c *gin.Context) {
 		channelData = filteredChannels[startIdx:endIdx]
 	} else {
 		baseQuery := model.DB.Model(&model.Channel{})
+		if ownerFilter != nil {
+			baseQuery = baseQuery.Where("created_by = ?", *ownerFilter)
+		}
 		if typeFilter >= 0 {
 			baseQuery = baseQuery.Where("type = ?", typeFilter)
 		}
@@ -166,9 +188,12 @@ func GetAllChannels(c *gin.Context) {
 			baseQuery = baseQuery.Where("status != ?", common.ChannelStatusEnabled)
 		}
 
-		baseQuery.Count(&total)
+		if err := baseQuery.Count(&total).Error; err != nil {
+			common.ApiError(c, err)
+			return
+		}
 
-		order := "priority desc"
+		order := "priority desc, id desc"
 		if idSort {
 			order = "id desc"
 		}
@@ -181,6 +206,7 @@ func GetAllChannels(c *gin.Context) {
 		}
 	}
 
+	model.PopulateChannelCreatorUsernames(channelData)
 	for _, datum := range channelData {
 		populateChannelRuntimeState(datum)
 		clearChannelInfo(datum)
@@ -231,9 +257,8 @@ func FetchUpstreamModels(c *gin.Context) {
 		return
 	}
 
-	channel, err := model.GetChannelById(id, true)
-	if err != nil {
-		common.ApiError(c, err)
+	channel, ok := loadScopedChannelForTestOrManage(c, id, true)
+	if !ok {
 		return
 	}
 
@@ -347,9 +372,15 @@ func SearchChannels(c *gin.Context) {
 		}
 	}
 
+	ownerFilter, _, ownerErr := parseRequestedChannelOwnerFilter(c)
+	if ownerErr != nil {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": ownerErr.Error()})
+		return
+	}
+
 	// Keep category facets independent from the concrete group selection so the
 	// administrator can always switch categories and clear the previous group.
-	facetChannels, err := model.SearchChannelsWithFilters(keyword, "", modelKeyword, idSort, statusFilter, -1)
+	facetChannels, err := model.SearchChannelsWithFiltersForOwner(keyword, "", modelKeyword, idSort, statusFilter, -1, ownerFilter)
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
@@ -362,7 +393,7 @@ func SearchChannels(c *gin.Context) {
 	categoryCounts := model.CountChannelCategories(facetChannels)
 	filteredChannels := facetChannels
 	if strings.TrimSpace(group) != "" && !strings.EqualFold(strings.TrimSpace(group), "null") {
-		filteredChannels, err = model.SearchChannelsWithFilters(keyword, group, modelKeyword, idSort, statusFilter, -1)
+		filteredChannels, err = model.SearchChannelsWithFiltersForOwner(keyword, group, modelKeyword, idSort, statusFilter, -1, ownerFilter)
 		if err != nil {
 			c.JSON(http.StatusOK, gin.H{
 				"success": false,
@@ -372,53 +403,48 @@ func SearchChannels(c *gin.Context) {
 		}
 	}
 
+	page := common.GetPageQuery(c)
+	if !validChannelPage(page) {
+		common.ApiErrorMsg(c, "无效的分页参数")
+		return
+	}
+	pageBounds := func(total int) (int, int) {
+		return min(page.GetStartIdx(), total), min(page.GetEndIdx(), total)
+	}
+	var total int
 	if enableTagMode {
-		tags, err := model.SearchTagsWithFilters(keyword, group, modelKeyword, idSort, statusFilter, typeFilter)
+		tags, err := model.SearchTagsWithFiltersForOwner(keyword, group, modelKeyword, idSort, statusFilter, typeFilter, ownerFilter)
 		if err != nil {
-			c.JSON(http.StatusOK, gin.H{
-				"success": false,
-				"message": err.Error(),
-			})
+			common.ApiError(c, err)
 			return
 		}
-		for _, tag := range tags {
-			if tag != nil && *tag != "" {
-				tagChannel, err := model.GetChannelsByTagWithFilters(*tag, idSort, false, statusFilter, typeFilter)
-				if err == nil {
-					channelData = append(channelData, tagChannel...)
-				}
+		// A page counts tags, not their children. Load only the selected
+		// groups and keep the same owner filter on every expansion.
+		total = len(tags)
+		start, end := pageBounds(total)
+		for _, tag := range tags[start:end] {
+			if tag == nil || *tag == "" {
+				continue
 			}
+			children, err := model.GetChannelsByTagWithFiltersForOwner(*tag, idSort, false, statusFilter, typeFilter, ownerFilter)
+			if err != nil {
+				common.ApiError(c, err)
+				return
+			}
+			channelData = append(channelData, children...)
 		}
 	} else {
-		channelData = filteredChannels
-		channelData = model.FilterChannelsByCategory(channelData, category)
+		filteredChannels = model.FilterChannelsByCategory(filteredChannels, category)
 		if vendorFilter != model.ChannelVendorAll {
-			channelData = model.FilterChannelsByVendor(channelData, vendorFilter)
+			filteredChannels = model.FilterChannelsByVendor(filteredChannels, vendorFilter)
 		}
-		channelData = model.FilterChannelsByType(channelData, typeFilter)
+		filteredChannels = model.FilterChannelsByType(filteredChannels, typeFilter)
+		total = len(filteredChannels)
+		start, end := pageBounds(total)
+		channelData = filteredChannels[start:end]
 	}
-
-	page, _ := strconv.Atoi(c.DefaultQuery("p", "1"))
-	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
-	if page < 1 {
-		page = 1
-	}
-	if pageSize <= 0 {
-		pageSize = 20
-	}
-
-	total := len(channelData)
-	startIdx := (page - 1) * pageSize
-	if startIdx > total {
-		startIdx = total
-	}
-	endIdx := startIdx + pageSize
-	if endIdx > total {
-		endIdx = total
-	}
-
-	pagedData := channelData[startIdx:endIdx]
-
+	pagedData := channelData
+	model.PopulateChannelCreatorUsernames(pagedData)
 	for _, datum := range pagedData {
 		populateChannelRuntimeState(datum)
 		clearChannelInfo(datum)
@@ -444,15 +470,13 @@ func GetChannel(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	channel, err := model.GetChannelById(id, false)
-	if err != nil {
-		common.ApiError(c, err)
+	channel, ok := loadScopedChannelForRead(c, id, false)
+	if !ok {
 		return
 	}
-	if channel != nil {
-		populateChannelRuntimeState(channel)
-		clearChannelInfo(channel)
-	}
+	model.PopulateChannelCreatorUsernames([]*model.Channel{channel})
+	populateChannelRuntimeState(channel)
+	clearChannelInfo(channel)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
@@ -641,6 +665,9 @@ func RefreshCodexChannelCredential(c *gin.Context) {
 		common.ApiError(c, fmt.Errorf("invalid channel id: %w", err))
 		return
 	}
+	if _, ok := loadScopedChannelForManage(c, channelId, false); !ok {
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
@@ -724,6 +751,9 @@ func AddChannel(c *gin.Context) {
 	}
 
 	addChannelRequest.Channel.CreatedTime = common.GetTimestamp()
+	// The database generates the ID. Transfers use the dedicated owner API.
+	addChannelRequest.Channel.Id = 0
+	addChannelRequest.Channel.CreatedBy = c.GetInt("id")
 	applyChannelQuotaPolicyAnchor(addChannelRequest.Channel, nil)
 	keys := make([]string, 0)
 	switch addChannelRequest.Mode {
@@ -822,11 +852,13 @@ func AddChannel(c *gin.Context) {
 }
 
 func DeleteChannel(c *gin.Context) {
-	id, _ := strconv.Atoi(c.Param("id"))
-	channel := model.Channel{Id: id}
-	err := channel.Delete()
-	if err != nil {
-		common.ApiError(c, err)
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiError(c, errors.New("invalid channel id"))
+		return
+	}
+	if err := model.BatchDeleteChannelsForOwner([]int{id}, channelManageOwnerFilter(c)); err != nil {
+		channelWriteError(c, err)
 		return
 	}
 	model.InitChannelCache()
@@ -838,7 +870,15 @@ func DeleteChannel(c *gin.Context) {
 }
 
 func DeleteDisabledChannel(c *gin.Context) {
-	rows, err := model.DeleteDisabledChannel()
+	var (
+		rows int64
+		err  error
+	)
+	if ownerID, scoped := channelManageScopeOwnerID(c); scoped {
+		rows, err = model.DeleteDisabledChannelForOwner(&ownerID)
+	} else {
+		rows, err = model.DeleteDisabledChannel()
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -878,9 +918,13 @@ func DisableTagChannels(c *gin.Context) {
 		})
 		return
 	}
-	err = model.DisableChannelByTag(channelTag.Tag)
+	if ownerID, scoped := channelManageScopeOwnerID(c); scoped {
+		err = model.DisableChannelByTagForOwner(channelTag.Tag, &ownerID)
+	} else {
+		err = model.DisableChannelByTag(channelTag.Tag)
+	}
 	if err != nil {
-		common.ApiError(c, err)
+		channelWriteError(c, err)
 		return
 	}
 	model.InitChannelCache()
@@ -901,9 +945,13 @@ func EnableTagChannels(c *gin.Context) {
 		})
 		return
 	}
-	err = model.EnableChannelByTag(channelTag.Tag)
+	if ownerID, scoped := channelManageScopeOwnerID(c); scoped {
+		err = model.EnableChannelByTagForOwner(channelTag.Tag, &ownerID)
+	} else {
+		err = model.EnableChannelByTag(channelTag.Tag)
+	}
 	if err != nil {
-		common.ApiError(c, err)
+		channelWriteError(c, err)
 		return
 	}
 	model.InitChannelCache()
@@ -979,18 +1027,11 @@ func EditTagChannels(c *gin.Context) {
 			return
 		}
 	}
-	err = model.EditChannelByTag(channelTag.Tag, channelTag.NewTag, channelTag.ModelMapping, channelTag.Models, channelTag.Groups, channelTag.Priority, channelTag.Weight, channelTag.AutoBan, channelTag.ParamOverride, channelTag.HeaderOverride, channelTag.BaseURL)
+	ownerFilter := channelManageOwnerFilter(c)
+	err = model.EditChannelByTagForOwner(channelTag.Tag, ownerFilter, channelTag.NewTag, channelTag.ModelMapping, channelTag.Models, channelTag.Groups, channelTag.Priority, channelTag.Weight, channelTag.AutoBan, channelTag.ParamOverride, channelTag.HeaderOverride, channelTag.BaseURL, channelTag.ClientRestrictionMode, channelTag.ClientRestrictionClients)
 	if err != nil {
-		common.ApiError(c, err)
+		channelWriteError(c, err)
 		return
-	}
-	// Handle client restriction update via Setting merge
-	if channelTag.ClientRestrictionMode != nil {
-		err = model.UpdateChannelClientRestrictionByTag(channelTag.Tag, channelTag.NewTag, channelTag.ClientRestrictionMode, channelTag.ClientRestrictionClients)
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
 	}
 	model.InitChannelCache()
 	c.JSON(http.StatusOK, gin.H{
@@ -1022,9 +1063,8 @@ func DeleteChannelBatch(c *gin.Context) {
 		})
 		return
 	}
-	err = model.BatchDeleteChannels(channelBatch.Ids)
-	if err != nil {
-		common.ApiError(c, err)
+	if err := model.BatchDeleteChannelsForOwner(channelBatch.Ids, channelManageOwnerFilter(c)); err != nil {
+		channelWriteError(c, err)
 		return
 	}
 	model.InitChannelCache()
@@ -1111,14 +1151,12 @@ func UpdateChannel(c *gin.Context) {
 		return
 	}
 	// Preserve existing ChannelInfo to ensure multi-key channels keep correct state even if the client does not send ChannelInfo in the request.
-	originChannel, err := model.GetChannelById(channel.Id, true)
-	if err != nil {
-		c.JSON(http.StatusOK, gin.H{
-			"success": false,
-			"message": err.Error(),
-		})
+	originChannel, ok := loadScopedChannelForManage(c, channel.Id, true)
+	if !ok {
 		return
 	}
+	// Ownership can only be reassigned via the dedicated global batch-owner API.
+	channel.CreatedBy = originChannel.CreatedBy
 
 	if err := validateNewAPIBaseURL(&channel.Channel, originChannel); err != nil {
 		common.ApiError(c, err)
@@ -1233,26 +1271,26 @@ func UpdateChannel(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	err = channel.Update()
+	err = channel.UpdateForOwner(channelManageOwnerFilter(c))
 	if err != nil {
-		common.ApiError(c, err)
+		channelWriteError(c, err)
 		return
 	}
 	if manualEnableRequested {
-		err = model.RecoverChannelForManualEnable(channel.Id)
+		err = model.RecoverChannelForOwner(channel.Id, nil, channelManageOwnerFilter(c))
 		if err != nil {
-			common.ApiError(c, err)
+			channelWriteError(c, err)
 			return
 		}
 	}
 	model.InitChannelCache()
 	service.ResetProxyClientCache()
 
-	updatedChannel, err := model.GetChannelById(channel.Id, false)
-	if err != nil {
-		common.ApiError(c, err)
+	updatedChannel, ok := loadScopedChannelForManage(c, channel.Id, false)
+	if !ok {
 		return
 	}
+	model.PopulateChannelCreatorUsernames([]*model.Channel{updatedChannel})
 	clearChannelInfo(updatedChannel)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -1272,9 +1310,8 @@ func BatchSetChannelTag(c *gin.Context) {
 		})
 		return
 	}
-	err = model.BatchSetChannelTag(channelBatch.Ids, channelBatch.Tag)
-	if err != nil {
-		common.ApiError(c, err)
+	if err := model.BatchSetChannelTagForOwner(channelBatch.Ids, channelBatch.Tag, channelManageOwnerFilter(c)); err != nil {
+		channelWriteError(c, err)
 		return
 	}
 	model.InitChannelCache()
@@ -1296,7 +1333,11 @@ func GetTagModels(c *gin.Context) {
 		return
 	}
 
-	channels, err := model.GetChannelsByTag(tag, false, false) // idSort=false, selectAll=false
+	var ownerFilter *int
+	if ownerID, scoped := channelReadScopeOwnerID(c); scoped {
+		ownerFilter = &ownerID
+	}
+	channels, err := model.GetChannelsByTagWithFiltersForOwner(tag, false, false, -1, -1, ownerFilter)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
@@ -1337,11 +1378,16 @@ func GetTagChannels(c *gin.Context) {
 		return
 	}
 
-	channels, err := model.GetChannelsByTag(tag, false, false)
+	var ownerFilter *int
+	if ownerID, scoped := channelReadScopeOwnerID(c); scoped {
+		ownerFilter = &ownerID
+	}
+	channels, err := model.GetChannelsByTagWithFiltersForOwner(tag, false, false, -1, -1, ownerFilter)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
+	model.PopulateChannelCreatorUsernames(channels)
 	for _, channel := range channels {
 		populateChannelRuntimeState(channel)
 		clearChannelInfo(channel)
@@ -1376,10 +1422,8 @@ func CopyChannel(c *gin.Context) {
 	}
 
 	// fetch original channel with key
-	origin, err := model.GetChannelById(id, true)
-	if err != nil {
-		common.SysError("failed to get channel by id: " + err.Error())
-		c.JSON(http.StatusOK, gin.H{"success": false, "message": "获取渠道信息失败，请稍后重试"})
+	origin, ok := loadScopedChannelForManage(c, id, true)
+	if !ok {
 		return
 	}
 
@@ -1387,6 +1431,7 @@ func CopyChannel(c *gin.Context) {
 	clone := *origin // shallow copy is sufficient as we will overwrite primitives
 	clone.Id = 0     // let DB auto-generate
 	clone.CreatedTime = common.GetTimestamp()
+	clone.CreatedBy = c.GetInt("id")
 	clone.Name = origin.Name + suffix
 	clone.TestTime = 0
 	clone.ResponseTime = 0
@@ -1400,7 +1445,7 @@ func CopyChannel(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if err := model.BatchInsertChannels([]model.Channel{clone}); err != nil {
+	if err := clone.Insert(); err != nil {
 		common.SysError("failed to clone channel: " + err.Error())
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "复制渠道失败，请稍后重试"})
 		return
@@ -1450,12 +1495,8 @@ func ManageMultiKeys(c *gin.Context) {
 		return
 	}
 
-	channel, err := model.GetChannelById(request.ChannelId, true)
-	if err != nil {
-		c.JSON(http.StatusOK, gin.H{
-			"success": false,
-			"message": "渠道不存在",
-		})
+	channel, ok := loadScopedChannelForManage(c, request.ChannelId, true)
+	if !ok {
 		return
 	}
 
@@ -1616,9 +1657,9 @@ func ManageMultiKeys(c *gin.Context) {
 
 		channel.ChannelInfo.MultiKeyStatusList[keyIndex] = 2 // disabled
 
-		err = channel.Update()
+		err = channel.UpdateForOwner(channelManageOwnerFilter(c))
 		if err != nil {
-			common.ApiError(c, err)
+			channelWriteError(c, err)
 			return
 		}
 
@@ -1647,9 +1688,9 @@ func ManageMultiKeys(c *gin.Context) {
 			return
 		}
 
-		err = model.RecoverChannelKeyForManualEnable(request.ChannelId, keyIndex)
+		err = model.RecoverChannelForOwner(request.ChannelId, &keyIndex, channelManageOwnerFilter(c))
 		if err != nil {
-			common.ApiError(c, err)
+			channelWriteError(c, err)
 			return
 		}
 
@@ -1667,9 +1708,9 @@ func ManageMultiKeys(c *gin.Context) {
 			enabledCount = len(channel.ChannelInfo.MultiKeyStatusList)
 		}
 
-		err = model.RecoverChannelForManualEnable(request.ChannelId)
+		err = model.RecoverChannelForOwner(request.ChannelId, nil, channelManageOwnerFilter(c))
 		if err != nil {
-			common.ApiError(c, err)
+			channelWriteError(c, err)
 			return
 		}
 
@@ -1714,9 +1755,9 @@ func ManageMultiKeys(c *gin.Context) {
 			return
 		}
 
-		err = channel.Update()
+		err = channel.UpdateForOwner(channelManageOwnerFilter(c))
 		if err != nil {
-			common.ApiError(c, err)
+			channelWriteError(c, err)
 			return
 		}
 
@@ -1794,9 +1835,9 @@ func ManageMultiKeys(c *gin.Context) {
 		channel.ChannelInfo.MultiKeyDisabledTime = newDisabledTime
 		channel.ChannelInfo.MultiKeyDisabledReason = newDisabledReason
 
-		err = channel.Update()
+		err = channel.UpdateForOwner(channelManageOwnerFilter(c))
 		if err != nil {
-			common.ApiError(c, err)
+			channelWriteError(c, err)
 			return
 		}
 
@@ -1862,9 +1903,9 @@ func ManageMultiKeys(c *gin.Context) {
 		channel.ChannelInfo.MultiKeyDisabledTime = newDisabledTime
 		channel.ChannelInfo.MultiKeyDisabledReason = newDisabledReason
 
-		err = channel.Update()
+		err = channel.UpdateForOwner(channelManageOwnerFilter(c))
 		if err != nil {
-			common.ApiError(c, err)
+			channelWriteError(c, err)
 			return
 		}
 
@@ -1891,17 +1932,19 @@ func ManualEnableChannel(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if _, ok := loadScopedChannelForManage(c, id, false); !ok {
+		return
+	}
 
-	if err = model.RecoverChannelForManualEnable(id); err != nil {
-		common.ApiError(c, err)
+	if err = model.RecoverChannelForOwner(id, nil, channelManageOwnerFilter(c)); err != nil {
+		channelWriteError(c, err)
 		return
 	}
 	model.InitChannelCache()
 	service.ResetProxyClientCache()
 
-	channel, err := model.GetChannelById(id, false)
-	if err != nil {
-		common.ApiError(c, err)
+	channel, ok := loadScopedChannelForManage(c, id, false)
+	if !ok {
 		return
 	}
 	populateChannelRuntimeState(channel)
@@ -1938,12 +1981,8 @@ func OllamaPullModel(c *gin.Context) {
 	}
 
 	// 获取渠道信息
-	channel, err := model.GetChannelById(req.ChannelID, true)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{
-			"success": false,
-			"message": "Channel not found",
-		})
+	channel, ok := loadScopedChannelForManage(c, req.ChannelID, true)
+	if !ok {
 		return
 	}
 
@@ -1962,7 +2001,7 @@ func OllamaPullModel(c *gin.Context) {
 	}
 
 	key := strings.Split(channel.Key, "\n")[0]
-	err = ollama.PullOllamaModel(baseURL, key, req.ModelName)
+	err := ollama.PullOllamaModel(baseURL, key, req.ModelName)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
@@ -2001,12 +2040,8 @@ func OllamaPullModelStream(c *gin.Context) {
 	}
 
 	// 获取渠道信息
-	channel, err := model.GetChannelById(req.ChannelID, true)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{
-			"success": false,
-			"message": "Channel not found",
-		})
+	channel, ok := loadScopedChannelForManage(c, req.ChannelID, true)
+	if !ok {
 		return
 	}
 
@@ -2040,7 +2075,7 @@ func OllamaPullModelStream(c *gin.Context) {
 	}
 
 	// 执行拉取
-	err = ollama.PullOllamaModelStream(baseURL, key, req.ModelName, progressCallback)
+	err := ollama.PullOllamaModelStream(baseURL, key, req.ModelName, progressCallback)
 
 	if err != nil {
 		errorData, _ := common.Marshal(gin.H{
@@ -2083,12 +2118,8 @@ func OllamaDeleteModel(c *gin.Context) {
 	}
 
 	// 获取渠道信息
-	channel, err := model.GetChannelById(req.ChannelID, true)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{
-			"success": false,
-			"message": "Channel not found",
-		})
+	channel, ok := loadScopedChannelForManage(c, req.ChannelID, true)
+	if !ok {
 		return
 	}
 
@@ -2107,7 +2138,7 @@ func OllamaDeleteModel(c *gin.Context) {
 	}
 
 	key := strings.Split(channel.Key, "\n")[0]
-	err = ollama.DeleteOllamaModel(baseURL, key, req.ModelName)
+	err := ollama.DeleteOllamaModel(baseURL, key, req.ModelName)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
@@ -2133,12 +2164,8 @@ func OllamaVersion(c *gin.Context) {
 		return
 	}
 
-	channel, err := model.GetChannelById(id, true)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{
-			"success": false,
-			"message": "Channel not found",
-		})
+	channel, ok := loadScopedChannelForRead(c, id, true)
+	if !ok {
 		return
 	}
 

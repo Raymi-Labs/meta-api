@@ -379,6 +379,9 @@ func migrateDB() error {
 		return err
 	}
 	if common.UsingSQLite {
+		if err := ensureChannelColumnsSQLite(); err != nil {
+			return err
+		}
 		if err := ensureTokenColumnsSQLite(); err != nil {
 			return err
 		}
@@ -571,6 +574,9 @@ func migrateDBFast() error {
 		}
 	}
 	if common.UsingSQLite {
+		if err := ensureChannelColumnsSQLite(); err != nil {
+			return err
+		}
 		if err := ensureTokenColumnsSQLite(); err != nil {
 			return err
 		}
@@ -608,6 +614,9 @@ func migrateDBFast() error {
 	}
 	if err := MigrateWalletRedemptionTransferPolicy(); err != nil {
 		return fmt.Errorf("failed to migrate wallet redemption transfer policy: %w", err)
+	}
+	if err := MigrateAdminRBAC(DB); err != nil {
+		return fmt.Errorf("failed to migrate admin RBAC: %w", err)
 	}
 	common.SysLog("database migrated")
 	return nil
@@ -769,6 +778,36 @@ func ensureSellableTokenOrderColumnsSQLite() error {
 		if err := DB.Exec("ALTER TABLE `" + tableName + "` ADD COLUMN " + col.DDL).Error; err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// ensureChannelColumnsSQLite 为 SQLite 旧库补齐渠道创建人归属字段与索引。
+func ensureChannelColumnsSQLite() error {
+	if !common.UsingSQLite {
+		return nil
+	}
+	tableName := "channels"
+	if !DB.Migrator().HasTable(tableName) {
+		return nil
+	}
+	var cols []struct {
+		Name string `gorm:"column:name"`
+	}
+	if err := DB.Raw("PRAGMA table_info(`" + tableName + "`)").Scan(&cols).Error; err != nil {
+		return err
+	}
+	existing := make(map[string]struct{}, len(cols))
+	for _, c := range cols {
+		existing[c.Name] = struct{}{}
+	}
+	if _, ok := existing["created_by"]; !ok {
+		if err := DB.Exec("ALTER TABLE `channels` ADD COLUMN `created_by` integer DEFAULT 0").Error; err != nil {
+			return err
+		}
+	}
+	if err := DB.Exec("CREATE INDEX IF NOT EXISTS `idx_channels_created_by` ON `channels`(`created_by`)").Error; err != nil {
+		return err
 	}
 	return nil
 }

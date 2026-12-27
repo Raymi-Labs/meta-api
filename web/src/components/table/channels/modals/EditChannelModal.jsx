@@ -51,6 +51,10 @@ import {
   verifyJSON,
 } from '../../../../helpers';
 import {
+  ADMIN_PERMISSIONS,
+  hasAdminPerm,
+} from '../../../../helpers/adminPermissions';
+import {
   currencyAmountToQuota,
   quotaToCurrencyAmount,
 } from '../../../../helpers/quota';
@@ -559,6 +563,10 @@ const EditChannelModal = (props) => {
 
   useEffect(() => {
     if (!props.visible) return;
+    if (!hasAdminPerm(ADMIN_PERMISSIONS.UPSTREAM_ACCOUNT_READ)) {
+      setCrsSites([]);
+      return;
+    }
     let cancelled = false;
     API.get('/api/crs/sites')
       .then((res) => {
@@ -1032,9 +1040,12 @@ const EditChannelModal = (props) => {
       return;
     }
     let cancelled = false;
+    setQuotaUsage(null);
     (async () => {
       try {
-        const res = await API.get(`/api/channel/${channelId}/quota_usage`);
+        const res = await API.get(`/api/channel/${channelId}/quota_usage`, {
+          skipErrorHandler: true,
+        });
         if (!cancelled && res?.data?.success) {
           const payload = res.data.data || {};
           if (!payload.found) {
@@ -1067,9 +1078,9 @@ const EditChannelModal = (props) => {
       setInheritedTagPolicy(null);
       return;
     }
+    setInheritedTagPolicy(null);
     const tagName = (inputs.tag || '').trim();
     if (!tagName) {
-      setInheritedTagPolicy(null);
       return;
     }
     let cancelled = false;
@@ -1077,6 +1088,7 @@ const EditChannelModal = (props) => {
       try {
         const res = await API.get(
           `/api/channel/tag/quota_policy?tag=${encodeURIComponent(tagName)}`,
+          { skipErrorHandler: true },
         );
         if (!cancelled && res?.data?.success) {
           const payload = res.data.data || {};

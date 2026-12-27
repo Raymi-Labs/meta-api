@@ -189,9 +189,9 @@ func (mi *Model) Delete() error {
 	return DB.Delete(mi).Error
 }
 
-func GetBoundChannelsByModelsMap(modelNames []string) (map[string][]BoundChannel, error) {
+func GetBoundChannelsByModelsMap(modelNames []string, createdBy *int) (map[string][]BoundChannel, error) {
 	result := make(map[string][]BoundChannel)
-	if len(modelNames) == 0 {
+	if len(modelNames) == 0 || (createdBy != nil && *createdBy <= 0) {
 		return result, nil
 	}
 	type row struct {
@@ -200,12 +200,14 @@ func GetBoundChannelsByModelsMap(modelNames []string) (map[string][]BoundChannel
 		Type  int
 	}
 	var rows []row
-	err := DB.Table("channels").
+	query := DB.Table("channels").
 		Select("abilities.model as model, channels.name as name, channels.type as type").
 		Joins("JOIN abilities ON abilities.channel_id = channels.id").
-		Where("abilities.model IN ? AND abilities.enabled = ?", modelNames, true).
-		Distinct().
-		Scan(&rows).Error
+		Where("abilities.model IN ? AND abilities.enabled = ?", modelNames, true)
+	if createdBy != nil {
+		query = query.Where("channels.created_by = ?", *createdBy)
+	}
+	err := query.Distinct().Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}

@@ -8116,6 +8116,17 @@
     "后台角色": "Yönetici Rolü",
     "角色与权限": "Roller ve İzinler",
     "后台角色分配已更新": "Yönetici rol ataması güncellendi",
-    "分配角色失败": "Roller atanamadı"
+    "分配角色失败": "Roller atanamadı",
+    "这里只显示归属你的渠道，包括其他管理员指派给你的渠道。": "Yalnızca size atananlar dahil sahip olduğunuz kanalları görebilirsiniz.",
+    "批量指派归属人": "Toplu Sahip Ata",
+    "请选择新的渠道归属人。可执行的操作由其角色权限决定。": "Yeni bir sahip seçin. İzin verilen işlemleri sahibin rolü belirler.",
+    "请选择归属人": "Sahip seçin",
+    "未指派（仅全站管理员可见）": "Atanmamış (yalnızca genel yöneticiler görebilir)",
+    "未指派": "Atanmamış",
+    "全部归属人": "Tüm sahipler",
+    "归属人": "Sahip",
+    "请先选择要指派归属人的渠道！": "Lütfen önce sahip atanacak kanalları seçin!",
+    "已更新 ${count} 个渠道的归属人！": "${count} kanalın sahibi güncellendi!",
+    "更新渠道归属人失败": "Kanal sahibi güncellenemedi"
   }
 }

@@ -191,7 +191,7 @@ func getModelsMetaPage(c *gin.Context, keyword, vendor string) {
 		common.ApiError(c, err)
 		return
 	}
-	enrichModels(page.Items)
+	enrichModels(c, page.Items)
 	common.ApiSuccess(c, gin.H{
 		"items": page.Items, "total": page.Total, "page": pageInfo.GetPage(), "page_size": pageInfo.GetPageSize(),
 		"vendor_counts": page.VendorCounts, "vendors": page.Vendors,
@@ -214,7 +214,7 @@ func GetModelMeta(c *gin.Context) {
 	if c.Query("refresh_metadata") == "true" {
 		refreshModelMetadataForEditor(c.Request.Context(), &m)
 	}
-	enrichModels([]*model.Model{&m})
+	enrichModels(c, []*model.Model{&m})
 	common.ApiSuccess(c, &m)
 }
 
@@ -331,7 +331,7 @@ func DeleteModelMeta(c *gin.Context) {
 }
 
 // enrichModels 批量填充附加信息：端点、渠道、分组、计费类型，避免 N+1 查询
-func enrichModels(models []*model.Model) {
+func enrichModels(c *gin.Context, models []*model.Model) {
 	_ = model.FillModelDescriptionTranslations(context.Background(), models)
 	_ = model.FillModelFAQTranslations(context.Background(), models)
 	for _, m := range models {
@@ -377,7 +377,16 @@ func enrichModels(models []*model.Model) {
 	}
 
 	// 2) 批量查询精确模型的绑定渠道
-	channelsByModel, _ := model.GetBoundChannelsByModelsMap(exactNames)
+	// model.read alone grants the catalog, not channel names. Scope both exact
+	// and rule-based matches before DISTINCT so shared model names remain safe.
+	var owner *int
+	if userID, scoped := channelReadScopeOwnerID(c); scoped {
+		if !contextHasAdminPermission(c, constant.PermChannelReadOwn) {
+			userID = -1
+		}
+		owner = &userID
+	}
+	channelsByModel, _ := model.GetBoundChannelsByModelsMap(exactNames, owner)
 
 	// 3) 精确模型：端点从缓存、渠道批量映射、分组/计费类型从缓存
 	for name, indices := range exactIdx {
@@ -464,7 +473,7 @@ func enrichModels(models []*model.Model) {
 	for n := range allMatchedSet {
 		allMatched = append(allMatched, n)
 	}
-	matchedChannelsByModel, _ := model.GetBoundChannelsByModelsMap(allMatched)
+	matchedChannelsByModel, _ := model.GetBoundChannelsByModelsMap(allMatched, owner)
 
 	// 6) 回填每个规则模型的并集信息
 	for _, idx := range ruleIndices {

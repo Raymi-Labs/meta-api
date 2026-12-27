@@ -24,13 +24,8 @@ func GetCodexChannelUsage(c *gin.Context) {
 		return
 	}
 
-	ch, err := model.GetChannelById(channelId, true)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	if ch == nil {
-		c.JSON(http.StatusOK, gin.H{"success": false, "message": "channel not found"})
+	ch, ok := loadScopedChannelForRead(c, channelId, true)
+	if !ok {
 		return
 	}
 	if ch.Type != constant.ChannelTypeCodex {
@@ -91,7 +86,10 @@ func GetCodexChannelUsage(c *gin.Context) {
 
 			encoded, encErr := common.Marshal(oauthKey)
 			if encErr == nil {
-				_ = model.DB.Model(&model.Channel{}).Where("id = ?", ch.Id).Update("key", string(encoded)).Error
+				if err := ch.SaveUpstreamKey(string(encoded)); err != nil {
+					channelWriteError(c, err)
+					return
+				}
 				model.InitChannelCache()
 				service.ResetProxyClientCache()
 			}
@@ -112,14 +110,14 @@ func GetCodexChannelUsage(c *gin.Context) {
 		payload = string(body)
 	}
 
-	ok := statusCode >= 200 && statusCode < 300
+	isOK := statusCode >= 200 && statusCode < 300
 	resp := gin.H{
-		"success":         ok,
+		"success":         isOK,
 		"message":         "",
 		"upstream_status": statusCode,
 		"data":            payload,
 	}
-	if !ok {
+	if !isOK {
 		resp["message"] = fmt.Sprintf("upstream status: %d", statusCode)
 	}
 	c.JSON(http.StatusOK, resp)

@@ -56,6 +56,9 @@ export const ADMIN_PERMISSIONS = {
   SUBSCRIPTION_MANAGE: 'subscription.manage',
 
   // 渠道与路由
+  CHANNEL_READ_OWN: 'channel.read_own',
+  CHANNEL_TEST_OWN: 'channel.test_own',
+  CHANNEL_MANAGE_OWN: 'channel.manage_own',
   CHANNEL_READ: 'channel.read',
   CHANNEL_TEST: 'channel.test',
   CHANNEL_MANAGE: 'channel.manage',
@@ -93,6 +96,9 @@ export const ADMIN_MODULE_PERMISSIONS = {
     ADMIN_PERMISSIONS.UPSTREAM_ACCOUNT_MANAGE,
   ],
   channel: [
+    ADMIN_PERMISSIONS.CHANNEL_READ_OWN,
+    ADMIN_PERMISSIONS.CHANNEL_TEST_OWN,
+    ADMIN_PERMISSIONS.CHANNEL_MANAGE_OWN,
     ADMIN_PERMISSIONS.CHANNEL_READ,
     ADMIN_PERMISSIONS.CHANNEL_TEST,
     ADMIN_PERMISSIONS.CHANNEL_MANAGE,
@@ -184,4 +190,92 @@ export function hasAnyAdminAccess(user) {
   if (!target) return false;
   if (isRootUser(target)) return true;
   return getUserAdminPermissionSet(target).size > 0;
+}
+
+export function canReadAllChannels(user) {
+  return hasAdminPerm(ADMIN_PERMISSIONS.CHANNEL_READ, user);
+}
+
+export function canReadAnyChannels(user) {
+  return hasAnyAdminPerm(
+    [ADMIN_PERMISSIONS.CHANNEL_READ, ADMIN_PERMISSIONS.CHANNEL_READ_OWN],
+    user,
+  );
+}
+
+export function canTestAnyChannels(user) {
+  return hasAnyAdminPerm(
+    [ADMIN_PERMISSIONS.CHANNEL_TEST, ADMIN_PERMISSIONS.CHANNEL_TEST_OWN],
+    user,
+  );
+}
+
+export function canManageAllChannels(user) {
+  return hasAdminPerm(ADMIN_PERMISSIONS.CHANNEL_MANAGE, user);
+}
+
+export function canManageAnyChannels(user) {
+  return hasAnyAdminPerm(
+    [ADMIN_PERMISSIONS.CHANNEL_MANAGE, ADMIN_PERMISSIONS.CHANNEL_MANAGE_OWN],
+    user,
+  );
+}
+
+export function isOwnChannelsScopeOnly(user) {
+  const target = resolveUser(user);
+  if (!target || isRootUser(target)) return false;
+  if (hasAdminPerm(ADMIN_PERMISSIONS.CHANNEL_READ, target)) return false;
+  return hasAnyAdminPerm(
+    [
+      ADMIN_PERMISSIONS.CHANNEL_READ_OWN,
+      ADMIN_PERMISSIONS.CHANNEL_TEST_OWN,
+      ADMIN_PERMISSIONS.CHANNEL_MANAGE_OWN,
+    ],
+    target,
+  );
+}
+
+// A staff member can have global read access alongside own-only write/test.
+// A tag action affects the complete group; do not offer it on a partial view.
+export function channelRowAccess(user, ownerFilter = '') {
+  const permissions = getUserAdminPermissionSet(user);
+  const userID = Number(resolveUser(user)?.id);
+  const allows = (all, own) => {
+    const global = permissions.has(all);
+    const ownOnly = permissions.has(own) && userID > 0;
+    const allowed = (channel) =>
+      global || (ownOnly && Number(channel?.created_by) === userID);
+    return (row) =>
+      Array.isArray(row?.children)
+        ? ownerFilter === '' &&
+          row.children.length > 0 &&
+          row.children.every(allowed)
+        : allowed(row);
+  };
+  return {
+    canManageChannel: allows(
+      ADMIN_PERMISSIONS.CHANNEL_MANAGE,
+      ADMIN_PERMISSIONS.CHANNEL_MANAGE_OWN,
+    ),
+    canTestChannel: allows(
+      ADMIN_PERMISSIONS.CHANNEL_TEST,
+      ADMIN_PERMISSIONS.CHANNEL_TEST_OWN,
+    ),
+  };
+}
+
+export function selectedChannelRows(rows, canManageChannel) {
+  const unique = new Map();
+  for (const row of rows) {
+    for (const channel of row.children ?? [row]) {
+      if (
+        Number.isInteger(channel.id) &&
+        channel.id > 0 &&
+        canManageChannel(channel)
+      ) {
+        unique.set(channel.id, channel);
+      }
+    }
+  }
+  return [...unique.values()];
 }

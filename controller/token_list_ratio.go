@@ -29,9 +29,11 @@ func buildTokenListItems(userID int, tokens []*model.Token) []tokenListItem {
 	// Resolve once per page, not once per token. Failure must not hide the list
 	// or manufacture a default ratio for an unknown user's special pricing.
 	personalGroup, personalErr := model.GetUserGroup(userID, false)
+	var limitIDs []int
 	enterprises := map[int]*model.Enterprise{}
 	enterpriseTokenIDs := make([]int, 0)
 	for _, token := range tokens {
+		limitIDs = append(limitIDs, token.GetChannelLimitIDs()...)
 		if token == nil || token.EnterpriseId <= 0 || token.UserId != userID {
 			continue
 		}
@@ -43,12 +45,35 @@ func buildTokenListItems(userID int, tokens []*model.Token) []tokenListItem {
 		}
 	}
 	budgets, _ := model.GetEnterpriseTokenBudgets(enterpriseTokenIDs)
+	// Mask stale IDs on response copies only. Keep the enabled flag so an
+	// empty effective whitelist is distinguishable from an unrestricted token.
+	var visible map[int]bool
+	if len(limitIDs) > 0 {
+		ownOnly, err := model.TokenChannelOwnOnly(userID)
+		if err != nil {
+			visible = map[int]bool{}
+		} else if ownOnly {
+			visible, err = model.OwnedChannelIDs(limitIDs, userID)
+			if err != nil {
+				visible = map[int]bool{}
+			}
+		}
+	}
 
 	for _, token := range tokens {
 		item := tokenListItem{
 			Token:            buildMaskedTokenResponse(token),
 			GroupRatioStatus: "unavailable",
 			Payer:            tokenPayer(token),
+		}
+		if visible != nil && item.Token != nil {
+			var ids []int
+			for _, id := range token.GetChannelLimitIDs() {
+				if visible[id] {
+					ids = append(ids, id)
+				}
+			}
+			item.ChannelLimits = serializeChannelLimitIDs(ids)
 		}
 		billingGroup, err := personalGroup, personalErr
 		if token != nil && token.EnterpriseId > 0 {

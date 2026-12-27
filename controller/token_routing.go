@@ -89,6 +89,13 @@ func tokenRoutingCatalog(userID int, token *model.Token) ([]tokenModelOption, er
 		if len(ids) == 0 {
 			return options, nil
 		}
+		ownOnly, err := model.TokenChannelOwnOnly(userID)
+		if err != nil {
+			return nil, err
+		}
+		if ownOnly {
+			query = query.Where("channels.created_by = ?", userID)
+		}
 		query = query.Where("abilities.channel_id IN ?", ids)
 	}
 	if err := query.Scan(&rows).Error; err != nil {

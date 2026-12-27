@@ -32,6 +32,11 @@ import {
 
 const ChannelsFilters = ({
   usageOptions,
+  canReadAll,
+  canManageAny,
+  ownerFilter,
+  ownerOptions,
+  handleOwnerFilterChange,
   setActivePage,
   setEditingChannel,
   setShowEdit,
@@ -48,6 +53,20 @@ const ChannelsFilters = ({
   activeCategoryKey,
   t,
 }) => {
+  const ownerSelectOptions = React.useMemo(
+    () => [
+      { label: t('全部归属人'), value: '' },
+      { label: t('未指派'), value: '0' },
+      ...(ownerOptions || []).map((item) => ({
+        label:
+          item.display_name && item.display_name !== item.username
+            ? `${item.username} (${item.display_name})`
+            : item.username,
+        value: String(item.id),
+      })),
+    ],
+    [ownerOptions, t],
+  );
   const [groupVendor, setGroupVendor] = React.useState('');
   const orderedGroupOptions = React.useMemo(
     () => sortTokenGroupOptions(groupOptions),
@@ -100,20 +119,22 @@ const ChannelsFilters = ({
   return (
     <div className='flex flex-col md:flex-row justify-between items-center gap-2 w-full'>
       <div className='flex gap-2 w-full md:w-auto order-2 md:order-1'>
-        <Button
-          size='small'
-          theme='light'
-          type='primary'
-          className='w-full md:w-auto'
-          onClick={() => {
-            setEditingChannel({
-              id: undefined,
-            });
-            setShowEdit(true);
-          }}
-        >
-          {t('添加渠道')}
-        </Button>
+        {canManageAny && (
+          <Button
+            size='small'
+            theme='light'
+            type='primary'
+            className='w-full md:w-auto'
+            onClick={() => {
+              setEditingChannel({
+                id: undefined,
+              });
+              setShowEdit(true);
+            }}
+          >
+            {t('添加渠道')}
+          </Button>
+        )}
 
         <Button
           size='small'
@@ -201,6 +222,20 @@ const ChannelsFilters = ({
               }}
             />
           </div>
+          {canReadAll && (
+            <div className='w-full md:w-36'>
+              <Select
+                size='small'
+                value={ownerFilter}
+                placeholder={t('全部归属人')}
+                optionList={ownerSelectOptions}
+                className='w-full'
+                filter={selectFilter}
+                pure
+                onChange={(val) => handleOwnerFilterChange(val ?? '')}
+              />
+            </div>
+          )}
           <Button
             size='small'
             type='tertiary'
@@ -217,10 +252,13 @@ const ChannelsFilters = ({
               if (formApi) {
                 formApi.reset();
                 setGroupVendor(categoryGroupVendor || '');
+                if (canReadAll && ownerFilter !== '') {
+                  handleOwnerFilterChange('', { skipReload: true });
+                }
                 // 重置后立即查询，使用setTimeout确保表单重置完成
                 setTimeout(() => {
                   setActivePage(1);
-                  refresh(1);
+                  refresh(1, '');
                 }, 100);
               }
             }}

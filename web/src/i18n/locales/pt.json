@@ -8116,6 +8116,17 @@
     "后台角色": "Função administrativa",
     "角色与权限": "Funções e permissões",
     "后台角色分配已更新": "Atribuição de funções atualizada",
-    "分配角色失败": "Falha ao atribuir funções"
+    "分配角色失败": "Falha ao atribuir funções",
+    "这里只显示归属你的渠道，包括其他管理员指派给你的渠道。": "Você vê apenas os seus canais, incluindo os que foram atribuídos a você.",
+    "批量指派归属人": "Atribuir proprietário em lote",
+    "请选择新的渠道归属人。可执行的操作由其角色权限决定。": "Selecione um novo proprietário. A função dele determina as ações permitidas.",
+    "请选择归属人": "Selecionar proprietário",
+    "未指派（仅全站管理员可见）": "Não atribuído (visível apenas para administradores globais)",
+    "未指派": "Não atribuído",
+    "全部归属人": "Todos os proprietários",
+    "归属人": "Proprietário",
+    "请先选择要指派归属人的渠道！": "Selecione primeiro os canais para atribuir um proprietário!",
+    "已更新 ${count} 个渠道的归属人！": "Proprietário atualizado para ${count} canais!",
+    "更新渠道归属人失败": "Falha ao atualizar o proprietário do canal"
   }
 }

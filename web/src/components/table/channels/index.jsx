@@ -29,6 +29,7 @@ import ChannelsTabs from './ChannelsTabs';
 import { useChannelsData } from '../../../hooks/channels/useChannelsData';
 import { useIsMobile } from '../../../hooks/common/useIsMobile';
 import BatchTagModal from './modals/BatchTagModal';
+import BatchOwnerModal from './modals/BatchOwnerModal';
 import ModelTestModal from './modals/ModelTestModal';
 import TagTestModal from './modals/TagTestModal';
 import ColumnSelectorModal from './modals/ColumnSelectorModal';
@@ -59,6 +60,7 @@ const ChannelsPage = () => {
         editingChannel={channelsData.editingChannel}
       />
       <BatchTagModal {...channelsData} />
+      <BatchOwnerModal {...channelsData} />
       <ModelTestModal {...channelsData} />
       <TagTestModal
         visible={channelsData.showTagTestModal}
@@ -98,6 +100,16 @@ const ChannelsPage = () => {
       />
 
       {/* Main Content */}
+      {channelsData.isOwnScopeOnly ? (
+        <Banner
+          type='info'
+          closeIcon={null}
+          description={channelsData.t(
+            '这里只显示归属你的渠道，包括其他管理员指派给你的渠道。',
+          )}
+          style={{ marginBottom: 12 }}
+        />
+      ) : null}
       {channelsData.globalPassThroughEnabled ? (
         <Banner
           type='warning'

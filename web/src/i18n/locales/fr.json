@@ -8448,6 +8448,17 @@
     "后台角色": "Rôle d’administration",
     "角色与权限": "Rôles et permissions",
     "后台角色分配已更新": "Attribution des rôles mise à jour",
-    "分配角色失败": "Échec de l’attribution des rôles"
+    "分配角色失败": "Échec de l’attribution des rôles",
+    "这里只显示归属你的渠道，包括其他管理员指派给你的渠道。": "Seuls vos canaux sont visibles, y compris ceux qui vous ont été attribués.",
+    "批量指派归属人": "Attribuer un propriétaire en lot",
+    "请选择新的渠道归属人。可执行的操作由其角色权限决定。": "Choisissez un nouveau propriétaire. Son rôle détermine les actions autorisées.",
+    "请选择归属人": "Sélectionner un propriétaire",
+    "未指派（仅全站管理员可见）": "Non attribué (visible uniquement par les administrateurs globaux)",
+    "未指派": "Non attribué",
+    "全部归属人": "Tous les propriétaires",
+    "归属人": "Propriétaire",
+    "请先选择要指派归属人的渠道！": "Veuillez d’abord sélectionner les canaux à attribuer !",
+    "已更新 ${count} 个渠道的归属人！": "Propriétaire mis à jour pour ${count} canaux !",
+    "更新渠道归属人失败": "Échec de la mise à jour du propriétaire du canal"
   }
 }

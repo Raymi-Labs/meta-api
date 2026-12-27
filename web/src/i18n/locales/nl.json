@@ -8116,6 +8116,17 @@
     "后台角色": "Beheerdersrol",
     "角色与权限": "Rollen en machtigingen",
     "后台角色分配已更新": "Roltoewijzing bijgewerkt",
-    "分配角色失败": "Kan rollen niet toewijzen"
+    "分配角色失败": "Kan rollen niet toewijzen",
+    "这里只显示归属你的渠道，包括其他管理员指派给你的渠道。": "Je ziet alleen je eigen kanalen, inclusief de kanalen die aan jou zijn toegewezen.",
+    "批量指派归属人": "Eigenaar in bulk toewijzen",
+    "请选择新的渠道归属人。可执行的操作由其角色权限决定。": "Kies een nieuwe eigenaar. De rol van de eigenaar bepaalt welke acties zijn toegestaan.",
+    "请选择归属人": "Selecteer eigenaar",
+    "未指派（仅全站管理员可见）": "Niet toegewezen (alleen zichtbaar voor globale beheerders)",
+    "未指派": "Niet toegewezen",
+    "全部归属人": "Alle eigenaren",
+    "归属人": "Eigenaar",
+    "请先选择要指派归属人的渠道！": "Selecteer eerst de kanalen om een eigenaar toe te wijzen!",
+    "已更新 ${count} 个渠道的归属人！": "Eigenaar bijgewerkt voor ${count} kanalen!",
+    "更新渠道归属人失败": "Bijwerken van kanaaleigenaar mislukt"
   }
 }

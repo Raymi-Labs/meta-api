@@ -250,9 +250,8 @@ func VideoChannelPreflight(c *gin.Context) {
 		common.ApiError(c, fmt.Errorf("渠道 ID 无效"))
 		return
 	}
-	ch, err := model.GetChannelById(id, true)
-	if err != nil {
-		common.ApiError(c, err)
+	ch, ok := loadScopedChannelForTest(c, id, true)
+	if !ok {
 		return
 	}
 	var request struct {

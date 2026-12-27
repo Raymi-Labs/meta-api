@@ -11,7 +11,7 @@ func channelOrderClause(idSort bool) string {
 	if idSort {
 		return "id desc"
 	}
-	return "priority desc"
+	return "priority desc, id desc"
 }
 
 func channelBaseURLCol() string {
@@ -76,23 +76,43 @@ func applyAbilitySearchFilter(query *gorm.DB, group string, modelKeyword string)
 	return query.Where("EXISTS (?)", subQuery)
 }
 
+func applyChannelOwnerFilter(query *gorm.DB, createdBy *int) *gorm.DB {
+	if createdBy != nil {
+		query = query.Where("created_by = ?", *createdBy)
+	}
+	return query
+}
+
 func buildChannelQuery(statusFilter int, typeFilter int, omitKey bool) *gorm.DB {
+	return buildChannelQueryForOwner(statusFilter, typeFilter, omitKey, nil)
+}
+
+func buildChannelQueryForOwner(statusFilter int, typeFilter int, omitKey bool, createdBy *int) *gorm.DB {
 	query := DB.Model(&Channel{})
 	if omitKey {
 		query = query.Omit("key")
 	}
-	return applyChannelListFilters(query, statusFilter, typeFilter)
+	query = applyChannelListFilters(query, statusFilter, typeFilter)
+	return applyChannelOwnerFilter(query, createdBy)
 }
 
 func buildChannelSearchQuery(keyword string, group string, modelKeyword string, statusFilter int, typeFilter int, omitKey bool) *gorm.DB {
-	query := buildChannelQuery(statusFilter, typeFilter, omitKey)
+	return buildChannelSearchQueryForOwner(keyword, group, modelKeyword, statusFilter, typeFilter, omitKey, nil)
+}
+
+func buildChannelSearchQueryForOwner(keyword string, group string, modelKeyword string, statusFilter int, typeFilter int, omitKey bool, createdBy *int) *gorm.DB {
+	query := buildChannelQueryForOwner(statusFilter, typeFilter, omitKey, createdBy)
 	query = applyChannelKeywordFilter(query, keyword)
 	return applyAbilitySearchFilter(query, group, modelKeyword)
 }
 
 func GetChannelsByTagWithFilters(tag string, idSort bool, selectAll bool, statusFilter int, typeFilter int) ([]*Channel, error) {
+	return GetChannelsByTagWithFiltersForOwner(tag, idSort, selectAll, statusFilter, typeFilter, nil)
+}
+
+func GetChannelsByTagWithFiltersForOwner(tag string, idSort bool, selectAll bool, statusFilter int, typeFilter int, createdBy *int) ([]*Channel, error) {
 	var channels []*Channel
-	query := buildChannelQuery(statusFilter, typeFilter, !selectAll).
+	query := buildChannelQueryForOwner(statusFilter, typeFilter, !selectAll, createdBy).
 		Where("tag = ?", tag).
 		Order(channelOrderClause(idSort))
 	err := query.Find(&channels).Error
@@ -100,8 +120,12 @@ func GetChannelsByTagWithFilters(tag string, idSort bool, selectAll bool, status
 }
 
 func SearchChannelsWithFilters(keyword string, group string, modelKeyword string, idSort bool, statusFilter int, typeFilter int) ([]*Channel, error) {
+	return SearchChannelsWithFiltersForOwner(keyword, group, modelKeyword, idSort, statusFilter, typeFilter, nil)
+}
+
+func SearchChannelsWithFiltersForOwner(keyword string, group string, modelKeyword string, idSort bool, statusFilter int, typeFilter int, createdBy *int) ([]*Channel, error) {
 	var channels []*Channel
-	err := buildChannelSearchQuery(keyword, group, modelKeyword, statusFilter, typeFilter, true).
+	err := buildChannelSearchQueryForOwner(keyword, group, modelKeyword, statusFilter, typeFilter, true, createdBy).
 		Order(channelOrderClause(idSort)).
 		Find(&channels).Error
 	if err != nil {
@@ -111,10 +135,15 @@ func SearchChannelsWithFilters(keyword string, group string, modelKeyword string
 }
 
 func GetPaginatedTagsWithFilters(offset int, limit int, statusFilter int, typeFilter int) ([]*string, error) {
+	return GetPaginatedTagsWithFiltersForOwner(offset, limit, statusFilter, typeFilter, nil)
+}
+
+func GetPaginatedTagsWithFiltersForOwner(offset int, limit int, statusFilter int, typeFilter int, createdBy *int) ([]*string, error) {
 	var tags []*string
-	query := buildChannelQuery(statusFilter, typeFilter, false).
+	query := buildChannelQueryForOwner(statusFilter, typeFilter, false, createdBy).
 		Select("DISTINCT tag").
-		Where("tag IS NOT NULL AND tag != ''")
+		Where("tag IS NOT NULL AND tag != ''").
+		Order("tag ASC")
 	if offset > 0 {
 		query = query.Offset(offset)
 	}
@@ -126,14 +155,19 @@ func GetPaginatedTagsWithFilters(offset int, limit int, statusFilter int, typeFi
 }
 
 func SearchTagsWithFilters(keyword string, group string, modelKeyword string, idSort bool, statusFilter int, typeFilter int) ([]*string, error) {
+	return SearchTagsWithFiltersForOwner(keyword, group, modelKeyword, idSort, statusFilter, typeFilter, nil)
+}
+
+func SearchTagsWithFiltersForOwner(keyword string, group string, modelKeyword string, idSort bool, statusFilter int, typeFilter int, createdBy *int) ([]*string, error) {
 	var tags []*string
-	subQuery := buildChannelSearchQuery(keyword, group, modelKeyword, statusFilter, typeFilter, true).
+	order := "MAX(priority) DESC, tag ASC"
+	if idSort {
+		order = "MAX(id) DESC, tag ASC"
+	}
+	err := buildChannelSearchQueryForOwner(keyword, group, modelKeyword, statusFilter, typeFilter, false, createdBy).
 		Select("tag").
 		Where("tag IS NOT NULL AND tag != ''").
-		Order(channelOrderClause(idSort))
-	err := DB.Table("(?) as sub", subQuery).
-		Select("DISTINCT tag").
-		Find(&tags).Error
+		Group("tag").Order(order).Find(&tags).Error
 	if err != nil {
 		return nil, err
 	}
@@ -141,8 +175,12 @@ func SearchTagsWithFilters(keyword string, group string, modelKeyword string, id
 }
 
 func CountAllTagsWithFilters(statusFilter int, typeFilter int) (int64, error) {
+	return CountAllTagsWithFiltersForOwner(statusFilter, typeFilter, nil)
+}
+
+func CountAllTagsWithFiltersForOwner(statusFilter int, typeFilter int, createdBy *int) (int64, error) {
 	var total int64
-	err := buildChannelQuery(statusFilter, typeFilter, false).
+	err := buildChannelQueryForOwner(statusFilter, typeFilter, false, createdBy).
 		Where("tag IS NOT NULL AND tag != ''").
 		Distinct("tag").
 		Count(&total).Error

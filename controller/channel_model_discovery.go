@@ -37,9 +37,8 @@ func FetchModels(c *gin.Context) {
 	}
 	ch := &model.Channel{Type: req.Type}
 	if req.ChannelID > 0 {
-		saved, err := model.GetChannelById(req.ChannelID, true)
-		if err != nil {
-			common.ApiError(c, err)
+		saved, ok := loadScopedChannelForTestOrManage(c, req.ChannelID, true)
+		if !ok || saved == nil {
 			return
 		}
 		ch = saved

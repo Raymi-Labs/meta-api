@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
@@ -27,52 +29,61 @@ type channelConcurrencyChannelStat struct {
 // 以及在途渠道和已启用 VM 容量渠道明细（包括空闲、零容量和未知状态）。
 func GetChannelConcurrencyStats(c *gin.Context) {
 	setting := operation_setting.GetChannelConcurrencySetting()
-	metrics := middleware.GetChannelConcurrencyMetrics()
+	ownOnly := !contextHasAdminPermission(c, constant.PermRoutingRead) && !canReadAllChannels(c)
 
 	channelStats := make([]channelConcurrencyChannelStat, 0)
-	channels, err := model.GetAllChannels(0, 0, true, false)
-	if err == nil {
-		for _, ch := range channels {
-			if ch == nil {
-				continue
-			}
-			inflight, qErr := middleware.QueryChannelConcurrency(ch.Id)
-			if (qErr != nil || inflight <= 0) && !service.VMCapacityEnabled(ch) {
-				continue
-			}
-			stat := channelConcurrencyChannelStat{
-				ChannelId:            ch.Id,
-				ChannelName:          ch.Name,
-				Inflight:             inflight,
-				MaxConcurrency:       middleware.ResolveChannelMaxConcurrency(ch),
-				StaticMaxConcurrency: middleware.ResolveChannelMaxConcurrency(ch),
-			}
-			if service.VMCapacityEnabled(ch) {
-				modelName := c.Query("model")
-				if modelName == "" {
-					modelName = strings.Split(ch.Models, ",")[0]
-				}
-				status := service.PeekVMChannelCapacity(c.Request.Context(), ch, modelName)
-				if qErr != nil {
-					status = service.VMCapacityStatus{Model: status.Model, State: "unknown"}
-				}
-				stat.VMCapacity = &status
-				stat.MaxConcurrency = 0
-				if status.Snapshot != nil {
-					stat.MaxConcurrency = min(stat.StaticMaxConcurrency, status.Snapshot.EffectiveAdmissionLimit)
-				}
-			}
-			channelStats = append(channelStats, stat)
+	var (
+		channels []*model.Channel
+		err      error
+	)
+	if ownOnly {
+		channels, err = model.GetAllChannelsForOwner(c.GetInt("id"), true)
+	} else {
+		channels, err = model.GetAllChannels(0, 0, true, false)
+	}
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	for _, ch := range channels {
+		if ch == nil {
+			continue
 		}
+		inflight, qErr := middleware.QueryChannelConcurrency(ch.Id)
+		if (qErr != nil || inflight <= 0) && !service.VMCapacityEnabled(ch) {
+			continue
+		}
+		stat := channelConcurrencyChannelStat{
+			ChannelId:            ch.Id,
+			ChannelName:          ch.Name,
+			Inflight:             inflight,
+			MaxConcurrency:       middleware.ResolveChannelMaxConcurrency(ch),
+			StaticMaxConcurrency: middleware.ResolveChannelMaxConcurrency(ch),
+		}
+		if service.VMCapacityEnabled(ch) {
+			modelName := c.Query("model")
+			if modelName == "" {
+				modelName = strings.Split(ch.Models, ",")[0]
+			}
+			status := service.PeekVMChannelCapacity(c.Request.Context(), ch, modelName)
+			if qErr != nil {
+				status = service.VMCapacityStatus{Model: status.Model, State: "unknown"}
+			}
+			stat.VMCapacity = &status
+			stat.MaxConcurrency = 0
+			if status.Snapshot != nil {
+				stat.MaxConcurrency = min(stat.StaticMaxConcurrency, status.Snapshot.EffectiveAdmissionLimit)
+			}
+		}
+		channelStats = append(channelStats, stat)
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"data": gin.H{
-			"enabled":  setting.Enabled,
-			"config":   setting,
-			"metrics":  metrics,
-			"channels": channelStats,
-		},
-	})
+	data := gin.H{"enabled": setting.Enabled, "channels": channelStats}
+	if ownOnly {
+		data["config"] = gin.H{"default_max_concurrency": setting.DefaultMaxConcurrency}
+	} else {
+		data["config"] = setting
+		data["metrics"] = middleware.GetChannelConcurrencyMetrics()
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": data})
 }

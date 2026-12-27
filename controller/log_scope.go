@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 )
@@ -147,7 +148,12 @@ func GetLogChannelOptions(c *gin.Context) {
 		common.ApiError(c, errors.New("搜索关键词过长"))
 		return
 	}
-	rows, err := model.FindLogChannels(keyword)
+	var ownerFilter *int
+	if !contextHasAdminPermission(c, constant.PermLogRead) && !canReadAllChannels(c) {
+		selfID := c.GetInt("id")
+		ownerFilter = &selfID
+	}
+	rows, err := model.FindLogChannelsForOwner(keyword, ownerFilter)
 	if err != nil {
 		common.ApiError(c, err)
 		return

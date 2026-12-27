@@ -8718,6 +8718,17 @@
     "后台角色": "Vai trò quản trị",
     "角色与权限": "Vai trò & Quyền hạn",
     "后台角色分配已更新": "Đã cập nhật gán vai trò quản trị",
-    "分配角色失败": "Gán vai trò thất bại"
+    "分配角色失败": "Gán vai trò thất bại",
+    "这里只显示归属你的渠道，包括其他管理员指派给你的渠道。": "Bạn chỉ thấy các kênh mình sở hữu, bao gồm cả những kênh được giao cho bạn.",
+    "批量指派归属人": "Gán chủ sở hữu hàng loạt",
+    "请选择新的渠道归属人。可执行的操作由其角色权限决定。": "Chọn chủ sở hữu mới. Vai trò của họ quyết định các thao tác được phép.",
+    "请选择归属人": "Chọn chủ sở hữu",
+    "未指派（仅全站管理员可见）": "Chưa gán (chỉ quản trị viên toàn hệ thống thấy)",
+    "未指派": "Chưa gán",
+    "全部归属人": "Tất cả chủ sở hữu",
+    "归属人": "Chủ sở hữu",
+    "请先选择要指派归属人的渠道！": "Vui lòng chọn các kênh cần gán chủ sở hữu trước!",
+    "已更新 ${count} 个渠道的归属人！": "Đã cập nhật chủ sở hữu cho ${count} kênh!",
+    "更新渠道归属人失败": "Cập nhật chủ sở hữu kênh thất bại"
   }
 }

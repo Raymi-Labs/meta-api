@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,10 +17,11 @@ import (
 )
 
 const (
-	adminRBACLegacyBackfillOptionKey = "AdminRBACLegacyBackfilled"
-	adminRBACRedisVersionKey         = "admin_rbac:ver"
-	adminRBACRedisUserKeyPrefix      = "admin_rbac:u:"
-	adminRBACCacheTTL                = 60 * time.Second
+	adminRBACLegacyBackfillOptionKey     = "AdminRBACLegacyBackfilled"
+	adminRBACChannelOpsOwnScopeOptionKey = "AdminRBACChannelOpsOwnScopeMigrated"
+	adminRBACRedisVersionKey             = "admin_rbac:ver"
+	adminRBACRedisUserKeyPrefix          = "admin_rbac:u:"
+	adminRBACCacheTTL                    = 60 * time.Second
 )
 
 var adminRoleCodePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
@@ -316,10 +318,84 @@ func MigrateAdminRBAC(db *gorm.DB) error {
 	if err := seedAdminRolesTx(db); err != nil {
 		return err
 	}
+	if err := migrateChannelOpsOwnScopeOnce(db); err != nil {
+		return err
+	}
 	if err := backfillLegacyAdminsOnce(db); err != nil {
 		return err
 	}
 	ResetAdminRBACCache()
+	return nil
+}
+
+// migrateChannelOpsOwnScopeOnce upgrades an unmodified built-in channel_ops role
+// seeded prior to own-channel permission scoping so existing channel_ops accounts
+// automatically inherit own-only visibility without overwriting Root customizations.
+func migrateChannelOpsOwnScopeOnce(db *gorm.DB) error {
+	hasOptionsTable := db.Migrator().HasTable(&Option{})
+	if hasOptionsTable {
+		var opt Option
+		err := db.Where(&Option{Key: adminRBACChannelOpsOwnScopeOptionKey}).First(&opt).Error
+		if err == nil && opt.Value == "1" {
+			return nil
+		}
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+	}
+
+	var role AdminRole
+	err := db.Where("code = ?", constant.AdminRoleCodeChannelOps).First(&role).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			if hasOptionsTable {
+				return db.Save(&Option{Key: adminRBACChannelOpsOwnScopeOptionKey, Value: "1"}).Error
+			}
+			return nil
+		}
+		return err
+	}
+
+	currentPerms := parseRolePermissionsJSON(role.Permissions)
+	legacyPerms, normErr := constant.NormalizeAdminPermissions(constant.LegacyChannelOpsTemplatePermissions())
+	if normErr != nil {
+		return normErr
+	}
+
+	if role.IsSystem && slices.Equal(currentPerms, legacyPerms) {
+		var newTpl *constant.AdminRoleTemplate
+		for _, tpl := range constant.GetAdminRoleTemplates() {
+			if tpl.Code == constant.AdminRoleCodeChannelOps {
+				cp := tpl
+				newTpl = &cp
+				break
+			}
+		}
+		if newTpl != nil {
+			normalized, err := constant.NormalizeAdminPermissions(newTpl.Permissions)
+			if err != nil {
+				return err
+			}
+			encoded, err := encodeRolePermissionsJSON(normalized)
+			if err != nil {
+				return err
+			}
+			updates := map[string]any{"permissions": encoded}
+			if role.Description == "负责渠道、模型与智能路由观测排查，支持测试与指定渠道调试" {
+				updates["description"] = newTpl.Description
+			}
+			if err := db.Model(&AdminRole{}).Where("id = ? AND permissions = ?", role.Id, role.Permissions).Updates(updates).Error; err != nil {
+				return err
+			}
+			InvalidateAllAdminAccess()
+		}
+	}
+
+	if hasOptionsTable {
+		if err := db.Save(&Option{Key: adminRBACChannelOpsOwnScopeOptionKey, Value: "1"}).Error; err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -1226,4 +1302,21 @@ func AttachUsersAdminRolesTx(tx *gorm.DB, users []*User) error {
 		}
 	}
 	return nil
+}
+
+// TokenChannelOwnOnly resolves the current scope for an explicit channel
+// selection, including persisted limits. Revocation or lookup failure must
+// never turn a restricted token into an unrestricted one.
+func TokenChannelOwnOnly(userID int) (bool, error) {
+	if !HasAdminRBACTables() {
+		return false, nil
+	}
+	access, err := ResolveUserAdminAccess(userID, common.RoleCommonUser)
+	if err != nil {
+		return false, err
+	}
+	if !access.HasPermission(constant.PermRelaySpecifyChannel) {
+		return false, errors.New("无权指定渠道")
+	}
+	return !access.HasPermission(constant.PermChannelRead) && access.HasPermission(constant.PermChannelReadOwn), nil
 }

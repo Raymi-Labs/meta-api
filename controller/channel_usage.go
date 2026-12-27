@@ -20,7 +20,7 @@ func GetChannelUsage(c *gin.Context) {
 		return
 	}
 	page := common.GetPageQuery(c)
-	if page.GetPage() < 1 || page.GetPageSize() < 1 || page.GetPage() > int(^uint(0)>>1)/page.GetPageSize() {
+	if !validChannelPage(page) {
 		common.ApiErrorMsg(c, "无效的分页参数")
 		return
 	}
@@ -34,19 +34,24 @@ func GetChannelUsage(c *gin.Context) {
 		common.ApiErrorMsg(c, "无效的渠道分类")
 		return
 	}
+	ownerFilter, scoped, ownerErr := parseRequestedChannelOwnerFilter(c)
+	if ownerErr != nil {
+		common.ApiErrorMsg(c, ownerErr.Error())
+		return
+	}
 	group := strings.TrimSpace(c.Query("group"))
 	if group == "null" {
 		group = ""
 	}
 	modelName := strings.TrimSpace(c.Query("model"))
-	channels, err := model.SearchChannelsWithFilters(c.Query("keyword"), "", modelName, true, parseStatusFilter(c.Query("status")), -1)
+	channels, err := model.SearchChannelsWithFiltersForOwner(c.Query("keyword"), "", modelName, true, parseStatusFilter(c.Query("status")), -1, ownerFilter)
 	if err != nil {
 		common.ApiErrorMsg(c, "加载渠道失败")
 		return
 	}
 	categoryCounts := model.CountChannelCategories(channels)
 	if group != "" {
-		channels, err = model.SearchChannelsWithFilters(c.Query("keyword"), group, modelName, true, parseStatusFilter(c.Query("status")), -1)
+		channels, err = model.SearchChannelsWithFiltersForOwner(c.Query("keyword"), group, modelName, true, parseStatusFilter(c.Query("status")), -1, ownerFilter)
 		if err != nil {
 			common.ApiErrorMsg(c, "加载渠道失败")
 			return
@@ -59,12 +64,20 @@ func GetChannelUsage(c *gin.Context) {
 		common.ApiErrorMsg(c, "加载渠道用量失败")
 		return
 	}
-	deleted, err := model.GetDeletedChannelUsage(snapshot.Rows)
-	if err != nil {
-		common.ApiErrorMsg(c, "加载渠道用量失败")
-		return
+	var deleted model.ChannelUsage
+	if !scoped {
+		deleted, err = model.GetDeletedChannelUsage(snapshot.Rows)
+		if err != nil {
+			common.ApiErrorMsg(c, "加载渠道用量失败")
+			return
+		}
 	}
 	items, total, summary := model.PaginateChannelUsage(channels, snapshot.Rows, c.Query("tag_mode") == "true", order == "asc", page.GetStartIdx(), page.GetPageSize())
+	itemChannels := make([]*model.Channel, 0, len(items))
+	for _, item := range items {
+		itemChannels = append(itemChannels, item.Channel)
+	}
+	model.PopulateChannelCreatorUsernames(itemChannels)
 	for _, item := range items {
 		populateChannelRuntimeState(item.Channel)
 		clearChannelInfo(item.Channel)
