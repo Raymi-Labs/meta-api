@@ -73,12 +73,41 @@ python3 -I -B scripts/server-release/exercise-migration.py --execute --deploy-mo
 4. 仅接受本次 138 表基线新增 `admin_roles`、`user_admin_roles`，并变更 `channels`。核对升级前结构与 B、升级后每张表与两端实际结构、逐条原始 DDL 摘要及顺序，单独保管通过检查的演练文件和 SHA-256。GORM 建表时可能按不同次序声明索引。出现差异先核对具体定义，不对 DDL 排序、不改写摘要。表数一致不足以验收。
 5. 只更新离线模板，两槽指向同一生产摘要。核对目标独立凭据和本机端口，保持实际 Compose 无应用。源端再次升级、出现尚未验证的 DDL 或任一证据不匹配时，重新验收或重新建立基线。准备阶段不冻结生产或停止复制。
 
+### 提前审计并缩短停写时间
+
+旧机继续服务、RISE-4 保持只读复制时，先把 B 到当前已提交位点的日志审完。以下两条命令分阶段执行。每次使用新的私有输出路径，启用防覆盖，核对退出状态后再采用回执。每一轮均须独立核对源 UUID、server-id、活跃镜像、原始 B、导入回执、DDL 序列和已审核结构，不在在线库上运行冻结对账。
+
+```bash
+umask 077
+set -C
+python3 -I -B scripts/server-migration/audit-source-binlog.py \
+  --directory "$RANGE" --start "$B" --stop "$PREP" --workers 4 \
+  > "$PRIVATE_DIR/prepared.json"
+```
+
+在已验证的隔离副本上做首次全量审计。通过独立管理通道记录成功回执**文件**的 SHA-256，保存在受控位置，不能用待验文件现场计算的值作信任依据。续审要求同一属主的私有普通文件以及每个文件的 `rotate_to` 记录。旧版回执仍可用于原有对账，首次续审前须用新版工具重审完整区间，不补写字段。
+
+正式维护前再推进一次，排空期间也可推进。设 `END` 为本轮安全终点，最后一轮必须在源端停写并双只读后使用精确冻结坐标。若直接在旧机读日志，使用单进程和低优先级，保留从上轮末文件起的全部文件。每次续审仍从原始 B 绑定，只更换已核准的输入回执、独立指纹、终点与新输出路径。
+
+```bash
+umask 077
+set -C
+ionice -c3 nice -n 19 python3 -I -B scripts/server-migration/audit-source-binlog.py \
+  --directory "$RANGE" --start "$B" --stop "$END" --workers 1 \
+  --checkpoint "$PRIVATE_DIR/prepared.json" --checkpoint-sha256 "$PREPARED_SHA256" \
+  > "$PRIVATE_DIR/extended.json"
+```
+
+已封闭的早期文件依赖先前审计和独立指纹。工具从磁盘重读交界文件前缀，核对规范化摘要和所选区间摘要，随后校验新增事件的 CRC、轮换、事务和语句范围。输出仍覆盖 B 至终点。缺交界文件、摘要漂移、事务未结束或来源变化即停，查清原因后可从可信完整副本重审。保留原始区间和回执，续审不能替代 PITR 归档。
+
+冻结后两端各自运行 `mysql-final-audit.py snapshot`，可同时开始，建议各追加 `--workers 6`，按现场 CPU 和 I/O 余量调节（1 至 8，默认 1）。它仅在冻结检查通过后使用独立连接，按 B 的行数优先调度大表，完成后再检查冻结状态。可同时处理已冻结的 Redis 和文件尾部。分别等待每项任务成功，核验两份回执和 `compare` 零差异后才能继续。未完成的长连接仍须自然排空，计时演练不能代替正式验收。
+
 ## 正式切换窗口清单一览
 
 1. **前置核对与暂停自动 DNS 调度**：确认 RISE-4 复制追平至实时（`Seconds_Behind_Source=0`、无错误），暂停旧源站上的 `relay-dns-switch.timer`，避免维护期 503 触发误切 DNS。同步记录源端最新业务文件增量。
 2. **冻结写入并排空长连接**：在源站将 `newapi-api-maintenance.conf` 切为 `503`（覆盖公网 API、支付回调、webhook 和 docs 公开 API），停止 Pulse 私有 `3000` 入口，等待老 worker、SSE/WebSocket 连接自然排空；超窗口时评估延期，不强杀计费中请求。
 3. **受保护蓝绿停写与双端冻结**：在源站运行 `newapi-release migration-stop <ACTIVE_CONTAINER_ID> <IMAGE_ID> --ingress-frozen` 停掉活跃槽并确认双槽均 `restart=no`。将源库设为持久双只读、记录最终 binlog 坐标，在 RISE-4 等待 `SOURCE_POS_WAIT` 追平至精确坐标后 `STOP REPLICA`。同步补齐业务文件差量、日志尾部，并按 [Redis 对账工具](../../scripts/server-migration/redis-migration-audit.py) 完成冻结态 RDB/AOF 迁移与 v2 核对。
-4. **最终停写对账**需重新审计锚点 B 至冻结坐标的连续 binlog，使用同一份完整审计回执在两端执行[最终对账](../../scripts/server-migration/mysql-final-audit.py)。已验证上述升级时，两个 `snapshot` 命令均追加 `--schema-transition "$PRIVATE_DIR/upgrade.json" --schema-transition-sha256 "$REVIEWED_SHA256" --app-image "$LIVE_DIGEST"`。任一缺失或与原始 B、部署镜像、完整 DDL 序列、实际结构不符时停止。两端的 `compare` 必须为零差异。仍须核对所有非日志表和日志新增范围，旧日志前缀依赖原始 B、连续复制及计数，不会逐行重算。
+4. **最终停写对账**按[提前审计与续审](#提前审计并缩短停写时间)或全量重审取得 B 至冻结坐标的连续 binlog 证据，使用同一份完整审计回执在两端执行[最终对账](../../scripts/server-migration/mysql-final-audit.py)。已验证上述升级时，两个 `snapshot` 命令均追加 `--schema-transition "$PRIVATE_DIR/upgrade.json" --schema-transition-sha256 "$REVIEWED_SHA256" --app-image "$LIVE_DIGEST"`。任一缺失或与原始 B、部署镜像、完整 DDL 序列、实际结构不符时停止。两端的 `compare` 必须为零差异。仍须核对所有非日志表和日志新增范围，旧日志前缀依赖原始 B、连续复制及计数，不会逐行重算。
 5. **激活 RISE-4 蓝绿应用与私网**：启用预置的蓝绿 `docker-compose.yml`、`.env.app` 与完整 Nginx（仍保持 `503` 维护页、回环 `127.0.0.1:3000` 就绪），运行 `newapi-release migration-create <IMAGE_DIGEST> <SCHEMA_SHA256>` 创建活跃槽；解除 RISE-4 MySQL 双只读并重建只读账号 `'pulse_reader'@'172.18.0.1'`（仅 `SELECT ON new-api.logs`），执行 `newapi-restart` 启动活跃槽并通过回环验活后执行 `newapi-release init`。先停旧机 `wg0`，再启用 RISE-4 `wg0` 与 Pulse 两个 socket，并把 `104.168.114.150` 上的 `wg-metar` 对端切到 `15.204.103.111:51820` 验收日志查询与私有 API。
 6. **放开入口、双跳板同步切流与 DNS 切换**：
    - 在 RISE-4 开放防火墙 `80`/`443`/`8989`（及 Pulse `51820/udp`）并移除 `newapi-api-maintenance.conf` 的 `503`，验证 `nan.meta-api.vip`、`ai.meta-api.vip`、`ai.meta-api.com`、`docs.meta-api.vip`、`docs.meta-api.com` TLS 证书与 `/api/status`。

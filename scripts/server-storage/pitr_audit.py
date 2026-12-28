@@ -104,8 +104,8 @@ def normalize_create(ddl):
     return "".join(normalize_code(span) if code else span for code, span in _ddl_spans(ddl))
 
 
-def audit_database(query, lines, database):
-    """query returns decoded JSON_ARRAY rows; lines streams scalar ASCII hashes."""
+def audit_database(query, lines, database, *, table_map=map):
+    """Default to sequential reads. Only frozen, independent transports may opt into concurrency."""
     db = literal(database)
     tables = query("SELECT JSON_ARRAY(TABLE_NAME,TABLE_TYPE) FROM information_schema.TABLES "
                    f"WHERE TABLE_SCHEMA={db} ORDER BY BINARY TABLE_NAME")
@@ -116,7 +116,9 @@ def audit_database(query, lines, database):
         raise ValueError("isolated recovery database does not exist")
     result["database_settings"] = settings[0]
     table_names = {row[0] for row in tables}
-    for table, kind in tables:
+
+    def audit_table(row):
+        table, kind = row
         qualified = ident(database) + "." + ident(table)
         # SHOW CREATE output is transformed by the transport, never exposed.
         ddl = query("SHOW CREATE " + ("VIEW " if kind == "VIEW" else "TABLE ") + qualified)[0][1]
@@ -158,7 +160,9 @@ def audit_database(query, lines, database):
                         + " WHERE NOT EXISTS (SELECT 1 FROM " + ident(database) + ".`subscription_orders` s WHERE s.trade_no="
                         + qualified + ".trade_no)" + suffix)
                     item["financial"]["wallet_only_rows"] = wallet_rows
-        result["tables"][table] = item
+        return table, item
+
+    result["tables"] = dict(table_map(audit_table, tables))
     # Include non-table schema objects without disclosing routine bodies.
     for kind, table, name, fields in (
         ("routines", "ROUTINES", "ROUTINE_NAME", "ROUTINE_NAME,ROUTINE_TYPE,DTD_IDENTIFIER,ROUTINE_DEFINITION,IS_DETERMINISTIC,SQL_DATA_ACCESS,SECURITY_TYPE,SQL_MODE,DEFINER,CHARACTER_SET_CLIENT,COLLATION_CONNECTION,DATABASE_COLLATION"),

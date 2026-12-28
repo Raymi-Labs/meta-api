@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -64,6 +65,42 @@ class Transport:
 
 
 class FinalAuditTests(unittest.TestCase):
+    def test_parallel_tasks_prioritize_large_tables_preserve_order_and_propagate_errors(self):
+        rows = [["small", "BASE TABLE"], ["second", "BASE TABLE"], ["first", "BASE TABLE"]]
+        schedule = final.frozen_table_map(2, {"first": 30, "second": 20})
+        started = []
+        barrier = threading.Barrier(2, timeout=5)
+
+        def task(row):
+            started.append(row[0])
+            if row[0] != "small":
+                barrier.wait()
+            return tuple(row)
+
+        self.assertEqual(schedule(task, rows), list(map(tuple, rows)))
+        self.assertEqual(set(started[:2]), {"first", "second"})
+
+        def failed(row):
+            if row[0] == "second":
+                raise final.seed.MigrationError("reader failed")
+            return tuple(row)
+
+        with self.assertRaisesRegex(final.seed.MigrationError, "reader failed"):
+            schedule(failed, rows)
+
+    def test_parallel_collection_still_requires_both_guards_and_valid_worker_bound(self):
+        binding = final.bind_evidence(*evidence(), SOURCE, STOP)
+        for workers in (0, 9, True, "2"):
+            with self.assertRaises(final.seed.MigrationError):
+                final.collect(Transport(), binding, STOP, workers=workers)
+        with patch.object(final.audit, "audit_database", return_value=evidence()[0]["reference_audit"]) as audit:
+            for call in (0, 1):
+                tr = Transport()
+                with patch.object(tr, "guard", side_effect=[None] * call + [final.seed.MigrationError("drift")]):
+                    with self.assertRaisesRegex(final.seed.MigrationError, "drift"):
+                        final.collect(tr, binding, STOP, workers=2)
+                self.assertEqual(audit.call_count, call)
+
     def test_upgrade_rehearsal_preserves_original_seed_and_matches_only_reviewed_schema(self):
         ref, receipt, chain = evidence()
         for baseline in (ref["reference_audit"], ref["incremental_audit"]):
@@ -301,6 +338,10 @@ class RealFinalAuditTests(unittest.TestCase):
             baseline = final.audit.audit_database(transport.query, transport.lines, "new-api")
             result = final.collect(transport, {"logs_after_id": 10, "baseline_logs_count": 2,
                                               "table_scope": final.table_scope(baseline["tables"])}, point)
+            parallel = final.collect(transport, {"logs_after_id": 10, "baseline_logs_count": 2,
+                                                "table_scope": final.table_scope(baseline["tables"])}, point,
+                                     workers=4, baseline_counts={"users": 10, "logs": 50})
+            self.assertEqual(final.audit.canonical(result), final.audit.canonical(parallel))
             self.assertEqual(len(result["audit"]["tables"]), 138)
             self.assertEqual(result["logs_coverage"]["total_count"], 4)
             self.assertEqual(result["logs_coverage"]["old_prefix_count"], 2)

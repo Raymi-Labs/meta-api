@@ -23,6 +23,131 @@ def ddl(data, sql, database=b"new-api"):
 
 
 class SourceBinlogAuditTests(unittest.TestCase):
+    def checkpoint(self, directory, evidence):
+        path = directory / "private.json"
+        raw = (json.dumps(evidence, sort_keys=True) + "\n").encode()
+        path.write_bytes(raw)
+        path.chmod(0o600)
+        return {"checkpoint": path, "checkpoint_sha256": hashlib.sha256(raw).hexdigest()}
+
+    def test_resume_is_identical_to_full_across_rotations_restarts_and_repeated_ddl(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first, second, last = [root / f"binlog.{n:06d}" for n in (186, 187, 188)]
+            initial = fixture(2)
+            statement = b"ALTER TABLE users ADD x INT"
+            data = ddl(initial, statement)
+            active = bytearray(data)
+            active[21] |= 1
+            first.write_bytes(active)
+            start = {"file": first.name, "position": len(initial)}
+            through = {"file": first.name, "position": len(data)}
+            saved = audit.audit(root, start, through)
+            checkpoint = self.checkpoint(root, saved)
+            self.assertEqual(saved, audit.audit(root, start, through, **checkpoint))
+            # The in-use flag clears when the file rotates. Recheck all
+            # prefix bytes, including bytes before the original anchor.
+            first.write_bytes(data + event(4, struct.pack("<Q", 4) + second.name.encode(), len(data)))
+            data = ddl(fixture(1), statement)
+            second.write_bytes(data)
+            through = {"file": second.name, "position": len(data)}
+            middle = audit.audit(root, start, through, **checkpoint)
+            self.assertEqual(middle, audit.audit(root, start, through))
+            self.assertEqual(len(middle["business_ddl_sha256"]), 2)
+            second.write_bytes(data + event(4, struct.pack("<Q", 4) + last.name.encode(), len(data)))
+            last.write_bytes(fixture(2) + b"future partial write")
+            stop = {"file": last.name, "position": len(fixture(2))}
+            full = audit.audit(root, start, stop)
+            first.unlink()  # Earlier files already covered by the externally pinned receipt.
+            cp = self.checkpoint(root, middle)
+            self.assertEqual(full, audit.audit(root, start, stop, **cp))
+            argv = [sys.executable, "-B", "-I", audit.__file__, "--directory", directory,
+                    "--start", f"{first.name}:{start['position']}", "--stop", f"{last.name}:{stop['position']}",
+                    "--workers", "2", "--checkpoint", str(cp["checkpoint"])]
+            self.assertEqual(full, json.loads(subprocess.check_output(argv + ["--checkpoint-sha256", cp["checkpoint_sha256"]])))
+            incomplete = subprocess.run(argv, capture_output=True)
+            self.assertNotEqual(incomplete.returncode, 0)
+            self.assertEqual(incomplete.stdout, b"")
+            second.unlink()
+            with self.assertRaises(OSError):
+                audit.audit(root, start, stop, **cp)
+
+    def test_checkpoint_rejects_mismatched_identity_anchor_hash_or_privacy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "binlog.000186"
+            data = fixture(2)
+            path.write_bytes(data)
+            start = {"file": path.name, "position": 4}
+            stop = {"file": path.name, "position": len(data)}
+            saved = audit.audit(root, start, stop)
+            cp = self.checkpoint(root, saved)
+            for options in ({"checkpoint": cp["checkpoint"]}, {"checkpoint_sha256": cp["checkpoint_sha256"]},
+                            dict(cp, checkpoint_sha256="0" * 64)):
+                with self.assertRaises(audit.AuditError):
+                    audit.audit(root, start, stop, **options)
+            for a, b in ((dict(start, position=len(fixture(1))), stop), (start, dict(stop, position=len(data) - 1))):
+                with self.assertRaises(audit.AuditError):
+                    audit.audit(root, a, b, **cp)
+            cp["checkpoint"].chmod(0o644)
+            with self.assertRaises(audit.AuditError):
+                audit.audit(root, start, stop, **cp)
+            wrong = self.checkpoint(root, dict(saved, selected_transactions=1))
+            with self.assertRaises(audit.AuditError):
+                audit.audit(root, start, stop, **wrong)
+            cp = self.checkpoint(root, saved)
+            # Even an intact CRC in the new tail must not authorize a new server.
+            tail = bytearray(event(3, b"", len(data)))
+            struct.pack_into("<I", tail, 5, 456)
+            struct.pack_into("<I", tail, len(tail) - 4, zlib.crc32(tail[:-4]))
+            path.write_bytes(data + tail)
+            with self.assertRaises(audit.AuditError):
+                audit.audit(root, start, dict(stop, position=len(data) + len(tail)), **cp)
+            data = bytearray(data)
+            data[-10] ^= 1
+            path.write_bytes(data)
+            with self.assertRaises(audit.AuditError):
+                audit.audit(root, start, stop, **cp)
+            path.write_bytes(data[:-1])
+            with self.assertRaises(audit.AuditError):
+                audit.audit(root, start, stop, **cp)
+
+    def test_even_pinned_legacy_or_inconsistent_receipts_are_not_checkpoints(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "binlog.000186"
+            path.write_bytes(fixture(1))
+            start = {"file": path.name, "position": 4}
+            stop = dict(start, position=path.stat().st_size)
+            saved = audit.audit(root, start, stop)
+            legacy = dict(saved["files"][0])
+            del legacy["rotate_to"]
+            for override in ({"files": [legacy]}, {"server_ids": [123, 123]}, {"server_ids": [0]},
+                             {"selected_transactions": True}, {"parsed_events": 0},
+                             {"files": [dict(saved["files"][0], rotate_to="binlog.000199")]}):
+                invalid = dict(saved, **override)
+                del invalid["evidence_sha256"]
+                invalid["evidence_sha256"] = audit.pitr_binlog.receipt_digest(invalid)
+                with self.subTest(override=override), self.assertRaises(audit.AuditError):
+                    audit.audit(root, start, stop, **self.checkpoint(root, invalid))
+
+    def test_resumed_tail_rejects_bad_crc_open_transaction_and_wrong_database(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "binlog.000186"
+            initial = fixture(1)
+            path.write_bytes(initial)
+            start = {"file": path.name, "position": 4}
+            stop = dict(start, position=len(initial))
+            cp = self.checkpoint(root, audit.audit(root, start, stop))
+            bad = bytearray(ddl(initial, b"ALTER TABLE users ADD x INT"))
+            bad[-1] ^= 1
+            for value, error in ((bad, ValueError), (initial + event(34, b"\0" * 42, len(initial)), audit.AuditError),
+                                 (ddl(initial, b"ALTER TABLE users ADD x INT", b"unexpected"), audit.restore.RestoreError)):
+                path.write_bytes(value)
+                with self.assertRaises(error):
+                    audit.audit(root, start, dict(stop, position=len(value)), **cp)
+
     def run_audit(self, data, start, stop=None):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "binlog.000186"

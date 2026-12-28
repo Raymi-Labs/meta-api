@@ -36,3 +36,5 @@ Status: implemented
 ## Consequences
 
 本决定只覆盖主机防护和预同步工具。真实数据对比、只读导入和正式切流各有独立回执。后续[蓝绿入口](2026-12-25-blue-green-migration-entrypoints.md)支持双槽迁移。追平期间发生已知表结构升级时按[重新验收](2026-12-28-rise4-schema-transition.md)保留原始 B，正式切换前仍要验证双槽排空、禁自启、数据追平和回退。未通过时保留旧站写入。主机防火墙无法代替上游流量清洗。操作和验收边界见 [迁移说明](../../../../docs/installation/rise4-migration.md)。
+
+正式维护前可[提前审计日志](2026-12-28-rise4-cutover-duration.md)，在冻结后只补查日志尾部并并行核对各表。

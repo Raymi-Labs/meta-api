@@ -30,3 +30,5 @@ Status: implemented
 ## Consequences
 
 私有回执、数据和配置仅存放于受控主机。新版本或新 DDL 需要复核。源端日志在保留期后会轮换，须保留核验过的连续副本。最终仍要在冻结坐标重审、完成两端数据对账并同步 Redis 与文件尾部。旧日志前缀的限制不变。操作边界见[迁移说明](../../../../docs/installation/rise4-migration.md#复制期间发生应用升级)。
+
+冻结坐标的完整证据可通过[已审计日志续审与双端并行对账](2026-12-28-rise4-cutover-duration.md)取得。

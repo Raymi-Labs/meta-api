@@ -53,8 +53,85 @@ def read_exact(stream, count):
     return data
 
 
+def read_checkpoint(path, expected, start, stop):
+    """Only reuse a separately pinned, private receipt from this parser."""
+    require(pitr_binlog.SHA_RE.fullmatch(expected or ""), "missing checkpoint hash")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077
+                and 0 < info.st_size <= 32 * 1024 * 1024, "invalid private checkpoint")
+        raw = read_exact(stream, info.st_size)
+    require(hashlib.sha256(raw).hexdigest() == expected, "checkpoint fingerprint differs")
+    prior = json.loads(raw)
+    require(isinstance(prior, dict), "invalid checkpoint")
+    digest = prior.pop("evidence_sha256", None)
+    require(digest == pitr_binlog.receipt_digest(prior) and prior["format_version"] == 1
+            and prior["status"] == "scope-verified" and prior["database"] == "new-api"
+            and prior["normalization"] == "fde-clear-in-use-v1"
+            and prior["maximum_event_bytes"] == pitr_binlog.MAX_EVENT
+            and prior["source_uuid_verified"] is False and prior["start"] == start,
+            "checkpoint scope or anchor differs")
+    through = restore.coordinate(prior["stop"])
+    names = filenames(start, through)
+    require(restore.position_key(through) <= restore.position_key(stop)
+            and isinstance(prior["files"], list) and len(names) == len(prior["files"]),
+            "invalid checkpoint interval")
+    for i, (name, record) in enumerate(zip(names, prior["files"])):
+        require(isinstance(record, dict) and "rotate_to" in record
+                and record["file"] == name and record["range_start"] == (start["position"] if i == 0 else 0)
+                and type(record["range_stop"]) is int and record["range_stop"] >= max(5, record["range_start"])
+                and type(record["parsed_events"]) is int and record["parsed_events"] > 0
+                and all(pitr_binlog.SHA_RE.fullmatch(record[k]) for k in
+                        ("selected_range_sha256", "normalized_prefix_sha256"))
+                and (record["rotate_to"] is None or pitr_binlog.follows(name, record["rotate_to"])
+                     and (i + 1 == len(names) or record["rotate_to"] == names[i + 1])),
+                "incomplete file sequence or unsupported checkpoint")
+    require(all(type(prior[k]) is int for k in
+                ("parsed_events", "selected_transactions", "selected_events", "selected_query_events"))
+            and prior["files"][-1]["range_stop"] == through["position"]
+            and prior["parsed_events"] == sum(item["parsed_events"] for item in prior["files"])
+            and 0 <= prior["selected_transactions"] <= prior["selected_events"] <= prior["parsed_events"]
+            and 0 <= prior["selected_query_events"] <= prior["selected_events"]
+            and isinstance(prior["business_ddl_sha256"], list)
+            and len(prior["business_ddl_sha256"]) <= min(4096, prior["selected_query_events"])
+            and all(pitr_binlog.SHA_RE.fullmatch(x) for x in prior["business_ddl_sha256"])
+            and isinstance(prior["server_ids"], list)
+            and all(type(x) is int and 0 <= x < 2**32 for x in prior["server_ids"])
+            and prior["server_ids"] == sorted(set(prior["server_ids"]))
+            and len(set(prior["server_ids"]) - {0}) == 1, "invalid checkpoint totals or identity")
+    return prior
+
+
+def restore_overlap(stream, previous, limit, prefix_hash, selected_hash):
+    """Rebuild both SHA states from bytes, never deserialize a hash/parser state."""
+    end = previous["range_stop"]
+    require(end <= limit, "overlap has been truncated")
+    header = read_exact(stream, pitr_binlog.HEADER.size)
+    _, kind, _, size, offset, _ = pitr_binlog.HEADER.unpack(header)
+    require(kind == 15 and len(header) + 4 <= size <= pitr_binlog.MAX_EVENT
+            and offset == size + 4 and offset <= end, "invalid overlapping format descriptor")
+    first = pitr_binlog.MAGIC + header + read_exact(stream, size - len(header))
+    parsed = pitr_binlog.parse_chunk(first, previous["file"], 0)
+    prefix_hash.update(parsed["data"])
+    selected_hash.update(parsed["data"][previous["range_start"]:])
+    while offset < end:
+        block = read_exact(stream, min(1024 * 1024, end - offset))
+        prefix_hash.update(block)
+        selected_hash.update(block[max(0, previous["range_start"] - offset):])
+        offset += len(block)
+    require(prefix_hash.hexdigest() == previous["normalized_prefix_sha256"]
+            and selected_hash.hexdigest() == previous["selected_range_sha256"], "binlog overlap differs")
+    # Successful audits end outside transactions, including pending GTIDs.
+    state = parsed["state"]
+    state["next_position"] = end
+    if previous["rotate_to"] is not None:
+        state["rotate_to"] = previous["rotate_to"]
+    return state
+
+
 def audit_file(job):
-    directory, filename, next_file, start, stop = job
+    directory, filename, next_file, start, stop, previous = job
     # A ROTATE must end outside any transaction. Validate the exact successor
     # explicitly because parallel workers cannot share parser state.
     state, server_ids, business_ddl = None, set(), []
@@ -72,7 +149,12 @@ def audit_file(job):
         offset, prefix_hash, selected_hash, file_events = 4, hashlib.sha256(), hashlib.sha256(), 0
         range_start = start["position"] if filename == start["file"] else 0
         final_safe = False
+        if previous is not None:
+            state = restore_overlap(stream, previous, limit, prefix_hash, selected_hash)
+            offset, file_events = previous["range_stop"], previous["parsed_events"]
+            anchor_seen = final_safe = True
         while offset < limit:
+            require("rotate_to" not in (state or {}), "events after ROTATE")
             require(limit - offset >= pitr_binlog.HEADER.size, "snapshot boundary splits an event header")
             header = read_exact(stream, pitr_binlog.HEADER.size)
             _, kind, server_id, length, end, _ = pitr_binlog.HEADER.unpack(header)
@@ -111,6 +193,7 @@ def audit_file(job):
         if filename != stop["file"]:
             require(after.st_size == before.st_size, "closed binlog size changed while reading")
         record = {"file": filename, "range_start": range_start, "range_stop": limit,
+                  "rotate_to": state.get("rotate_to"),
                   "parsed_events": file_events, "normalized_prefix_sha256": prefix_hash.hexdigest(),
                   "selected_range_sha256": selected_hash.hexdigest()}
     require(anchor_seen, "backup anchor is not an event boundary")
@@ -121,24 +204,37 @@ def audit_file(job):
     return record, server_ids, selected_events, selected_transactions, query_events, business_ddl
 
 
-def audit(directory, start, stop, *, workers=1):
+def audit(directory, start, stop, *, workers=1, checkpoint=None, checkpoint_sha256=None):
     start, stop = restore.coordinate(start), restore.coordinate(stop)
     directory = Path(directory)
     require(directory.is_dir(), "binlog directory is absent")
     require(type(workers) is int and 1 <= workers <= 16, "invalid audit worker count")
     names = filenames(start, stop)
-    jobs = [(directory, name, following, start, stop)
-            for name, following in zip(names, names[1:] + [None])]
+    prior = None
+    if checkpoint is not None or checkpoint_sha256 is not None:
+        require(checkpoint and checkpoint_sha256, "checkpoint and its pinned hash are both required")
+        prior = read_checkpoint(checkpoint, checkpoint_sha256, start, stop)
+        names = names[len(prior["files"]) - 1:]
+    jobs = [(directory, name, following, start, stop, prior["files"][-1] if prior and i == 0 else None)
+            for i, (name, following) in enumerate(zip(names, names[1:] + [None]))]
     if workers == 1:
-        return collect(map(audit_file, jobs), start, stop)
+        return collect(map(audit_file, jobs), start, stop, prior)
     with ProcessPoolExecutor(max_workers=min(workers, len(names))) as pool:
-        return collect(pool.map(audit_file, jobs), start, stop)
+        return collect(pool.map(audit_file, jobs), start, stop, prior)
 
 
-def collect(results, start, stop):
+def collect(results, start, stop, prior):
     # map preserves the binlog sequence, including repeated identical DDL.
     files, server_ids, business_ddl = [], set(), []
     total_events = selected_events = selected_transactions = query_events = 0
+    if prior:
+        files = prior["files"][:-1]
+        server_ids.update(prior["server_ids"])
+        business_ddl.extend(prior["business_ddl_sha256"])
+        total_events = sum(item["parsed_events"] for item in files)
+        selected_events = prior["selected_events"]
+        selected_transactions = prior["selected_transactions"]
+        query_events = prior["selected_query_events"]
     for record, ids, events, transactions, queries, statements in results:
         files.append(record)
         server_ids.update(ids)
@@ -148,6 +244,8 @@ def collect(results, start, stop):
         query_events += queries
         business_ddl.extend(statements)
         require(len(business_ddl) <= 4096, "too many business DDL events")
+    if prior:
+        require(len(server_ids - {0}) == 1, "server identity changed after checkpoint")
     result = {"format_version": 1, "status": "scope-verified", "database": "new-api",
               "start": start, "stop": stop, "files": files, "server_ids": sorted(server_ids),
               "parsed_events": total_events, "selected_events": selected_events,
@@ -165,8 +263,11 @@ def main():
     parser.add_argument("--start", required=True, type=point)
     parser.add_argument("--stop", required=True, type=point)
     parser.add_argument("--workers", type=int, default=1, help="independent file readers (1 to 16)")
+    parser.add_argument("--checkpoint", help="private, previously verified B-to-preparation audit")
+    parser.add_argument("--checkpoint-sha256", help="separately pinned SHA-256 of the complete checkpoint file")
     args = parser.parse_args()
-    print(json.dumps(audit(args.directory, args.start, args.stop, workers=args.workers), sort_keys=True))
+    print(json.dumps(audit(args.directory, args.start, args.stop, workers=args.workers,
+                           checkpoint=args.checkpoint, checkpoint_sha256=args.checkpoint_sha256), sort_keys=True))
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ and exact stopped execution position. Counts cannot detect old-row updates or
 same-count replacement. Output is private; comparison prints only table/reason.
 """
 import argparse
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 import hashlib
 import importlib.util
 import json
@@ -203,14 +204,38 @@ class LogsSuffix:
         return self.transport.lines(self.rewrite(sql))
 
 
-def collect(transport, binding, final):
+def frozen_table_map(workers, baseline_counts):
+    """Schedule the largest tables first while preserving the exact serial result order."""
+    def run(audit_table, tables):
+        # The executor is entered only after the frozen-database guard. Each
+        # statement gets its own socket client. Never share live transactions.
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            ordered = sorted(tables, key=lambda row: baseline_counts.get(row[0], 0), reverse=True)
+            jobs = {row[0]: pool.submit(audit_table, row) for row in ordered}
+            try:
+                done, _ = wait(jobs.values(), return_when=FIRST_EXCEPTION)
+                for task in done:
+                    task.result()
+                return [jobs[name].result() for name, _ in tables]
+            finally:
+                for task in jobs.values():
+                    task.cancel()
+    return run
+
+
+def collect(transport, binding, final, *, workers=1, baseline_counts=None):
+    require(type(workers) is int and 1 <= workers <= 8, "invalid frozen snapshot worker count")
     transport.guard()
     columns = transport.query("SELECT JSON_ARRAY(COLUMN_NAME,DATA_TYPE) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='new-api' AND TABLE_NAME='logs' AND COLUMN_NAME='id'")
     primary = transport.query("SELECT JSON_ARRAY(COLUMN_NAME) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA='new-api' AND TABLE_NAME='logs' AND INDEX_NAME='PRIMARY' ORDER BY SEQ_IN_INDEX")
     require(len(columns) == 1 and columns[0][0] == "id" and columns[0][1] in ("int", "bigint") and primary == [["id"]],
             "logs suffix requires an integer id primary key")
     scoped = LogsSuffix(transport, binding["logs_after_id"])
-    result = audit.audit_database(scoped.query, scoped.lines, DB)
+    if workers == 1:
+        result = audit.audit_database(scoped.query, scoped.lines, DB)
+    else:
+        result = audit.audit_database(scoped.query, scoped.lines, DB,
+                                      table_map=frozen_table_map(workers, baseline_counts or {}))
     require(table_scope(result["tables"]) == binding["table_scope"],
             "final business schema differs from verified scope")
     high = binding["logs_after_id"]
@@ -260,6 +285,7 @@ def main(argv=None):
         snapshot.add_argument("--" + name, required=True)
     snapshot.add_argument("--final-position", type=int, required=True)
     snapshot.add_argument("--container", default="newapi-mysql")
+    snapshot.add_argument("--workers", type=int, default=1, help="independent table readers after freeze (1 to 8)")
     snapshot.add_argument("--schema-transition", help="private blue-green upgrade rehearsal JSON")
     snapshot.add_argument("--schema-transition-sha256", help="independently recorded rehearsal fingerprint")
     snapshot.add_argument("--app-image", help="verified immutable source image for the upgrade rehearsal")
@@ -287,7 +313,8 @@ def main(argv=None):
         require(args.role != "target" or args.expected_uuid == binding["target_uuid"], "target UUID differs from seed receipt")
         transport = FrozenDatabase(args.role, args.expected_uuid, args.source_uuid, args.container,
                                    args.container_id, args.image_id, final, binding["source_server_id"])
-        report = collect(transport, binding, final)
+        counts = {name: row.get("count", 0) for name, row in reference["reference_audit"]["tables"].items()}
+        report = collect(transport, binding, final, workers=args.workers, baseline_counts=counts)
         report.update(format_version=1, role=args.role, source_uuid=args.source_uuid, server_uuid=args.expected_uuid,
                       container_id=args.container_id, image_id=args.image_id,
                       runtime_guards_before_and_after={"readonly": True, "super_readonly": True,
