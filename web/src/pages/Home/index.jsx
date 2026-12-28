@@ -27,7 +27,7 @@ import { withDocsLanguage } from '../../helpers/docsLink';
 import { copy } from '../../helpers/clipboard';
 import { usePublicTranslation } from '../../helpers/publicLocale';
 import { isHttpsUrl } from '../../helpers/richContent';
-import { getLogo, getSystemName } from '../../helpers/storage';
+import { getLogo } from '../../helpers/storage';
 import RichContent from '../../components/common/RichContent';
 import EnterpriseHome from './EnterpriseHome';
 import { getPublicHomeServerAddress } from './homeAddress';
@@ -50,6 +50,7 @@ const Home = ({ onLandingChange } = {}) => {
   const [homePageContent, setHomePageContent] = useState(
     getCachedHomePageContent,
   );
+  const [homeStats, setHomeStats] = useState(null);
   const [homePageResolved, setHomePageResolved] = useState(
     () => getCachedHomePageContent() !== '',
   );
@@ -65,7 +66,6 @@ const Home = ({ onLandingChange } = {}) => {
   const [endpointIndex, setEndpointIndex] = useState(0);
   const useDefaultHome = homePageContent === '';
   const currentEndpoint = endpointItems[endpointIndex]?.value || '';
-  const brandName = getSystemName();
   const brandLogo = getLogo();
 
   const displayHomePageContent = async () => {
@@ -83,6 +83,7 @@ const Home = ({ onLandingChange } = {}) => {
       if (success) {
         const content = data || '';
         setHomePageContent(content);
+        setHomeStats(res.data.stats);
         if (content) {
           localStorage.setItem('home_page_content', content);
         } else {
@@ -148,8 +149,9 @@ const Home = ({ onLandingChange } = {}) => {
     <div className='w-full overflow-x-hidden'>
       {useDefaultHome ? (
         <EnterpriseHome
-          brandName={brandName}
           brandLogo={brandLogo}
+          stats={homeStats}
+          language={language}
           currentEndpoint={currentEndpoint}
           endpointItems={endpointItems}
           handleCopyEndpoint={handleCopyEndpoint}

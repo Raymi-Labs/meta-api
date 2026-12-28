@@ -114,12 +114,20 @@ func catalogViewer(c *gin.Context) (int, string) {
 	return getRequestRole(c), ""
 }
 
+func visibleCatalogPricing(role int, usableGroup map[string]string) []model.Pricing {
+	visible := model.FilterPricingByVisibility(model.GetPricing(), role)
+	return filterPricingByUsableGroups(visible, usableGroup)
+}
+
+func publicCatalogCount() int {
+	return len(visibleCatalogPricing(common.RoleGuestUser, service.GetUserUsableGroups("")))
+}
+
 func GetPricing(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
 	role, group := catalogViewer(c)
 	usableGroup := service.GetUserUsableGroups(group)
-	pricing := model.FilterPricingByVisibility(model.GetPricing(), role)
-	pricing = pricingWithDiscountPolicy(filterPricingByUsableGroups(pricing, usableGroup))
+	pricing := pricingWithDiscountPolicy(visibleCatalogPricing(role, usableGroup))
 	pricing, publicVendors := model.PublicPricingMetadata(pricing, pricingVendorsForModels(pricing, model.GetVendors()))
 	groupRatio := ratio_setting.GetGroupRatioCopy()
 	for name := range groupRatio {

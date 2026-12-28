@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import puppeteer from 'puppeteer-core';
+import { mcodeCatalog } from './mcode-download-fixture.mjs';
 
 // Exercise the real project shell with public, synthetic catalog/download data.
 const baseURL = process.env.DOWNLOAD_TEST_URL || 'http://127.0.0.1:5187';
@@ -38,6 +39,7 @@ try {
     const errors = [];
     const downloads = [];
     let catalogMode = 'ready';
+    let mcodeStatus = 200;
     page.on('pageerror', (error) => errors.push(error.message));
     await page.setViewport({ width, height: 1100 });
     await page.emulateMediaFeatures([
@@ -45,7 +47,10 @@ try {
     ]);
     await page.evaluateOnNewDocument(
       (language, dark) => {
-        localStorage.setItem('i18nextLng', language);
+        localStorage.setItem(
+          'site-language',
+          language === 'zh' ? 'zh-CN' : language,
+        );
         localStorage.setItem('theme-mode', dark ? 'dark' : 'light');
       },
       language,
@@ -61,7 +66,7 @@ try {
       const url = new URL(request.url());
       if (url.origin !== new URL(baseURL).origin) {
         if (
-          catalog.packages.some((item) =>
+          [...catalog.packages, ...mcodeCatalog.packages].some((item) =>
             url.pathname.endsWith(`/${item.filename}`),
           )
         ) {
@@ -76,6 +81,12 @@ try {
             body: `fixture:${url.href}`,
           });
         } else await request.abort();
+      } else if (url.pathname === '/mcode/downloads.json') {
+        await request.respond({
+          status: mcodeStatus,
+          contentType: 'application/json',
+          body: JSON.stringify(mcodeCatalog),
+        });
       } else if (url.pathname === '/desktop/update/downloads.json') {
         const body =
           catalogMode === 'custom'
@@ -109,6 +120,37 @@ try {
     const ready = () => page.waitForSelector('article.desktop-download-card');
     await page.goto(`${baseURL}/download`, { waitUntil: 'networkidle0' });
     await ready();
+    const guideSteps = () =>
+      page.$$eval('.desktop-guide li', (items) =>
+        items.map((i) => i.textContent),
+      );
+    assert.equal(
+      await page.$eval('.desktop-guide', (el) => el.open),
+      width > 880,
+    );
+    assert.equal((await guideSteps()).length, 3);
+    const manualSteps = () =>
+      page.$$eval('.desktop-manual li', (items) =>
+        items.map((i) => i.textContent),
+      );
+    assert.match((await manualSteps())[1], /API/);
+    assert.equal((await manualSteps()).length, 3);
+    assert.equal(
+      await page.$eval('.desktop-guide-jump', (a) => a.hash),
+      '#desktop-manual',
+    );
+    assert.equal((await page.$$('.desktop-download-products small')).length, 2);
+    assert.match(
+      await page.$eval('.desktop-download-shared', (el) => el.textContent),
+      /共用元衡账号和余额|account and balance/,
+    );
+    await page.focus('.desktop-guide summary');
+    await page.keyboard.press('Enter');
+    assert.equal(
+      await page.$eval('.desktop-guide', (el) => el.open),
+      width <= 880,
+    );
+    await page.keyboard.press('Enter');
     assert.equal(
       await page.$$eval('.desktop-download-action', (links) => links.length),
       3,
@@ -189,6 +231,86 @@ try {
       await page.$eval('.desktop-download-action', (a) => new URL(a.href).host),
       'custom.example.com',
     );
+    await page.click('.desktop-download-products a:last-child');
+    await page.waitForSelector('.mcode-checksum');
+    assert.equal(page.url(), `${baseURL}/download?product=mcode`);
+    assert.equal(await page.$('#android'), null);
+    assert.equal((await guideSteps()).length, 4);
+    assert.match((await guideSteps())[2], /Shift/);
+    assert.equal(
+      await page.$eval('.desktop-guide kbd', (el) => el.textContent),
+      'Shift',
+    );
+    const instructions = await manualSteps();
+    assert.equal(instructions.length, 4);
+    assert.match(instructions[0], /Claude Code.*Codex CLI/);
+    assert.match(instructions[1], /Git.*(基准分支|base branch)/);
+    assert.match(instructions[2], /Shift.*(普通点击|normal click)/);
+    assert.match(instructions[3], /Git (工作树|worktree)/);
+    assert.match(instructions[3], /分别打开各个会话|Open each thread/);
+    assert.match(
+      await page.$eval('.desktop-manual blockquote', (n) => n.textContent),
+      /搜索框|search field/,
+    );
+    await page.focus('.desktop-guide-jump');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(
+      () =>
+        location.hash === '#desktop-manual' &&
+        document.querySelector('#desktop-manual').getBoundingClientRect().top <
+          innerHeight,
+    );
+    assert.ok(
+      await page.$eval(
+        '#desktop-manual',
+        (n) => n.getBoundingClientRect().top >= 64,
+      ),
+    );
+    assert.deepEqual(
+      await page.$$eval('.desktop-download-action', (nodes) =>
+        nodes.map((n) => n.href),
+      ),
+      mcodeCatalog.packages.map((item) => item.directUrl),
+    );
+    await page.reload({ waitUntil: 'networkidle0' });
+    await page.waitForSelector('.mcode-checksum');
+    await page.click('.mcode-checksum summary');
+    assert.equal(
+      await page.$eval('.mcode-checksum code', (n) => n.innerText),
+      mcodeCatalog.packages[0].sha256,
+    );
+    assert.equal(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth > innerWidth,
+      ),
+      false,
+    );
+    const installer = mcodeCatalog.packages[0];
+    const file = join(downloadDir, installer.filename);
+    await page.focus('.desktop-download-action');
+    await page.keyboard.press('Enter');
+    for (let i = 0; i < 60; i++) {
+      if (await readFile(file, 'utf8').catch(() => null)) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(
+      await readFile(file, 'utf8'),
+      `fixture:${installer.directUrl}`,
+    );
+    await rm(file);
+    await page.click('.desktop-download-products a:first-child');
+    await page.waitForSelector('#android');
+    await ready();
+    assert.equal(await page.$('.mcode-checksum'), null);
+    mcodeStatus = 503;
+    await page.goBack();
+    await page.waitForSelector('.mcode-fallback');
+    assert.match((await guideSteps())[1], /Git/);
+    assert.equal((await manualSteps()).length, 4);
+    assert.equal(await page.$('.desktop-download-action'), null);
+    mcodeStatus = 200;
+    await page.click('.desktop-download-empty button');
+    await page.waitForSelector('.mcode-checksum');
     assert.deepEqual(errors, []);
     await page.close();
   }

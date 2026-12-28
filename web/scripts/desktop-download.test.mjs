@@ -5,8 +5,56 @@ import {
   detectDesktopOS,
   formatDesktopDownloadSize,
   normalizeDesktopDownloadCatalog,
+  normalizeMcodeDownloadCatalog,
   orderDesktopDownloadPackages,
 } from '../src/pages/DesktopDownload/desktopDownload.js';
+
+import { mcodeCatalog } from './mcode-download-fixture.mjs';
+
+const mcode = normalizeMcodeDownloadCatalog(mcodeCatalog);
+assert.equal(mcode.pubDate, mcodeCatalog.pubDate);
+assert.equal(mcode.packages.length, 3);
+for (const [i, item] of mcode.packages.entries()) {
+  const original = mcodeCatalog.packages[i];
+  assert.equal(item.url, original.directUrl);
+  assert.deepEqual(
+    item.backups.map((b) => b.url),
+    [original.url, original.backupUrl],
+  );
+  assert.equal(item.sha256, original.sha256);
+}
+assert.equal(
+  orderDesktopDownloadPackages(mcode.packages, 'windows')[0].id,
+  'windows-x64',
+);
+const first = mcodeCatalog.packages[0];
+for (const patch of [
+  { id: 'unsupported' },
+  { os: 'windows' },
+  { arch: 'x64' },
+  { filename: 'other.dmg' },
+  { sha256: 'bad' },
+  { size: 0 },
+  { size: 513 * 1024 ** 2 },
+  { directUrl: first.directUrl.replace('.com/', '.com.example.org/') },
+  { url: first.url + '?token=x' },
+  { backupUrl: first.backupUrl.replace('mcode-v', 'v') },
+])
+  assert.throws(() =>
+    normalizeMcodeDownloadCatalog({
+      ...mcodeCatalog,
+      packages: [{ ...first, ...patch }],
+    }),
+  );
+for (const invalid of [
+  null,
+  {},
+  { ...mcodeCatalog, version: '2.3.4' },
+  { ...mcodeCatalog, packages: [first, first] },
+  { ...mcodeCatalog, packages: [] },
+])
+  assert.throws(() => normalizeMcodeDownloadCatalog(invalid));
+assert.throws(() => normalizeDesktopDownloadCatalog(mcodeCatalog));
 
 const catalog = normalizeDesktopDownloadCatalog(
   {
@@ -61,7 +109,10 @@ for (const [id, suffix] of [
   const normalize = (item, version = '1.2.3') =>
     normalizeDesktopDownloadCatalog({ version, packages: [item] }).packages[0];
   const result = normalize(item);
-  assert.equal(result.url, `${item.url.replace('meta-api.vip', 'meta-api.com')}?origin=1`);
+  assert.equal(
+    result.url,
+    `${item.url.replace('meta-api.vip', 'meta-api.com')}?origin=1`,
+  );
   assert.deepEqual(result.backups, [
     {
       label: 'R2',
@@ -241,7 +292,8 @@ Promise.all([
       footerSource,
     ]) => {
       assert.match(homeSource, /to='\/download'/);
-      assert.match(homeSource, /t\('下载客户端'\)/);
+      assert.match(homeSource, /t\('下载元衡客户端'\)/);
+      assert.match(homeSource, /to='\/download\?product=mcode'/);
       assert.match(shellSource, /DesktopDownload/);
       assert.match(
         entrySource,

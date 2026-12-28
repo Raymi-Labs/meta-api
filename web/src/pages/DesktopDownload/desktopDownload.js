@@ -208,3 +208,65 @@ export const formatDesktopDownloadSize = (bytes) => {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 };
+
+// Mcode publishes a separate manifest. Its installers and mirrors must all
+// identify the same version and architecture, even on a custom site origin.
+export function normalizeMcodeDownloadCatalog(value) {
+  const { version, packages, pubDate } = value || {};
+  if (
+    typeof version !== 'string' ||
+    version.length > 64 ||
+    !/^\d+\.\d+\.\d+$/.test(version) ||
+    !Array.isArray(packages)
+  )
+    throw new Error('invalid Mcode release');
+
+  const installers = [];
+  for (const { id, os, format } of desktopPackageDefinitions) {
+    const matches = packages.filter((item) => item?.id === id);
+    if (!matches.length) continue;
+    const [item] = matches;
+    const arch = id === 'macos-arm64' ? 'arm64' : 'x64';
+    const filename = `Mcode-${version}-${arch}.${format}`;
+    const path = `/mcode/releases/${version}/${filename}`;
+    const primary = `https://meta-api.com${path}`;
+    const mirror = `https://download.meta-api.vip${path}`;
+    const backup = `https://github.com/Raymi-Labs/yuanheng-switch/releases/download/mcode-v${version}/${filename}`;
+    if (
+      matches.length !== 1 ||
+      item.os !== os ||
+      item.arch !== arch ||
+      item.filename !== filename ||
+      item.url !== mirror ||
+      (item.directUrl !== undefined && item.directUrl !== primary) ||
+      item.backupUrl !== backup ||
+      !Number.isSafeInteger(item.size) ||
+      item.size <= 0 ||
+      item.size > 512 * 1024 ** 2 ||
+      typeof item.sha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(item.sha256)
+    ) {
+      throw new Error('invalid Mcode installer');
+    }
+    installers.push({
+      id,
+      os,
+      arch,
+      format,
+      filename,
+      size: item.size,
+      sha256: item.sha256,
+      url: primary,
+      backups: [
+        { label: 'R2', url: mirror },
+        { label: 'GitHub', url: backup },
+      ],
+    });
+  }
+  if (!installers.length) throw new Error('no Mcode installers');
+  return {
+    version,
+    pubDate: typeof pubDate === 'string' ? pubDate : '',
+    packages: installers,
+  };
+}

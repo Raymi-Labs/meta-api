@@ -63,6 +63,7 @@ export default function AndroidDownloadCard({ t }) {
       </div>
       <div className='android-download-help'>
         <p>{t('下载后打开 APK，按系统提示允许当前浏览器安装应用。')}</p>
+        <p>{t('登录后新建对话，选择模型，发送第一条消息。')}</p>
         <p>{t('安卓测试版暂不支持应用内更新，新版本需重新下载安装。')}</p>
         <details>
           <summary>{t('查看安装包校验信息')}</summary>

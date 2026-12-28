@@ -23,7 +23,6 @@ import {
   ArrowDown,
   ArrowRight,
   Check,
-  CheckCheck,
   ChevronRight,
   Code2,
   Copy,
@@ -31,7 +30,6 @@ import {
   Globe2,
   KeyRound,
   Layers3,
-  Monitor,
   Network,
   ShieldCheck,
   Terminal,
@@ -48,6 +46,8 @@ import {
 import { copy } from '../../helpers/clipboard';
 import WorldMap from './WorldMap';
 import HomeCapabilities from './HomeCapabilities';
+import clientIcon from './yuanheng-client.png';
+import mcodeIcon from './mcode.png';
 import './EnterpriseHome.css';
 
 const providers = [
@@ -116,8 +116,9 @@ function CopyButton({ value, onCopy, label, t, className = '' }) {
 }
 
 const EnterpriseHome = ({
-  brandName,
   brandLogo,
+  stats,
+  language,
   currentEndpoint,
   endpointItems,
   handleCopyEndpoint,
@@ -164,6 +165,37 @@ print(response.choices[0].message.content)`
     "model": "MODEL_ID",
     "messages": [{"role": "user", "content": "Hello!"}]
   }'`;
+  const {
+    served_users_min: users,
+    operating_years: years,
+    model_count: models,
+  } = stats || {};
+  const isCount = (value) => Number.isSafeInteger(value) && value > 0;
+  const modelCount = isCount(models) ? models.toLocaleString(language) : null;
+  const metrics = [];
+  if (isCount(users)) {
+    const amount = new Intl.NumberFormat(language, {
+      notation: 'compact',
+      roundingMode: 'trunc',
+      maximumFractionDigits: 1,
+    }).format(users);
+    metrics.push([t('累计服务用户'), amount + '+']);
+  }
+  if (isCount(years)) {
+    const duration = new Intl.NumberFormat(language, {
+      style: 'unit',
+      unit: 'year',
+      unitDisplay: 'long',
+    }).format(years);
+    metrics.push([t('稳定运营'), duration]);
+  }
+  if (modelCount) {
+    metrics.push([
+      t('模型广场收录'),
+      t('{{count}} 款').replace('{{count}}', modelCount),
+    ]);
+  }
+
   const docsAction = handleOpenDocs ? (
     <button type='button' className='yh-text-link' onClick={handleOpenDocs}>
       {t('阅读 API 文档')} <ArrowRight size={16} />
@@ -179,41 +211,80 @@ print(response.choices[0].message.content)`
       <section className='yh-hero' aria-labelledby='hero-title'>
         <WorldMap />
         <div className='yh-container yh-hero-inner'>
-          <div className='yh-eyebrow'>
-            <span />
-            {brandName} · {t('让好模型，为你所用')}
-          </div>
           <h1 id='hero-title'>
             {t('一个 API，')}
             <span>{t('连接万千可能。')}</span>
           </h1>
-          <p className='yh-hero-description'>
-            {t('用熟悉的工具，调用你需要的模型。')}
-            <br className='yh-mobile-break' />
-            {t('从第一行代码，到下一个好产品。')}
-          </p>
           <div className='yh-actions'>
             <Link className='yh-btn yh-btn-primary' to='/console'>
               {t('开始构建')} <ArrowRight size={17} />
             </Link>
             <Link className='yh-btn yh-btn-secondary' to='/pricing'>
-              {t('浏览模型')} <ChevronRight size={17} />
+              {t('浏览模型')}
+              {metrics.length === 1 && modelCount
+                ? ' (' + modelCount + ')'
+                : null}
+              <ChevronRight size={17} />
             </Link>
           </div>
-          <ul className='yh-hero-benefits'>
-            <li>
-              <Layers3 size={16} />
-              {t('多模型接入')}
-            </li>
-            <li>
-              <Code2 size={16} />
-              {t('兼容主流 SDK')}
-            </li>
-            <li>
-              <Wallet size={16} />
-              {t('按量计费')}
-            </li>
-          </ul>
+          {metrics.length >= 2 ? (
+            <dl className='yh-home-stats'>
+              {metrics.map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <ul className='yh-hero-benefits'>
+              <li>
+                <Layers3 size={16} />
+                {t('多模型接入')}
+              </li>
+              <li>
+                <Code2 size={16} />
+                {t('兼容主流 SDK')}
+              </li>
+              <li>
+                <Wallet size={16} />
+                {t('按量计费')}
+              </li>
+            </ul>
+          )}
+        </div>
+        <div className='yh-container yh-products'>
+          <div>
+            <img src={clientIcon} width='48' height='48' alt='' />
+            <div>
+              <h2>
+                <Link to='/download' aria-label={t('下载元衡客户端')}>
+                  {t('元衡客户端')}
+                  <Download size={18} aria-hidden='true' />
+                </Link>
+              </h2>
+              <p>
+                {t(
+                  '桌面版可为 Claude Code、Codex 等工具自动配置 API 地址、认证信息和默认模型。',
+                )}
+              </p>
+            </div>
+          </div>
+          <div>
+            <img src={mcodeIcon} width='48' height='48' alt='' />
+            <div>
+              <h2>
+                <Link to='/download?product=mcode' aria-label={t('下载 Mcode')}>
+                  Mcode <Download size={18} aria-hidden='true' />
+                </Link>
+              </h2>
+              <p>
+                {t(
+                  '在 Git 项目中，把同一任务发给多个模型，分别查看各自的代码改动。',
+                )}
+              </p>
+            </div>
+          </div>
         </div>
         <HomeCapabilities baseUrl={baseUrl} t={t} />
       </section>
@@ -223,33 +294,11 @@ print(response.choices[0].message.content)`
         aria-labelledby='desktop-title'
       >
         <div className='yh-section-copy'>
-          <span className='yh-section-kicker'>
-            <Monitor size={16} />
-            {t('不止于 API')}
-          </span>
-          <h2 id='desktop-title'>
-            {t('你的 AI 工具，')}
-            <br />
-            {t('在这里汇合。')}
-          </h2>
-          <p>
-            {t(
-              '在电脑上管理 AI 工具，在手机上随时对话。把接入的时间，留给真正想做的事。',
-            )}
-          </p>
-          <ul className='yh-check-list'>
-            <li>
-              <CheckCheck size={17} />
-              {t('统一管理客户端、模型与分组')}
-            </li>
-            <li>
-              <CheckCheck size={17} />
-              {t('沿用熟悉的开发方式')}
-            </li>
-          </ul>
+          <h2 id='desktop-title'>{t('元衡客户端')}</h2>
+          <p>{t('在手机上直接使用 AI，在电脑上统一管理你的 AI 工具。')}</p>
           <Link className='yh-btn yh-btn-primary' to='/download'>
-            <Download size={17} />
-            {t('下载客户端')}
+            <Download size={17} aria-hidden='true' />
+            {t('下载元衡客户端')}
           </Link>
           <span className='yh-platform-note'>macOS · Windows · Android</span>
         </div>
@@ -261,7 +310,7 @@ print(response.choices[0].message.content)`
                 <i />
                 <i />
               </div>
-              <span>{brandName} Desktop</span>
+              <span>{t('元衡客户端')}</span>
               <span className='yh-demo-label'>{t('接入示意')}</span>
             </div>
             <div className='yh-app-body'>

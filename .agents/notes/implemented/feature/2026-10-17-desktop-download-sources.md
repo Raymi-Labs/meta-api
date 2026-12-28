@@ -14,6 +14,8 @@ Status: implemented
 
 卡片容器由链接改为 article，主下载与备用下载为独立可聚焦链接，避免嵌套链接。沿用现有语言和公开页面入口，不增加后台字段或改 ServerAddress。
 
+[Mcode 下载](2026-12-26-mcode-download.md)独立校验 Mcode 目录与安装包，复用本页平台排序和下载卡片。
+
 ## Existing capabilities and scope
 
 检索 active notes 中 desktop/download/R2/客户端下载，没有本下载页面的现行归属笔记；API 线路探测和反代迁移为相邻独立能力，本次不改。涉及 DesktopDownload 页面、规范化 helper、publicLocale 及下载回归。桌面仓库独立发布自动三源下载器，官网仅提供人工选择。

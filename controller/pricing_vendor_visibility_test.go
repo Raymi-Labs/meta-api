@@ -81,6 +81,9 @@ func TestPricingVendorVisibilityFollowsResponseModels(t *testing.T) {
 		}
 		require.NoError(t, common.Unmarshal(w.Body.Bytes(), &body))
 		require.True(t, body.Success)
+		if role == common.RoleGuestUser {
+			require.Equal(t, len(body.Data), publicCatalogCount())
+		}
 		expectedJSON, err := common.Marshal(model.FilterPricingByVisibility(model.GetPricing(), role))
 		require.NoError(t, err)
 		// The public review is additive presentation metadata, never cached billing data.
@@ -147,7 +150,7 @@ func TestPublicPricingMetadataBoundaryPreservesAdminAndCache(t *testing.T) {
 	conn, err := db.DB()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
-	require.NoError(t, db.AutoMigrate(&model.Model{}, &model.Ability{}, &model.Channel{}, &model.ModelPermission{}))
+	require.NoError(t, db.AutoMigrate(&model.Model{}, &model.Ability{}, &model.Channel{}, &model.ModelPermission{}, &model.ModelDescriptionTranslation{}))
 	model.InvalidateModelPermissionCache()
 	t.Cleanup(func() {
 		_ = db.Where("1 = 1").Delete(&model.Ability{}).Error

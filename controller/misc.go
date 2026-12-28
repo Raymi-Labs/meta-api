@@ -579,15 +579,50 @@ func GetMidjourney(c *gin.Context) {
 	return
 }
 
+func publicCatalogEnabled(raw string) bool {
+	var modules struct {
+		Pricing any `json:"pricing"`
+	}
+	if common.UnmarshalJsonStr(raw, &modules) != nil {
+		return false
+	}
+	switch pricing := modules.Pricing.(type) {
+	case bool:
+		return pricing
+	case map[string]any:
+		enabled, _ := pricing["enabled"].(bool)
+		auth, specified := pricing["requireAuth"]
+		return enabled && (!specified || auth == false)
+	}
+	return false
+}
+
 func GetHomePageContent(c *gin.Context) {
 	common.OptionMapRWMutex.RLock()
-	defer common.OptionMapRWMutex.RUnlock()
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-		"data":    common.OptionMap["HomePageContent"],
-	})
-	return
+	content := common.OptionMap["HomePageContent"]
+	modules := common.OptionMap["HeaderNavModules"]
+	common.OptionMapRWMutex.RUnlock()
+
+	response := gin.H{"success": true, "message": "", "data": content}
+	if content == "" {
+		// These are approved public milestones, never account totals or process uptime.
+		stats := gin.H{}
+		if users := common.GetEnvOrDefault("HOME_SERVED_USERS_MIN", 0); users > 0 {
+			stats["served_users_min"] = users
+		}
+		if years := common.GetEnvOrDefault("HOME_OPERATING_YEARS", 0); years > 0 {
+			stats["operating_years"] = years
+		}
+		if publicCatalogEnabled(modules) {
+			if count := publicCatalogCount(); count > 0 {
+				stats["model_count"] = count
+			}
+		}
+		if len(stats) > 0 {
+			response["stats"] = stats
+		}
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 func SendEmailVerification(c *gin.Context) {
