@@ -19,13 +19,15 @@ try {
 import {createRoot} from 'react-dom/client';
 import i18n from 'i18next';
 import {API} from '/src/helpers';
+import {UserContext} from '/src/context/User';
 import {useChannelsData} from '/src/hooks/channels/useChannelsData';
 import ModelTestModal from '/src/components/table/channels/modals/ModelTestModal';
 import '/src/index.css';
 import '@douyinfe/semi-ui/dist/css/semi.css';
 import {initReactI18next} from 'react-i18next';
 i18n.use(initReactI18next).init({lng:'zh',resources:{zh:{translation:{}}}});
-const channel={id:901,type:43,name:'DeepSeek',models:'deepseek-web-search,custom-fetch,deepseek-flash',status:1,group:'default'};
+const user={id:71,role:10,admin_permissions:['channel.read_own','channel.test_own']};
+const channel={id:901,created_by:user.id,type:43,name:'DeepSeek',models:'deepseek-web-search,custom-fetch,deepseek-flash',status:1,group:'default'};
 window.calls=[];
 API.get=async url=>{
  if(url.startsWith('/api/channel/tag/channels?'))return {data:{success:true,data:[channel]}};
@@ -40,7 +42,7 @@ API.post=async url=>{
  return {data:{success:name==='deepseek-web-search',time:0.36,test_kind:'deepseek_tool',message:name==='custom-fetch'?'HTTP 402 Payment Required':''}};
 };
 function Fixture(){const state=useChannelsData();window.testState=state;React.useEffect(()=>{state.setCurrentTestChannel(channel);state.setShowModelTestModal(true)},[]);return <ModelTestModal {...state}/>;}
-createRoot(document.getElementById('root')).render(<Fixture/>);`,
+createRoot(document.getElementById('root')).render(<UserContext.Provider value={[{user},()=>{}]}><Fixture/></UserContext.Provider>);`,
   );
   const { config } = await loadConfigFromFile(
     { command: 'serve', mode: 'development' },

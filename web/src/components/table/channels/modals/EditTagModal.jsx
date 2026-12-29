@@ -21,6 +21,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 
 import './editor/channelEditor.css';
 import { getTagEditorDisclosureState } from './editor/channelEditorHelpers.js';
+import { useChannelEditorSubmit } from './editor/useChannelEditorSubmit';
 import TagBasicSection from './editor/TagBasicSection';
 import TagQuotaSection from './editor/TagQuotaSection';
 import TagModelSection from './editor/TagModelSection';
@@ -238,8 +239,7 @@ const EditTagModal = (props) => {
     }
   };
 
-  const handleSave = async (values) => {
-    setLoading(true);
+  const handleSave = async (values, isCurrent) => {
     const formVals = values || formApiRef.current?.getValues() || {};
     let data = { tag };
     if (modelMappingClearRequested) {
@@ -247,7 +247,6 @@ const EditTagModal = (props) => {
     } else if (formVals.model_mapping) {
       if (!verifyJSON(formVals.model_mapping)) {
         showInfo('模型映射必须是合法的 JSON 格式！');
-        setLoading(false);
         return;
       }
       data.model_mapping = formVals.model_mapping;
@@ -274,13 +273,11 @@ const EditTagModal = (props) => {
     ) {
       if (typeof formVals.param_override !== 'string') {
         showInfo('参数覆盖必须是合法的 JSON 格式！');
-        setLoading(false);
         return;
       }
       const trimmedParamOverride = formVals.param_override.trim();
       if (trimmedParamOverride !== '' && !verifyJSON(trimmedParamOverride)) {
         showInfo('参数覆盖必须是合法的 JSON 格式！');
-        setLoading(false);
         return;
       }
       data.param_override = trimmedParamOverride;
@@ -291,18 +288,15 @@ const EditTagModal = (props) => {
     ) {
       if (typeof formVals.header_override !== 'string') {
         showInfo('请求头覆盖必须是合法的 JSON 格式！');
-        setLoading(false);
         return;
       }
       const trimmedHeaderOverride = formVals.header_override.trim();
       if (trimmedHeaderOverride !== '' && !verifyJSON(trimmedHeaderOverride)) {
         showInfo('请求头覆盖必须是合法的 JSON 格式！');
-        setLoading(false);
         return;
       }
       data.header_override = trimmedHeaderOverride;
     }
-    data.new_tag = formVals.new_tag;
     if (
       formVals.auto_ban !== undefined &&
       formVals.auto_ban !== null &&
@@ -325,31 +319,86 @@ const EditTagModal = (props) => {
         normalizedClientRestrictionClients.length === 0
       ) {
         showInfo('白名单模式至少选择一个客户端');
-        setLoading(false);
         return;
       }
       data.client_restriction_mode = formVals.client_restriction_mode;
       data.client_restriction_clients = normalizedClientRestrictionClients;
     }
-    if (
-      data.model_mapping === undefined &&
-      data.base_url === undefined &&
-      data.groups === undefined &&
-      data.models === undefined &&
-      data.new_tag === undefined &&
-      data.auto_ban === undefined &&
-      data.param_override === undefined &&
-      data.header_override === undefined &&
-      data.client_restriction_mode === undefined &&
-      !quotaPolicyChanged(formVals)
-    ) {
-      showWarning('没有任何修改！');
-      setLoading(false);
+    const newTag = formVals.new_tag ?? tag;
+    const hasTagFields = newTag !== tag || Object.keys(data).length > 1;
+    const savePolicy = quotaPolicyChanged(formVals);
+    if (!hasTagFields && !savePolicy) {
+      showWarning(t('没有需要保存的更改'));
       return;
     }
-    await submit(data, formVals);
-    setLoading(false);
+    if (savePolicy && !newTag.trim()) {
+      showError(t('标签不能为空'));
+      return;
+    }
+    const config = { skipErrorHandler: true };
+    if (hasTagFields) {
+      const res = await API.put(
+        '/api/channel/tag',
+        { ...data, new_tag: newTag },
+        config,
+      );
+      if (!isCurrent()) return;
+      if (!res?.data?.success) {
+        showError(res?.data?.message || t('保存失败，请重试'));
+        return;
+      }
+    }
+    if (savePolicy) {
+      try {
+        const res = await API.put(
+          '/api/channel/tag/quota_policy',
+          {
+            tag: newTag,
+            quota_policy: {
+              enabled: !!formVals.quota_policy_enabled,
+              period: formVals.quota_policy_period || 'day',
+              quota_limit: currencyAmountToQuota(
+                formVals.quota_policy_quota_limit,
+              ),
+              count_limit: Math.max(
+                0,
+                Number(formVals.quota_policy_count_limit) || 0,
+              ),
+            },
+          },
+          config,
+        );
+        if (!res?.data?.success)
+          throw new Error(res?.data?.message || t('保存失败，请重试'));
+      } catch (error) {
+        if (!isCurrent()) return;
+        if (!hasTagFields) throw error;
+        // The first write already committed and may have renamed the tag.
+        // Never retry that mutation against a stale or newly shared tag.
+        refresh();
+        handleClose();
+        const reason = error.response?.data?.message || error.message;
+        showError(
+          `${t('标签')} ${newTag} ${t('已保存')}，${t('周期配额（标签共享池）')}${t('保存失败')}。 ${reason}`,
+        );
+        return;
+      }
+    }
+    if (!isCurrent()) return;
+    showSuccess(t('保存成功'));
+    setModelMappingClearRequested(false);
+    setBaseUrlClearRequested(false);
+    refresh();
+    handleClose();
   };
+
+  const { submit, saving, cancel } = useChannelEditorSubmit({
+    visible,
+    target: tag,
+    loading,
+    save: handleSave,
+    close: handleClose,
+  });
 
   const quotaPolicyChanged = (formVals) => {
     if (!canEditQuota) return false;
@@ -367,54 +416,6 @@ const EditTagModal = (props) => {
       (Number(formVals.quota_policy_count_limit) || 0) !==
         (Number(original.count_limit) || 0)
     );
-  };
-
-  const submit = async (data, formVals) => {
-    try {
-      const hasTagFields =
-        data.model_mapping !== undefined ||
-        data.base_url !== undefined ||
-        data.groups !== undefined ||
-        data.models !== undefined ||
-        data.new_tag !== undefined ||
-        data.auto_ban !== undefined ||
-        data.param_override !== undefined ||
-        data.header_override !== undefined ||
-        data.client_restriction_mode !== undefined;
-      let tagOk = true;
-      if (hasTagFields) {
-        const res = await API.put('/api/channel/tag', data);
-        tagOk = !!res?.data?.success;
-        if (!tagOk) return;
-      }
-      let policyOk = true;
-      if (formVals && quotaPolicyChanged(formVals)) {
-        const policyRes = await API.put('/api/channel/tag/quota_policy', {
-          tag: data.new_tag ?? tag,
-          quota_policy: {
-            enabled: !!formVals.quota_policy_enabled,
-            period: formVals.quota_policy_period || 'day',
-            quota_limit: currencyAmountToQuota(
-              formVals.quota_policy_quota_limit,
-            ),
-            count_limit: Math.max(
-              0,
-              Number(formVals.quota_policy_count_limit) || 0,
-            ),
-          },
-        });
-        policyOk = !!policyRes?.data?.success;
-      }
-      if (tagOk && policyOk) {
-        showSuccess('标签更新成功！');
-        setModelMappingClearRequested(false);
-        setBaseUrlClearRequested(false);
-        refresh();
-        handleClose();
-      }
-    } catch (error) {
-      showError(error);
-    }
   };
 
   useEffect(() => {
@@ -476,7 +477,7 @@ const EditTagModal = (props) => {
       try {
         const res = await API.get(
           `/api/channel/tag/quota_policy?tag=${encodeURIComponent(tag)}`,
-          { skipErrorHandler: true },
+          { disableDuplicate: true, skipErrorHandler: true },
         );
         if (cancelled) return;
         if (res?.data?.success) {
@@ -527,7 +528,7 @@ const EditTagModal = (props) => {
       try {
         const res = await API.get(
           `/api/channel/tag/quota_usage?tag=${encodeURIComponent(tag)}`,
-          { skipErrorHandler: true },
+          { disableDuplicate: true, skipErrorHandler: true },
         );
         if (cancelled) return;
         if (res?.data?.success) {
@@ -642,14 +643,15 @@ const EditTagModal = (props) => {
       bodyStyle={{ padding: '0' }}
       visible={visible}
       width={isMobile ? '100%' : 600}
-      onCancel={handleClose}
+      onCancel={cancel}
       footer={
         <div className='channel-editor-footer'>
           <Space>
             <Button
               theme='solid'
               onClick={() => formApiRef.current?.submitForm()}
-              loading={loading}
+              loading={loading || saving}
+              disabled={loading || saving}
               icon={<IconSave />}
             >
               {t('保存')}
@@ -657,7 +659,8 @@ const EditTagModal = (props) => {
             <Button
               theme='light'
               type='primary'
-              onClick={handleClose}
+              disabled={saving}
+              onClick={cancel}
               icon={<IconClose />}
             >
               {t('取消')}
@@ -671,10 +674,10 @@ const EditTagModal = (props) => {
         key={tag || 'edit'}
         initValues={getInitValues()}
         getFormApi={(api) => (formApiRef.current = api)}
-        onSubmit={handleSave}
+        onSubmit={submit}
       >
         {() => (
-          <Spin spinning={loading}>
+          <Spin spinning={loading || saving}>
             <div className='p-2'>
               <TagBasicSection
                 {...{ Text, clearBaseURL, handleInputChange, t }}

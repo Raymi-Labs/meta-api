@@ -36,12 +36,13 @@ func fillTokenModelVendors(options []tokenModelOption) {
 	if len(options) == 0 {
 		return
 	}
+	catalog := model.GetPricingCatalog()
 	names := make(map[int]string)
-	for _, vendor := range model.GetVendors() {
+	for _, vendor := range catalog.Vendors {
 		names[vendor.ID] = vendor.Name
 	}
 	vendors := make(map[string]string)
-	for _, pricing := range model.GetPricing() {
+	for _, pricing := range catalog.Models {
 		if name, ok := names[pricing.VendorID]; ok {
 			vendors[pricing.ModelName] = name
 		}

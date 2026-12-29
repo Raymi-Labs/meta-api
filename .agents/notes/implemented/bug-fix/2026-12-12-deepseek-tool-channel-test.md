@@ -24,6 +24,8 @@ Status: implemented
 
 ## Consequences
 
+关闭测试窗口时会撤销尚未完成的工具确认，见[渠道测试取消](./2026-12-29-channel-operation-lifecycle.md)。
+
 管理员确认可能发生一次上游计费；已通过仅代表该渠道的该项样本成功，不证明用户令牌获授权或正式结算正确。前后端需一起部署，旧前端不会发出确认 POST。无需改数据库或固定价格。
 
 ## Verification

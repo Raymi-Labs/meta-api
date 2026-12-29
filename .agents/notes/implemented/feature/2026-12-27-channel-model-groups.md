@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-1. [分组接口](../../../../controller/group.go)只在 `GET /api/group/?with_models=true` 且有全站或本人渠道查看权限时附带模型关联。保留配置里的分组名单，包含尚无模型的空组。厂商名来自模型广场，只返回模型名、厂商名和可见分组。原分组名称和倍率查询的响应保持不变。
+1. [分组接口](../../../../controller/group.go)只在 `GET /api/group/?with_models=true` 且有全站或本人渠道查看权限时附带模型关联。保留配置里的分组名单，包含尚无模型的空组。厂商名和模型来自[同一次目录刷新](../bug-fix/2026-12-29-channel-catalog-refresh.md)，只返回模型名、厂商名和可见分组。原分组名称和倍率查询的响应保持不变。
 2. 沿用[模型广场](../../../../controller/pricing.go)的模型可见规则。全站可读者可查所有已配置分组中可见的模型。本人范围可查账号能看到的模型分组，还可查[本人启用渠道](../../../../model/channel_owner.go)提供的具体模型和分组组合。转交后重新查询时，原归属人不再因旧的定价缓存获得内部关联。一个模型的归属不代表有权查看整个内部组。
 3. [渠道页](../../../../web/src/components/table/channels/ChannelsFilters.jsx)提供「模型分组」查询，点分组后使用已有渠道搜索。列表、渠道编辑和标签编辑共享[分组数据](../../../../web/src/hooks/channels/useChannelGroupCatalog.js)。编辑器只过滤候选项，保留其他厂商和历史分组的选择。
 4. 仅 Root 或有全站渠道管理权限的账号可从归属人列单条指派。复用批量指派的接口和人员范围，打开弹窗时单独记录目标，避免改动其余勾选渠道。手机端展开、部分标签的可操作范围和仅改分组时的模型保留规则见[筛选与标签保存](../bug-fix/2026-12-29-channel-group-edit-scope.md)。

@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -64,12 +64,22 @@ type PricingVendor struct {
 	Icon        string `json:"icon,omitempty"`
 }
 
+// PricingCatalog is published as a unit. Treat its slices, maps and nested
+// values as read-only. Apply user-specific filters to copies.
+type PricingCatalog struct {
+	Models    []Pricing
+	Vendors   []PricingVendor
+	Endpoints map[string]common.EndpointInfo
+	refreshed time.Time
+}
+
+func (c *PricingCatalog) fresh() bool {
+	return c != nil && len(c.Models) != 0 && time.Since(c.refreshed) <= time.Minute
+}
+
 var (
-	pricingMap           []Pricing
-	vendorsList          []PricingVendor
-	supportedEndpointMap map[string]common.EndpointInfo
-	lastGetPricingTime   time.Time
-	updatePricingLock    sync.Mutex
+	currentPricing    atomic.Pointer[PricingCatalog]
+	updatePricingLock sync.Mutex
 
 	// 缓存映射：模型名 -> 启用分组 / 计费类型
 	modelEnableGroups     = make(map[string][]string)
@@ -83,27 +93,33 @@ var (
 	modelSupportEndpointsLock = sync.RWMutex{}
 )
 
-func GetPricing() []Pricing {
-	if time.Since(lastGetPricingTime) > time.Minute*1 || len(pricingMap) == 0 {
-		updatePricingLock.Lock()
-		defer updatePricingLock.Unlock()
-		// Double check after acquiring the lock
-		if time.Since(lastGetPricingTime) > time.Minute*1 || len(pricingMap) == 0 {
-			modelSupportEndpointsLock.Lock()
-			defer modelSupportEndpointsLock.Unlock()
-			updatePricing()
-		}
+// GetPricingCatalog binds model vendor IDs and endpoint types to the
+// metadata from the same refresh. Concurrent readers can use a warm snapshot.
+func GetPricingCatalog() PricingCatalog {
+	if cached := currentPricing.Load(); cached.fresh() {
+		return *cached
 	}
-	return pricingMap
+
+	updatePricingLock.Lock()
+	defer updatePricingLock.Unlock()
+	if cached := currentPricing.Load(); cached.fresh() {
+		return *cached
+	}
+	modelSupportEndpointsLock.Lock()
+	defer modelSupportEndpointsLock.Unlock()
+	updatePricing()
+	if cached := currentPricing.Load(); cached != nil {
+		return *cached
+	}
+	return PricingCatalog{}
 }
 
-// GetVendors 返回当前定价接口使用到的供应商信息
+func GetPricing() []Pricing {
+	return GetPricingCatalog().Models
+}
+
 func GetVendors() []PricingVendor {
-	if time.Since(lastGetPricingTime) > time.Minute*1 || len(pricingMap) == 0 {
-		// 保证先刷新一次
-		GetPricing()
-	}
-	return vendorsList
+	return GetPricingCatalog().Vendors
 }
 
 func HasVideoTaskTiming(name string) bool {
@@ -229,7 +245,7 @@ func updatePricing() {
 	initDefaultVendorMapping(metaMap, vendorMap, enableAbilities)
 
 	// 构建对前端友好的供应商列表
-	vendorsList = make([]PricingVendor, 0, len(vendorMap))
+	vendorsList := make([]PricingVendor, 0, len(vendorMap))
 	for _, v := range vendorMap {
 		vendorsList = append(vendorsList, PricingVendor{
 			ID:          v.Id,
@@ -298,7 +314,7 @@ func updatePricing() {
 	}
 
 	// 构建全局 supportedEndpointMap（默认 + 自定义覆盖）
-	supportedEndpointMap = make(map[string]common.EndpointInfo)
+	supportedEndpointMap := make(map[string]common.EndpointInfo)
 	// 1. 默认端点
 	for _, endpoints := range modelSupportEndpointTypes {
 		for _, et := range endpoints {
@@ -336,7 +352,7 @@ func updatePricing() {
 		}
 	}
 
-	pricingMap = make([]Pricing, 0)
+	pricingMap := make([]Pricing, 0, len(modelGroupsMap))
 	for model, groups := range modelGroupsMap {
 		pricing := Pricing{
 			H3InputPrices:          ratio_setting.GetH3VideoInputPrices(model),
@@ -416,12 +432,18 @@ func updatePricing() {
 	}
 	modelEnableGroupsLock.Unlock()
 
-	lastGetPricingTime = time.Now()
+	currentPricing.Store(&PricingCatalog{
+		Models:    pricingMap,
+		Vendors:   vendorsList,
+		Endpoints: supportedEndpointMap,
+		refreshed: time.Now(),
+	})
 }
 
 // GetSupportedEndpointMap 返回全局端点到路径的映射
 func GetSupportedEndpointMap() map[string]common.EndpointInfo {
-	modelSupportEndpointsLock.RLock()
-	defer modelSupportEndpointsLock.RUnlock()
-	return supportedEndpointMap
+	if cached := currentPricing.Load(); cached != nil {
+		return cached.Endpoints
+	}
+	return nil
 }

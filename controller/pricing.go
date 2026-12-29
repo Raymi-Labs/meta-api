@@ -114,21 +114,22 @@ func catalogViewer(c *gin.Context) (int, string) {
 	return getRequestRole(c), ""
 }
 
-func visibleCatalogPricing(role int, usableGroup map[string]string) []model.Pricing {
-	visible := model.FilterPricingByVisibility(model.GetPricing(), role)
+func visibleCatalogPricing(items []model.Pricing, role int, usableGroup map[string]string) []model.Pricing {
+	visible := model.FilterPricingByVisibility(items, role)
 	return filterPricingByUsableGroups(visible, usableGroup)
 }
 
 func publicCatalogCount() int {
-	return len(visibleCatalogPricing(common.RoleGuestUser, service.GetUserUsableGroups("")))
+	return len(visibleCatalogPricing(model.GetPricing(), common.RoleGuestUser, service.GetUserUsableGroups("")))
 }
 
 func GetPricing(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
 	role, group := catalogViewer(c)
 	usableGroup := service.GetUserUsableGroups(group)
-	pricing := pricingWithDiscountPolicy(visibleCatalogPricing(role, usableGroup))
-	pricing, publicVendors := model.PublicPricingMetadata(pricing, pricingVendorsForModels(pricing, model.GetVendors()))
+	catalog := model.GetPricingCatalog()
+	pricing := pricingWithDiscountPolicy(visibleCatalogPricing(catalog.Models, role, usableGroup))
+	pricing, publicVendors := model.PublicPricingMetadata(pricing, pricingVendorsForModels(pricing, catalog.Vendors))
 	groupRatio := ratio_setting.GetGroupRatioCopy()
 	for name := range groupRatio {
 		if _, ok := usableGroup[name]; !ok {
@@ -140,10 +141,9 @@ func GetPricing(c *gin.Context) {
 		}
 	}
 	endpoints := make(map[string]common.EndpointInfo)
-	catalogEndpoints := model.GetSupportedEndpointMap()
 	for _, item := range pricing {
 		for _, kind := range item.SupportedEndpointTypes {
-			if endpoint, ok := catalogEndpoints[string(kind)]; ok {
+			if endpoint, ok := catalog.Endpoints[string(kind)]; ok {
 				endpoints[string(kind)] = endpoint
 			}
 		}

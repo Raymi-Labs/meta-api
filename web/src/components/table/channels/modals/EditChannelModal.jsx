@@ -32,6 +32,7 @@ import {
 } from './editor/channelEditorHandlers.js';
 
 import { loadChannelDetails } from './editor/loadChannelDetails.js';
+import { useChannelEditorSubmit } from './editor/useChannelEditorSubmit';
 import { submitChannelForm } from './editor/submitChannelForm.js';
 import './editor/channelEditor.css';
 import { getChannelEditorDisclosureState } from './editor/channelEditorHelpers.js';
@@ -124,9 +125,6 @@ const EditChannelModal = (props) => {
   const isEdit = channelId !== undefined;
   const [loading, setLoading] = useState(isEdit);
   const isMobile = useIsMobile();
-  const handleCancel = () => {
-    props.handleClose();
-  };
   const originInputs = {
     name: '',
     type: 1,
@@ -1118,6 +1116,7 @@ const EditChannelModal = (props) => {
     new Promise((resolve) => {
       const modal = Modal.confirm({
         title: t('模型未加入列表，可能无法调用'),
+        onCancel: () => resolve('cancel'),
         content: (
           <div className='text-sm leading-6'>
             <div>
@@ -1204,46 +1203,56 @@ const EditChannelModal = (props) => {
     return normalizedMapping !== initialMapping;
   };
 
-  const submit = () =>
-    submitChannelForm({
-      API,
-      areChannelGroupsEqual,
-      batch,
-      buildReasoningAdaptation,
-      channelId,
-      collectInvalidStatusCodeEntries,
-      collectNewDisallowedStatusCodeRedirects,
-      confirmMissingModelMappings,
-      confirmStatusCodeRisk,
-      currencyAmountToQuota,
-      formApiRef,
-      handleInputChange,
-      hasModelConfigChanged,
-      initialGroupsRef,
-      initialStatusCodeMappingRef,
-      inputs,
-      isEdit,
-      isMultiKeyChannel,
-      keyMode,
-      loading,
-      mergeChannelFormValues,
-      multiKeyMode,
-      multiToSingle,
-      normalizeChannelGroups,
-      normalizeVMCapacitySettings,
-      originInputs,
-      parseChannelJsonObject,
-      props,
-      setInputs,
-      showError,
-      showInfo,
-      showSuccess,
-      t,
-      useManualInput,
-      verifyJSON,
-      vertexFileList,
-      vertexKeys,
-    });
+  const {
+    submit,
+    saving,
+    cancel: handleCancel,
+  } = useChannelEditorSubmit({
+    visible: props.visible,
+    target: channelId,
+    loading,
+    close: props.handleClose,
+    save: (_, isCurrent) =>
+      submitChannelForm({
+        API,
+        isCurrent,
+        areChannelGroupsEqual,
+        batch,
+        buildReasoningAdaptation,
+        channelId,
+        collectInvalidStatusCodeEntries,
+        collectNewDisallowedStatusCodeRedirects,
+        confirmMissingModelMappings,
+        confirmStatusCodeRisk,
+        currencyAmountToQuota,
+        formApiRef,
+        handleInputChange,
+        hasModelConfigChanged,
+        initialGroupsRef,
+        initialStatusCodeMappingRef,
+        inputs,
+        isEdit,
+        isMultiKeyChannel,
+        keyMode,
+        mergeChannelFormValues,
+        multiKeyMode,
+        multiToSingle,
+        normalizeChannelGroups,
+        normalizeVMCapacitySettings,
+        originInputs,
+        parseChannelJsonObject,
+        props,
+        setInputs,
+        showError,
+        showInfo,
+        showSuccess,
+        t,
+        useManualInput,
+        verifyJSON,
+        vertexFileList,
+        vertexKeys,
+      }),
+  });
 
   // 密钥去重函数
   const deduplicateKeys = () => {
@@ -1510,8 +1519,8 @@ const EditChannelModal = (props) => {
             <Space className='channel-editor-footer-actions'>
               <Button
                 theme='solid'
-                loading={loading}
-                disabled={loading}
+                loading={loading || saving}
+                disabled={loading || saving}
                 onClick={() => formApiRef.current?.submitForm()}
                 icon={<IconSave />}
               >
@@ -1520,6 +1529,7 @@ const EditChannelModal = (props) => {
               <Button
                 theme='light'
                 type='primary'
+                disabled={saving}
                 onClick={handleCancel}
                 icon={<IconClose />}
               >
@@ -1538,7 +1548,7 @@ const EditChannelModal = (props) => {
           onSubmit={submit}
         >
           {() => (
-            <Spin spinning={loading}>
+            <Spin spinning={loading || saving}>
               <div className='p-2 space-y-3' ref={formContainerRef}>
                 {!isEdit && clipboardConfig && (
                   <Banner

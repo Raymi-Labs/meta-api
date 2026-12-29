@@ -92,8 +92,9 @@ func getChannelModelGroups(c *gin.Context, groups []string) {
 	}
 	// Reuse the model square's visibility rules and vendor metadata without
 	// returning prices, descriptions, endpoints or the channels themselves.
-	pricing := model.FilterPricingByVisibility(model.GetPricing(), role)
-	_, vendors := model.PublicPricingMetadata(nil, model.GetVendors())
+	catalog := model.GetPricingCatalog()
+	pricing := model.FilterPricingByVisibility(catalog.Models, role)
+	_, vendors := model.PublicPricingMetadata(nil, catalog.Vendors)
 	names := make(map[int]string, len(vendors))
 	for _, v := range vendors {
 		names[v.ID] = v.Name

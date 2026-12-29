@@ -270,6 +270,7 @@ const ModelTestModal = ({
                   )
             }
             loading={isTesting}
+            disabled={isBatchTesting}
             size='small'
           >
             {video ? t('检查配置') : t('测试')}
@@ -344,7 +345,7 @@ const ModelTestModal = ({
               <Button
                 onClick={batchTestModels}
                 loading={isBatchTesting}
-                disabled={isBatchTesting}
+                disabled={isBatchTesting || testingModels.size > 0}
               >
                 {isBatchTesting
                   ? t('测试中...')

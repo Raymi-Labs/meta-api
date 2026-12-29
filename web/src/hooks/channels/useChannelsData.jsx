@@ -91,6 +91,22 @@ const EMPTY_CHANNEL_CONCURRENCY_SNAPSHOT = {
   byChannelId: {},
 };
 
+// A new dialog must never revive a cancelled batch. Keep the signal captured
+// by the old callback invalid even if another test starts immediately.
+function useTestSession() {
+  const controller = useRef(null);
+  const stop = useCallback(() => {
+    controller.current?.abort();
+    controller.current = null;
+  }, []);
+  useLayoutEffect(() => stop, [stop]);
+  const signal = () => {
+    if (!controller.current) controller.current = new AbortController();
+    return controller.current.signal;
+  };
+  return { signal, stop };
+}
+
 export const useChannelsData = () => {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
@@ -295,8 +311,9 @@ export const useChannelsData = () => {
     }
   };
 
-  // 使用 ref 来避免闭包问题，类似旧版实现
-  const shouldStopBatchTestingRef = useRef(false);
+  const tagTests = useTestSession();
+  const modelTests = useTestSession();
+  const rowTests = useTestSession();
 
   // Multi-key management states
   const [showMultiKeyManageModal, setShowMultiKeyManageModal] = useState(false);
@@ -1016,6 +1033,7 @@ export const useChannelsData = () => {
   );
 
   const closeTagTestModal = () => {
+    tagTests.stop();
     setShowTagTestModal(false);
     setCurrentTagTestGroup(null);
     setTagTestMode('default');
@@ -1034,6 +1052,9 @@ export const useChannelsData = () => {
       return;
     }
 
+    tagTests.stop();
+    const signal = tagTests.signal();
+    setTagTestSubmitting(false);
     setCurrentTagTestGroup(record);
     setTagTestMode(mode);
     setTagTestScope('all');
@@ -1046,7 +1067,9 @@ export const useChannelsData = () => {
     try {
       const res = await API.get(
         `/api/channel/tag/channels?tag=${encodeURIComponent(tag)}`,
+        { signal, disableDuplicate: true, skipErrorHandler: true },
       );
+      if (signal.aborted) return;
       const { success, message, data } = res?.data || {};
       if (!success) {
         showError(message || t('获取标签渠道失败'));
@@ -1060,6 +1083,7 @@ export const useChannelsData = () => {
         : [];
       setTagTestChannels(channelList);
     } catch (error) {
+      if (signal.aborted) return;
       showError(
         error?.response?.data?.message ||
           error?.message ||
@@ -1067,7 +1091,7 @@ export const useChannelsData = () => {
       );
       closeTagTestModal();
     } finally {
-      setTagTestLoading(false);
+      if (!signal.aborted) setTagTestLoading(false);
     }
   };
 
@@ -1294,18 +1318,27 @@ export const useChannelsData = () => {
     }
   };
 
-  const confirmToolTest = (record, model) =>
+  const confirmToolTest = (record, model, signal) =>
     new Promise((resolve) => {
-      Modal.confirm({
+      const finish = (ok) => {
+        signal.removeEventListener('abort', cancel);
+        resolve(ok);
+      };
+      const cancel = () => {
+        modal.destroy();
+        finish(false);
+      };
+      const modal = Modal.confirm({
         title: `${record.name} · ${model}`,
         style: { maxWidth: 'calc(100vw - 32px)', overflowWrap: 'anywhere' },
         content: t('将调用一次网页工具，供应商可能按次收费。'),
         okText: t('测试'),
         cancelText: t('取消'),
         centered: true,
-        onOk: () => resolve(true),
-        onCancel: () => resolve(false),
+        onOk: () => finish(true),
+        onCancel: () => finish(false),
       });
+      signal.addEventListener('abort', cancel, { once: true });
     });
 
   const performChannelTest = async (
@@ -1316,21 +1349,16 @@ export const useChannelsData = () => {
     options = {},
   ) => {
     const {
+      signal,
       silent = false,
-      trackModelState = true,
+      trackModelState = Boolean(model),
       confirmTool = false,
       promptEnableOnSuccess = false,
     } = options;
     const normalizedModel = model || '';
     const testKey = `${record.id}-${normalizedModel}`;
 
-    if (shouldStopBatchTestingRef.current && isBatchTesting) {
-      return Promise.resolve({
-        success: false,
-        skipped: true,
-        channel: record,
-      });
-    }
+    if (signal.aborted) return;
 
     if (trackModelState) {
       setTestingModels((prev) => new Set([...prev, normalizedModel]));
@@ -1344,22 +1372,26 @@ export const useChannelsData = () => {
       if (stream) {
         url += `&stream=true`;
       }
-      let res = await API.get(url);
+      let res = await API.get(url, {
+        signal,
+        disableDuplicate: silent || trackModelState,
+        skipErrorHandler: true,
+      });
+      if (signal.aborted) return;
       // Only the individual model button can opt into a potentially billed POST.
       // The server identifies configured aliases; batch and tag checks stay GET-only.
       if (res.data.test_kind === 'deepseek_tool_confirmation' && confirmTool) {
-        if (!(await confirmToolTest(record, normalizedModel))) {
+        if (
+          !(await confirmToolTest(record, normalizedModel, signal)) ||
+          signal.aborted
+        ) {
           return { success: false, skipped: true, channel: record };
         }
-        res = await API.post(url);
-      }
-
-      if (shouldStopBatchTestingRef.current && isBatchTesting) {
-        return Promise.resolve({
-          success: false,
-          skipped: true,
-          channel: record,
+        res = await API.post(url, undefined, {
+          signal,
+          skipErrorHandler: true,
         });
+        if (signal.aborted) return;
       }
 
       const {
@@ -1444,9 +1476,11 @@ export const useChannelsData = () => {
 
       return result;
     } catch (error) {
+      if (signal.aborted) return;
       const failedResult = {
         success: false,
-        message: error.message || t('网络错误'),
+        message:
+          error.response?.data?.message || error.message || t('网络错误'),
         time: 0,
         errorCode: null,
         channel: record,
@@ -1467,12 +1501,12 @@ export const useChannelsData = () => {
       }
 
       if (!silent) {
-        showError(error.message || t('测试失败'));
+        showError(failedResult.message);
       }
 
       return failedResult;
     } finally {
-      if (trackModelState) {
+      if (trackModelState && !signal.aborted) {
         setTestingModels((prev) => {
           const newSet = new Set(prev);
           newSet.delete(normalizedModel);
@@ -1489,9 +1523,15 @@ export const useChannelsData = () => {
     endpointType = '',
     stream = false,
     options = {},
-  ) => performChannelTest(record, model, endpointType, stream, options);
+  ) =>
+    performChannelTest(record, model, endpointType, stream, {
+      ...options,
+      signal: model ? modelTests.signal() : rowTests.signal(),
+    });
 
   const runTagChannelsTest = async () => {
+    if (!showTagTestModal || tagTestLoading || tagTestSubmitting) return;
+    const signal = tagTests.signal();
     const targets = resolveTagTestTargets(
       tagTestChannels,
       tagTestScope,
@@ -1518,11 +1558,13 @@ export const useChannelsData = () => {
           '',
           false,
           {
+            signal,
             silent: true,
             trackModelState: false,
             promptEnableOnSuccess: false,
           },
         );
+        if (signal.aborted) return;
         results.push(result);
       }
 
@@ -1558,10 +1600,11 @@ export const useChannelsData = () => {
         showInfo(summary.message);
       }
 
-      closeTagTestModal();
       if (successChannels.length > 0) {
         await refresh();
+        if (signal.aborted) return;
       }
+      closeTagTestModal();
 
       const channelsToEnable = successChannels.filter((channel) =>
         shouldPromptEnableChannelAfterManualTest(channel),
@@ -1570,7 +1613,7 @@ export const useChannelsData = () => {
         await promptEnableChannelsAfterSuccess(channelsToEnable);
       }
     } finally {
-      setTagTestSubmitting(false);
+      if (!signal.aborted) setTagTestSubmitting(false);
     }
   };
 
@@ -1592,8 +1635,9 @@ export const useChannelsData = () => {
       return;
     }
 
+    if (isBatchTesting || testingModels.size) return;
+    const signal = modelTests.signal();
     setIsBatchTesting(true);
-    shouldStopBatchTestingRef.current = false; // 重置停止标志
 
     // 清空该渠道之前的测试结果
     setModelTestResults((prev) => {
@@ -1618,12 +1662,7 @@ export const useChannelsData = () => {
       const results = [];
 
       for (let i = 0; i < models.length; i += concurrencyLimit) {
-        // 检查是否应该停止
-        if (shouldStopBatchTestingRef.current) {
-          showInfo(t('批量测试已停止'));
-          break;
-        }
-
+        if (signal.aborted) return;
         const batch = models.slice(i, i + concurrencyLimit);
         showInfo(
           t('正在测试第 ${current} - ${end} 个模型 (共 ${total} 个)')
@@ -1632,83 +1671,45 @@ export const useChannelsData = () => {
             .replace('${total}', models.length),
         );
 
-        const batchPromises = batch.map((model) =>
-          testChannel(
-            currentTestChannel,
-            model,
-            selectedEndpointType,
-            isStreamTest,
+        const batchResults = await Promise.all(
+          batch.map((model) =>
+            performChannelTest(
+              currentTestChannel,
+              model,
+              selectedEndpointType,
+              isStreamTest,
+              { signal },
+            ),
           ),
         );
-        const batchResults = await Promise.allSettled(batchPromises);
+        if (signal.aborted) return;
         results.push(...batchResults);
-
-        // 再次检查是否应该停止
-        if (shouldStopBatchTestingRef.current) {
-          showInfo(t('批量测试已停止'));
-          break;
-        }
-
-        // 短暂延迟避免过于频繁的请求
         if (i + concurrencyLimit < models.length) {
           await new Promise((resolve) => setTimeout(resolve, 100));
         }
       }
 
-      if (!shouldStopBatchTestingRef.current) {
-        // 等待一小段时间确保所有结果都已更新
-        await new Promise((resolve) => setTimeout(resolve, 300));
-
-        // 使用当前状态重新计算结果统计
-        setModelTestResults((currentResults) => {
-          const counts = summarizeModelTests(
-            models.map(
-              (model) => currentResults[`${currentTestChannel.id}-${model}`],
-            ),
-          );
-          setTimeout(() => {
-            const message = t(
-              '批量检查完成：真实测试成功 {{success}}，失败 {{failed}}，视频配置预检 {{preflight}}。',
-              counts,
-            );
-            showInfo(
-              counts.skipped
-                ? `${message} ${t('已跳过')}: ${counts.skipped}`
-                : message,
-            );
-          }, 100);
-
-          return currentResults; // 不修改状态，只是为了获取最新值
-        });
-      }
+      const counts = summarizeModelTests(results);
+      const message = t(
+        '批量检查完成：真实测试成功 {{success}}，失败 {{failed}}，视频配置预检 {{preflight}}。',
+        counts,
+      );
+      showInfo(
+        counts.skipped
+          ? `${message} ${t('已跳过')}: ${counts.skipped}`
+          : message,
+      );
     } catch (error) {
-      showError(t('批量测试过程中发生错误: ') + error.message);
+      if (!signal.aborted)
+        showError(t('批量测试过程中发生错误: ') + error.message);
     } finally {
-      setIsBatchTesting(false);
+      if (!signal.aborted) setIsBatchTesting(false);
     }
   };
 
-  // 停止批量测试
-  const stopBatchTesting = () => {
-    shouldStopBatchTestingRef.current = true;
-    setIsBatchTesting(false);
-    setTestingModels(new Set());
-    showInfo(t('已停止批量测试'));
-  };
-
-  // 清空测试结果
-  const clearTestResults = () => {
-    setModelTestResults({});
-    showInfo(t('已清空测试结果'));
-  };
-
-  // Handle close modal
   const handleCloseModal = () => {
-    // 如果正在批量测试，先停止测试
-    if (isBatchTesting) {
-      shouldStopBatchTestingRef.current = true;
-      showInfo(t('关闭弹窗，已停止批量测试'));
-    }
+    modelTests.stop();
+    if (isBatchTesting) showInfo(t('关闭弹窗，已停止批量测试'));
 
     setShowModelTestModal(false);
     setModelSearchKeyword('');

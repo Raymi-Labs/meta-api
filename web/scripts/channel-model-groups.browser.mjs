@@ -36,14 +36,20 @@ const role = new URLSearchParams(location.search).get('role');
 const own = ['channel.read_own', 'channel.manage_own', 'channel.test_own'];
 const user = {
   id: 2,
-  role: ['root', 'batch', 'paged', 'tagged'].includes(role) ? 100 : 10,
+  role: ['root', 'batch', 'paged', 'tagged', 'tags'].includes(role) ? 100 : 10,
   admin_permissions:
-    role === 'hybrid' ? [...own, 'channel.read'] : role === 'read' ? ['channel.read_own'] : own,
+    role === 'multi'
+      ? [...own, 'channel.read', 'channel.test']
+      : role === 'hybrid'
+        ? [...own, 'channel.read']
+        : role === 'read'
+          ? ['channel.read_own']
+          : own,
 };
 localStorage.clear();
 localStorage.setItem('user', JSON.stringify(user));
 localStorage.setItem('enable-batch-delete', String(['batch', 'hybrid', 'tagged'].includes(role)));
-localStorage.setItem('enable-tag-mode', String(role === 'tagged'));
+localStorage.setItem('enable-tag-mode', String(role === 'tagged' || role === 'tags'));
 localStorage.setItem('channel_models', JSON.stringify({ 1: ['gpt-4o'] }));
 window.calls = [];
 const sample = {
@@ -71,7 +77,7 @@ const sample = {
   response_time: 1,
 };
 const items = role === 'read' ? [] : [sample];
-if (user.role === 100 || role === 'hybrid')
+if (user.role === 100 || role === 'hybrid' || role === 'multi')
   items.push({
     ...sample,
     id: 102,
@@ -79,7 +85,12 @@ if (user.role === 100 || role === 'hybrid')
     created_by: 3,
     created_by_username: 'other',
   });
+if (role === 'tags') items[1].tag = 'second-tag';
+if (role === 'multi') items[0].models = 'gpt-4o,model2,model3,model4,model5,model6';
 window.posted = [];
+window.releaseTests = [];
+window.testSignals = [];
+window.getTests = () => window.calls.filter((u) => u.startsWith('/api/channel/test/'));
 window.saved = [];
 let attempts = 0;
 API.post = async (url, data) => {
@@ -90,6 +101,10 @@ API.post = async (url, data) => {
 };
 API.put = async (url, data) => {
   window.saved.push({ url, data });
+  if (window.holdSave) await new Promise((resolve) => (window.releaseSave = resolve));
+  if (window.failQuota && url === '/api/channel/tag/quota_policy')
+    return { data: { success: false, message: '配额未通过校验' } };
+  if (window.failSave) return { data: { success: false, message: '测试标签写入失败' } };
   return { data: { success: true, data } };
 };
 API.get = async (url, config) => {
@@ -133,6 +148,18 @@ API.get = async (url, config) => {
     ]);
   if (url === '/api/channel_concurrency/stats')
     return reply({ enabled: true, config: { default_max_concurrency: 25 }, channels: [] });
+  if (url.startsWith('/api/channel/tag/channels?')) {
+    const tag = new URL(url, location.href).searchParams.get('tag');
+    if (window.delayTag && tag === 'shared')
+      await new Promise((resolve) => (window.releaseTag = resolve));
+    return reply(items.filter((ch) => ch.tag === tag));
+  }
+  if (window.holdTests && url.startsWith('/api/channel/test/')) {
+    window.testSignals.push(config.signal);
+    await new Promise((resolve) => window.releaseTests.push(resolve));
+
+    return { data: { success: true, time: 1.0 } };
+  }
   if (url.startsWith('/api/channel/test/101?')) {
     await new Promise((resolve) => {
       window.finishTest = resolve;
@@ -152,6 +179,8 @@ API.get = async (url, config) => {
       auto_ban: 1,
     });
   }
+  if (url.startsWith('/api/channel/tag/quota_policy?'))
+    return reply({ can_manage: true, found: false });
   if (url.startsWith('/api/channel/tag/models?')) return reply('gpt-4o');
   if (url === '/api/channel/models') return reply([{ id: 'gpt-4o' }]);
   if (url === '/api/group/') {
@@ -281,6 +310,91 @@ window.restrict = () => {
     return page.evaluate(() => window.posted);
   };
   try {
+    const settle = () =>
+      page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+    const cancel = async (label = '取消') => {
+      await click(label, '.semi-modal-footer');
+      await page.waitForSelector('.semi-modal', { hidden: true });
+    };
+    // Return A's channels after B has opened, even though A was cancelled.
+    await navigate('tags');
+    await page.evaluate(() => (window.delayTag = true));
+    await click('测试', 'tbody tr:first-child');
+    await page.waitForFunction(() => window.releaseTag);
+    await cancel();
+    await click('测试', 'tbody tr:nth-child(2)');
+    await click('指定渠道', '.semi-modal', '.semi-radio');
+    await visible('ExampleOther');
+    await page.evaluate(() => window.releaseTag());
+    await settle();
+    const activeTag = await page.$eval('.semi-modal', (el) => el.innerText);
+    assert.match(activeTag, /second-tag/);
+    assert.match(activeTag, /ExampleOther/);
+    assert.doesNotMatch(activeTag, /ExampleOwn/);
+
+    await navigate('tagged');
+    await page.evaluate(() => (window.holdTests = true));
+    await click('测试', 'tbody tr:first-child');
+    await click('开始测试', '.semi-modal-footer');
+    await page.waitForFunction(() => window.releaseTests.length === 1);
+    await cancel();
+    await page.evaluate(() => window.releaseTests[0]());
+    await settle();
+    assert.deepEqual(await page.evaluate(() => window.getTests()), [
+      '/api/channel/test/101?model=',
+    ]);
+
+    // Stop A after the first 5 models. Start B with a model of the same name.
+    const openBatch = async (n, count) => {
+      await page.click(
+        'tbody tr:nth-child(' +
+          n +
+          ') [aria-label="测试单个渠道操作项目组"] button:last-child',
+      );
+      await click('批量测试' + count + '个模型', '.semi-modal-footer');
+    };
+    await navigate('multi');
+    await page.evaluate(() => (window.holdTests = true));
+    await openBatch(1, 6);
+    await page.waitForFunction(() => window.releaseTests.length === 5);
+    await cancel('停止测试');
+    await openBatch(2, 1);
+    await page.waitForFunction(() => window.releaseTests.length === 6);
+    await page.evaluate(() =>
+      window.releaseTests.slice(0, 5).forEach((r) => r()),
+    );
+    await settle();
+    assert.deepEqual(
+      await page.evaluate(() => window.testSignals.map((s) => s.aborted)),
+      [true, true, true, true, true, false],
+    );
+    assert.match(
+      await page.$eval('.semi-modal tbody', (el) => el.innerText),
+      /测试中/,
+    );
+    await page.evaluate(() => window.releaseTests[5]());
+    await visible('批量检查完成');
+    assert.match(
+      await page.$eval('.semi-modal tbody', (el) => el.innerText),
+      /成功/,
+    );
+    assert.equal(await page.evaluate(() => window.getTests().length), 6);
+    await cancel();
+    await openBatch(1, 6);
+    await page.waitForFunction(() => window.releaseTests.length === 11);
+    await page.evaluate(() => window.restrict());
+    await page.waitForFunction(() =>
+      window.testSignals.every((s) => s.aborted),
+    );
+    await page.evaluate(() => window.releaseTests.slice(6).forEach((r) => r()));
+    await settle();
+    assert.equal(await page.evaluate(() => window.getTests().length), 11);
+
     await navigate('tagged', 390);
     await click('展开');
     await visible('ExampleOther');
@@ -377,12 +491,94 @@ window.restrict = () => {
     await page.click(picker + ' .semi-select-multiple');
     await click('两家共用', 'body', '.semi-select-option');
     await page.keyboard.press('Escape');
-    await click('提交', '.channel-editor-footer');
-    await page.waitForFunction(() => window.saved.length > 0);
+    await page.evaluate(() => {
+      window.holdSave = true;
+      const button = [
+        ...document.querySelectorAll('.channel-editor-footer button'),
+      ].find((b) => b.innerText === '提交');
+      button.click();
+      button.click();
+    });
+    await page.waitForFunction(() => window.releaseSave);
+    await settle();
+    assert.equal(await page.evaluate(() => window.saved.length), 1);
+    assert.ok(
+      await page.$eval('.channel-editor-footer-actions', (el) =>
+        [...el.querySelectorAll('button')].every((b) => b.disabled),
+      ),
+    );
+    await page.evaluate(() => window.releaseSave());
+    await page.waitForSelector('.channel-editor-footer', { hidden: true });
     const saved = await page.evaluate(() => window.saved[0].data);
     assert.deepEqual(saved.groups, ['default', 'legacy', '两家共用']);
     assert.equal(saved.group, 'default,legacy,两家共用');
     assert.equal(saved.group_touched, true);
+
+    await navigate('tag');
+    await click('保存', '.channel-editor-footer');
+    await visible('没有需要保存的更改');
+    assert.deepEqual(await page.evaluate(() => window.saved), []);
+    await page.type(
+      'input[placeholder="请输入新标签，留空则解散标签"]',
+      '-updated',
+    );
+    await page.evaluate(() => (window.failSave = true));
+    await click('保存', '.channel-editor-footer');
+    await visible('测试标签写入失败');
+    await page.evaluate(() => (window.failSave = false));
+    await click('保存', '.channel-editor-footer');
+    await visible('保存成功');
+    const retryWrites = await page.evaluate(() => window.saved);
+    assert.equal(retryWrites.length, 2);
+    assert.equal(retryWrites[0].data.new_tag, 'shared-updated');
+    assert.deepEqual(retryWrites[0], retryWrites[1]);
+
+    const setQuota = async () => {
+      await page.evaluate(() => {
+        const section = [...document.querySelectorAll('details')].find((d) =>
+          d
+            .querySelector('summary')
+            ?.innerText.includes('周期配额（标签共享池）'),
+        );
+        section.querySelector('summary').click();
+        section.querySelector('input[role="switch"]').click();
+      });
+      await page.waitForSelector('input[placeholder="每次成功请求计 1 次"]', {
+        visible: true,
+      });
+    };
+    await navigate('tag');
+    await setQuota();
+    await click('保存', '.channel-editor-footer');
+    await visible('保存成功');
+    assert.deepEqual(
+      await page.evaluate(() => window.saved.map((w) => w.url)),
+      ['/api/channel/tag/quota_policy'],
+    );
+
+    await navigate('tags');
+    await click('编辑', 'tbody tr:first-child');
+    await page.waitForSelector(
+      'input[placeholder="请输入新标签，留空则解散标签"]',
+      { visible: true },
+    );
+    await page.type(
+      'input[placeholder="请输入新标签，留空则解散标签"]',
+      '-new',
+    );
+    await setQuota();
+    await page.evaluate(() => (window.failQuota = true));
+    await click('保存', '.channel-editor-footer');
+    await visible('配额未通过校验');
+    await page.waitForSelector('.channel-editor-footer', { hidden: true });
+    assert.match(await body(), /shared-new 已保存/);
+    assert.deepEqual(
+      await page.evaluate(() => window.saved.map((w) => [w.url, w.data.tag])),
+      [
+        ['/api/channel/tag', 'shared'],
+        ['/api/channel/tag/quota_policy', 'shared-new'],
+      ],
+    );
 
     await navigate('tag');
     const tagPicker = '.channel-editor-group-picker .semi-select-multiple';
@@ -618,10 +814,15 @@ window.restrict = () => {
     assert.deepEqual(await page.evaluate(() => window.posted), []);
 
     assert.deepEqual(pageErrors, []);
-    // Only the simulated assignment and list failures should be logged.
-    assert.deepEqual(consoleErrors, ['指派失败，请重试', '渠道查询失败']);
+    // Only simulated API failures should be logged.
+    assert.deepEqual(consoleErrors, [
+      '测试标签写入失败',
+      '标签 shared-new 已保存，周期配额（标签共享池）保存失败。 配额未通过校验',
+      '指派失败，请重试',
+      '渠道查询失败',
+    ]);
     console.log(
-      'PASS channel catalog, mobile, retry, group filters, cross-vendor edits, tag updates, permission changes, stale requests, pagination, single and batch ownership',
+      'PASS channel test cancellation, save retries, quota errors, catalog, mobile, group filters, cross-vendor edits, tag updates, permission changes, stale requests, pagination, single and batch ownership',
     );
   } catch (error) {
     console.error(

@@ -192,3 +192,56 @@ func TestPricingRestrictsSharedModelGroups(t *testing.T) {
 	require.Equal(t, []string{"default", "secret"}, items[0].EnableGroup)
 	require.Empty(t, filterPricingByUsableGroups(items, map[string]string{}))
 }
+
+// A channel group lookup can overlap an administrator syncing model metadata.
+// Bind each vendor ID to a different path so that mixed generations are visible.
+func TestPricingCatalogSnapshotDuringRefresh(t *testing.T) {
+	isolateOfficialAttributeRequests(t)
+	db := setupModelSyncTestDB(t)
+	conn, err := db.DB()
+	require.NoError(t, err)
+	conn.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = conn.Close() })
+	require.NoError(t, db.AutoMigrate(&model.Model{}, &model.Ability{}, &model.Channel{}, &model.ModelPermission{}))
+	t.Cleanup(func() {
+		_ = db.Where("1 = 1").Delete(&model.Ability{}).Error
+		model.RefreshPricing()
+	})
+	const name = "catalog-snapshot"
+	require.NoError(t, db.Create(&model.Vendor{Id: 1, Name: "One"}).Error)
+	require.NoError(t, db.Create(&model.Vendor{Id: 2, Name: "Two"}).Error)
+	require.NoError(t, db.Create(&model.Model{ModelName: name, Status: 1, VendorID: 1, Endpoints: `{"custom":"/One"}`}).Error)
+	require.NoError(t, db.Create(&model.Channel{Id: 1, Name: name, Type: 1, Status: 1, Group: "default", Models: name}).Error)
+	require.NoError(t, db.Create(&model.Ability{ChannelId: 1, Model: name, Group: "default", Enabled: true}).Error)
+	model.RefreshPricing()
+	before := model.GetPricingCatalog()
+	require.Len(t, before.Models, 1)
+	require.Equal(t, "/One", before.Endpoints["custom"].Path)
+
+	// Readers hold the old data without retaining the refresh lock.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 1000 {
+			snapshot := model.GetPricingCatalog()
+			if len(snapshot.Models) != 1 || len(model.GetPricing()) != 1 || len(model.GetVendors()) < 2 {
+				t.Error("catalog disappeared during refresh")
+				return
+			}
+			vendors := pricingVendorsForModels(snapshot.Models, snapshot.Vendors)
+			if len(vendors) != 1 || "/"+vendors[0].Name != snapshot.Endpoints["custom"].Path {
+				t.Error("model, vendor and endpoint came from different refreshes")
+				return
+			}
+		}
+	}()
+	defer func() { <-done }()
+	require.NoError(t, db.Model(&model.Model{}).Where("model_name = ?", name).Updates(map[string]any{"vendor_id": 2, "endpoints": `{"custom":"/Two"}`}).Error)
+	model.RefreshPricing()
+	after := model.GetPricingCatalog()
+	require.Len(t, after.Models, 1)
+	require.Equal(t, 2, after.Models[0].VendorID)
+	require.Equal(t, "/Two", after.Endpoints["custom"].Path)
+	require.Equal(t, 1, before.Models[0].VendorID)
+	require.Equal(t, "/One", before.Endpoints["custom"].Path)
+}

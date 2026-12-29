@@ -39,7 +39,7 @@ export const submitChannelForm = async ({
   isEdit,
   isMultiKeyChannel,
   keyMode,
-  loading,
+  isCurrent,
   mergeChannelFormValues,
   multiKeyMode,
   multiToSingle,
@@ -58,9 +58,6 @@ export const submitChannelForm = async ({
   vertexFileList,
   vertexKeys,
 }) => {
-  if (loading) {
-    return;
-  }
   const formValues = formApiRef.current ? formApiRef.current.getValues() : {};
   let localInputs = mergeChannelFormValues(formValues, inputs);
 
@@ -225,7 +222,7 @@ export const submitChannelForm = async ({
       hasModelConfigChanged(normalizedModels, localInputs.model_mapping);
     if (shouldPromptMissing) {
       const confirmAction = await confirmMissingModelMappings(missingModels);
-      if (confirmAction === 'cancel') {
+      if (!isCurrent() || confirmAction === 'cancel') {
         return;
       }
       if (confirmAction === 'add') {
@@ -538,19 +535,31 @@ export const submitChannelForm = async ({
     mode = multiToSingle ? 'multi_to_single' : 'batch';
   }
 
+  // A file read or confirmation can finish after a permission change.
+  if (!isCurrent()) return;
+  const config = { skipErrorHandler: true };
   if (isEdit) {
-    res = await API.put(`/api/channel/`, {
-      ...localInputs,
-      id: parseInt(channelId),
-      key_mode: isMultiKeyChannel ? keyMode : undefined, // 只在多key模式下传递
-    });
+    res = await API.put(
+      `/api/channel/`,
+      {
+        ...localInputs,
+        id: parseInt(channelId),
+        key_mode: isMultiKeyChannel ? keyMode : undefined, // 只在多key模式下传递
+      },
+      config,
+    );
   } else {
-    res = await API.post(`/api/channel/`, {
-      mode: mode,
-      multi_key_mode: mode === 'multi_to_single' ? multiKeyMode : undefined,
-      channel: localInputs,
-    });
+    res = await API.post(
+      `/api/channel/`,
+      {
+        mode: mode,
+        multi_key_mode: mode === 'multi_to_single' ? multiKeyMode : undefined,
+        channel: localInputs,
+      },
+      config,
+    );
   }
+  if (!isCurrent()) return;
   const { success, message } = res.data;
   if (success) {
     if (isEdit) {
@@ -562,6 +571,6 @@ export const submitChannelForm = async ({
     props.refresh();
     props.handleClose();
   } else {
-    showError(message);
+    showError(message || t('保存失败，请重试'));
   }
 };
