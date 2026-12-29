@@ -115,6 +115,8 @@ func HandleOAuth(c *gin.Context) {
 			common.ApiErrorI18n(c, i18n.MsgUserRegisterDisabled)
 		case *OAuthLegacyBindingNotConfirmedError:
 			common.ApiErrorI18n(c, i18n.MsgOAuthLegacyBindingNotConfirmed)
+		case *oauth.OAuthError:
+			handleOAuthError(c, err)
 		default:
 			common.ApiError(c, err)
 		}
@@ -225,6 +227,29 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 		return nil, &OAuthRegistrationDisabledError{}
 	}
 
+	// Only new Gmail registrations participate. Existing users authenticate
+	// by provider ID above, never by a matching email from another provider.
+	email := oauthUser.Email
+	if common.RestrictGmailAliases(email) {
+		email = common.NormalizeEmailAddress(email)
+		if common.ValidateEmailAddress(email) != nil {
+			return nil, oauth.NewOAuthError(i18n.MsgSettingEmailInvalid, nil)
+		}
+		if common.EmailHasPlusAlias(email) {
+			return nil, oauth.NewOAuthError(i18n.MsgUserEmailAliasRestricted, nil)
+		}
+		unlock := lockCanonicalEmail(email)
+		defer unlock()
+		taken, err := model.IsRegistrationEmailTaken(email)
+		if err != nil {
+			common.SysError("OAuth email lookup failed: " + err.Error())
+			return nil, oauth.NewOAuthError(i18n.MsgDatabaseError, nil)
+		}
+		if taken {
+			return nil, oauth.NewOAuthError(i18n.MsgOAuthEmailConflict, nil)
+		}
+	}
+
 	// Set up new user
 	user.Username = provider.GetProviderPrefix() + strconv.Itoa(model.GetMaxUserId()+1)
 
@@ -244,9 +269,7 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 	} else {
 		user.DisplayName = provider.GetName() + " User"
 	}
-	if oauthUser.Email != "" {
-		user.Email = oauthUser.Email
-	}
+	user.Email = email
 	user.Role = common.RoleCommonUser
 	user.Status = common.UserStatusEnabled
 	applyUserRegisterAudit(c, user, oauthRegisterSource(provider))

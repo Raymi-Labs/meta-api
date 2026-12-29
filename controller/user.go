@@ -196,11 +196,14 @@ func Logout(c *gin.Context) {
 }
 
 func Register(c *gin.Context) {
-	if !common.RegisterEnabled {
+	common.OptionMapRWMutex.RLock()
+	register, passwordRegister, verifyEmail := common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled
+	common.OptionMapRWMutex.RUnlock()
+	if !register {
 		common.ApiErrorI18n(c, i18n.MsgUserRegisterDisabled)
 		return
 	}
-	if !common.PasswordRegisterEnabled {
+	if !passwordRegister {
 		common.ApiErrorI18n(c, i18n.MsgUserPasswordRegisterDisabled)
 		return
 	}
@@ -215,11 +218,17 @@ func Register(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgUserInputInvalid, map[string]any{"Error": common.TranslateValidationErrors(err)})
 		return
 	}
-	if common.EmailVerificationEnabled {
+	if verifyEmail {
 		if user.Email == "" || user.VerificationCode == "" {
 			common.ApiErrorI18n(c, i18n.MsgUserEmailVerificationRequired)
 			return
 		}
+		if reason := registrationEmailError(user.Email); reason != "" {
+			common.ApiErrorI18n(c, reason)
+			return
+		}
+		unlock := lockCanonicalEmail(user.Email)
+		defer unlock()
 	}
 	conflict, err := model.CheckUserRegisterConflict(user.Username, user.Email)
 	if err != nil {
@@ -247,12 +256,11 @@ func Register(c *gin.Context) {
 		common.SysLog(fmt.Sprintf("enforceUserRegisterRisk error: %v", err))
 		return
 	}
-	if common.EmailVerificationEnabled {
-		if !common.VerifyCodeWithKey(user.Email, user.VerificationCode, common.EmailVerificationPurpose) {
+	if verifyEmail {
+		if !common.ConsumeCodeWithKey(user.Email, user.VerificationCode, common.EmailVerificationPurpose) {
 			common.ApiErrorI18n(c, i18n.MsgUserVerificationCodeError)
 			return
 		}
-		common.DeleteKey(user.Email, common.EmailVerificationPurpose)
 	}
 	affCode := user.AffCode // this code is the inviter's code, not the user's own code
 	inviterId := resolveInviterIDByAffCode(affCode)
@@ -264,7 +272,7 @@ func Register(c *gin.Context) {
 		Role:        common.RoleCommonUser, // 明确设置角色为普通用户
 	}
 	applyUserRegisterAudit(c, &cleanUser, model.UserRegisterSourcePassword)
-	if common.EmailVerificationEnabled {
+	if verifyEmail {
 		cleanUser.Email = user.Email
 	}
 	if err := cleanUser.Insert(inviterId); err != nil {
@@ -1738,33 +1746,50 @@ func EmailBind(c *gin.Context) {
 		email = req.Email
 		code = req.Code
 	}
+	session := sessions.Default(c)
+	id, ok := session.Get("id").(int)
+	if !ok || id <= 0 || id != c.GetInt("id") {
+		c.JSON(http.StatusUnauthorized, gin.H{
+			"success": false,
+			"message": common.TranslateMessage(c, i18n.MsgUnauthorized),
+		})
+		return
+	}
 	email = common.NormalizeEmailAddress(email)
+	if reason := registrationEmailError(email); reason != "" {
+		common.ApiErrorI18n(c, reason)
+		return
+	}
+	unlock := lockCanonicalEmail(email)
+	defer unlock()
 	if !common.VerifyCodeWithKey(email, code, common.EmailVerificationPurpose) {
 		common.ApiErrorI18n(c, i18n.MsgUserVerificationCodeError)
 		return
 	}
-	session := sessions.Default(c)
-	id := session.Get("id")
-	user := model.User{
-		Id: id.(int),
-	}
-	err := user.FillUserById()
+	taken, err := model.IsRegistrationEmailTakenByOther(email, id)
 	if err != nil {
-		common.ApiError(c, err)
+		common.ApiErrorI18n(c, i18n.MsgDatabaseError)
+		common.SysLog(fmt.Sprintf("IsRegistrationEmailTakenByOther error: %v", err))
 		return
 	}
-	user.Email = email
-	// no need to check if this email already taken, because we have used verification code to check it
-	err = user.Update(false)
-	if err != nil {
-		common.ApiError(c, err)
+	if taken {
+		common.ApiErrorI18n(c, i18n.MsgUserEmailExists)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-	})
-	return
+	if !common.ConsumeCodeWithKey(email, code, common.EmailVerificationPurpose) {
+		common.ApiErrorI18n(c, i18n.MsgUserVerificationCodeError)
+		return
+	}
+	if err := model.BindUserEmail(id, email); err != nil {
+		if errors.Is(err, model.ErrUserDisabled) {
+			common.ApiErrorI18n(c, i18n.MsgUserDisabled)
+			return
+		}
+		common.SysError(fmt.Sprintf("email bind failed for user %d: %v", id, err))
+		common.ApiErrorI18n(c, i18n.MsgDatabaseError)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"email": email})
 }
 
 type topUpRequest struct {

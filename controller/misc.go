@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
@@ -33,8 +35,37 @@ var (
 	updateCheckCacheData     *updateCheckData
 	updateCheckCacheUntil    time.Time
 	versionSHARegexp         = regexp.MustCompile(`(?i)([0-9a-f]{7,40})`)
+	emailVerificationSender  = common.SendEmail
 	passwordResetEmailSender = common.SendEmail
+	emailRegistrationStripes [256]sync.Mutex
 )
+
+// Register, EmailBind and OAuth creation must hold the same lock from the
+// conflict check through commit. Codes are still bound to the full address.
+func lockCanonicalEmail(email string) func() {
+	key := common.CanonicalizeEmail(email)
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(key))
+	mu := &emailRegistrationStripes[h.Sum32()%uint32(len(emailRegistrationStripes))]
+	mu.Lock()
+	return mu.Unlock
+}
+
+func registrationEmailError(email string) string {
+	if common.ValidateEmailAddress(email) != nil || common.Validate.Var(email, "required,email") != nil {
+		return i18n.MsgSettingEmailInvalid
+	}
+	_, domain, _ := strings.Cut(email, "@")
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
+	if common.EmailDomainRestrictionEnabled && !common.EmailDomainInWhitelist(domain, common.EmailDomainWhitelist) {
+		return i18n.MsgUserEmailDomainRestricted
+	}
+	if common.EmailAliasRestrictionEnabled && common.EmailHasPlusAlias(email) {
+		return i18n.MsgUserEmailAliasRestricted
+	}
+	return ""
+}
 
 type updateCheckData struct {
 	CurrentVersion  string `json:"current_version"`
@@ -627,48 +658,31 @@ func GetHomePageContent(c *gin.Context) {
 
 func SendEmailVerification(c *gin.Context) {
 	email := common.NormalizeEmailAddress(c.Query("email"))
-	if err := common.Validate.Var(email, "required,email"); err != nil {
-		c.JSON(http.StatusOK, gin.H{
-			"success": false,
-			"message": "无效的参数",
-		})
+	if reason := registrationEmailError(email); reason != "" {
+		common.ApiErrorI18n(c, reason)
 		return
-	}
-	parts := strings.Split(email, "@")
-	if len(parts) != 2 {
-		c.JSON(http.StatusOK, gin.H{
-			"success": false,
-			"message": "无效的邮箱地址",
-		})
-		return
-	}
-	localPart := parts[0]
-	domainPart := parts[1]
-	if common.EmailDomainRestrictionEnabled {
-		if !common.EmailDomainInWhitelist(domainPart, common.EmailDomainWhitelist) {
-			c.JSON(http.StatusOK, gin.H{
-				"success": false,
-				"message": "The administrator has enabled the email domain name whitelist, and your email address is not allowed due to special symbols or it's not in the whitelist.",
-			})
-			return
-		}
-	}
-	if common.EmailAliasRestrictionEnabled {
-		containsSpecialSymbols := strings.Contains(localPart, "+") || strings.Contains(localPart, ".")
-		if containsSpecialSymbols {
-			c.JSON(http.StatusOK, gin.H{
-				"success": false,
-				"message": "管理员已启用邮箱地址别名限制，您的邮箱地址由于包含特殊符号而被拒绝。",
-			})
-			return
-		}
 	}
 
-	if model.IsEmailAlreadyTaken(email) {
-		c.JSON(http.StatusOK, gin.H{
-			"success": false,
-			"message": "邮箱地址已被占用",
-		})
+	excludeID := 0
+	if c.Query("purpose") == "bind" {
+		excludeID = c.GetInt("id") // set by TryUserAuth from the session only
+		if excludeID <= 0 {
+			c.JSON(http.StatusUnauthorized, gin.H{"success": false, "message": common.TranslateMessage(c, i18n.MsgUnauthorized)})
+			return
+		}
+	} else if common.Validate.Var(email, "max=50") != nil {
+		// Match User.Email's registration limit before sending a code.
+		common.ApiErrorI18n(c, i18n.MsgSettingEmailInvalid)
+		return
+	}
+	taken, err := model.IsRegistrationEmailTakenByOther(email, excludeID)
+	if err != nil {
+		common.ApiErrorI18n(c, i18n.MsgDatabaseError)
+		common.SysLog(fmt.Sprintf("verification email lookup failed: %v", err))
+		return
+	}
+	if taken {
+		common.ApiErrorI18n(c, i18n.MsgUserEmailExists)
 		return
 	}
 	code := common.GenerateVerificationCode(6)
@@ -677,8 +691,9 @@ func SendEmailVerification(c *gin.Context) {
 	content := fmt.Sprintf("<p>您好，你正在进行%s邮箱验证。</p>"+
 		"<p>您的验证码为: <strong>%s</strong></p>"+
 		"<p>验证码 %d 分钟内有效，如果不是本人操作，请忽略。</p>", common.SystemName, code, common.VerificationValidMinutes)
-	err := common.SendEmail(subject, email, content)
+	err = emailVerificationSender(subject, email, content)
 	if err != nil {
+		common.DeleteCodeWithKey(email, code, common.EmailVerificationPurpose)
 		common.ApiError(c, err)
 		return
 	}

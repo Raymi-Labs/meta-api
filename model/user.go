@@ -430,9 +430,82 @@ func usersByNormalizedEmail(tx *gorm.DB, email string, unscoped bool) ([]User, e
 	return exactEmailMatches(candidates, normalizedEmail), nil
 }
 
+// Registration includes soft-deleted accounts. Only the authenticated owner
+// may change the spelling of their own address during an email bind.
+func countRegistrationEmail(email string, excludeUserID int) (int64, error) {
+	if strings.TrimSpace(email) == "" {
+		return 0, nil
+	}
+	query := DB.Unscoped().Model(&User{}).Select("id", "email")
+	if excludeUserID > 0 {
+		query = query.Where("id <> ? OR deleted_at IS NOT NULL OR status <> ?", excludeUserID, common.UserStatusEnabled)
+	}
+	if !common.RestrictGmailAliases(email) {
+		matches, err := usersByNormalizedEmail(query, email, true)
+		return int64(len(matches)), err
+	}
+
+	// Scan only the email index where possible. Legacy +tags may contain
+	// dots, and the SQL expression also strips dots from the domain. Always
+	// check the actual domain and exact spelling again in Go.
+	canonical := common.CanonicalizeEmail(email)
+	local, _, _ := strings.Cut(canonical, "@")
+	escaped := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(local)
+	const folded = "REPLACE(LOWER(TRIM(email)), '.', '')"
+	var candidates []User
+	if err := query.Where(
+		folded+" IN (?, ?) OR "+folded+" LIKE ? ESCAPE '!'",
+		local+"@gmailcom", local+"@googlemailcom", escaped+"+%@%",
+	).Find(&candidates).Error; err != nil {
+		return 0, err
+	}
+	var count int64
+	for _, candidate := range candidates {
+		if common.CanonicalizeEmail(candidate.Email) == canonical {
+			count++
+		}
+	}
+	return count, nil
+}
+
 func CountUsersByEmail(email string) (int64, error) {
-	matches, err := usersByNormalizedEmail(DB, email, true)
-	return int64(len(matches)), err
+	return countRegistrationEmail(email, 0)
+}
+
+func IsRegistrationEmailTaken(email string) (bool, error) {
+	return IsRegistrationEmailTakenByOther(email, 0)
+}
+
+func IsRegistrationEmailTakenByOther(email string, excludeUserID int) (bool, error) {
+	count, err := countRegistrationEmail(email, excludeUserID)
+	return count > 0, err
+}
+
+// BindUserEmail must never write back a stale profile or invalidate paid
+// funding. A concurrent suspension or deletion blocks the update.
+func BindUserEmail(userID int, email string) error {
+	active := DB.Model(&User{}).Where("id = ? AND status = ?", userID, common.UserStatusEnabled)
+	result := active.Update("email", email)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		// MySQL also reports zero when the value was already identical.
+		var current User
+		err := DB.Select("email").Where("id = ? AND status = ?", userID, common.UserStatusEnabled).First(&current).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if err != nil || current.Email != email {
+			return ErrUserDisabled
+		}
+	}
+	if common.RedisEnabled {
+		if err := common.RedisHSetField(getUserCacheKey(userID), "Email", email); err != nil {
+			common.SysError(fmt.Sprintf("email cache update failed for user %d: %v", userID, err))
+		}
+	}
+	return nil
 }
 
 func GetUniqueUserByEmail(email string) (*User, error) {

@@ -21,8 +21,12 @@ import (
 func setupPasswordResetSecurityTest(t *testing.T) {
 	t.Helper()
 	oldDB := model.DB
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
 	require.NoError(t, db.AutoMigrate(&model.User{}))
 	model.DB = db
 	oldSender := passwordResetEmailSender
@@ -126,4 +130,24 @@ func TestPasswordResetEmailResponseDoesNotRevealAccountOrDelivery(t *testing.T) 
 	c, w = passwordResetSubmitRequest(email, token)
 	ResetPassword(c)
 	require.Contains(t, w.Body.String(), `"success":false`)
+}
+
+func TestPasswordResetDoesNotFoldGmailAliases(t *testing.T) {
+	setupPasswordResetSecurityTest(t)
+	oldRestriction := common.EmailAliasRestrictionEnabled
+	common.EmailAliasRestrictionEnabled = true
+	t.Cleanup(func() { common.EmailAliasRestrictionEnabled = oldRestriction })
+	require.NoError(t, model.DB.Create(&model.User{Username: "existing", Email: "First.Last@gmail.com"}).Error)
+	var recipients []string
+	passwordResetEmailSender = func(_ string, to string, _ string) error {
+		recipients = append(recipients, to)
+		return nil
+	}
+	for _, email := range []string{"firstlast@gmail.com", "first.last@googlemail.com", "first.last+tag@gmail.com", "FIRST.LAST@gmail.com"} {
+		c, w := passwordResetEmailRequest(email)
+		SendPasswordResetEmail(c)
+		require.Contains(t, w.Body.String(), `"success":true`)
+	}
+	require.Equal(t, []string{"First.Last@gmail.com"}, recipients)
+	common.DeleteKey("first.last@gmail.com", common.PasswordResetPurpose)
 }

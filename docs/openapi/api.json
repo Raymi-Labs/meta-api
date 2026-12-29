@@ -403,7 +403,7 @@
       "get": {
         "summary": "发送邮箱验证码",
         "deprecated": false,
-        "description": "🔓 无需鉴权",
+        "description": "注册发码无需登录。个人设置改绑时传 purpose=bind，使用登录会话识别本人。启用邮箱别名限制后，同一 Gmail 的不同点号写法共享注册查重，验证码仅适用于收件地址的完整写法。",
         "tags": [
           "用户登陆注册"
         ],
@@ -411,26 +411,39 @@
           {
             "name": "email",
             "in": "query",
-            "description": "",
+            "description": "验证码收件地址",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "purpose",
+            "in": "query",
+            "description": "改绑时填写 bind，注册时省略",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["bind"]
+            }
+          },
+          {
+            "name": "turnstile",
+            "in": "query",
+            "description": "启用 Turnstile 时必填",
             "schema": {
               "type": "string"
             }
           }
         ],
         "responses": {
-          "200": {
-            "description": "成功",
-            "headers": {}
-          }
+          "200": { "description": "检查 success 判断发码是否成功" },
+          "401": { "description": "改绑发码缺少登录会话" },
+          "429": { "description": "发码过于频繁" }
         },
         "security": [
-          {
-            "Combination343": []
-          },
-          {
-            "Combination1243": []
-          }
+          {},
+          { "SessionAuth1": [] }
         ]
       }
     },
@@ -945,7 +958,7 @@
       "get": {
         "summary": "绑定邮箱",
         "deprecated": false,
-        "description": "🔓 无需鉴权",
+        "description": "需登录会话和与本人匹配的用户 ID 请求头。建议使用 POST，避免验证码写入 URL。",
         "tags": [
           "OAuth"
         ],
@@ -954,7 +967,7 @@
             "name": "email",
             "in": "query",
             "description": "",
-            "required": false,
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -963,26 +976,52 @@
             "name": "code",
             "in": "query",
             "description": "",
-            "required": false,
+            "required": true,
             "schema": {
               "type": "string"
             }
           }
         ],
         "responses": {
-          "200": {
-            "description": "成功",
-            "headers": {}
-          }
+          "200": { "description": "检查 success 判断是否成功，成功时 data.email 为保存的地址" },
+          "401": { "description": "缺少登录会话或用户 ID 请求头不匹配" }
         },
         "security": [
           {
-            "Combination343": []
-          },
-          {
-            "Combination1243": []
+            "SessionAuth1": [],
+            "NewApiUser1": []
           }
         ]
+      },
+      "post": {
+        "summary": "绑定邮箱",
+        "description": "需登录会话和与本人匹配的用户 ID 请求头。使用发送验证码时填写的完整邮箱地址。",
+        "tags": ["OAuth"],
+        "security": [
+          {
+            "SessionAuth1": [],
+            "NewApiUser1": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email", "code"],
+                "properties": {
+                  "email": { "type": "string", "format": "email" },
+                  "code": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "检查 success 判断是否成功，成功时 data.email 为保存的地址" },
+          "401": { "description": "缺少登录会话或用户 ID 请求头不匹配" }
+        }
       }
     },
     "/api/oauth/telegram/login": {

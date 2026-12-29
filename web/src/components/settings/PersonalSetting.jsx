@@ -162,6 +162,7 @@ const PersonalSetting = () => {
   const [turnstileEnabled, setTurnstileEnabled] = useState(false);
   const [turnstileSiteKey, setTurnstileSiteKey] = useState('');
   const [turnstileToken, setTurnstileToken] = useState('');
+  const emailTurnstileRef = useRef(null);
   const [loading, setLoading] = useState(false);
   const [disableButton, setDisableButton] = useState(false);
   const [countdown, setCountdown] = useState(30);
@@ -552,50 +553,85 @@ const PersonalSetting = () => {
     setShowChangePasswordModal(false);
   };
 
+  const closeEmailBindModal = () => {
+    setShowEmailBindModal(false);
+    emailTurnstileRef.current = null;
+    setTurnstileToken('');
+    setInputs((prev) => ({ ...prev, email: '', email_verification_code: '' }));
+  };
+
   const sendVerificationCode = async () => {
-    if (inputs.email === '') {
+    if (loading || disableButton) return;
+    const email = inputs.email.trim();
+    if (!email) {
       showError(t('请输入邮箱！'));
       return;
     }
-    setDisableButton(true);
-    if (turnstileEnabled && turnstileToken === '') {
+    if (turnstileEnabled && (!turnstileToken || !emailTurnstileRef.current)) {
       showInfo(t('请稍后几秒重试，Turnstile 正在检查用户环境！'));
       return;
     }
     setLoading(true);
-    const res = await API.get(
-      `/api/verification?email=${inputs.email}&turnstile=${turnstileToken}`,
-    );
-    const { success, message } = res.data;
-    if (success) {
+    try {
+      const { data } = await API.get('/api/verification', {
+        params: { email, purpose: 'bind', turnstile: turnstileToken },
+        skipErrorHandler: true,
+      });
+      if (!data.success) {
+        showError(data.message);
+        return;
+      }
+      setDisableButton(true);
       showSuccess(
         t('验证码发送成功，请检查邮箱（未收到请翻垃圾箱或广告邮件）'),
       );
-    } else {
-      showError(message);
+    } catch (error) {
+      showError(error.response?.data?.message || t('发送验证码失败，请重试'));
+    } finally {
+      setLoading(false);
+      if (turnstileEnabled) {
+        setTurnstileToken('');
+        emailTurnstileRef.current?.reset?.();
+      }
     }
-    setLoading(false);
   };
 
   const bindEmail = async () => {
-    if (inputs.email_verification_code === '') {
+    if (loading) return;
+    const email = inputs.email.trim();
+    const code = inputs.email_verification_code.trim();
+    if (!email) {
+      showError(t('请输入邮箱！'));
+      return;
+    }
+    if (!code) {
       showError(t('请输入邮箱验证码！'));
       return;
     }
     setLoading(true);
-    const res = await API.post('/api/oauth/email/bind', {
-      email: inputs.email,
-      code: inputs.email_verification_code,
-    });
-    const { success, message } = res.data;
-    if (success) {
+    const requestUserId = settingsUserIdRef.current;
+    try {
+      const { data } = await API.post(
+        '/api/oauth/email/bind',
+        { email, code },
+        { skipErrorHandler: true },
+      );
+      if (settingsUserIdRef.current !== requestUserId) return;
+      if (!data.success) {
+        showError(data.message);
+        return;
+      }
+      userFetchSeqRef.current += 1;
+      const updated = { ...userState.user, email: data.data?.email || email };
+      userDispatch({ type: 'login', payload: updated });
+      setUserData(updated);
+      closeEmailBindModal();
       showSuccess(t('邮箱账户绑定成功！'));
-      setShowEmailBindModal(false);
-      userState.user.email = inputs.email;
-    } else {
-      showError(message);
+    } catch (error) {
+      showError(error.response?.data?.message || t('操作失败，请重试'));
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   const copyText = async (text) => {
@@ -764,7 +800,7 @@ const PersonalSetting = () => {
       <EmailBindModal
         t={t}
         showEmailBindModal={showEmailBindModal}
-        setShowEmailBindModal={setShowEmailBindModal}
+        onClose={closeEmailBindModal}
         inputs={inputs}
         handleInputChange={handleInputChange}
         sendVerificationCode={sendVerificationCode}
@@ -774,7 +810,10 @@ const PersonalSetting = () => {
         countdown={countdown}
         turnstileEnabled={turnstileEnabled}
         turnstileSiteKey={turnstileSiteKey}
-        setTurnstileToken={setTurnstileToken}
+        setTurnstileToken={(token, widget) => {
+          emailTurnstileRef.current = widget;
+          setTurnstileToken(token);
+        }}
       />
 
       <WeChatBindModal

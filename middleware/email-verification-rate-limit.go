@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -38,7 +37,7 @@ func emailVerificationLimitRules(c *gin.Context) []emailVerificationLimitRule {
 		},
 	}
 
-	email := strings.ToLower(strings.TrimSpace(c.Query("email")))
+	email := common.CanonicalizeEmail(c.Query("email"))
 	if email == "" {
 		return rules
 	}

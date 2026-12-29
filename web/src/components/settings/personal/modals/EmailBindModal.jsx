@@ -25,7 +25,7 @@ import Turnstile from '../../../common/ResilientTurnstile';
 const EmailBindModal = ({
   t,
   showEmailBindModal,
-  setShowEmailBindModal,
+  onClose,
   inputs,
   handleInputChange,
   sendVerificationCode,
@@ -46,8 +46,9 @@ const EmailBindModal = ({
         </div>
       }
       visible={showEmailBindModal}
-      onCancel={() => setShowEmailBindModal(false)}
+      onCancel={onClose}
       onOk={bindEmail}
+      okButtonProps={{ disabled: loading }}
       size={'small'}
       centered={true}
       maskClosable={false}
@@ -57,6 +58,8 @@ const EmailBindModal = ({
         <div className='flex gap-3'>
           <Input
             placeholder={t('输入邮箱地址')}
+            value={inputs.email}
+            disabled={loading}
             onChange={(value) => handleInputChange('email', value)}
             name='email'
             type='email'
@@ -82,6 +85,7 @@ const EmailBindModal = ({
           placeholder={t('验证码')}
           name='email_verification_code'
           value={inputs.email_verification_code}
+          disabled={loading}
           onChange={(value) =>
             handleInputChange('email_verification_code', value)
           }
@@ -90,13 +94,14 @@ const EmailBindModal = ({
           prefix={<IconKey />}
         />
 
-        {turnstileEnabled && (
+        {turnstileEnabled && showEmailBindModal && (
           <div className='flex justify-center'>
             <Turnstile
               sitekey={turnstileSiteKey}
-              onVerify={(token) => {
-                setTurnstileToken(token);
-              }}
+              onVerify={setTurnstileToken}
+              onExpire={() => setTurnstileToken('')}
+              onError={() => setTurnstileToken('')}
+              onTimeout={() => setTurnstileToken('')}
             />
           </div>
         )}

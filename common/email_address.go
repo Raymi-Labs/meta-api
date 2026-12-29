@@ -81,6 +81,42 @@ func NormalizeEmailDomain(domain string) string {
 	return strings.ToLower(strings.TrimSpace(domain))
 }
 
+// IsGmailDomain only covers consumer Gmail, never custom domains.
+func IsGmailDomain(domain string) bool {
+	domain = NormalizeEmailDomain(domain)
+	return domain == "gmail.com" || domain == "googlemail.com"
+}
+
+// RestrictGmailAliases limits only new identities. Rate limits always group
+// variants, even when an administrator permits separate alias registrations.
+func RestrictGmailAliases(email string) bool {
+	_, domain, _ := strings.Cut(email, "@")
+	OptionMapRWMutex.RLock()
+	defer OptionMapRWMutex.RUnlock()
+	return EmailAliasRestrictionEnabled && IsGmailDomain(domain)
+}
+
+func EmailHasPlusAlias(email string) bool {
+	local, domain, ok := strings.Cut(email, "@")
+	return ok && !strings.Contains(domain, "@") && strings.Contains(local, "+")
+}
+
+// CanonicalizeEmail is only for abuse limits and registration conflicts.
+// Delivery, code verification and account lookup keep the full address.
+func CanonicalizeEmail(email string) string {
+	normalized := strings.ToLower(NormalizeEmailAddress(email))
+	local, domain, _ := strings.Cut(normalized, "@")
+	if !IsGmailDomain(domain) {
+		return normalized
+	}
+	local, _, _ = strings.Cut(local, "+")
+	local = strings.ReplaceAll(local, ".", "")
+	if local == "" {
+		return normalized
+	}
+	return local + "@gmail.com"
+}
+
 func EmailDomainInWhitelist(domain string, whitelist []string) bool {
 	domain = NormalizeEmailDomain(domain)
 	if domain == "" {

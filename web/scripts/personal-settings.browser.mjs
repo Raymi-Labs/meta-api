@@ -106,6 +106,7 @@ async function openPage(
     onSettingPut = null,
     onSelfPut = null,
     onSelfGet = null,
+    emailFlow = null,
     waitUntil = 'networkidle0',
   } = {},
 ) {
@@ -117,6 +118,22 @@ async function openPage(
   await page.setViewport({ width, height });
   page.setDefaultTimeout(15000);
   page.on('pageerror', (err) => errors.push(err.message));
+  const status = { ...statusData, checkin_enabled: checkin };
+  if (emailFlow) {
+    status.turnstile_check = true;
+    status.turnstile_site_key = 'local-fixture';
+    await page.evaluateOnNewDocument(() => {
+      window.resets = 0;
+      window.turnstile = {
+        render: (_, options) => {
+          window.finishEmailChallenge = options.callback;
+          return 'fixture';
+        },
+        reset: () => window.resets++,
+        remove: () => {},
+      };
+    });
+  }
 
   const user = {
     id: 1,
@@ -159,7 +176,7 @@ async function openPage(
       );
     },
     user,
-    { ...statusData, checkin_enabled: checkin },
+    status,
     theme,
     locale,
   );
@@ -178,8 +195,18 @@ async function openPage(
         body: JSON.stringify({ success: true, message: '', data }),
       });
 
-    if (p === '/api/status' && method === 'GET')
-      return respond({ ...statusData, checkin_enabled: checkin });
+    if (p === '/api/status' && method === 'GET') return respond(status);
+    if (emailFlow && p === '/api/verification' && method === 'GET') {
+      emailFlow.requests.push(Object.fromEntries(url.searchParams));
+      return respond(null, emailFlow.requests.length === 1 ? 429 : 200);
+    }
+    if (emailFlow && p === '/api/oauth/email/bind' && method === 'POST') {
+      emailFlow.submissions.push({
+        ...JSON.parse(req.postData()),
+        userId: req.headers()['new-api-user'],
+      });
+      return respond({ email: 'First.Last@gmail.com' });
+    }
     if (checkin && p === '/api/user/checkin' && method === 'GET')
       return respond({
         stats: { checked_in_today: false, total_checkins: 0, records: [] },
@@ -337,6 +364,61 @@ async function jump(page, key) {
 }
 
 try {
+  {
+    const emailFlow = { requests: [], submissions: [] };
+    const { page, errors, unexpectedApis } = await openPage(
+      '/console/personal',
+      {
+        emailFlow,
+      },
+    );
+    await page.click('#personal-section-binding .personal-item-card button');
+    const emailInput = '.semi-modal input[name="email"]';
+    const send = '.semi-modal-body button';
+    await page.waitForSelector(emailInput, { visible: true });
+    await page.waitForFunction(() => !!window.finishEmailChallenge);
+    await page.type(emailInput, 'First.Last+qa@Gmail.com');
+    await page.click(send);
+    assert.equal(emailFlow.requests.length, 0);
+    for (const attempt of [1, 2]) {
+      if (attempt === 2) {
+        await page.click(emailInput, { clickCount: 3 });
+        await page.keyboard.type('First.Last@Gmail.com');
+      }
+      const token = 'test+&' + attempt;
+      await page.evaluate((value) => window.finishEmailChallenge(value), token);
+      await page.click(send);
+      await page.waitForFunction((n) => window.resets === n, {}, attempt);
+      assert.deepEqual(emailFlow.requests.at(-1), {
+        email:
+          attempt === 1 ? 'First.Last+qa@Gmail.com' : 'First.Last@Gmail.com',
+        purpose: 'bind',
+        turnstile: token,
+      });
+      assert.equal(await page.$eval(send, (el) => el.disabled), attempt === 2);
+    }
+    await page.type(
+      '.semi-modal input[name="email_verification_code"]',
+      '123abc',
+    );
+    await page.click('.semi-modal-footer .semi-button-primary');
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('#personal-section-binding')
+          .textContent.includes('First.Last@gmail.com') &&
+        JSON.parse(localStorage.getItem('user')).email ===
+          'First.Last@gmail.com',
+    );
+    assert.deepEqual(emailFlow.submissions, [
+      { email: 'First.Last@Gmail.com', code: '123abc', userId: '1' },
+    ]);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(unexpectedApis, []);
+    await page.close();
+    console.log('Email binding, challenge reset and rate-limit retry passed');
+  }
+
   for (const [width, height, theme, locale, checkin] of [
     [390, 844, 'light', 'zh-CN', false],
     [390, 844, 'dark', 'zh-CN', true],
