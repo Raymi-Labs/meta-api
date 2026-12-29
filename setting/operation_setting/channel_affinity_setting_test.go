@@ -32,6 +32,38 @@ func TestChannelAffinityDefaultRulesSkipRetryOnFailure(t *testing.T) {
 	}
 }
 
+func TestChannelAffinityDefaultSettingAutoSessionFallbackAndKeySources(t *testing.T) {
+	setting := GetChannelAffinitySetting()
+	if !setting.AutoSessionFallbackEnabled {
+		t.Fatal("expected AutoSessionFallbackEnabled to default to true")
+	}
+	wantSource := map[string]struct {
+		header string
+		prefix bool
+	}{
+		"codex trace":       {header: "Session_id", prefix: true},
+		"claude code trace": {header: "X-Claude-Code-Session-Id", prefix: true},
+	}
+	for _, rule := range setting.Rules {
+		expect, ok := wantSource[rule.Name]
+		if !ok {
+			continue
+		}
+		hasHeader, hasPrefix := false, false
+		for _, src := range rule.KeySources {
+			if src.Type == "header" && src.Key == expect.header {
+				hasHeader = true
+			}
+			if src.Type == "prompt_prefix" {
+				hasPrefix = true
+			}
+		}
+		if !hasHeader || (expect.prefix && !hasPrefix) {
+			t.Fatalf("rule %q missing expected key sources (header=%v prefix=%v): %+v", rule.Name, hasHeader, hasPrefix, rule.KeySources)
+		}
+	}
+}
+
 func TestChannelAffinityRuleMarshalIncludesFalseSkipRetryOnFailure(t *testing.T) {
 	data, err := common.Marshal(ChannelAffinityRule{
 		Name:               "demo",

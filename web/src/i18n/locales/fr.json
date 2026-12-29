@@ -8500,6 +8500,25 @@
     "重启工具，验证连接": "Redémarrez et testez la connexion",
     "在刚配置的工具中新建对话，发送下面的问题。若没有收到回答，检查模型和分组是否可用。": "Ouvrez une conversation dans l’outil configuré et envoyez la question ci-dessous. Sans réponse, vérifiez la disponibilité du modèle et du groupe.",
     "请用一句话解释 Git 分支的作用。": "Expliquez en une phrase à quoi sert une branche Git.",
-    "详细使用说明": "Guide détaillé"
+    "详细使用说明": "Guide détaillé",
+    "自动会话回退": "Repli automatique de session",
+    "规则未匹配或显式会话键缺失时，自动按常见会话请求头、Responses 会话链及首轮消息前缀指纹建立会话级亲和。": "Lorsqu’aucune règle ne correspond ou qu’une clé de session explicite manque, déduit automatiquement l’affinité depuis les en-têtes de session standards, les chaînes Responses ou l’empreinte du préfixe initial.",
+    "内置会话缓存": "Caches de session intégrés",
+    "context_int/context_string 从请求上下文读取；gjson 从 JSON body 读取；header 从请求头读取；prompt_prefix 自动计算首轮会话前缀指纹。": "context_int/context_string lit le contexte ; gjson lit le corps JSON ; header lit les en-têtes HTTP ; prompt_prefix calcule automatiquement l’empreinte du préfixe initial.",
+    "自动计算首轮会话前缀指纹": "Empreinte automatique du préfixe initial",
+    "亲和未命中原因": "Raison du défaut d’affinité",
+    "未匹配亲和规则": "Aucune règle d’affinité correspondante",
+    "未提取到会话标识": "Aucun identifiant de session extrait",
+    "首次会话未命中缓存": "Premier tour (absence en cache)",
+    "原亲和渠道已在排除列表": "Canal lié exclu",
+    "原亲和渠道已停用或不存在": "Canal lié désactivé ou introuvable",
+    "原亲和渠道无权使用": "Canal lié non autorisé",
+    "原亲和渠道处于冷却或临时不可用": "Canal lié en refroidissement ou temporairement indisponible",
+    "原亲和渠道未启用当前模型": "Modèle non activé sur le canal lié",
+    "原亲和渠道当前模型熔断": "Disjoncteur de modèle ouvert sur le canal lié",
+    "原亲和渠道健康度异常已避让": "Canal lié évité pour état de santé dégradé",
+    "原亲和渠道不满足本次请求能力或档位": "Canal lié incompatible avec les capacités ou le palier demandés",
+    "原亲和渠道满载已降级换渠": "Canal lié saturé ; bascule vers un autre canal",
+    "准入前已改选其他渠道": "Remplacé avant l’envoi amont"
   }
 }

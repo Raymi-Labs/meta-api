@@ -39,8 +39,8 @@ func TestAffinityReleaseRoundTrip(t *testing.T) {
 	}
 	for _, backend := range []string{"memory", "redis"} {
 		t.Run(backend, func(t *testing.T) {
-			channelAffinityCache = cachex.NewHybridCache(cachex.HybridCacheConfig[int]{Namespace: cachex.Namespace(channelAffinityCacheNamespace), Redis: client, RedisEnabled: func() bool { return backend == "redis" }, RedisCodec: cachex.IntCodec{}, Memory: func() *hot.HotCache[string, int] {
-				return hot.NewHotCache[string, int](hot.LRU, 100).WithTTL(time.Hour).Build()
+			channelAffinityCache = cachex.NewHybridCache(cachex.HybridCacheConfig[affinityBinding]{Namespace: cachex.Namespace(channelAffinityCacheNamespace), Redis: client, RedisEnabled: func() bool { return backend == "redis" }, RedisCodec: affinityBindingCodec{}, Memory: func() *hot.HotCache[string, affinityBinding] {
+				return hot.NewHotCache[string, affinityBinding](hot.LRU, 100).WithTTL(time.Hour).Build()
 			}})
 			get := func(c *gin.Context) int { id, _ := GetPreferredChannelByAffinity(c, "model", "default"); return id }
 			one, two := ctx("one"), ctx("two")

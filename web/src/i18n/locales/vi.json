@@ -8770,6 +8770,25 @@
     "重启工具，验证连接": "Khởi động lại và kiểm tra kết nối",
     "在刚配置的工具中新建对话，发送下面的问题。若没有收到回答，检查模型和分组是否可用。": "Mở cuộc trò chuyện mới trong công cụ vừa thiết lập rồi gửi câu hỏi dưới đây. Nếu không có phản hồi, kiểm tra mô hình và nhóm có sẵn không.",
     "请用一句话解释 Git 分支的作用。": "Giải thích mục đích của nhánh Git trong một câu.",
-    "详细使用说明": "Hướng dẫn chi tiết"
+    "详细使用说明": "Hướng dẫn chi tiết",
+    "自动会话回退": "Tự động dự phòng phiên",
+    "规则未匹配或显式会话键缺失时，自动按常见会话请求头、Responses 会话链及首轮消息前缀指纹建立会话级亲和。": "Khi không khớp quy tắc nào hoặc thiếu khóa phiên rõ ràng, tự động suy luận gắn kết phiên từ header phiên chuẩn, chuỗi Responses hoặc dấu vân tay tiền tố tin nhắn đầu tiên.",
+    "内置会话缓存": "Bộ nhớ đệm phiên tích hợp",
+    "context_int/context_string 从请求上下文读取；gjson 从 JSON body 读取；header 从请求头读取；prompt_prefix 自动计算首轮会话前缀指纹。": "context_int/context_string đọc từ ngữ cảnh yêu cầu; gjson đọc từ JSON body; header đọc từ HTTP header; prompt_prefix tự động tính dấu vân tay tiền tố đầu phiên.",
+    "自动计算首轮会话前缀指纹": "Tự động tính dấu vân tay tiền tố đầu phiên",
+    "亲和未命中原因": "Lý do trượt gắn kết",
+    "未匹配亲和规则": "Không khớp quy tắc gắn kết nào",
+    "未提取到会话标识": "Không trích xuất được mã phiên",
+    "首次会话未命中缓存": "Lượt đầu (chưa có trong bộ nhớ đệm)",
+    "原亲和渠道已在排除列表": "Kênh gắn kết nằm trong danh sách loại trừ",
+    "原亲和渠道已停用或不存在": "Kênh gắn kết đã tắt hoặc không tồn tại",
+    "原亲和渠道无权使用": "Không có quyền dùng kênh gắn kết",
+    "原亲和渠道处于冷却或临时不可用": "Kênh gắn kết đang hạ nhiệt hoặc tạm thời không khả dụng",
+    "原亲和渠道未启用当前模型": "Kênh gắn kết không bật mô hình này",
+    "原亲和渠道当前模型熔断": "Cầu chì mô hình đang mở trên kênh gắn kết",
+    "原亲和渠道健康度异常已避让": "Đã tránh kênh gắn kết do sức khỏe tuyến bất thường",
+    "原亲和渠道不满足本次请求能力或档位": "Kênh gắn kết không đáp ứng khả năng hoặc gói yêu cầu",
+    "原亲和渠道满载已降级换渠": "Kênh gắn kết đầy tải; đã chuyển sang kênh khác",
+    "准入前已改选其他渠道": "Đã đổi kênh trước khi gửi lên nguồn"
   }
 }

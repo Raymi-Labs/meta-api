@@ -228,6 +228,7 @@ func TestRelayResponseHeaderTimeoutFailover(t *testing.T) {
 			binding := func() (*gin.Context, int) {
 				ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 				ctx.Request = httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+				common.SetContextKey(ctx, constant.ContextKeyTokenId, token.Id)
 				id, _ := service.GetPreferredChannelByAffinity(ctx, "claude-timeout-fixture", "default")
 				return ctx, id
 			}

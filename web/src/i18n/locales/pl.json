@@ -8168,6 +8168,25 @@
     "重启工具，验证连接": "Uruchom narzędzie ponownie i sprawdź połączenie",
     "在刚配置的工具中新建对话，发送下面的问题。若没有收到回答，检查模型和分组是否可用。": "Otwórz czat w skonfigurowanym narzędziu i wyślij poniższe pytanie. Jeśli nie ma odpowiedzi, sprawdź dostępność modelu i grupy.",
     "请用一句话解释 Git 分支的作用。": "Wyjaśnij w jednym zdaniu, do czego służy gałąź Git.",
-    "详细使用说明": "Szczegółowa instrukcja"
+    "详细使用说明": "Szczegółowa instrukcja",
+    "自动会话回退": "Automatyczny fallback sesji",
+    "规则未匹配或显式会话键缺失时，自动按常见会话请求头、Responses 会话链及首轮消息前缀指纹建立会话级亲和。": "Gdy żadna reguła nie pasuje lub brakuje jawnego klucza sesji, automatycznie wyznacza powinowactwo ze standardowych nagłówków sesji, łańcuchów Responses lub odcisku prefiksu pierwszej wiadomości.",
+    "内置会话缓存": "Wbudowane pamięci podręczne sesji",
+    "context_int/context_string 从请求上下文读取；gjson 从 JSON body 读取；header 从请求头读取；prompt_prefix 自动计算首轮会话前缀指纹。": "context_int/context_string odczytuje z kontekstu; gjson z treści JSON; header z nagłówków HTTP; prompt_prefix automatycznie wylicza odcisk prefiksu.",
+    "自动计算首轮会话前缀指纹": "Automatyczny odcisk prefiksu pierwszej wiadomości",
+    "亲和未命中原因": "Przyczyna braku trafienia powinowactwa",
+    "未匹配亲和规则": "Brak pasującej reguły powinowactwa",
+    "未提取到会话标识": "Nie wyodrębniono identyfikatora sesji",
+    "首次会话未命中缓存": "Pierwsza tura (brak w pamięci podręcznej)",
+    "原亲和渠道已在排除列表": "Powiązany kanał jest wykluczony",
+    "原亲和渠道已停用或不存在": "Powiązany kanał jest wyłączony lub nie istnieje",
+    "原亲和渠道无权使用": "Brak uprawnień do powiązanego kanału",
+    "原亲和渠道处于冷却或临时不可用": "Powiązany kanał jest w okresie karencji lub chwilowo niedostępny",
+    "原亲和渠道未启用当前模型": "Powiązany kanał nie obsługuje tego modelu",
+    "原亲和渠道当前模型熔断": "Otwarty bezpiecznik modelu na powiązanym kanale",
+    "原亲和渠道健康度异常已避让": "Powiązany kanał pominięty z powodu kondycji trasy",
+    "原亲和渠道不满足本次请求能力或档位": "Powiązany kanał nie spełnia wymagań funkcji lub poziomu",
+    "原亲和渠道满载已降级换渠": "Powiązany kanał pełny; przełączono na inny kanał",
+    "准入前已改选其他渠道": "Zastąpiony przed wysłaniem żądania"
   }
 }

@@ -8380,6 +8380,25 @@
     "重启工具，验证连接": "Restart the tool and test the connection",
     "在刚配置的工具中新建对话，发送下面的问题。若没有收到回答，检查模型和分组是否可用。": "Start a new chat in the tool you just configured and send the question below. If there’s no reply, check that the model and group are available.",
     "请用一句话解释 Git 分支的作用。": "Explain the purpose of a Git branch in one sentence.",
-    "详细使用说明": "Detailed guide"
+    "详细使用说明": "Detailed guide",
+    "自动会话回退": "Auto session fallback",
+    "规则未匹配或显式会话键缺失时，自动按常见会话请求头、Responses 会话链及首轮消息前缀指纹建立会话级亲和。": "When no rule matches or an explicit session key is missing, automatically derive session affinity from standard session headers, Responses chains, or the opening prompt prefix fingerprint.",
+    "内置会话缓存": "Built-in session caches",
+    "context_int/context_string 从请求上下文读取；gjson 从 JSON body 读取；header 从请求头读取；prompt_prefix 自动计算首轮会话前缀指纹。": "context_int/context_string reads from request context; gjson reads from JSON body; header reads from HTTP headers; prompt_prefix hashes the opening prompt prefix automatically.",
+    "自动计算首轮会话前缀指纹": "Auto-computed opening prompt prefix fingerprint",
+    "亲和未命中原因": "Affinity miss reason",
+    "未匹配亲和规则": "No affinity rule matched",
+    "未提取到会话标识": "No session identifier extracted",
+    "首次会话未命中缓存": "First turn (cache miss)",
+    "原亲和渠道已在排除列表": "Bound channel is excluded",
+    "原亲和渠道已停用或不存在": "Bound channel is disabled or missing",
+    "原亲和渠道无权使用": "Bound channel is not permitted",
+    "原亲和渠道处于冷却或临时不可用": "Bound channel is cooling down or temporarily unavailable",
+    "原亲和渠道未启用当前模型": "Bound channel does not enable this model",
+    "原亲和渠道当前模型熔断": "Bound channel model circuit is open",
+    "原亲和渠道健康度异常已避让": "Bound channel avoided due to route health",
+    "原亲和渠道不满足本次请求能力或档位": "Bound channel does not match request capability or tier",
+    "原亲和渠道满载已降级换渠": "Bound channel at capacity; degraded to another channel",
+    "准入前已改选其他渠道": "Replaced before upstream attempt"
   }
 }

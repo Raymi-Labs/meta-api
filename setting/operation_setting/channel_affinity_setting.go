@@ -3,7 +3,7 @@ package operation_setting
 import "github.com/QuantumNous/new-api/setting/config"
 
 type ChannelAffinityKeySource struct {
-	Type string `json:"type"` // context_int, context_string, gjson
+	Type string `json:"type"` // context_int, context_string, gjson, header, prompt_prefix
 	Key  string `json:"key,omitempty"`
 	Path string `json:"path,omitempty"`
 }
@@ -25,25 +25,31 @@ type ChannelAffinityRule struct {
 }
 
 type ChannelAffinitySetting struct {
-	Enabled           bool                  `json:"enabled"`
-	SwitchOnSuccess   bool                  `json:"switch_on_success"`
-	MaxEntries        int                   `json:"max_entries"`
-	DefaultTTLSeconds int                   `json:"default_ttl_seconds"`
-	Rules             []ChannelAffinityRule `json:"rules"`
+	Enabled                    bool                  `json:"enabled"`
+	SwitchOnSuccess            bool                  `json:"switch_on_success"`
+	AutoSessionFallbackEnabled bool                  `json:"auto_session_fallback_enabled"`
+	MaxEntries                 int                   `json:"max_entries"`
+	DefaultTTLSeconds          int                   `json:"default_ttl_seconds"`
+	Rules                      []ChannelAffinityRule `json:"rules"`
 }
 
 var channelAffinitySetting = ChannelAffinitySetting{
-	Enabled:           true,
-	SwitchOnSuccess:   true,
-	MaxEntries:        100_000,
-	DefaultTTLSeconds: 3600,
+	Enabled:                    true,
+	SwitchOnSuccess:            true,
+	AutoSessionFallbackEnabled: true,
+	MaxEntries:                 100_000,
+	DefaultTTLSeconds:          3600,
 	Rules: []ChannelAffinityRule{
 		{
 			Name:       "codex trace",
-			ModelRegex: []string{"^gpt-.*$"},
+			ModelRegex: []string{"^gpt-.*$", "^o[134].*$", "^codex.*$"},
 			PathRegex:  []string{"/v1/responses"},
 			KeySources: []ChannelAffinityKeySource{
 				{Type: "gjson", Path: "prompt_cache_key"},
+				{Type: "header", Key: "Session_id"},
+				{Type: "gjson", Path: "conversation.id"},
+				{Type: "gjson", Path: "conversation"},
+				{Type: "prompt_prefix"},
 			},
 			ValueRegex:         "",
 			TTLSeconds:         0,
@@ -58,6 +64,8 @@ var channelAffinitySetting = ChannelAffinitySetting{
 			PathRegex:  []string{"/v1/messages"},
 			KeySources: []ChannelAffinityKeySource{
 				{Type: "gjson", Path: "metadata.user_id"},
+				{Type: "header", Key: "X-Claude-Code-Session-Id"},
+				{Type: "prompt_prefix"},
 			},
 			ValueRegex:         "",
 			TTLSeconds:         0,

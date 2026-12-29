@@ -8168,6 +8168,25 @@
     "重启工具，验证连接": "Herstart de tool en test de verbinding",
     "在刚配置的工具中新建对话，发送下面的问题。若没有收到回答，检查模型和分组是否可用。": "Open een chat in de ingestelde tool en stel de vraag hieronder. Controleer bij geen antwoord of het model en de groep beschikbaar zijn.",
     "请用一句话解释 Git 分支的作用。": "Leg in één zin uit waar een Git-branch voor dient.",
-    "详细使用说明": "Uitgebreide uitleg"
+    "详细使用说明": "Uitgebreide uitleg",
+    "自动会话回退": "Automatische sessie-fallback",
+    "规则未匹配或显式会话键缺失时，自动按常见会话请求头、Responses 会话链及首轮消息前缀指纹建立会话级亲和。": "Wanneer geen regel overeenkomt of een expliciete sessiesleutel ontbreekt, wordt sessie-affiniteit automatisch afgeleid uit standaard sessieheaders, Responses-ketens of de voorvoegsel-vingerafdruk.",
+    "内置会话缓存": "Ingebouwde sessiecaches",
+    "context_int/context_string 从请求上下文读取；gjson 从 JSON body 读取；header 从请求头读取；prompt_prefix 自动计算首轮会话前缀指纹。": "context_int/context_string leest uit de context; gjson uit de JSON-body; header uit HTTP-headers; prompt_prefix berekent automatisch de voorvoegsel-vingerafdruk.",
+    "自动计算首轮会话前缀指纹": "Automatische voorvoegsel-vingerafdruk van eerste bericht",
+    "亲和未命中原因": "Reden van gemiste affiniteit",
+    "未匹配亲和规则": "Geen affiniteitsregel van toepassing",
+    "未提取到会话标识": "Geen sessie-ID gevonden",
+    "首次会话未命中缓存": "Eerste beurt (cache-miss)",
+    "原亲和渠道已在排除列表": "Gekoppeld kanaal uitgesloten",
+    "原亲和渠道已停用或不存在": "Gekoppeld kanaal uitgeschakeld of niet gevonden",
+    "原亲和渠道无权使用": "Gekoppeld kanaal niet toegestaan",
+    "原亲和渠道处于冷却或临时不可用": "Gekoppeld kanaal in afkoeling of tijdelijk onbeschikbaar",
+    "原亲和渠道未启用当前模型": "Model niet ingeschakeld op gekoppeld kanaal",
+    "原亲和渠道当前模型熔断": "Model-circuit open op gekoppeld kanaal",
+    "原亲和渠道健康度异常已避让": "Gekoppeld kanaal vermeden vanwege routestatus",
+    "原亲和渠道不满足本次请求能力或档位": "Gekoppeld kanaal voldoet niet aan gevraagde capaciteit of niveau",
+    "原亲和渠道满载已降级换渠": "Gekoppeld kanaal vol; uitgeweken naar ander kanaal",
+    "准入前已改选其他渠道": "Vervangen vóór upstream-poging"
   }
 }

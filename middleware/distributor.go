@@ -190,6 +190,7 @@ func Distribute() func(c *gin.Context) {
 			}
 			selectedChannel = channel
 		}
+		defer service.ReleaseProvisionalChannelAffinity(c, 0)
 		c.Next()
 		if selectedChannel != nil && c.Writer != nil && service.RequestSucceeded(c) {
 			// relay 层可能因容量压力改选了其它渠道，应记录最终实际使用的渠道，
@@ -234,24 +235,24 @@ const (
 	affinityCandidateRequestMismatch
 )
 
-func validateAffinityChannel(c *gin.Context, preferredChannelID int, modelName string, usingGroup string, clientID string, excludeChannels []int) (*model.Channel, string, affinityCandidateState) {
+func validateAffinityChannel(c *gin.Context, preferredChannelID int, modelName string, usingGroup string, clientID string, excludeChannels []int) (*model.Channel, string, affinityCandidateState, string) {
 	for _, channelID := range excludeChannels {
 		if channelID == preferredChannelID {
-			return nil, "", affinityCandidateUnusable
+			return nil, "", affinityCandidateUnusable, service.AffinityDiagChannelExcluded
 		}
 	}
 	preferred, err := model.CacheGetChannel(preferredChannelID)
 	if err != nil || preferred == nil || preferred.Status != common.ChannelStatusEnabled {
-		return nil, "", affinityCandidateUnusable
+		return nil, "", affinityCandidateUnusable, service.AffinityDiagChannelDisabled
 	}
 	if !IsTokenChannelAllowed(c, preferred.Id) || !service.IsChannelAllowedForClient(preferred, clientID) {
-		return nil, "", affinityCandidateUnusable
+		return nil, "", affinityCandidateUnusable, service.AffinityDiagChannelUnauthorized
 	}
 	if service.IsChannelUnavailableForRequestContext(c, preferred) {
-		return nil, "", affinityCandidateUnusable
+		return nil, "", affinityCandidateUnusable, service.AffinityDiagChannelUnavailable
 	}
 	selectGroup := ""
-	if usingGroup == "auto" || service.HasTokenRoutingConfig(c) {
+	if usingGroup == "auto" || service.UsesPreferredGroupFallback(c, usingGroup) {
 		autoGroups := service.RequestModelRoutingGroups(c, usingGroup, modelName)
 		for _, group := range autoGroups {
 			if model.IsChannelEnabledForGroupModel(group, modelName, preferred.Id) {
@@ -263,24 +264,24 @@ func validateAffinityChannel(c *gin.Context, preferredChannelID int, modelName s
 		selectGroup = usingGroup
 	}
 	if selectGroup == "" {
-		return nil, "", affinityCandidateModelMismatch
+		return nil, "", affinityCandidateModelMismatch, service.AffinityDiagModelMismatch
 	}
 	if service.IsChannelModelCircuitOpen(preferred, modelName) {
-		return nil, "", affinityCandidateUnusable
+		return nil, "", affinityCandidateUnusable, service.AffinityDiagModelCircuitOpen
 	}
-	if service.RouteHealthAvoids(c, modelName, preferred.Id) {
-		return nil, "", affinityCandidateUnusable
+	if service.RouteHealthAvoidsAffinity(c, usingGroup, modelName, preferred.Id, GetAllowedTokenChannelIDs(c), excludeChannels) {
+		return nil, "", affinityCandidateUnusable, service.AffinityDiagRouteHealthUnhealthy
 	}
 	if service.IsCodexAutoReviewRequestModel(modelName) && !constant.IsCodexAutoReviewCompatibleChannelType(preferred.Type) {
-		return nil, "", affinityCandidateRequestMismatch
+		return nil, "", affinityCandidateRequestMismatch, service.AffinityDiagRequestMismatch
 	}
 	if service.ChannelInputCapabilityError(c, preferred, modelName) != nil {
-		return nil, "", affinityCandidateRequestMismatch
+		return nil, "", affinityCandidateRequestMismatch, service.AffinityDiagRequestMismatch
 	}
 	if !service.ChannelAllowsRequestedServiceTier(c, preferred, modelName) {
-		return nil, "", affinityCandidateRequestMismatch
+		return nil, "", affinityCandidateRequestMismatch, service.AffinityDiagRequestMismatch
 	}
-	return preferred, selectGroup, affinityCandidateUsable
+	return preferred, selectGroup, affinityCandidateUsable, ""
 }
 
 func tryAffinityChannel(c *gin.Context, modelName string, usingGroup string, clientID string, excludeChannels []int) (*model.Channel, string, bool) {
@@ -288,29 +289,34 @@ func tryAffinityChannel(c *gin.Context, modelName string, usingGroup string, cli
 	if !found {
 		return nil, "", false
 	}
-	preferred, selectGroup, state := validateAffinityChannel(c, preferredChannelID, modelName, usingGroup, clientID, excludeChannels)
+	preferred, selectGroup, state, reason := validateAffinityChannel(c, preferredChannelID, modelName, usingGroup, clientID, excludeChannels)
 	switch state {
 	case affinityCandidateUsable:
 		return preferred, selectGroup, true
 	case affinityCandidateRequestMismatch:
 		service.SuppressChannelAffinityRecord(c)
+		service.RecordChannelAffinityDiagnostic(c, reason, preferredChannelID)
 		return nil, "", false
 	case affinityCandidateModelMismatch:
 		modelChannelID, modelFound := service.SwitchChannelAffinityToModelScope(c, modelName)
 		if !modelFound {
+			service.RecordChannelAffinityDiagnostic(c, reason, preferredChannelID)
 			return nil, "", false
 		}
-		modelPreferred, modelGroup, modelState := validateAffinityChannel(c, modelChannelID, modelName, usingGroup, clientID, excludeChannels)
+		modelPreferred, modelGroup, modelState, modelReason := validateAffinityChannel(c, modelChannelID, modelName, usingGroup, clientID, excludeChannels)
 		switch modelState {
 		case affinityCandidateUsable:
 			return modelPreferred, modelGroup, true
 		case affinityCandidateRequestMismatch:
 			service.SuppressChannelAffinityRecord(c)
+			service.RecordChannelAffinityDiagnostic(c, modelReason, modelChannelID)
 			return nil, "", false
 		default:
+			service.RecordChannelAffinityDiagnostic(c, modelReason, modelChannelID)
 			return nil, "", false
 		}
 	default:
+		service.RecordChannelAffinityDiagnostic(c, reason, preferredChannelID)
 		return nil, "", false
 	}
 }
@@ -380,8 +386,11 @@ func selectChannelForRequest(c *gin.Context, modelName string, usingGroup string
 	if preferred, selectGroup, ok := tryAffinityChannel(c, modelName, usingGroup, clientID, excludeChannels); ok {
 		setupErr := SetupContextForSelectedChannel(c, preferred, modelName)
 		if setupErr == nil {
-			if service.HasTokenRoutingConfig(c) {
-				service.CommitChannelCandidateSelection(&service.RetryParam{Ctx: c, TokenGroup: usingGroup, ModelName: modelName, Retry: common.GetPointer(0)}, selectGroup)
+			if (service.UsesPreferredGroupFallback(c, usingGroup) || usingGroup == "auto") && selectGroup != "" {
+				// Record the active group for billing without advancing AutoGroupIndex:
+				// if a backup-group sticky channel fails, normal failover still tries
+				// the token's higher-priority groups first.
+				common.SetContextKey(c, constant.ContextKeyAutoGroup, selectGroup)
 			}
 			service.MarkChannelAffinityUsed(c, selectGroup, preferred.Id)
 			return preferred, selectGroup, nil
@@ -647,12 +656,24 @@ func getTaskOriginModelName(c *gin.Context) string {
 	return task.Properties.OriginModelName
 }
 
+// Remember the failed key for the current request even without Redis cooldown.
+func ExcludeFailedChannelKey(c *gin.Context, channelID int) {
+	if idx, ok := common.GetContextKeyType[int](c, constant.ContextKeyChannelMultiKeyIndex); ok && idx >= 0 {
+		c.Set("failed_channel_key", [2]int{channelID, idx + 1})
+	}
+}
+
 func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, modelName string) *types.NewAPIError {
 	if channel == nil {
 		return types.NewErrorWithStatusCode(errors.New("channel is nil"), types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
 	}
 	tokenId := c.GetInt("token_id")
-	key, index, newAPIError := channel.GetNextEnabledKeyForRequest(tokenId, modelName)
+	stickyScope, stickyTTL, _ := service.GetChannelAffinityKeyStickyScope(c)
+	affinity := model.ChannelKeyAffinity{Scope: stickyScope, TTLSeconds: stickyTTL, ResponseSlot: service.ResponsesAffinityKeySlot(c, channel.Id)}
+	if failed, ok := common.GetContextKeyType[[2]int](c, "failed_channel_key"); ok && failed[0] == channel.Id {
+		affinity.FailedSlot = failed[1]
+	}
+	key, index, newAPIError := channel.GetNextEnabledKeyForSession(tokenId, modelName, affinity)
 	if newAPIError != nil {
 		return newAPIError
 	}

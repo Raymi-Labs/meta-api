@@ -52,9 +52,12 @@ import {
   verifyJSON,
 } from '../../../helpers';
 import { useTranslation } from 'react-i18next';
+import { CHANNEL_AFFINITY_SETTING_TEMPLATES as RULE_TEMPLATES } from '../../../constants/channel-affinity-template.constants';
 
 const KEY_ENABLED = 'channel_affinity_setting.enabled';
 const KEY_SWITCH_ON_SUCCESS = 'channel_affinity_setting.switch_on_success';
+const KEY_AUTO_SESSION_FALLBACK =
+  'channel_affinity_setting.auto_session_fallback_enabled';
 const KEY_MAX_ENTRIES = 'channel_affinity_setting.max_entries';
 const KEY_DEFAULT_TTL = 'channel_affinity_setting.default_ttl_seconds';
 const KEY_RULES = 'channel_affinity_setting.rules';
@@ -63,32 +66,11 @@ const KEY_SOURCE_TYPES = [
   { label: 'context_int', value: 'context_int' },
   { label: 'context_string', value: 'context_string' },
   { label: 'gjson', value: 'gjson' },
+  { label: 'header', value: 'header' },
+  { label: 'prompt_prefix', value: 'prompt_prefix' },
 ];
 
-const RULE_TEMPLATES = {
-  codex: {
-    name: 'codex trace',
-    model_regex: ['^gpt-.*$'],
-    path_regex: ['/v1/responses'],
-    key_sources: [{ type: 'gjson', path: 'prompt_cache_key' }],
-    value_regex: '',
-    ttl_seconds: 0,
-    skip_retry_on_failure: true,
-    include_using_group: true,
-    include_rule_name: true,
-  },
-  claudeCode: {
-    name: 'claude-code trace',
-    model_regex: ['^claude-.*$'],
-    path_regex: ['/v1/messages'],
-    key_sources: [{ type: 'gjson', path: 'metadata.user_id' }],
-    value_regex: '',
-    ttl_seconds: 0,
-    skip_retry_on_failure: true,
-    include_using_group: true,
-    include_rule_name: true,
-  },
-};
+const BUILTIN_RULE_NAMES = ['auto_session', 'responses_chain'];
 
 const CONTEXT_KEY_PRESETS = [
   { key: 'id', label: 'id（用户 ID）' },
@@ -160,6 +142,12 @@ const normalizeKeySource = (src) => {
   if (type === 'gjson') {
     return { type, key: '', path };
   }
+  if (type === 'prompt_prefix') {
+    return { type, key: '', path: '' };
+  }
+  if (type === 'header') {
+    return { type, key: key || path, path: '' };
+  }
 
   return { type, key, path: '' };
 };
@@ -205,6 +193,7 @@ export default function SettingsChannelAffinity(props) {
   const [inputs, setInputs] = useState({
     [KEY_ENABLED]: false,
     [KEY_SWITCH_ON_SUCCESS]: true,
+    [KEY_AUTO_SESSION_FALLBACK]: true,
     [KEY_MAX_ENTRIES]: 100000,
     [KEY_DEFAULT_TTL]: 3600,
     [KEY_RULES]: '[]',
@@ -434,12 +423,14 @@ export default function SettingsChannelAffinity(props) {
       render: (list) => {
         const xs = list || [];
         if (xs.length === 0) return '-';
-        return xs.slice(0, 3).map((src, idx) => {
+        return xs.map((src, idx) => {
           const s = normalizeKeySource(src);
           const detail = s.type === 'gjson' ? s.path : s.key;
+          const label =
+            s.type === 'prompt_prefix' ? s.type : `${s.type}:${detail}`;
           return (
             <Tag key={`${s.type}-${idx}`} style={{ marginRight: 4 }}>
-              {s.type}:{detail}
+              {label}
             </Tag>
           );
         });
@@ -512,11 +503,15 @@ export default function SettingsChannelAffinity(props) {
     const xs = (keySources || []).map(normalizeKeySource).filter((x) => x.type);
     if (xs.length === 0) return { ok: false, message: 'Key 来源不能为空' };
     for (const x of xs) {
-      if (x.type === 'context_int' || x.type === 'context_string') {
+      if (
+        x.type === 'context_int' ||
+        x.type === 'context_string' ||
+        x.type === 'header'
+      ) {
         if (!x.key) return { ok: false, message: 'Key 不能为空' };
       } else if (x.type === 'gjson') {
         if (!x.path) return { ok: false, message: 'Path 不能为空' };
-      } else {
+      } else if (x.type !== 'prompt_prefix') {
         return { ok: false, message: 'Key 来源类型不合法' };
       }
     }
@@ -650,14 +645,9 @@ export default function SettingsChannelAffinity(props) {
     const updateArray = compareObjects(inputs, inputsRow);
     if (!updateArray.length) return showWarning(t('你似乎并没有修改什么'));
 
-    if (!verifyJSON(inputs[KEY_RULES] || '[]'))
-      return showError(t('规则 JSON 格式不正确'));
-    let compactRules;
-    try {
-      compactRules = stringifyCompact(JSON.parse(inputs[KEY_RULES] || '[]'));
-    } catch (e) {
-      return showError(t('规则 JSON 格式不正确'));
-    }
+    const validation = tryParseRulesJsonArray(inputs[KEY_RULES]);
+    if (!validation.ok) return showError(t(validation.message));
+    const compactRules = stringifyCompact(validation.value);
 
     const requestQueue = updateArray.map((item) => {
       let value = '';
@@ -674,11 +664,10 @@ export default function SettingsChannelAffinity(props) {
     setLoading(true);
     Promise.all(requestQueue)
       .then((res) => {
-        if (requestQueue.length === 1) {
-          if (res.includes(undefined)) return;
-        } else if (requestQueue.length > 1) {
-          if (res.includes(undefined))
-            return showError(t('部分保存失败，请重试'));
+        if (res.some((response) => !response?.data?.success)) {
+          return showError(
+            res.length > 1 ? t('部分保存失败，请重试') : t('保存失败，请重试'),
+          );
         }
         showSuccess(t('保存成功'));
         props.refresh();
@@ -694,6 +683,7 @@ export default function SettingsChannelAffinity(props) {
         ![
           KEY_ENABLED,
           KEY_SWITCH_ON_SUCCESS,
+          KEY_AUTO_SESSION_FALLBACK,
           KEY_MAX_ENTRIES,
           KEY_DEFAULT_TTL,
           KEY_RULES,
@@ -703,6 +693,8 @@ export default function SettingsChannelAffinity(props) {
       if (key === KEY_ENABLED)
         currentInputs[key] = toBoolean(props.options[key]);
       else if (key === KEY_SWITCH_ON_SUCCESS)
+        currentInputs[key] = toBoolean(props.options[key]);
+      else if (key === KEY_AUTO_SESSION_FALLBACK)
         currentInputs[key] = toBoolean(props.options[key]);
       else if (key === KEY_MAX_ENTRIES)
         currentInputs[key] = Number(props.options[key] || 0) || 0;
@@ -839,7 +831,53 @@ export default function SettingsChannelAffinity(props) {
                   )}
                 </Text>
               </Col>
+              <Col xs={24} sm={12} md={16} lg={16} xl={16}>
+                <Form.Switch
+                  field={KEY_AUTO_SESSION_FALLBACK}
+                  label={t('自动会话回退')}
+                  checkedText='|'
+                  uncheckedText='O'
+                  onChange={(value) =>
+                    setInputs({
+                      ...inputs,
+                      [KEY_AUTO_SESSION_FALLBACK]: value,
+                    })
+                  }
+                />
+                <Text type='tertiary' size='small'>
+                  {t(
+                    '规则未匹配或显式会话键缺失时，自动按常见会话请求头、Responses 会话链及首轮消息前缀指纹建立会话级亲和。',
+                  )}
+                </Text>
+              </Col>
             </Row>
+
+            {BUILTIN_RULE_NAMES.some(
+              (name) => cacheStats?.by_rule_name?.[name] !== undefined,
+            ) && (
+              <Space wrap style={{ marginTop: 12 }}>
+                <Text type='tertiary' size='small'>
+                  {t('内置会话缓存')}：
+                </Text>
+                {BUILTIN_RULE_NAMES.filter(
+                  (name) => cacheStats?.by_rule_name?.[name] !== undefined,
+                ).map((name) => (
+                  <Tag
+                    key={name}
+                    closable
+                    onClose={(value, e) => {
+                      e?.preventDefault?.();
+                      confirmClearRuleCache({
+                        name,
+                        include_rule_name: true,
+                      });
+                    }}
+                  >
+                    {name}: {Number(cacheStats?.by_rule_name?.[name] || 0)}
+                  </Tag>
+                ))}
+              </Space>
+            )}
 
             <Divider style={{ marginTop: 12, marginBottom: 12 }} />
 
@@ -1076,7 +1114,7 @@ export default function SettingsChannelAffinity(props) {
           </Space>
           <Text type='tertiary' size='small'>
             {t(
-              'context_int/context_string 从请求上下文读取；gjson 从入口请求的 JSON body 按 gjson path 读取。',
+              'context_int/context_string 从请求上下文读取；gjson 从 JSON body 读取；header 从请求头读取；prompt_prefix 自动计算首轮会话前缀指纹。',
             )}
           </Text>
           <div style={{ marginTop: 8, marginBottom: 8 }}>
@@ -1115,13 +1153,22 @@ export default function SettingsChannelAffinity(props) {
                     editingRule?.key_sources?.[idx],
                   );
                   const isGjson = src.type === 'gjson';
+                  const isHeader = src.type === 'header';
+                  const isPrefix = src.type === 'prompt_prefix';
                   return (
                     <Input
+                      disabled={isPrefix}
                       placeholder={
-                        isGjson ? 'metadata.conversation_id' : 'user_id'
+                        isPrefix
+                          ? t('自动计算首轮会话前缀指纹')
+                          : isHeader
+                            ? 'X-Claude-Code-Session-Id'
+                            : isGjson
+                              ? 'metadata.conversation_id'
+                              : 'user_id'
                       }
                       aria-label={t('Key 或 Path')}
-                      value={isGjson ? src.path : src.key}
+                      value={isPrefix ? '' : isGjson ? src.path : src.key}
                       onChange={(value) =>
                         updateKeySource(
                           idx,

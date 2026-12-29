@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -68,8 +69,22 @@ func selectChannelWithConcurrency(
 		release, capacityErr := acquireFixedChannelCapacityWithWait(c, ch)
 		return ch, release, capacityErr, capacityErr != nil
 	}
+	_, specificChannel := common.GetContextKey(c, constant.ContextKeyTokenSpecificChannelId)
+	firstAttempt := !specificChannel && retryParam.GetRetry() == 0 && len(c.GetStringSlice("use_channel")) == 0
 	if !middleware.ChannelConcurrencyEnabled() {
 		channel, apiErr := getChannel(c, info, retryParam)
+		if apiErr == nil && channel != nil && firstAttempt && service.BindChannelAffinityProvisional(c, channel.Id) {
+			// A simultaneous sibling won after distributor preselection.
+			// Reuse the full permission, model and health checks before switching.
+			if winner, group, ok := resolveRelayAffinity(c, info, retryParam); ok && !service.VMCapacityEnabled(winner) {
+				if setupErr := middleware.SetupContextForSelectedChannel(c, winner, info.OriginModelName); setupErr == nil {
+					if err := commitRelayAffinity(c, info, relayAffinityGroup(c, info, retryParam), group, winner.Id); err != nil {
+						return nil, nil, err, false
+					}
+					channel = winner
+				}
+			}
+		}
 		if apiErr == nil && service.VMCapacityEnabled(channel) {
 			return nil, nil, buildChannelCapacityError(c, 503, "VM capacity requires channel concurrency control", time.Second), true
 		}
@@ -83,9 +98,10 @@ func selectChannelWithConcurrency(
 	deadline := capacityDeadline(c, nil, waitTimeout)
 
 	// ---- 阶段1：亲和粘性优先（保上游 prompt cache 命中）----
-	// 仅在首轮（未发生真实上游失败）尝试。重试轮意味着亲和渠道可能真的故障了，
+	// 仅在首轮（未发生真实上游失败且未指定固定渠道）尝试。重试轮意味着亲和渠道可能真的故障了，
 	// 不该再死粘它，直接进入阶段2 的正常负载均衡以保障请求成功。
-	if setting.AffinityStickyEnabled && retryParam.GetRetry() == 0 {
+	checkFirstTurn := firstAttempt && setting.AffinityStickyEnabled
+	if checkFirstTurn {
 		ch, release, outcome := tryStickToAffinityChannel(c, info, retryParam, setting, deadline)
 		switch outcome {
 		case affinityStickAcquired:
@@ -131,6 +147,20 @@ func selectChannelWithConcurrency(
 			// 快照只负责排序，最终由原子准入裁决，防止读取后容量变化导致超发。
 			candidates = rankRelayChannels(c, candidates, info.OriginModelName, retryParam.LongMessageLoadModel())
 			for _, channel := range candidates {
+				// Compete before admission so following a concurrent winner
+				// does not charge an unused RPM slot. Recheck at most once.
+				if checkFirstTurn {
+					checkFirstTurn = false
+					if service.BindChannelAffinityProvisional(c, channel.Id) {
+						ch, release, outcome := tryStickToAffinityChannel(c, info, retryParam, setting, deadline)
+						switch outcome {
+						case affinityStickAcquired:
+							return ch, release, nil, false
+						case affinityStickClientGone:
+							return nil, nil, buildClientCanceledError(), true
+						}
+					}
+				}
 				if service.VMCapacityEnabled(channel) {
 					deadline = capacityDeadline(c, channel, waitTimeout)
 				}
@@ -143,6 +173,7 @@ func selectChannelWithConcurrency(
 					}
 				}
 				if !admission.Acquired {
+					service.ReleaseProvisionalChannelAffinity(c, channel.Id)
 					if admission.Reason == middleware.ChannelAdmissionBackendUnavailable {
 						return nil, nil, buildChannelCapacityError(c, http.StatusServiceUnavailable, "channel capacity backend unavailable", admission.RetryAfter), true
 					}
@@ -157,6 +188,7 @@ func selectChannelWithConcurrency(
 				setupErr := middleware.SetupContextForSelectedChannel(c, channel, info.OriginModelName)
 				if setupErr != nil {
 					release()
+					service.ReleaseProvisionalChannelAffinity(c, channel.Id)
 					if !service.ShouldFallbackAfterSetupError(setupErr) {
 						return nil, nil, setupErr, false
 					}
@@ -465,6 +497,35 @@ const (
 	affinityStickDegrade                                // 亲和渠道不可用/等待超时/队列满 → 降级到正常负载均衡
 )
 
+// Use the original group, even after HandleGroupRatio resolves a billing group.
+func relayAffinityGroup(c *gin.Context, info *relaycommon.RelayInfo, param *service.RetryParam) string {
+	if group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup); group != "" {
+		return group
+	}
+	if param.TokenGroup != "" {
+		return param.TokenGroup
+	}
+	return info.UsingGroup
+}
+
+func resolveRelayAffinity(c *gin.Context, info *relaycommon.RelayInfo, param *service.RetryParam) (*model.Channel, string, bool) {
+	return middleware.ResolveAffinityChannelForRelay(c, info.OriginModelName, relayAffinityGroup(c, info, param), param.ExcludeChannels)
+}
+
+// Record the billed group without moving the retry cursor past higher priority groups.
+func commitRelayAffinity(c *gin.Context, info *relaycommon.RelayInfo, usingGroup, group string, channelID int) *types.NewAPIError {
+	if group != "" && (usingGroup == "auto" || service.UsesPreferredGroupFallback(c, usingGroup)) {
+		common.SetContextKey(c, constant.ContextKeyAutoGroup, group)
+		ratio, err := helper.HandleGroupRatio(c, info)
+		if err != nil {
+			return types.NewError(err, types.ErrorCodeEnterpriseBillingGroupUnavailable, types.ErrOptionWithSkipRetry())
+		}
+		info.PriceData.GroupRatioInfo = ratio
+	}
+	service.MarkChannelAffinityUsed(c, group, channelID)
+	return nil
+}
+
 // tryStickToAffinityChannel 尽力把请求粘在其亲和绑定渠道上，以命中上游 prompt cache。
 //
 // 缓存与体验的平衡点：
@@ -482,11 +543,8 @@ func tryStickToAffinityChannel(
 	setting *operation_setting.ChannelConcurrencySetting,
 	overallDeadline time.Time,
 ) (*model.Channel, func(), affinityStickOutcome) {
-	// 复用 distributor 的完整亲和校验（可用性/熔断、token 与客户端权限、codex 兼容、
-	// 分组内模型启用、auto 分组展开），避免自行实现校验遗漏把请求粘到无权/未启用的渠道。
-	affinityCh, selectGroup, ok := middleware.ResolveAffinityChannelForRelay(
-		c, info.OriginModelName, info.UsingGroup, retryParam.ExcludeChannels,
-	)
+	affinityGroup := relayAffinityGroup(c, info, retryParam)
+	affinityCh, selectGroup, ok := resolveRelayAffinity(c, info, retryParam)
 	if !ok {
 		// 无亲和绑定，或绑定渠道不可用/无权限 → 交由阶段2 正常负载均衡（新会话会自然建立绑定）。
 		return nil, nil, affinityStickSkip
@@ -519,12 +577,13 @@ func tryStickToAffinityChannel(
 
 	for {
 		if service.VMCapacityEnabled(affinityCh) {
-			current, _, eligible := middleware.ResolveAffinityChannelForRelay(c, info.OriginModelName, info.UsingGroup, retryParam.ExcludeChannels)
+			current, _, eligible := middleware.ResolveAffinityChannelForRelay(c, info.OriginModelName, affinityGroup, retryParam.ExcludeChannels)
 			if !eligible || current.Id != affinityCh.Id {
 				return nil, nil, affinityStickDegrade
 			}
 			affinityCh = current
-		} else if inWaitQueue && service.RouteHealthAvoids(c, info.OriginModelName, affinityCh.Id) {
+		} else if inWaitQueue && service.RouteHealthAvoidsAffinity(c, affinityGroup, info.OriginModelName, affinityCh.Id, retryParam.AllowedChannels, retryParam.ExcludeChannels) {
+			service.RecordChannelAffinityDiagnostic(c, service.AffinityDiagRouteHealthUnhealthy, affinityCh.Id)
 			return nil, nil, affinityStickDegrade
 		}
 		admission := acquireRelayChannelCapacity(c, affinityCh, info.OriginModelName)
@@ -533,26 +592,28 @@ func tryStickToAffinityChannel(
 			// 阶段1 绕过了 getChannel，需自己把亲和渠道写入 context 供后续转发链路使用。
 			if setupErr := middleware.SetupContextForSelectedChannel(c, affinityCh, info.OriginModelName); setupErr != nil {
 				release()
+				service.RecordChannelAffinityDiagnostic(c, service.AffinityDiagChannelUnavailable, affinityCh.Id)
 				return nil, nil, affinityStickDegrade
 			}
-			// 与 distributor 路径对齐：标记亲和已用（供 SkipRetryOnFailure 规则与 admin 日志/统计生效），
-			// 用 tryAffinityChannel 返回的生效分组，避免 auto 分组下的 group 维度错乱。
-			if service.HasTokenRoutingConfig(c) {
-				service.CommitChannelCandidateSelection(retryParam, selectGroup)
-				groupRatio, priceErr := helper.HandleGroupRatio(c, info)
-				if priceErr != nil {
-					release()
-					return nil, nil, affinityStickDegrade
-				}
-				info.PriceData.GroupRatioInfo = groupRatio
+			if err := commitRelayAffinity(c, info, affinityGroup, selectGroup, affinityCh.Id); err != nil {
+				release()
+				return nil, nil, affinityStickDegrade
 			}
-			service.MarkChannelAffinityUsed(c, selectGroup, affinityCh.Id)
 			if inWaitQueue {
 				middleware.RecordChannelWaitAcquired()
 			}
 			return affinityCh, release, affinityStickAcquired
 		}
 		if admission.Reason == middleware.ChannelAdmissionBackendUnavailable {
+			service.RecordChannelAffinityDiagnostic(c, service.AffinityDiagCapacityDegraded, affinityCh.Id)
+			return nil, nil, affinityStickDegrade
+		}
+
+		remaining := time.Until(affinityDeadline)
+		if remaining <= 0 || (admission.Reason == middleware.ChannelAdmissionRpmLimited && admission.RetryAfter > remaining) {
+			// 等待亲和渠道超时，或 RPM 窗口恢复时间已超过亲和等待预算 → 快速降级换渠道。
+			middleware.RecordChannelWaitTimeout()
+			service.RecordChannelAffinityDiagnostic(c, service.AffinityDiagCapacityDegraded, affinityCh.Id)
 			return nil, nil, affinityStickDegrade
 		}
 
@@ -561,6 +622,7 @@ func tryStickToAffinityChannel(
 			if !middleware.EnterChannelWaitQueue(maxQueueLen) {
 				// 等待队列已满 → 降级换渠道，保障体验（不无界堆积）。
 				middleware.RecordChannelQueueReject()
+				service.RecordChannelAffinityDiagnostic(c, service.AffinityDiagCapacityDegraded, affinityCh.Id)
 				return nil, nil, affinityStickDegrade
 			}
 			inWaitQueue = true
@@ -568,13 +630,10 @@ func tryStickToAffinityChannel(
 			middleware.RecordChannelWaitEnter()
 		}
 
-		remaining := time.Until(affinityDeadline)
-		if remaining <= 0 {
-			// 等待亲和渠道超时 → 降级换渠道（用有界延迟换缓存，超时则让位给可用性）。
-			middleware.RecordChannelWaitTimeout()
-			return nil, nil, affinityStickDegrade
-		}
 		wait := pollInterval
+		if admission.Reason == middleware.ChannelAdmissionRpmLimited && admission.RetryAfter > 0 {
+			wait = admission.RetryAfter
+		}
 		if wait > remaining {
 			wait = remaining
 		}
@@ -584,6 +643,7 @@ func tryStickToAffinityChannel(
 			timer.Stop()
 			if relaycommon.RetryBudgetExceeded(c) {
 				middleware.RecordChannelWaitTimeout()
+				service.RecordChannelAffinityDiagnostic(c, service.AffinityDiagCapacityDegraded, affinityCh.Id)
 				return nil, nil, affinityStickDegrade
 			}
 			middleware.RecordChannelWaitCancel()

@@ -143,95 +143,96 @@ func (channel *Channel) GetNextEnabledKey() (string, int, *types.NewAPIError) {
 }
 
 func (channel *Channel) GetNextEnabledKeyForRequest(tokenId int, modelName string) (string, int, *types.NewAPIError) {
-	// 单 key 直接返回。
+	return channel.GetNextEnabledKeyForSession(tokenId, modelName, ChannelKeyAffinity{})
+}
+
+// Slots are one-based. A zero value means this request has no preference or exclusion.
+type ChannelKeyAffinity struct {
+	Scope        string
+	TTLSeconds   int
+	ResponseSlot int
+	FailedSlot   int
+}
+
+func (channel *Channel) GetNextEnabledKeyForSession(tokenId int, modelName string, affinity ChannelKeyAffinity) (string, int, *types.NewAPIError) {
 	if !channel.ChannelInfo.IsMultiKey {
 		return channel.Key, 0, nil
 	}
-
-	// 读取全部 key。
 	keys := channel.GetKeys()
 	if len(keys) == 0 {
-		// 没有可用 key。
 		return "", 0, types.NewError(errors.New("no keys available"), types.ErrorCodeChannelNoAvailableKey)
 	}
 
 	lock := GetChannelPollingLock(channel.Id)
-	lock.Lock()
-	defer lock.Unlock()
-
-	statusList := channel.ChannelInfo.MultiKeyStatusList
-	// 读取 key 状态，缺省视为启用。
-	getStatus := func(idx int) int {
-		if statusList == nil {
-			return common.ChannelStatusEnabled
+	// Protect status maps with the same lock used by channel updates.
+	usable := func(idx int) bool {
+		if idx < 0 || idx >= len(keys) || idx+1 == affinity.FailedSlot {
+			return false
 		}
-		if status, ok := statusList[idx]; ok {
-			return status
+		status, exists := channel.ChannelInfo.MultiKeyStatusList[idx]
+		return (!exists || status == common.ChannelStatusEnabled) &&
+			!channel.HasPendingDisableKey(idx) && !IsMultiKeyInCooldown(channel.Id, idx)
+	}
+	sticky := newMultiKeySelection(channel.Id, tokenId, modelName, affinity)
+	selectIndex := func() (int, *types.NewAPIError) {
+		lock.Lock()
+		defer lock.Unlock()
+		if index := affinity.ResponseSlot - 1; usable(index) {
+			return index, nil
 		}
-		return common.ChannelStatusEnabled
-	}
-
-	// 只收集当前可用的 key（启用且不在冷却）。
-	enabledIdx := make([]int, 0, len(keys))
-	for i := range keys {
-		if getStatus(i) == common.ChannelStatusEnabled && !IsMultiKeyInCooldown(channel.Id, i) && !channel.HasPendingDisableKey(i) {
-			enabledIdx = append(enabledIdx, i)
+		if sticky.found && usable(sticky.index) {
+			return sticky.index, nil
 		}
-	}
-	if len(enabledIdx) == 0 {
-		return "", 0, types.NewError(errors.New("no enabled keys"), types.ErrorCodeChannelNoAvailableKey)
-	}
 
-	// 命中粘性 key 时优先使用。
-	if common.QuotaStabilityEnabled && tokenId > 0 && common.MultiKeyStickySeconds > 0 {
-		if stickyIdx, ok := GetMultiKeyStickyIndex(tokenId, channel.Id, modelName); ok {
-			if stickyIdx >= 0 && stickyIdx < len(keys) && getStatus(stickyIdx) == common.ChannelStatusEnabled && !IsMultiKeyInCooldown(channel.Id, stickyIdx) && !channel.HasPendingDisableKey(stickyIdx) {
-				return keys[stickyIdx], stickyIdx, nil
+		enabled := make([]int, 0, len(keys))
+		for i := range keys {
+			if usable(i) {
+				enabled = append(enabled, i)
 			}
 		}
-	}
-
-	selectedIdx := enabledIdx[0]
-	switch channel.ChannelInfo.MultiKeyMode {
-	case constant.MultiKeyModeRandom:
-		// 随机选择一个可用 key。
-		selectedIdx = enabledIdx[rand.Intn(len(enabledIdx))]
-	case constant.MultiKeyModePolling:
-		channelInfo, err := CacheGetChannelInfo(channel.Id)
-		if err != nil {
-			return "", 0, types.NewError(err, types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
+		if len(enabled) == 0 {
+			return 0, types.NewError(errors.New("no enabled keys"), types.ErrorCodeChannelNoAvailableKey)
 		}
-		defer func() {
-			if common.DebugEnabled {
-				println(fmt.Sprintf("channel %d polling index: %d", channel.Id, channel.ChannelInfo.MultiKeyPollingIndex))
+		switch channel.ChannelInfo.MultiKeyMode {
+		case constant.MultiKeyModeRandom:
+			return enabled[rand.Intn(len(enabled))], nil
+		case constant.MultiKeyModePolling:
+			channelInfo, err := CacheGetChannelInfo(channel.Id)
+			if err != nil {
+				return 0, types.NewError(err, types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 			}
+			selected := enabled[0]
+			for _, idx := range enabled {
+				if idx >= channelInfo.MultiKeyPollingIndex {
+					selected = idx
+					break
+				}
+			}
+			channel.ChannelInfo.MultiKeyPollingIndex = (selected + 1) % len(keys)
 			if !common.MemoryCacheEnabled {
 				_ = channel.SaveChannelInfo()
-			} else {
-				// CacheUpdateChannel(channel)
 			}
-		}()
-		start := channelInfo.MultiKeyPollingIndex
-		if start < 0 || start >= len(keys) {
-			start = 0
+			return selected, nil
+		default:
+			return enabled[0], nil
 		}
-		for i := 0; i < len(keys); i++ {
-			idx := (start + i) % len(keys)
-			if getStatus(idx) == common.ChannelStatusEnabled && !IsMultiKeyInCooldown(channel.Id, idx) && !channel.HasPendingDisableKey(idx) {
-				channel.ChannelInfo.MultiKeyPollingIndex = (idx + 1) % len(keys)
-				selectedIdx = idx
-				break
+	}
+	selected, err := selectIndex()
+	if err != nil {
+		return "", 0, err
+	}
+	// Do not overwrite or resurrect a key concurrently replaced by another
+	// worker. Validate the winner against this request's exclusions as well.
+	if affinity.ResponseSlot != selected+1 {
+		if winner := sticky.commit(selected); winner != selected {
+			lock.Lock()
+			if usable(winner) {
+				selected = winner
 			}
+			lock.Unlock()
 		}
-	default:
-		selectedIdx = enabledIdx[0]
 	}
-
-	// 更新粘性 key。
-	if common.QuotaStabilityEnabled && tokenId > 0 && common.MultiKeyStickySeconds > 0 {
-		_ = SetMultiKeyStickyIndex(tokenId, channel.Id, modelName, selectedIdx, common.MultiKeyStickySeconds)
-	}
-	return keys[selectedIdx], selectedIdx, nil
+	return keys[selected], selected, nil
 }
 
 func (channel *Channel) SaveChannelInfo() error {

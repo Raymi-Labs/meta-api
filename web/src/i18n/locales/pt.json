@@ -8168,6 +8168,25 @@
     "重启工具，验证连接": "Reinicie e teste a conexão",
     "在刚配置的工具中新建对话，发送下面的问题。若没有收到回答，检查模型和分组是否可用。": "Abra uma conversa na ferramenta configurada e envie a pergunta abaixo. Se não houver resposta, verifique a disponibilidade do modelo e do grupo.",
     "请用一句话解释 Git 分支的作用。": "Explique em uma frase para que serve uma branch do Git.",
-    "详细使用说明": "Guia detalhado"
+    "详细使用说明": "Guia detalhado",
+    "自动会话回退": "Fallback automático de sessão",
+    "规则未匹配或显式会话键缺失时，自动按常见会话请求头、Responses 会话链及首轮消息前缀指纹建立会话级亲和。": "Quando nenhuma regra corresponde ou falta uma chave explícita, deriva automaticamente a afinidade por cabeçalhos de sessão, cadeias Responses ou impressão digital do prefixo inicial.",
+    "内置会话缓存": "Caches de sessão integrados",
+    "context_int/context_string 从请求上下文读取；gjson 从 JSON body 读取；header 从请求头读取；prompt_prefix 自动计算首轮会话前缀指纹。": "context_int/context_string lê do contexto; gjson do corpo JSON; header dos cabeçalhos HTTP; prompt_prefix calcula automaticamente a impressão digital do prefixo inicial.",
+    "自动计算首轮会话前缀指纹": "Impressão digital automática do prefixo inicial",
+    "亲和未命中原因": "Motivo da falha de afinidade",
+    "未匹配亲和规则": "Nenhuma regra de afinidade correspondeu",
+    "未提取到会话标识": "Nenhum identificador de sessão extraído",
+    "首次会话未命中缓存": "Primeiro turno (sem cache)",
+    "原亲和渠道已在排除列表": "Canal vinculado está excluído",
+    "原亲和渠道已停用或不存在": "Canal vinculado desativado ou inexistente",
+    "原亲和渠道无权使用": "Canal vinculado não permitido",
+    "原亲和渠道处于冷却或临时不可用": "Canal vinculado em resfriamento ou temporariamente indisponível",
+    "原亲和渠道未启用当前模型": "Canal vinculado não habilita este modelo",
+    "原亲和渠道当前模型熔断": "Disjuntor do modelo aberto no canal vinculado",
+    "原亲和渠道健康度异常已避让": "Canal vinculado evitado por saúde da rota",
+    "原亲和渠道不满足本次请求能力或档位": "Canal vinculado incompatível com capacidade ou nível solicitado",
+    "原亲和渠道满载已降级换渠": "Canal vinculado lotado; redirecionado para outro canal",
+    "准入前已改选其他渠道": "Substituído antes da tentativa upstream"
   }
 }

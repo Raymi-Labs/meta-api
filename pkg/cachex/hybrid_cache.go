@@ -131,6 +131,72 @@ func (c *HybridCache[V]) SetWithTTL(key string, v V, ttl time.Duration) error {
 	return nil
 }
 
+// SetNXWithTTL stores v only when key does not currently exist.
+// Returns true when this call installed the binding.
+func (c *HybridCache[V]) SetNXWithTTL(key string, v V, ttl time.Duration) (bool, error) {
+	full := c.ns.FullKey(key)
+	if full == "" {
+		return false, nil
+	}
+
+	if c.redisOn() {
+		raw, err := c.redisCodec.Encode(v)
+		if err != nil {
+			return false, err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
+		defer cancel()
+		return c.redis.SetNX(ctx, full, raw, ttl).Result()
+	}
+
+	c.memWrite.Lock()
+	defer c.memWrite.Unlock()
+	cache := c.memCache()
+	if _, found, err := cache.Get(full); err != nil || found {
+		return false, err
+	}
+	cache.SetWithTTL(full, v, ttl)
+	return true, nil
+}
+
+var setIfAbsentOrEqual = redis.NewScript(`
+local current = redis.call('GET', KEYS[1])
+if current and current ~= ARGV[1] then return 0 end
+redis.call('PSETEX', KEYS[1], ARGV[3], ARGV[2])
+return 1`)
+
+// SetIfAbsentOrEqualWithTTL refreshes or replaces the value the caller read.
+// An expired entry may be recreated, but a different live entry always wins.
+func SetIfAbsentOrEqualWithTTL[V comparable](c *HybridCache[V], key string, expected, next V, ttl time.Duration) (bool, error) {
+	full := c.ns.FullKey(key)
+	if full == "" || ttl <= 0 {
+		return false, nil
+	}
+	if c.redisOn() {
+		oldRaw, err := c.redisCodec.Encode(expected)
+		if err != nil {
+			return false, err
+		}
+		newRaw, err := c.redisCodec.Encode(next)
+		if err != nil {
+			return false, err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
+		defer cancel()
+		n, err := setIfAbsentOrEqual.Run(ctx, c.redis, []string{full}, oldRaw, newRaw, max(1, ttl.Milliseconds())).Int64()
+		return n == 1, err
+	}
+	c.memWrite.Lock()
+	defer c.memWrite.Unlock()
+	cache := c.memCache()
+	current, found, err := cache.Get(full)
+	if err != nil || (found && current != expected) {
+		return false, err
+	}
+	cache.SetWithTTL(full, next, ttl)
+	return true, nil
+}
+
 var deleteMatchingValue = redis.NewScript(`if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end`)
 
 // DeleteIfEqual removes one binding only while its value still matches the

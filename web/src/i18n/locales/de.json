@@ -8168,6 +8168,25 @@
     "重启工具，验证连接": "Tool neu starten und Verbindung testen",
     "在刚配置的工具中新建对话，发送下面的问题。若没有收到回答，检查模型和分组是否可用。": "Öffne im eingerichteten Tool einen neuen Chat und sende die folgende Frage. Bleibt die Antwort aus, prüfe Modell und Gruppe auf Verfügbarkeit.",
     "请用一句话解释 Git 分支的作用。": "Erkläre den Zweck eines Git-Branches in einem Satz.",
-    "详细使用说明": "Ausführliche Anleitung"
+    "详细使用说明": "Ausführliche Anleitung",
+    "自动会话回退": "Automatischer Sitzungs-Fallback",
+    "规则未匹配或显式会话键缺失时，自动按常见会话请求头、Responses 会话链及首轮消息前缀指纹建立会话级亲和。": "Wenn keine Regel greift oder kein expliziter Sitzungsschlüssel vorliegt, wird die Affinität automatisch über gängige Sitzungs-Header, Responses-Ketten oder den Präfix-Fingerabdruck der ersten Nachricht ermittelt.",
+    "内置会话缓存": "Integrierte Sitzungscaches",
+    "context_int/context_string 从请求上下文读取；gjson 从 JSON body 读取；header 从请求头读取；prompt_prefix 自动计算首轮会话前缀指纹。": "context_int/context_string liest aus dem Kontext; gjson aus dem JSON-Body; header aus HTTP-Headern; prompt_prefix berechnet automatisch den Präfix-Fingerabdruck.",
+    "自动计算首轮会话前缀指纹": "Automatischer Präfix-Fingerabdruck der ersten Nachricht",
+    "亲和未命中原因": "Grund für Affinitäts-Miss",
+    "未匹配亲和规则": "Keine Affinitätsregel passend",
+    "未提取到会话标识": "Keine Sitzungskennung extrahiert",
+    "首次会话未命中缓存": "Erster Aufruf (Cache-Miss)",
+    "原亲和渠道已在排除列表": "Gebundener Kanal ausgeschlossen",
+    "原亲和渠道已停用或不存在": "Gebundener Kanal deaktiviert oder fehlt",
+    "原亲和渠道无权使用": "Gebundener Kanal nicht zulässig",
+    "原亲和渠道处于冷却或临时不可用": "Gebundener Kanal in Abklingzeit oder vorübergehend nicht verfügbar",
+    "原亲和渠道未启用当前模型": "Modell auf gebundenem Kanal nicht aktiviert",
+    "原亲和渠道当前模型熔断": "Modell-Circuit-Breaker auf gebundenem Kanal offen",
+    "原亲和渠道健康度异常已避让": "Gebundener Kanal wegen Routengesundheit gemieden",
+    "原亲和渠道不满足本次请求能力或档位": "Gebundener Kanal erfüllt angeforderte Fähigkeit oder Stufe nicht",
+    "原亲和渠道满载已降级换渠": "Gebundener Kanal ausgelastet; auf anderen Kanal ausgewichen",
+    "准入前已改选其他渠道": "Vor Upstream-Aufruf durch anderen Kanal ersetzt"
   }
 }

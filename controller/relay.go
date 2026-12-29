@@ -365,6 +365,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		// it for selection/retry gaps; business output still forbids replay.
 		startRequestKeepAlive()
 		channel, releaseSlot, channelErr, overloadControl := selectChannelWithConcurrency(c, relayInfo, retryParam)
+		if channelErr != nil && len(c.GetStringSlice("use_channel")) == 0 {
+			service.ReconcilePreselectedAffinity(c, 0)
+		}
 		if retryBudgetStarted && relaycommon.RetryBudgetExceeded(c) {
 			if releaseSlot != nil {
 				releaseSlot()
@@ -405,6 +408,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				service.ReconcilePreselectedAffinity(c, channel.Id)
 			}
 			addUsedChannel(c, channel.Id)
+			relayInfo.ResponsesResponseID = ""
+			service.BindChannelAffinityProvisional(c, channel.Id)
 			bodyStorage, bodyErr := common.GetBodyStorage(c)
 			if bodyErr != nil {
 				// Ensure consistent 413 for oversized bodies even when error occurs later (e.g., retry path)
@@ -462,6 +467,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		newAPIError = service.NormalizeClientCancellation(c, newAPIError)
 		downstreamWrite := helper.IsDownstreamWriteError(newAPIError) || (healthWriter != nil && healthWriter.failed.Load())
 		capacityRejected := newAPIError != nil && service.IsVMChannelCapacityError(channel, newAPIError)
+		if newAPIError != nil {
+			service.ReleaseProvisionalChannelAffinity(c, channel.Id)
+		}
 		if !downstreamWrite && !capacityRejected && c.Request.Context().Err() == nil && service.ShouldReleaseChannelAffinityOnFailure(relayInfo, newAPIError) {
 			service.ReleaseChannelAffinityOnFailure(c, channel.Id)
 		}
@@ -485,6 +493,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 
 		if newAPIError == nil {
+			if relayInfo.ResponsesResponseID != "" {
+				service.SetChannelAffinityResponsesResponseID(c, relayInfo.ResponsesResponseID)
+			}
 			service.ClearUserScopedCircuit(c, channel)
 			// 调用成功：异步清掉该 Key 的连续失败计数与整池耗尽通知标记，
 			// 避免历史失败抬高健康 Key 下次冷却的起点。
@@ -656,6 +667,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			!retryParam.SameChannelFailoverDone
 
 		if allowSameChannelFailover {
+			middleware.ExcludeFailedChannelKey(c, channel.Id)
 			retryParam.SameChannelFailoverDone = true
 			retryParam.ResetRetryNextTry()
 			logger.LogInfo(c, fmt.Sprintf("同渠道多 Key 快速切换重试：channel=%d", channel.Id))

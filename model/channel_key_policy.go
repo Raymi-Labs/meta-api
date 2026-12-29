@@ -3,18 +3,22 @@ package model
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/cachex"
+	"github.com/samber/hot"
 )
 
 const (
-	multiKeyCooldownKeyPrefix  = "mk:cooldown"
-	multiKeyCooldownFailPrefix = "mk:cooldown:fails"
-	multiKeyPoolNotifiedPrefix = "mk:pool_exhausted_notified"
-	multiKeyStickyKeyPrefix    = "mk:sticky"
+	multiKeyCooldownKeyPrefix     = "mk:cooldown"
+	multiKeyCooldownFailPrefix    = "mk:cooldown:fails"
+	multiKeyPoolNotifiedPrefix    = "mk:pool_exhausted_notified"
+	multiKeyStickyKeyPrefix       = "mk:sticky"
+	multiKeySessionStickyCapacity = 100_000
+	multiKeySessionStickyDefault  = 3600
 
 	// multiKeyCooldownMaxSeconds 指数退避冷却的封顶时长（2 小时）。
 	// 连续额度失败：60s → 120s → … → 7200s，避免余额耗尽的死 Key 每分钟
@@ -188,23 +192,95 @@ func ClearAllMultiKeyCooldown(channelId int, keyCount int) error {
 	return nil
 }
 
+var (
+	multiKeySessionStickyOnce  sync.Once
+	multiKeySessionStickyCache *cachex.HybridCache[int]
+)
+
+func getMultiKeySessionStickyCache() *cachex.HybridCache[int] {
+	multiKeySessionStickyOnce.Do(func() {
+		multiKeySessionStickyCache = cachex.NewHybridCache[int](cachex.HybridCacheConfig[int]{
+			Namespace: cachex.Namespace(multiKeyStickyKeyPrefix),
+			Redis:     common.RDB,
+			RedisEnabled: func() bool {
+				return common.RedisEnabled && common.RDB != nil
+			},
+			RedisCodec: cachex.IntCodec{},
+			Memory: func() *hot.HotCache[string, int] {
+				return hot.NewHotCache[string, int](hot.LRU, multiKeySessionStickyCapacity).
+					WithTTL(multiKeySessionStickyDefault * time.Second).
+					WithJanitor().
+					Build()
+			},
+		})
+	})
+	return multiKeySessionStickyCache
+}
+
+func buildMultiKeySessionStickyKey(channelId int, scope string) string {
+	scope = strings.TrimSpace(scope)
+	if channelId <= 0 || scope == "" {
+		return ""
+	}
+	return fmt.Sprintf("session:%d:%s", channelId, common.GenerateHMAC(scope))
+}
+
+type multiKeySelection struct {
+	key   string
+	ttl   time.Duration
+	index int
+	found bool
+}
+
+func newMultiKeySelection(channelID, tokenID int, modelName string, affinity ChannelKeyAffinity) multiKeySelection {
+	var s multiKeySelection
+	switch {
+	case affinity.Scope != "":
+		s.key = buildMultiKeySessionStickyKey(channelID, affinity.Scope)
+		s.ttl = time.Duration(affinity.TTLSeconds) * time.Second
+		if s.ttl <= 0 {
+			s.ttl = multiKeySessionStickyDefault * time.Second
+		}
+	case common.QuotaStabilityEnabled && tokenID > 0 && channelID > 0 && common.MultiKeyStickySeconds > 0:
+		s.key = buildMultiKeyStickyKey(tokenID, channelID, modelName)
+		s.ttl = time.Duration(common.MultiKeyStickySeconds) * time.Second
+	default:
+		return s
+	}
+	s.index, s.found, _ = getMultiKeySessionStickyCache().Get(s.key)
+	return s
+}
+
+func (s multiKeySelection) commit(selected int) int {
+	if s.key == "" {
+		return selected
+	}
+	cache := getMultiKeySessionStickyCache()
+	var saved bool
+	var err error
+	if s.found {
+		saved, err = cachex.SetIfAbsentOrEqualWithTTL(cache, s.key, s.index, selected, s.ttl)
+	} else {
+		saved, err = cache.SetNXWithTTL(s.key, selected, s.ttl)
+	}
+	if !saved && err == nil {
+		if winner, ok, err := cache.Get(s.key); err == nil && ok {
+			return winner
+		}
+	}
+	return selected
+}
+
 func GetMultiKeyStickyIndex(tokenId int, channelId int, modelName string) (int, bool) {
-	if !common.RedisEnabled || tokenId <= 0 || channelId <= 0 {
+	if tokenId <= 0 || channelId <= 0 {
 		return 0, false
 	}
-	val, err := common.RedisGet(buildMultiKeyStickyKey(tokenId, channelId, modelName))
-	if err != nil {
-		return 0, false
-	}
-	idx, convErr := strconv.Atoi(strings.TrimSpace(val))
-	if convErr != nil || idx < 0 {
-		return 0, false
-	}
-	return idx, true
+	idx, found, err := getMultiKeySessionStickyCache().Get(buildMultiKeyStickyKey(tokenId, channelId, modelName))
+	return idx, err == nil && found && idx >= 0
 }
 
 func SetMultiKeyStickyIndex(tokenId int, channelId int, modelName string, keyIndex int, seconds int) error {
-	if !common.RedisEnabled || tokenId <= 0 || channelId <= 0 || keyIndex < 0 {
+	if tokenId <= 0 || channelId <= 0 || keyIndex < 0 {
 		return nil
 	}
 	if seconds <= 0 {
@@ -213,9 +289,5 @@ func SetMultiKeyStickyIndex(tokenId int, channelId int, modelName string, keyInd
 	if seconds <= 0 {
 		return nil
 	}
-	return common.RedisSet(
-		buildMultiKeyStickyKey(tokenId, channelId, modelName),
-		strconv.Itoa(keyIndex),
-		time.Duration(seconds)*time.Second,
-	)
+	return getMultiKeySessionStickyCache().SetWithTTL(buildMultiKeyStickyKey(tokenId, channelId, modelName), keyIndex, time.Duration(seconds)*time.Second)
 }

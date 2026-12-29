@@ -356,3 +356,136 @@ func TestAffinityStaleAuxModelHealthDoesNotOverwritePrimary(t *testing.T) {
 	require.True(t, found)
 	require.Equal(t, 90101, prefID)
 }
+
+func TestAffinityAllChannelsUnhealthyPreservesStickySession(t *testing.T) {
+	_ = setupAffinityIsolationPool(t)
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"route_routing_setting.health_routing_enabled": "true",
+		"route_routing_setting.probe_percent":          "0",
+	}))
+	// Both opus channels (#90101 and #90102) are failing during a provider-wide wobble.
+	restore := routeinsight.SetHealthForTesting(
+		routeinsight.HealthEntry{ChannelID: 90101, Model: "claude-opus-5-5", Health: routeinsight.RouteHealth{Status: routeinsight.StatusUnhealthy, Reason: "low_success_rate"}},
+		routeinsight.HealthEntry{ChannelID: 90102, Model: "claude-opus-5-5", Health: routeinsight.RouteHealth{Status: routeinsight.StatusUnhealthy, Reason: "low_success_rate"}},
+	)
+	t.Cleanup(restore)
+
+	cSeed := newAffinityRequestContext("sess-all-unhealthy", "claude-opus-5-5")
+	_, _ = service.GetPreferredChannelByAffinity(cSeed, "claude-opus-5-5", "enterprise")
+	cSeed.Set("channel_id", 90101)
+	service.RecordChannelAffinity(cSeed, 90101)
+
+	// With no healthier alternative, sticky session must stay on #90101 rather than bouncing randomly.
+	for i := 0; i < 6; i++ {
+		c := newAffinityRequestContext("sess-all-unhealthy", "claude-opus-5-5")
+		ch, _, selectErr := selectChannelForRequest(c, "claude-opus-5-5", "enterprise", "", nil)
+		require.Nil(t, selectErr)
+		require.Equal(t, 90101, ch.Id)
+	}
+
+	// Once #90102 becomes healthy (or slow_ttft only), affinity evicts #90101 cleanly.
+	restore()
+	restore = routeinsight.SetHealthForTesting(
+		routeinsight.HealthEntry{ChannelID: 90101, Model: "claude-opus-5-5", Health: routeinsight.RouteHealth{Status: routeinsight.StatusUnhealthy, Reason: "low_success_rate"}},
+		routeinsight.HealthEntry{ChannelID: 90102, Model: "claude-opus-5-5", Health: routeinsight.RouteHealth{Status: routeinsight.StatusUnhealthy, Reason: routeinsight.ReasonSlowTTFT}},
+	)
+	t.Cleanup(restore)
+	cEvict := newAffinityRequestContext("sess-all-unhealthy", "claude-opus-5-5")
+	ch, _, selectErr := selectChannelForRequest(cEvict, "claude-opus-5-5", "enterprise", "", nil)
+	require.Nil(t, selectErr)
+	require.Equal(t, 90102, ch.Id)
+	admin := map[string]interface{}{}
+	service.AppendChannelAffinityAdminInfo(cEvict, admin)
+	require.NotContains(t, admin, "channel_affinity")
+	miss, ok := admin["channel_affinity_miss"].(map[string]interface{})
+	require.True(t, ok)
+	require.Equal(t, service.AffinityDiagRouteHealthUnhealthy, miss["reason"])
+	require.Equal(t, 90101, miss["bound_channel_id"])
+}
+
+func TestAffinityMultiKeySessionStickinessAndIsolation(t *testing.T) {
+	db := setupAffinityIsolationPool(t)
+	p3 := int64(3)
+	multiCh := model.Channel{
+		Id:       90199,
+		Name:     "multi-key-claude",
+		Type:     constant.ChannelTypeAnthropic,
+		Status:   common.ChannelStatusEnabled,
+		Key:      "key-a\nkey-b\nkey-c",
+		Group:    "enterprise",
+		Models:   "claude-multi-test",
+		Priority: &p3,
+		ChannelInfo: model.ChannelInfo{
+			IsMultiKey:   true,
+			MultiKeySize: 3,
+			MultiKeyMode: constant.MultiKeyModePolling,
+		},
+	}
+	require.NoError(t, db.Create(&multiCh).Error)
+	require.NoError(t, db.Create(&model.Ability{
+		Group:     "enterprise",
+		Model:     "claude-multi-test",
+		ChannelId: 90199,
+		Enabled:   true,
+		Priority:  &p3,
+		Weight:    1,
+	}).Error)
+	model.InitChannelCache()
+
+	runTurn := func(session string) string {
+		c := newAffinityRequestContext(session, "claude-multi-test")
+		common.SetContextKey(c, constant.ContextKeyTokenId, 777)
+		ch, _, selectErr := selectChannelForRequest(c, "claude-multi-test", "enterprise", "", nil)
+		require.Nil(t, selectErr)
+		require.Equal(t, 90199, ch.Id)
+		service.RecordChannelAffinity(c, ch.Id)
+		return common.GetContextKeyString(c, constant.ContextKeyChannelKey)
+	}
+
+	// Session A sticks to the same upstream key across repeated turns in polling mode (even without Redis).
+	keyA1 := runTurn("mk-sess-a")
+	keyA2 := runTurn("mk-sess-a")
+	keyA3 := runTurn("mk-sess-a")
+	require.Equal(t, keyA1, keyA2)
+	require.Equal(t, keyA1, keyA3)
+
+	// Session B on the SAME token gets its own key via polling instead of piling onto Session A's key.
+	keyB1 := runTurn("mk-sess-b")
+	keyB2 := runTurn("mk-sess-b")
+	require.NotEqual(t, keyA1, keyB1)
+	require.Equal(t, keyB1, keyB2)
+}
+
+func TestAffinityResponsesKeepActualKeyAndSkipQuotaFailure(t *testing.T) {
+	setupAffinityIsolationPool(t)
+	setting := operation_setting.GetChannelAffinitySetting()
+	setting.AutoSessionFallbackEnabled = true
+	ch := &model.Channel{Id: 90151, Type: constant.ChannelTypeOpenAI, Key: "first\nsecond", Status: common.ChannelStatusEnabled, ChannelInfo: model.ChannelInfo{IsMultiKey: true, MultiKeySize: 2}}
+	ctx := func(input string) *gin.Context {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(input))
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+		common.SetContextKey(c, constant.ContextKeyTokenId, 701)
+		t.Cleanup(func() { common.CleanupBodyStorage(c) })
+		return c
+	}
+	first := ctx(`{"input":"first"}`)
+	require.Nil(t, SetupContextForSelectedChannelKey(first, ch, "model", "second", 1))
+	service.SetChannelAffinityResponsesResponseID(first, "resp_key_test")
+	service.RecordChannelAffinity(first, ch.Id)
+
+	next := ctx(`{"previous_response_id":"resp_key_test","input":"continue"}`)
+	id, ok := service.GetPreferredChannelByAffinity(next, "model", "default")
+	require.True(t, ok)
+	require.Equal(t, ch.Id, id)
+	require.Nil(t, SetupContextForSelectedChannel(next, ch, "model"))
+	require.Equal(t, "second", common.GetContextKeyString(next, constant.ContextKeyChannelKey))
+	ExcludeFailedChannelKey(next, ch.Id)
+	require.Nil(t, SetupContextForSelectedChannel(next, ch, "model"))
+	require.Equal(t, "first", common.GetContextKeyString(next, constant.ContextKeyChannelKey), "quota retry must skip the failed key without Redis")
+	ch.ChannelInfo.MultiKeyStatusList = map[int]int{1: common.ChannelStatusManuallyDisabled}
+	last := ctx(`{"previous_response_id":"resp_key_test"}`)
+	_, _ = service.GetPreferredChannelByAffinity(last, "model", "default")
+	require.Nil(t, SetupContextForSelectedChannel(last, ch, "model"))
+	require.Equal(t, "first", common.GetContextKeyString(last, constant.ContextKeyChannelKey))
+}

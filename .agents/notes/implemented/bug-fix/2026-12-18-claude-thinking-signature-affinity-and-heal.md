@@ -4,6 +4,8 @@ Status: implemented
 
 [并发流停滞避让](../bug-fix/2026-12-23-live-stream-route-pressure.md)收窄 Claude 缺少会话键时的账号回退，保留真实会话及显式账号优先规则。
 
+[按会话绑定与准入校验](../feature/2026-12-29-channel-affinity-reliability-and-coverage.md)在保留本篇慢首字不驱逐亲和、跨模型二级键隔离、请求级抑制与签名自愈边界的基础上，补齐全组不健康保底、并发分组键一致、多 Key 会话粘性及可开关会话回退。
+
 [回答前的中转和流内拒绝](2026-12-23-claude-initial-signature-rejection.md)扩展第 3 项的入口条件。原有出站历史核验、非空助手内容检查、同请求一次补救和亲和规则继续生效。
 
 ## Problem

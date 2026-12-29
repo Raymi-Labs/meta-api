@@ -2,6 +2,8 @@
 
 Status: implemented
 
+[按会话绑定与准入校验](../feature/2026-12-29-channel-affinity-reliability-and-coverage.md)继续禁止 Claude 缺失 `metadata.user_id` 后回退到账号 `id`，并补充按令牌隔离的会话请求头与首轮前缀指纹回退。
+
 ## Problem
 
 同一渠道和模型上有多条流在等待增量时，已结束的样本可能全是成功。一次 Claude 事件的 22 次超时中，首次失败前已有 19 次请求进入。两条线路的 34 次超时中，32 次命中同一账号级亲和。180 秒超时和结束后统计无法及时保护并发请求。

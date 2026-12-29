@@ -59,30 +59,51 @@ export const CLAUDE_CLI_HEADER_PASSTHROUGH_TEMPLATE = buildPassHeadersTemplate(
   CLAUDE_CLI_HEADER_PASSTHROUGH_HEADERS,
 );
 
-export const CHANNEL_AFFINITY_RULE_TEMPLATES = {
-  codexCli: {
-    name: 'codex cli trace',
-    model_regex: ['^gpt-.*$'],
+export const CHANNEL_AFFINITY_SETTING_TEMPLATES = {
+  codex: {
+    name: 'codex trace',
+    model_regex: ['^gpt-.*$', '^o[134].*$', '^codex.*$'],
     path_regex: ['/v1/responses'],
-    key_sources: [{ type: 'gjson', path: 'prompt_cache_key' }],
-    param_override_template: CODEX_CLI_HEADER_PASSTHROUGH_TEMPLATE,
+    key_sources: [
+      { type: 'gjson', path: 'prompt_cache_key' },
+      { type: 'header', key: 'Session_id' },
+      { type: 'gjson', path: 'conversation.id' },
+      { type: 'gjson', path: 'conversation' },
+      { type: 'prompt_prefix' },
+    ],
     value_regex: '',
     ttl_seconds: 0,
     skip_retry_on_failure: true,
     include_using_group: true,
     include_rule_name: true,
   },
-  claudeCli: {
-    name: 'claude cli trace',
+  claudeCode: {
+    name: 'claude code trace',
     model_regex: ['^claude-.*$'],
     path_regex: ['/v1/messages'],
-    key_sources: [{ type: 'gjson', path: 'metadata.user_id' }],
-    param_override_template: CLAUDE_CLI_HEADER_PASSTHROUGH_TEMPLATE,
+    key_sources: [
+      { type: 'gjson', path: 'metadata.user_id' },
+      { type: 'header', key: 'X-Claude-Code-Session-Id' },
+      { type: 'prompt_prefix' },
+    ],
     value_regex: '',
     ttl_seconds: 0,
     skip_retry_on_failure: true,
     include_using_group: true,
     include_rule_name: true,
+  },
+};
+
+export const CHANNEL_AFFINITY_RULE_TEMPLATES = {
+  codexCli: {
+    ...CHANNEL_AFFINITY_SETTING_TEMPLATES.codex,
+    name: 'codex cli trace',
+    param_override_template: CODEX_CLI_HEADER_PASSTHROUGH_TEMPLATE,
+  },
+  claudeCli: {
+    ...CHANNEL_AFFINITY_SETTING_TEMPLATES.claudeCode,
+    name: 'claude cli trace',
+    param_override_template: CLAUDE_CLI_HEADER_PASSTHROUGH_TEMPLATE,
   },
 };
 

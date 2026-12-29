@@ -35,9 +35,48 @@ function pushIfPresent(lines, label, value) {
   lines.push({ label, value });
 }
 
+function formatAffinityMissText(miss, t) {
+  if (!miss || !miss.reason) {
+    return '';
+  }
+  const reasonMap = {
+    no_rule_matched: t('未匹配亲和规则'),
+    key_missing: t('未提取到会话标识'),
+    cache_miss: t('首次会话未命中缓存'),
+    channel_excluded: t('原亲和渠道已在排除列表'),
+    channel_disabled: t('原亲和渠道已停用或不存在'),
+    channel_unauthorized: t('原亲和渠道无权使用'),
+    channel_unavailable: t('原亲和渠道处于冷却或临时不可用'),
+    model_mismatch: t('原亲和渠道未启用当前模型'),
+    model_circuit_open: t('原亲和渠道当前模型熔断'),
+    route_health_unhealthy: t('原亲和渠道健康度异常已避让'),
+    request_mismatch: t('原亲和渠道不满足本次请求能力或档位'),
+    capacity_degraded: t('原亲和渠道满载已降级换渠'),
+    reconciled_replaced: t('准入前已改选其他渠道'),
+  };
+  const label = reasonMap[miss.reason] || String(miss.reason);
+  const details = [];
+  if (miss.bound_channel_id) {
+    details.push(`#${miss.bound_channel_id}`);
+  }
+  if (miss.rule_name) {
+    details.push(miss.rule_name);
+  }
+  if (miss.key_source) {
+    const keyTarget = miss.key_path || miss.key_key;
+    details.push(
+      keyTarget ? `${miss.key_source}:${keyTarget}` : miss.key_source,
+    );
+  }
+  return details.length > 0 ? `${label}（${details.join(' · ')}）` : label;
+}
+
 export function renderRouteDecisionContent(record, other, t) {
   const adminInfo = other?.admin_info || {};
   const affinity = adminInfo?.channel_affinity || null;
+  const affinityMiss = !affinity
+    ? adminInfo?.channel_affinity_miss || null
+    : null;
   const channelChain = Array.isArray(adminInfo?.use_channel)
     ? adminInfo.use_channel.filter(Boolean)
     : [];
@@ -51,12 +90,26 @@ export function renderRouteDecisionContent(record, other, t) {
   if (channelChain.length > 0) {
     pushIfPresent(lines, t('渠道链路'), channelChain.join(' -> '));
   }
-  pushIfPresent(lines, t('使用分组'), affinity?.using_group || record?.group || '');
+  pushIfPresent(
+    lines,
+    t('使用分组'),
+    affinity?.using_group || record?.group || '',
+  );
   if (affinity?.rule_name) {
     pushIfPresent(lines, t('亲和性规则'), affinity.rule_name);
   }
-  if (affinity?.selected_group && affinity.selected_group !== affinity?.using_group) {
+  if (
+    affinity?.selected_group &&
+    affinity.selected_group !== affinity?.using_group
+  ) {
     pushIfPresent(lines, t('亲和性选组'), affinity.selected_group);
+  }
+  if (affinityMiss) {
+    pushIfPresent(
+      lines,
+      t('亲和未命中原因'),
+      formatAffinityMissText(affinityMiss, t),
+    );
   }
   if (adminInfo?.is_multi_key) {
     pushIfPresent(

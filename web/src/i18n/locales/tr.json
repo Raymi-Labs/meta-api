@@ -8168,6 +8168,25 @@
     "重启工具，验证连接": "Aracı yeniden başlatıp bağlantıyı sınayın",
     "在刚配置的工具中新建对话，发送下面的问题。若没有收到回答，检查模型和分组是否可用。": "Yapılandırdığınız araçta yeni sohbet açıp aşağıdaki soruyu gönderin. Yanıt yoksa modelin ve grubun kullanılabilirliğini kontrol edin.",
     "请用一句话解释 Git 分支的作用。": "Git dalının amacını tek cümleyle açıkla.",
-    "详细使用说明": "Ayrıntılı kılavuz"
+    "详细使用说明": "Ayrıntılı kılavuz",
+    "自动会话回退": "Otomatik oturum yedeği",
+    "规则未匹配或显式会话键缺失时，自动按常见会话请求头、Responses 会话链及首轮消息前缀指纹建立会话级亲和。": "Eşleşen kural olmadığında veya açık oturum anahtarı eksikse, standart oturum üstbilgileri, Responses zincirleri veya ilk mesaj önek parmak iziyle otomatik oturum yakınlığı kurar.",
+    "内置会话缓存": "Yerleşik oturum önbellekleri",
+    "context_int/context_string 从请求上下文读取；gjson 从 JSON body 读取；header 从请求头读取；prompt_prefix 自动计算首轮会话前缀指纹。": "context_int/context_string istek bağlamından; gjson JSON gövdesinden; header HTTP üstbilgilerinden okur; prompt_prefix ilk mesaj önek parmak izini otomatik hesaplar.",
+    "自动计算首轮会话前缀指纹": "Otomatik ilk mesaj önek parmak izi",
+    "亲和未命中原因": "Yakınlık isabetsizlik nedeni",
+    "未匹配亲和规则": "Eşleşen yakınlık kuralı yok",
+    "未提取到会话标识": "Oturum kimliği çıkarılamadı",
+    "首次会话未命中缓存": "İlk tur (önbellek ıskası)",
+    "原亲和渠道已在排除列表": "Bağlı kanal hariç tutuldu",
+    "原亲和渠道已停用或不存在": "Bağlı kanal devre dışı veya yok",
+    "原亲和渠道无权使用": "Bağlı kanala izin yok",
+    "原亲和渠道处于冷却或临时不可用": "Bağlı kanal soğuma sürecinde veya geçici olarak kullanılamıyor",
+    "原亲和渠道未启用当前模型": "Bağlı kanal bu modeli etkinleştirmiyor",
+    "原亲和渠道当前模型熔断": "Bağlı kanalda model devre kesicisi açık",
+    "原亲和渠道健康度异常已避让": "Rota sağlığı nedeniyle bağlı kanaldan kaçınıldı",
+    "原亲和渠道不满足本次请求能力或档位": "Bağlı kanal istenen yetenek veya katmanı karşılamıyor",
+    "原亲和渠道满载已降级换渠": "Bağlı kanal dolu; başka kanala geçildi",
+    "准入前已改选其他渠道": "Üst akış çağrısından önce değiştirildi"
   }
 }

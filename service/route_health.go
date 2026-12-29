@@ -3,6 +3,7 @@ package service
 import (
 	"iter"
 	"math/rand"
+	"slices"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -125,6 +126,7 @@ func (p *RetryParam) routeGroupOrder(groups []string, start int) iter.Seq[int] {
 func routeHealthAvoidSet(param *RetryParam, base []model.ChannelFilter) map[int]bool {
 	groups := RequestModelRoutingGroups(param.Ctx, param.TokenGroup, param.ModelName)
 	unhealthy := map[int]bool{}
+	slowOnly := map[int]bool{}
 	groupsOf := map[int][]int{}
 	healthyCount := make([]int, len(groups))
 	remaining := make([]int, len(groups))
@@ -137,8 +139,14 @@ func routeHealthAvoidSet(param *RetryParam, base []model.ChannelFilter) map[int]
 		for _, channel := range channels {
 			// A live signal can change between groups. Use one observation per
 			// channel so a shared candidate cannot be both healthy and skipped.
-			if len(groupsOf[channel.Id]) == 0 && routeinsight.Health(channel.Id, param.ModelName).Status == routeinsight.StatusUnhealthy {
-				unhealthy[channel.Id] = true
+			if len(groupsOf[channel.Id]) == 0 {
+				h := routeinsight.Health(channel.Id, param.ModelName)
+				if h.Status == routeinsight.StatusUnhealthy {
+					unhealthy[channel.Id] = true
+					if h.Reason == routeinsight.ReasonSlowTTFT {
+						slowOnly[channel.Id] = true
+					}
+				}
 			}
 			groupsOf[channel.Id] = append(groupsOf[channel.Id], index)
 			if !unhealthy[channel.Id] {
@@ -152,6 +160,19 @@ func routeHealthAvoidSet(param *RetryParam, base []model.ChannelFilter) map[int]
 	if routeProbeDraw(param) < float64(operation_setting.GetRouteRoutingSetting().ProbePercent)/100 {
 		// One probe attempt keeps every unhealthy route reachable.
 		return nil
+	}
+	// When affinity left a failing channel and no normal healthy choice
+	// remains, a slow first token alone is still preferable to a failure.
+	// New sessions and recovery probes keep the ordinary selection policy.
+	if len(slowOnly) > 0 && len(unhealthy) == len(groupsOf) {
+		if meta, ok := getChannelAffinityMeta(param.Ctx); ok && unhealthy[meta.Binding.ChannelID] && !slowOnly[meta.Binding.ChannelID] {
+			for id := range slowOnly {
+				delete(unhealthy, id)
+				for _, index := range groupsOf[id] {
+					healthyCount[index]++
+				}
+			}
+		}
 	}
 	// laterHealthy[i]: some group after i still has a non-unhealthy candidate.
 	laterHealthy := make([]bool, len(groups))
@@ -194,6 +215,47 @@ func RouteHealthAvoids(c *gin.Context, modelName string, channelID int) bool {
 	}
 	health := routeinsight.Health(channelID, modelName)
 	return health.Status == routeinsight.StatusUnhealthy && health.Reason != routeinsight.ReasonSlowTTFT
+}
+
+// RouteHealthAvoidsAffinity checks whether a sticky channel should be evicted
+// for route health. Unlike a raw health lookup, it only evicts when at least
+// one authorized, eligible alternative channel is not failing (healthy,
+// unknown, or slow_ttft only). During a provider-wide wobble where every
+// candidate is failing, keeping the sticky channel avoids pointless bouncing
+// that destroys prompt caches and signed thinking history.
+func RouteHealthAvoidsAffinity(c *gin.Context, usingGroup, modelName string, channelID int, allowedChannels, excludeChannels []int) bool {
+	if c == nil || !RouteHealthAvoids(c, modelName, channelID) {
+		return false
+	}
+	groups := RequestModelRoutingGroups(c, usingGroup, modelName)
+	if len(groups) == 0 {
+		return false
+	}
+	// Capability filters can record a rejection. A probe must not leave
+	// that error on an unrelated request attempt.
+	probe := &RetryParam{
+		Ctx:             c.Copy(),
+		TokenGroup:      usingGroup,
+		ModelName:       modelName,
+		AllowedChannels: allowedChannels,
+		ExcludeChannels: append(slices.Clone(excludeChannels), channelID),
+	}
+	base := buildBaseChannelSelectionFilters(probe)
+	for _, group := range groups {
+		channels, ok := model.GetAllSatisfiedChannels(group, modelName, probe.AllowedChannels, probe.ExcludeChannels, base...)
+		if !ok {
+			return false
+		}
+		for _, ch := range channels {
+			if ch == nil || ch.Id == channelID {
+				continue
+			}
+			if !RouteHealthAvoids(c, modelName, ch.Id) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // RecheckStreamRoute catches a new warning while a preselected request is

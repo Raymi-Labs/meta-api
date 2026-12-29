@@ -105,6 +105,9 @@ func (info *RelayInfo) RecordResponsesCompletedSummary(response *dto.OpenAIRespo
 	if info == nil || response == nil {
 		return
 	}
+	if id := strings.TrimSpace(response.ID); id != "" {
+		info.ResponsesResponseID = id
+	}
 	info.ResponsesCompletedSummary = NewResponsesCompletedSummary(response)
 }
 
@@ -300,6 +303,7 @@ type RelayInfo struct {
 	UseRuntimeHeadersOverride             bool
 	ParamOverrideAudit                    []string
 	StreamStatus                          *StreamStatus
+	ResponsesResponseID                   string
 	ResponsesCompletedSummary             *ResponsesCompletedSummary
 	ClaudeMessageID                       string
 	ClaudeRefusalCategory                 string
