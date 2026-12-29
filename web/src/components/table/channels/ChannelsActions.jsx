@@ -51,13 +51,12 @@ const ChannelsActions = ({
   idSort,
   setIdSort,
   setEnableBatchDelete,
+  setSelectedChannels,
   enableTagMode,
   handleTagModeChange,
   statusFilter,
   setStatusFilter,
-  getFormValues,
   loadChannels,
-  searchChannels,
   activeCategoryKey,
   activePage,
   pageSize,
@@ -75,7 +74,7 @@ const ChannelsActions = ({
             <>
               <Button
                 size='small'
-                disabled={!enableBatchDelete}
+                disabled={!enableBatchDelete || !selectedChannels.length}
                 type='danger'
                 className='w-full md:w-auto'
                 onClick={() => {
@@ -91,7 +90,7 @@ const ChannelsActions = ({
 
               <Button
                 size='small'
-                disabled={!enableBatchDelete}
+                disabled={!enableBatchDelete || !selectedChannels.length}
                 type='tertiary'
                 onClick={() => setShowBatchSetTag(true)}
                 className='w-full md:w-auto'
@@ -280,24 +279,7 @@ const ChannelsActions = ({
               onChange={(v) => {
                 localStorage.setItem('id-sort', v + '');
                 setIdSort(v);
-                const { searchKeyword, searchGroup, searchModel } =
-                  getFormValues();
-                if (
-                  searchKeyword === '' &&
-                  searchGroup === '' &&
-                  searchModel === ''
-                ) {
-                  loadChannels(activePage, pageSize, v, enableTagMode);
-                } else {
-                  searchChannels(
-                    enableTagMode,
-                    activeCategoryKey,
-                    statusFilter,
-                    activePage,
-                    pageSize,
-                    v,
-                  );
-                }
+                loadChannels(activePage, pageSize, v, enableTagMode);
               }}
             />
           </div>
@@ -313,6 +295,7 @@ const ChannelsActions = ({
                 onChange={(v) => {
                   localStorage.setItem('enable-batch-delete', v + '');
                   setEnableBatchDelete(v);
+                  if (!v) setSelectedChannels([]);
                 }}
               />
             </div>

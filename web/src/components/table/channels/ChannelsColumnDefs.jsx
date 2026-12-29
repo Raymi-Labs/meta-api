@@ -558,9 +558,6 @@ export const getChannelsColumns = ({
   setShowEditTag,
   setEditingTag,
   copySelectedChannel,
-  refresh,
-  activePage,
-  channels,
   checkOllamaVersion,
   setShowMultiKeyManageModal,
   setCurrentMultiKeyChannel,
@@ -1094,17 +1091,7 @@ export const getChannelsColumns = ({
                   Modal.confirm({
                     title: t('确定是否要删除此渠道？'),
                     content: t('此修改将不可逆'),
-                    onOk: () => {
-                      (async () => {
-                        await manageChannel(record.id, 'delete', record);
-                        await refresh();
-                        setTimeout(() => {
-                          if (channels.length === 0 && activePage > 1) {
-                            refresh(activePage - 1);
-                          }
-                        }, 100);
-                      })();
-                    },
+                    onOk: () => manageChannel(record.id, 'delete', record),
                   });
                 },
               },

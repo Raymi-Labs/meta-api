@@ -17,8 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, { useMemo } from 'react';
-import { Empty, Typography, Button } from '@douyinfe/semi-ui';
+import React, { useMemo, useState } from 'react';
+import { Empty, Typography, Button, Checkbox } from '@douyinfe/semi-ui';
 import { Link } from 'react-router-dom';
 import { renderQuota } from '../../../helpers/dashboardFormat';
 import { channelUsageLogURL } from '../../../helpers/channelUsage';
@@ -33,12 +33,13 @@ import { getChannelsColumns } from './ChannelsColumnDefs';
 const ChannelsTable = (channelsData) => {
   const {
     channels,
+    isMobile,
+    enableTagMode,
     usageOptions,
     usageMeta,
     usageError,
     selectedChannels,
     loading,
-    searching,
     activePage,
     pageSize,
     channelCount,
@@ -72,7 +73,6 @@ const ChannelsTable = (channelsData) => {
     setShowEditTag,
     setEditingTag,
     copySelectedChannel,
-    refresh,
     checkOllamaVersion,
     // Multi-key management
     setShowMultiKeyManageModal,
@@ -105,9 +105,6 @@ const ChannelsTable = (channelsData) => {
       setShowEditTag,
       setEditingTag,
       copySelectedChannel,
-      refresh,
-      activePage,
-      channels,
       checkOllamaVersion,
       setShowMultiKeyManageModal,
       setCurrentMultiKeyChannel,
@@ -136,9 +133,6 @@ const ChannelsTable = (channelsData) => {
     setShowEditTag,
     setEditingTag,
     copySelectedChannel,
-    refresh,
-    activePage,
-    channels,
     checkOllamaVersion,
     setShowMultiKeyManageModal,
     setCurrentMultiKeyChannel,
@@ -283,10 +277,72 @@ const ChannelsTable = (channelsData) => {
       : visibleColumnsList;
   }, [compactMode, visibleColumnsList]);
 
+  // CardTable renders plain cards on phones, without the desktop table's
+  // tree expansion or rowSelection. Keep the same authorized targets.
+  const [expandedTags, setExpandedTags] = useState(new Set());
+  const batch = canManageAny && enableBatchDelete;
+  let rows = channels;
+  let columns = tableColumns;
+  if (isMobile && (batch || enableTagMode)) {
+    const selected = new Set(selectedChannels.map((item) => item.id));
+    if (enableTagMode) {
+      rows = channels.flatMap((row) =>
+        row.children && expandedTags.has(row.key)
+          ? [row, ...row.children]
+          : [row],
+      );
+    }
+    const renderActions = (_, row) => {
+      if (!batch && !row.children) return null;
+      const targets = row.children || [row];
+      const count = targets.filter((item) => selected.has(item.id)).length;
+      const expanded = expandedTags.has(row.key);
+      return (
+        <div className='flex w-full flex-wrap items-center justify-between gap-2'>
+          {row.children && (
+            <Button
+              size='small'
+              aria-expanded={expanded}
+              onClick={() => {
+                const next = new Set(expandedTags);
+                if (expanded) next.delete(row.key);
+                else next.add(row.key);
+                setExpandedTags(next);
+              }}
+            >
+              {expanded ? t('收起') : t('展开')}
+            </Button>
+          )}
+          {batch && (
+            <Checkbox
+              disabled={loading || !canManageChannel(row)}
+              checked={count === targets.length}
+              indeterminate={count > 0 && count < targets.length}
+              onChange={(e) => {
+                if (loading || !canManageChannel(row)) return;
+                const checked = e.target.checked;
+                const ids = new Set(targets.map((item) => item.id));
+                setSelectedChannels((current) =>
+                  checked
+                    ? selectedChannelRows([...current, row], canManageChannel)
+                    : current.filter((item) => !ids.has(item.id)),
+                );
+              }}
+            >
+              {t('选择渠道')}{' '}
+              {row.children ? `(${count}/${targets.length})` : `#${row.id}`}
+            </Checkbox>
+          )}
+        </div>
+      );
+    };
+    columns = [{ key: 'mobile_actions', render: renderActions }, ...columns];
+  }
+
   return (
     <CardTable
-      columns={tableColumns}
-      dataSource={channels}
+      columns={columns}
+      dataSource={rows}
       scroll={compactMode ? undefined : { x: 'max-content' }}
       pagination={{
         currentPage: activePage,
@@ -301,11 +357,14 @@ const ChannelsTable = (channelsData) => {
       expandAllRows={false}
       onRow={handleRow}
       rowSelection={
-        canManageAny && enableBatchDelete
+        batch
           ? {
               selectedRowKeys: selectedChannels.map((row) => row.key),
-              getCheckboxProps: (row) => ({ disabled: !canManageChannel(row) }),
+              getCheckboxProps: (row) => ({
+                disabled: loading || !canManageChannel(row),
+              }),
               onChange: (_, selectedRows) => {
+                if (loading) return;
                 setSelectedChannels(
                   selectedChannelRows(selectedRows, canManageChannel),
                 );
@@ -325,7 +384,7 @@ const ChannelsTable = (channelsData) => {
       }
       className='rounded-xl overflow-hidden'
       size='middle'
-      loading={loading || searching}
+      loading={loading}
     />
   );
 };

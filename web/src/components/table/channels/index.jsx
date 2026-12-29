@@ -17,7 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React from 'react';
+import React, { useContext } from 'react';
+import { UserContext } from '../../../context/User';
+import {
+  ADMIN_MODULE_PERMISSIONS,
+  ADMIN_PERMISSIONS,
+  getUserAdminPermissionSet,
+} from '../../../helpers/adminPermissions';
 import { Banner } from '@douyinfe/semi-ui';
 import { IconAlertTriangle } from '@douyinfe/semi-icons';
 import CardPro from '../../common/ui/CardPro';
@@ -40,6 +46,25 @@ import ChannelUpstreamUpdateModal from './modals/ChannelUpstreamUpdateModal';
 import { createCardProPagination } from '../../../helpers/utils';
 
 const ChannelsPage = () => {
+  const [state] = useContext(UserContext);
+  const user = state?.user;
+  // A /self refresh can revoke global access without changing the account.
+  // Discard the previous scope's rows, pending assignments and open editors.
+  const permissions = getUserAdminPermissionSet(user);
+  const scope = JSON.stringify([
+    user?.id,
+    user?.role,
+    user?.group,
+    user?.is_root,
+    [
+      ...ADMIN_MODULE_PERMISSIONS.channel,
+      ADMIN_PERMISSIONS.RELAY_ADMIN_MODELS,
+    ].filter((perm) => permissions.has(perm)),
+  ]);
+  return <ChannelsView key={scope} />;
+};
+
+const ChannelsView = () => {
   const channelsData = useChannelsData();
   const isMobile = useIsMobile();
 

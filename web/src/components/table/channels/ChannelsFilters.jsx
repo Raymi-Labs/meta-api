@@ -43,7 +43,6 @@ const ChannelsFilters = ({
   formApi,
   groupCatalog,
   loading,
-  searching,
   activeCategoryKey,
   t,
 }) => {
@@ -79,7 +78,7 @@ const ChannelsFilters = ({
     formApi.setValue('searchGroup', group);
     setShowModelGroups(false);
     setActivePage(1);
-    searchChannels(enableTagMode);
+    searchChannels();
   };
 
   React.useEffect(() => {
@@ -91,7 +90,7 @@ const ChannelsFilters = ({
     setGroupVendor(vendor || '');
     if (!hadSelectedGroup) return;
     formApi.setValue('searchGroup', null);
-    setTimeout(() => searchChannels(enableTagMode), 0);
+    searchChannels();
   };
 
   return (
@@ -126,7 +125,12 @@ const ChannelsFilters = ({
           size='small'
           theme='light'
           className='w-full md:w-auto'
-          onClick={() => setShowModelGroups(true)}
+          onClick={() => {
+            // Ownership can change in a different administrator's session.
+            if (!groupCatalog.loading && !groupCatalog.error)
+              groupCatalog.reload();
+            setShowModelGroups(true);
+          }}
         >
           {t('模型分组')}
         </Button>
@@ -153,7 +157,7 @@ const ChannelsFilters = ({
         <Form
           initValues={formInitValues}
           getFormApi={(api) => setFormApi(api)}
-          onSubmit={() => searchChannels(enableTagMode)}
+          onSubmit={searchChannels}
           allowEmpty={true}
           autoComplete='off'
           layout='horizontal'
@@ -211,7 +215,7 @@ const ChannelsFilters = ({
               onChange={() => {
                 // 延迟执行搜索，让表单值先更新
                 setTimeout(() => {
-                  searchChannels(enableTagMode);
+                  searchChannels();
                 }, 0);
               }}
             />
@@ -234,7 +238,7 @@ const ChannelsFilters = ({
             size='small'
             type='tertiary'
             htmlType='submit'
-            loading={loading || searching}
+            loading={loading}
             className='w-full md:w-auto'
           >
             {t('查询')}
@@ -249,11 +253,8 @@ const ChannelsFilters = ({
                 if (canReadAll && ownerFilter !== '') {
                   handleOwnerFilterChange('', { skipReload: true });
                 }
-                // 重置后立即查询，使用setTimeout确保表单重置完成
-                setTimeout(() => {
-                  setActivePage(1);
-                  refresh(1, '');
-                }, 100);
+                setActivePage(1);
+                refresh(1, '');
               }
             }}
             className='w-full md:w-auto'

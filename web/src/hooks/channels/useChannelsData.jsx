@@ -21,7 +21,15 @@ import {
   isLiveTestSuccess,
   summarizeModelTests,
 } from '../../helpers/videoTest';
-import { useState, useEffect, useRef, useMemo, useContext } from 'react';
+import {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useMemo,
+  useContext,
+  useCallback,
+} from 'react';
 import { UserContext } from '../../context/User';
 import {
   ADMIN_PERMISSIONS,
@@ -59,7 +67,10 @@ import { useTableCompactMode } from '../common/useTableCompactMode';
 import { useChannelGroupCatalog } from './useChannelGroupCatalog';
 import { useChannelUpstreamUpdates } from './useChannelUpstreamUpdates';
 import { parseUpstreamUpdateMeta } from './upstreamUpdateUtils';
-import { getTagAggregationStatus } from '../../components/table/channels/tagAggregationStatus';
+import {
+  getTagAggregationStatus,
+  summarizeTagChannels,
+} from '../../components/table/channels/tagAggregationStatus';
 import {
   buildTagTestSummary,
   collectTagTestModels,
@@ -98,32 +109,46 @@ export const useChannelsData = () => {
   );
   const [usageMeta, setUsageMeta] = useState(null);
   const [usageError, setUsageError] = useState('');
-  const usageOptionsMounted = useRef(false);
 
   // 基础状态s
   const [channels, setChannels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activePage, setActivePage] = useState(1);
-  const [idSort, setIdSort] = useState(false);
-  const [searching, setSearching] = useState(false);
-  const [pageSize, setPageSize] = useState(ITEMS_PER_PAGE);
+  const [idSort, setIdSort] = useState(
+    () => localStorage.getItem('id-sort') === 'true',
+  );
+  const [deleting, setDeleting] = useState(false);
+  const [pageSize, setPageSize] = useState(() =>
+    Math.min(
+      100,
+      Math.max(
+        1,
+        parseInt(localStorage.getItem('page-size')) || ITEMS_PER_PAGE,
+      ),
+    ),
+  );
   const [channelCount, setChannelCount] = useState(0);
   const groupCatalog = useChannelGroupCatalog();
 
   // UI 状态s
   const [showEdit, setShowEdit] = useState(false);
-  const [enableBatchDelete, setEnableBatchDelete] = useState(false);
+  const [enableBatchDelete, setEnableBatchDelete] = useState(
+    () => localStorage.getItem('enable-batch-delete') === 'true',
+  );
   const [editingChannel, setEditingChannel] = useState({ id: undefined });
   const [showEditTag, setShowEditTag] = useState(false);
   const [editingTag, setEditingTag] = useState('');
   const [selectedChannels, setSelectedChannels] = useState([]);
-  const [enableTagMode, setEnableTagMode] = useState(false);
+  const [enableTagMode, setEnableTagMode] = useState(
+    () => localStorage.getItem('enable-tag-mode') === 'true',
+  );
   const [showBatchSetTag, setShowBatchSetTag] = useState(false);
   const [batchSetTagValue, setBatchSetTagValue] = useState('');
   const [ownerTargets, setOwnerTargets] = useState([]);
   const [assigningOwner, setAssigningOwner] = useState(false);
   const [batchSetOwnerValue, setBatchSetOwnerValue] = useState(null);
   const [ownerOptions, setOwnerOptions] = useState([]);
+  const ownerRequest = useRef(0);
   const [ownerFilter, setOwnerFilter] = useState('');
   const ownerFilterRef = useRef('');
   const { canManageChannel, canTestChannel } = useMemo(
@@ -199,25 +224,35 @@ export const useChannelsData = () => {
   };
 
   const fetchOwnerOptions = async () => {
-    if (!canReadAll) {
-      setOwnerOptions([]);
-      return;
-    }
+    if (!canReadAll) return;
+    const request = ++ownerRequest.current;
+    let options = [];
     try {
-      const res = await API.get('/api/channel/owner_options');
+      const res = await API.get('/api/channel/owner_options', {
+        disableDuplicate: true,
+      });
       const { success, data } = res?.data || {};
-      if (success && Array.isArray(data)) {
-        setOwnerOptions(data);
-      }
-    } catch (error) {
-      // ignore optional owner filter list failure
+      if (success && Array.isArray(data)) options = data;
+    } catch {
+      // The interceptor reports the error. Do not offer outdated staff.
+    }
+    if (request === ownerRequest.current) {
+      setOwnerOptions(options);
+      setBatchSetOwnerValue((value) =>
+        value === 0 ||
+        options.some((item) => item.id === value && item.assignable)
+          ? value
+          : null,
+      );
     }
   };
 
   const fetchChannelConcurrencyStats = async () => {
     const reqId = ++channelConcurrencyRequestRef.current;
     try {
-      const res = await API.get('/api/channel_concurrency/stats');
+      const res = await API.get('/api/channel_concurrency/stats', {
+        disableDuplicate: true,
+      });
       if (res === undefined || reqId !== channelConcurrencyRequestRef.current) {
         return;
       }
@@ -295,30 +330,16 @@ export const useChannelsData = () => {
     OPERATE: 'operate',
   };
 
-  // Initialize from localStorage
   useEffect(() => {
-    const localIdSort = localStorage.getItem('id-sort') === 'true';
-    const localPageSize =
-      parseInt(localStorage.getItem('page-size')) || ITEMS_PER_PAGE;
-    const localEnableTagMode =
-      localStorage.getItem('enable-tag-mode') === 'true';
-    const localEnableBatchDelete =
-      localStorage.getItem('enable-batch-delete') === 'true';
-
-    setIdSort(localIdSort);
-    setPageSize(localPageSize);
-    setEnableTagMode(localEnableTagMode);
-    setEnableBatchDelete(localEnableBatchDelete);
-
-    loadChannels(1, localPageSize, localIdSort, localEnableTagMode)
-      .then()
-      .catch((reason) => {
-        showError(reason);
-      });
     loadChannelModels().then();
     fetchGlobalPassThroughEnabled().then();
     fetchChannelConcurrencyStats().then();
     fetchOwnerOptions().then();
+    return () => {
+      requestCounter.current++;
+      ownerRequest.current++;
+      channelConcurrencyRequestRef.current++;
+    };
   }, []);
 
   // Column visibility management
@@ -398,7 +419,7 @@ export const useChannelsData = () => {
     };
   };
 
-  const setChannelFormat = (channels, enableTagMode) => {
+  const setChannelFormat = (channels, enableTagMode, partialTag) => {
     let channelDates = [];
     const channelTags = new Map();
 
@@ -419,9 +440,8 @@ export const useChannelsData = () => {
             id: tag,
             tag: tag,
             name: '标签：' + tag,
-            group: '',
+            partialTag,
             used_quota: 0,
-            response_time: 0,
             priority: -1,
             weight: -1,
           };
@@ -447,17 +467,6 @@ export const useChannelsData = () => {
           }
         }
 
-        if (tagChannelDates.group === '') {
-          tagChannelDates.group = currentChannel.group;
-        } else {
-          let channelGroupsStr = currentChannel.group;
-          channelGroupsStr.split(',').forEach((item, index) => {
-            if (tagChannelDates.group.indexOf(item) === -1) {
-              tagChannelDates.group += ',' + item;
-            }
-          });
-        }
-
         tagChannelDates.children.push(currentChannel);
         if (currentChannel.upstreamUpdateMeta?.enabled) {
           tagChannelDates.upstreamUpdateMeta =
@@ -480,8 +489,6 @@ export const useChannelsData = () => {
           );
         }
         tagChannelDates.used_quota += currentChannel.used_quota;
-        tagChannelDates.response_time += currentChannel.response_time;
-        tagChannelDates.response_time = tagChannelDates.response_time / 2;
       }
     }
     if (enableTagMode) {
@@ -501,6 +508,7 @@ export const useChannelsData = () => {
         }
         return {
           ...item,
+          ...summarizeTagChannels(item.children),
           status,
           usage: sumChannelUsage(item.children),
           effective_available: tagAggregationStatus.enabledCount > 0,
@@ -508,8 +516,6 @@ export const useChannelsData = () => {
         };
       });
     }
-    // A new page or filter must not retain invisible batch targets.
-    setSelectedChannels([]);
     setChannels(channelDates);
   };
 
@@ -525,6 +531,7 @@ export const useChannelsData = () => {
 
   const changeUsageOptions = (options) => {
     requestCounter.current += 1;
+    setSelectedChannels([]);
     setUsageMeta(null);
     setUsageError('');
     setChannels([]);
@@ -543,217 +550,124 @@ export const useChannelsData = () => {
     window.history.replaceState(null, '', url);
   };
 
-  const loadUsageChannels = async (
-    page,
-    size,
-    tagMode,
-    category,
-    status,
-    ownerOverride,
+  useEffect(() => {
+    loadChannels(1);
+  }, [usageOptions]);
+
+  // One request owns all list state, including when the last filter is cleared.
+  // Do not reuse a GET that started before an assignment or a permission change.
+  const loadChannels = async (
+    page = 1,
+    size = pageSize,
+    sort = idSort,
+    tagMode = enableTagMode,
+    category = activeCategoryKey,
+    status = statusFilter,
+    owner = ownerFilterRef.current,
   ) => {
     const reqId = ++requestCounter.current;
+    const {
+      searchKeyword: keyword,
+      searchGroup: group,
+      searchModel: model,
+    } = getFormValues();
+    const filtered = Boolean(keyword || group || model);
+    const usage = usageOptions.enabled;
+    const params = { page_size: size, tag_mode: tagMode };
+    if (canReadAll && owner !== '') params.created_by = owner;
+    if (filtered || usage) Object.assign(params, { keyword, group, model });
+    if (usage) {
+      Object.assign(params, {
+        category: tagMode ? CHANNEL_CATEGORY_ALL : category,
+        status,
+        start_time: usageOptions.range[0],
+        end_time: usageOptions.range[1],
+        usage_order: usageOptions.order,
+      });
+    } else {
+      params.id_sort = sort;
+      if (status !== 'all') params.status = status;
+    }
+
+    const readPage = (p) => {
+      const config = { disableDuplicate: true, skipErrorHandler: true };
+      if (usage) {
+        return API.get('/api/channel/usage', {
+          ...config,
+          params: { ...params, p },
+        });
+      }
+      const query = new URLSearchParams({ p, ...params });
+      const path = filtered ? '/api/channel/search' : '/api/channel/';
+      return API.get(
+        path + '?' + query + buildChannelCategoryQuery(category, tagMode),
+        config,
+      );
+    };
+
+    setSelectedChannels([]);
+    setActivePage(page);
     setLoading(true);
     setUsageError('');
-    setUsageMeta(null);
-    setChannels([]);
-    const values = getFormValues();
-    const effectiveOwner =
-      ownerOverride !== undefined ? ownerOverride : ownerFilterRef.current;
-    const params = {
-      p: page,
-      page_size: size,
-      tag_mode: tagMode,
-      category: tagMode ? 'all' : category,
-      status,
-      keyword: values.searchKeyword,
-      group: values.searchGroup,
-      model: values.searchModel,
-      start_time: usageOptions.range[0],
-      end_time: usageOptions.range[1],
-      usage_order: usageOptions.order,
-    };
-    if (canReadAll && effectiveOwner !== '') {
-      params.created_by = effectiveOwner;
+    if (usage) {
+      setUsageMeta(null);
+      setChannels([]);
     }
     try {
-      const res = await API.get('/api/channel/usage', { params });
-      if (reqId !== requestCounter.current) return;
-      const { success, data, message } = res.data || {};
-      if (!success || !Array.isArray(data?.items) || !data?.usage_summary)
-        throw new Error(message || t('渠道用量不可用，请确认后端已升级'));
-      setChannelFormat(data.items, tagMode);
+      // A transfer can remove the last row from a filtered page.
+      let data;
+      for (;;) {
+        const res = await readPage(page);
+        if (reqId !== requestCounter.current) return;
+        const result = res?.data;
+        data = result?.data;
+        if (
+          !result?.success ||
+          !Array.isArray(data?.items) ||
+          !Number.isSafeInteger(data.total) ||
+          data.total < 0 ||
+          (usage && !data.usage_summary)
+        ) {
+          throw new Error(result?.message || t('加载失败，请重试'));
+        }
+        const last = Math.max(1, Math.ceil(data.total / size));
+        if (page <= last || data.items.length || !data.total) break;
+        page = last;
+      }
+      // Ordinary search expands whole tags. Usage search and status filters
+      // can hide siblings that a tag-wide edit would also change.
+      const partialTag = status !== 'all' || (usage && filtered);
+      setChannelFormat(data.items, tagMode, partialTag);
       setChannelCount(data.total);
       setCategoryCounts(data.category_counts || {});
-      setUsageMeta({
-        ...data,
-        items: undefined,
-        group: values.searchGroup,
-        model: values.searchModel,
-      });
-      setActivePage(page);
+      setActivePage(data.total ? page : 1);
+      if (usage) setUsageMeta({ ...data, items: undefined, group, model });
     } catch (error) {
-      if (reqId === requestCounter.current) {
-        setChannelCount(0);
+      if (reqId !== requestCounter.current) return;
+      setChannels([]);
+      setCategoryCounts({});
+      setChannelCount(0);
+      setActivePage(1);
+      if (usage) {
         setUsageError(
           error.response?.status === 404
             ? t('渠道用量不可用，请确认后端已升级')
             : t('加载渠道用量失败，请重试'),
         );
-      }
-    } finally {
-      if (reqId === requestCounter.current) {
-        setLoading(false);
-        setSearching(false);
-      }
-    }
-  };
-
-  useEffect(() => {
-    if (!usageOptionsMounted.current) {
-      usageOptionsMounted.current = true;
-      return;
-    }
-    loadChannels(1, pageSize, idSort, enableTagMode).catch(showError);
-  }, [usageOptions]);
-
-  // Load channels
-  const loadChannels = async (
-    page,
-    pageSize,
-    idSort,
-    enableTagMode,
-    categoryKey = activeCategoryKey,
-    statusF,
-    ownerOverride,
-  ) => {
-    if (statusF === undefined) statusF = statusFilter;
-    const effectiveOwner =
-      ownerOverride !== undefined ? ownerOverride : ownerFilterRef.current;
-    if (usageOptions.enabled)
-      return loadUsageChannels(
-        page,
-        pageSize,
-        enableTagMode,
-        categoryKey,
-        statusF,
-        effectiveOwner,
-      );
-
-    const { searchKeyword, searchGroup, searchModel } = getFormValues();
-    if (searchKeyword !== '' || searchGroup !== '' || searchModel !== '') {
-      await searchChannels(
-        enableTagMode,
-        categoryKey,
-        statusF,
-        page,
-        pageSize,
-        idSort,
-        effectiveOwner,
-      );
-      return;
-    }
-
-    const reqId = ++requestCounter.current;
-    setLoading(true);
-    const statusParam = statusF !== 'all' ? `&status=${statusF}` : '';
-    const categoryParam = buildChannelCategoryQuery(categoryKey, enableTagMode);
-    const ownerParam =
-      canReadAll && effectiveOwner !== ''
-        ? `&created_by=${encodeURIComponent(effectiveOwner)}`
-        : '';
-    const res = await API.get(
-      `/api/channel/?p=${page}&page_size=${pageSize}&id_sort=${idSort}&tag_mode=${enableTagMode}${statusParam}${categoryParam}${ownerParam}`,
-    );
-
-    if (res === undefined || reqId !== requestCounter.current) {
-      return;
-    }
-
-    const { success, message, data } = res.data;
-    if (success) {
-      const { items, total, category_counts } = data;
-      if (category_counts) {
-        setCategoryCounts(category_counts);
-      }
-      setChannelFormat(items, enableTagMode);
-      setChannelCount(total);
-    } else {
-      showError(message);
-    }
-    setLoading(false);
-  };
-
-  // Search channels
-  const searchChannels = async (
-    enableTagMode,
-    categoryKey = activeCategoryKey,
-    statusF = statusFilter,
-    page = 1,
-    pageSz = pageSize,
-    sortFlag = idSort,
-    ownerOverride,
-  ) => {
-    const effectiveOwner =
-      ownerOverride !== undefined ? ownerOverride : ownerFilterRef.current;
-    if (usageOptions.enabled)
-      return loadUsageChannels(
-        page,
-        pageSz,
-        enableTagMode,
-        categoryKey,
-        statusF,
-        effectiveOwner,
-      );
-    const { searchKeyword, searchGroup, searchModel } = getFormValues();
-    const reqId = ++requestCounter.current;
-    setLoading(true);
-    setSearching(true);
-    try {
-      if (searchKeyword === '' && searchGroup === '' && searchModel === '') {
-        await loadChannels(
-          page,
-          pageSz,
-          sortFlag,
-          enableTagMode,
-          categoryKey,
-          statusF,
-          effectiveOwner,
-        );
-        return;
-      }
-
-      const statusParam = statusF !== 'all' ? `&status=${statusF}` : '';
-      const categoryParam = buildChannelCategoryQuery(
-        categoryKey,
-        enableTagMode,
-      );
-      const ownerParam =
-        canReadAll && effectiveOwner !== ''
-          ? `&created_by=${encodeURIComponent(effectiveOwner)}`
-          : '';
-      const res = await API.get(
-        `/api/channel/search?keyword=${encodeURIComponent(searchKeyword)}&group=${encodeURIComponent(searchGroup)}&model=${encodeURIComponent(searchModel)}&id_sort=${sortFlag}&tag_mode=${enableTagMode}&p=${page}&page_size=${pageSz}${statusParam}${categoryParam}${ownerParam}`,
-      );
-      if (reqId !== requestCounter.current) {
-        return;
-      }
-      const { success, message, data } = res.data;
-      if (success) {
-        const { items = [], total = 0, category_counts = {} } = data;
-        setCategoryCounts(category_counts);
-        setChannelFormat(items, enableTagMode);
-        setChannelCount(total);
-        setActivePage(page);
       } else {
-        showError(message);
+        setUsageError(t('加载失败，请重试'));
+      }
+      if (!usage || error.response) {
+        showError(
+          error.response ? error : error.message || t('加载失败，请重试'),
+        );
       }
     } finally {
-      if (reqId === requestCounter.current) {
-        setSearching(false);
-        setLoading(false);
-      }
+      if (reqId === requestCounter.current) setLoading(false);
     }
   };
+
+  const searchChannels = () => loadChannels(1);
 
   const runAfterClearingGroupFilter = (callback) => {
     const selectedGroup = formApi?.getValue('searchGroup');
@@ -762,7 +676,7 @@ export const useChannelsData = () => {
       return;
     }
     formApi.setValue('searchGroup', null);
-    setTimeout(callback, 0);
+    callback();
   };
 
   const handleCategoryChange = (categoryKey) => {
@@ -803,38 +717,29 @@ export const useChannelsData = () => {
     );
   };
 
-  // Refresh
-  const refresh = async (page = activePage, ownerOverride) => {
-    if (typeof page !== 'number') page = activePage;
-    const { searchKeyword, searchGroup, searchModel } = getFormValues();
-    let channelsRequest;
-    if (searchKeyword === '' && searchGroup === '' && searchModel === '') {
-      channelsRequest = loadChannels(
-        page,
-        pageSize,
-        idSort,
-        enableTagMode,
-        activeCategoryKey,
-        statusFilter,
-        ownerOverride,
-      );
-    } else {
-      channelsRequest = searchChannels(
-        enableTagMode,
-        activeCategoryKey,
-        statusFilter,
-        page,
-        pageSize,
-        idSort,
-        ownerOverride,
-      );
-    }
-    await Promise.all([
-      channelsRequest,
-      fetchChannelConcurrencyStats(),
-      groupCatalog.reload(),
-    ]);
-  };
+  // Mutations can finish after a page, status or owner change. Refresh the
+  // view currently on screen, never the one captured before awaiting a write.
+  const refreshRef = useRef(null);
+  useLayoutEffect(() => {
+    refreshRef.current = (page = activePage, ownerOverride) =>
+      Promise.all([
+        loadChannels(
+          typeof page === 'number' ? page : activePage,
+          pageSize,
+          idSort,
+          enableTagMode,
+          activeCategoryKey,
+          statusFilter,
+          ownerOverride,
+        ),
+        fetchChannelConcurrencyStats(),
+        groupCatalog.reload(),
+      ]);
+    return () => {
+      refreshRef.current = null;
+    };
+  });
+  const refresh = useCallback((...args) => refreshRef.current?.(...args), []);
 
   // Channel management
   const manageChannel = async (id, action, record, value) => {
@@ -855,12 +760,14 @@ export const useChannelsData = () => {
       case 'priority':
         if (value === '') return;
         data.priority = parseInt(value);
+        if (data.priority === record.priority) return;
         res = await API.put('/api/channel/', data);
         break;
       case 'weight':
         if (value === '') return;
         data.weight = parseInt(value);
         if (data.weight < 0) data.weight = 0;
+        if (data.weight === record.weight) return;
         res = await API.put('/api/channel/', data);
         break;
       case 'enable_all':
@@ -872,16 +779,7 @@ export const useChannelsData = () => {
     const { success, message } = res.data;
     if (success) {
       showSuccess(t('操作成功完成！'));
-      if (action === 'enable' || action === 'enable_all') {
-        await refresh();
-        return;
-      }
-      let channel = res.data.data;
-      let newChannels = [...channels];
-      if (action !== 'delete') {
-        record.status = channel.status;
-      }
-      setChannels(newChannels);
+      await refresh();
     } else {
       showError(message);
     }
@@ -908,44 +806,12 @@ export const useChannelsData = () => {
   };
 
   // 分页处理函数
-  const handlePageChange = (page) => {
-    const { searchKeyword, searchGroup, searchModel } = getFormValues();
-    setActivePage(page);
-    if (searchKeyword === '' && searchGroup === '' && searchModel === '') {
-      loadChannels(page, pageSize, idSort, enableTagMode).then(() => {});
-    } else {
-      searchChannels(
-        enableTagMode,
-        activeCategoryKey,
-        statusFilter,
-        page,
-        pageSize,
-        idSort,
-      );
-    }
-  };
+  const handlePageChange = (page) => loadChannels(page);
 
-  const handlePageSizeChange = async (size) => {
-    localStorage.setItem('page-size', size + '');
+  const handlePageSizeChange = (size) => {
+    localStorage.setItem('page-size', String(size));
     setPageSize(size);
-    setActivePage(1);
-    const { searchKeyword, searchGroup, searchModel } = getFormValues();
-    if (searchKeyword === '' && searchGroup === '' && searchModel === '') {
-      loadChannels(1, size, idSort, enableTagMode)
-        .then()
-        .catch((reason) => {
-          showError(reason);
-        });
-    } else {
-      searchChannels(
-        enableTagMode,
-        activeCategoryKey,
-        statusFilter,
-        1,
-        size,
-        idSort,
-      );
-    }
+    return loadChannels(1, size);
   };
 
   // Copy channel
@@ -966,28 +832,23 @@ export const useChannelsData = () => {
     }
   };
 
-  // Update channel property
+  // A delayed test or balance result may update a visible channel, but must
+  // never restore a previous list or mutate an editor's record.
   const updateChannelProperty = (channelId, updateFn) => {
-    const newChannels = [...channels];
-    let updated = false;
-
-    newChannels.forEach((channel) => {
-      if (channel.children !== undefined) {
-        channel.children.forEach((child) => {
-          if (child.id === channelId) {
-            updateFn(child);
-            updated = true;
-          }
-        });
-      } else if (channel.id === channelId) {
-        updateFn(channel);
-        updated = true;
-      }
-    });
-
-    if (updated) {
-      setChannels(newChannels);
-    }
+    const update = (item) => {
+      if (item.id !== channelId) return item;
+      const next = { ...item };
+      updateFn(next);
+      return next;
+    };
+    setChannels((current) =>
+      current.map((row) => {
+        if (!row.children) return update(row);
+        if (!row.children.some((child) => child.id === channelId)) return row;
+        const children = row.children.map(update);
+        return { ...row, children, ...summarizeTagChannels(children) };
+      }),
+    );
   };
 
   // Tag edit
@@ -1071,7 +932,8 @@ export const useChannelsData = () => {
   // Snapshot the exact target rows. A single-row assignment must never pick
   // up the table's unrelated batch selection.
   const openOwnerAssignment = (targets) => {
-    if (!canManageAll || !targets.length) return;
+    if (!canManageAll || loading || deleting || !targets.length) return;
+    setOwnerOptions([]);
     setOwnerTargets(targets);
     setBatchSetOwnerValue(null);
     fetchOwnerOptions();
@@ -1084,7 +946,14 @@ export const useChannelsData = () => {
       showError(t('请先选择要指派归属人的渠道！'));
       return;
     }
-    if (!Number.isInteger(batchSetOwnerValue) || batchSetOwnerValue < 0) {
+    if (
+      !Number.isInteger(batchSetOwnerValue) ||
+      batchSetOwnerValue < 0 ||
+      (batchSetOwnerValue !== 0 &&
+        !ownerOptions.some(
+          (item) => item.assignable && item.id === batchSetOwnerValue,
+        ))
+    ) {
       showError(t('请选择归属人'));
       return;
     }
@@ -1121,25 +990,20 @@ export const useChannelsData = () => {
       showError(t('请先选择要删除的通道！'));
       return;
     }
-    setLoading(true);
-    let ids = [];
-    selectedChannels.forEach((channel) => {
-      ids.push(channel.id);
-    });
-    const res = await API.post(`/api/channel/batch`, { ids: ids });
-    const { success, message, data } = res.data;
-    if (success) {
-      showSuccess(t('已删除 ${data} 个通道！').replace('${data}', data));
-      await refresh();
-      setTimeout(() => {
-        if (channels.length === 0 && activePage > 1) {
-          refresh(activePage - 1);
-        }
-      }, 100);
-    } else {
-      showError(message);
+    setDeleting(true);
+    try {
+      const ids = selectedChannels.map((channel) => channel.id);
+      const res = await API.post('/api/channel/batch', { ids });
+      const { success, message, data } = res.data;
+      if (success) {
+        showSuccess(t('已删除 ${data} 个通道！').replace('${data}', data));
+        await refresh();
+      } else {
+        showError(message);
+      }
+    } finally {
+      setDeleting(false);
     }
-    setLoading(false);
   };
 
   const tagTestModelOptions = useMemo(
@@ -1877,8 +1741,7 @@ export const useChannelsData = () => {
     usageError,
     // 基础状态s
     channels,
-    loading,
-    searching,
+    loading: loading || deleting,
     activePage,
     pageSize,
     channelCount,
@@ -2018,7 +1881,6 @@ export const useChannelsData = () => {
     runTagChannelsTest,
     batchTestModels,
     handleCloseModal,
-    getFormValues,
 
     // Column functions
     handleColumnVisibilityChange,

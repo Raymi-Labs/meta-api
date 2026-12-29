@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { getTagAggregationStatus } from '../src/components/table/channels/tagAggregationStatus.js';
+import {
+  getTagAggregationStatus,
+  summarizeTagChannels,
+} from '../src/components/table/channels/tagAggregationStatus.js';
 
 const allEnabled = getTagAggregationStatus([
   { status: 1, effective_available: true },
@@ -52,3 +55,17 @@ assert.equal(mostlyEnabled.progressPercent, 75);
 assert.equal(mostlyEnabled.progressStroke, 'var(--semi-color-success)');
 
 console.log('tag aggregation status checks passed');
+
+const siblings = [
+  { group: 'svip,open', response_time: 900 },
+  { group: 'vip,open', response_time: 100 },
+  { group: 'svip,openai', response_time: 0 },
+  { group: 'vip', response_time: 500 },
+];
+assert.deepEqual(summarizeTagChannels(siblings), {
+  group: 'svip,open,vip,openai',
+  response_time: 500,
+});
+assert.equal(summarizeTagChannels([...siblings].reverse()).response_time, 500);
+assert.equal(summarizeTagChannels([siblings[0]]).response_time, 900);
+assert.equal(summarizeTagChannels([siblings[2]]).response_time, 0);

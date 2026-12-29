@@ -248,6 +248,7 @@ export function channelRowAccess(user, ownerFilter = '') {
     return (row) =>
       Array.isArray(row?.children)
         ? ownerFilter === '' &&
+          !row.partialTag &&
           row.children.length > 0 &&
           row.children.every(allowed)
         : allowed(row);

@@ -22,6 +22,7 @@ import { getChannelEditorDisclosureState } from './channelEditorHelpers.js';
 export const loadChannelDetails = async ({
   API,
   channelId,
+  isCurrent,
   formApiRef,
   getChannelModels,
   initialGroupsRef,
@@ -48,16 +49,15 @@ export const loadChannelDetails = async ({
   setChannelExtraSettingsOpen,
   setMultiKeyMode,
   setMultiToSingle,
-  showError,
 }) => {
   setLoading(true);
-  let res = await API.get(`/api/channel/${channelId}`);
-  if (res === undefined) {
-    setLoading(false);
-    return;
-  }
-  const { success, message, data } = res.data;
-  if (success) {
+  const res = await API.get(`/api/channel/${channelId}`, {
+    disableDuplicate: true,
+    skipErrorHandler: true,
+  });
+  if (!isCurrent()) return;
+  const { success, message, data } = res?.data || {};
+  if (success && data?.id === channelId) {
     if (data.models === '') {
       data.models = [];
     } else {
@@ -69,7 +69,7 @@ export const loadChannelDetails = async ({
       data.groups = data.group.split(',');
     }
     initialGroupsRef.current = normalizeChannelGroups(data.groups);
-    if (data.model_mapping !== '') {
+    if (data.model_mapping) {
       data.model_mapping = JSON.stringify(
         JSON.parse(data.model_mapping),
         null,
@@ -351,9 +351,8 @@ export const loadChannelDetails = async ({
     const managedByIonet = !!parsedIonet;
     setIsIonetChannel(managedByIonet);
     setIonetMetadata(parsedIonet);
-    // console.log(data);
   } else {
-    showError(message);
+    throw new Error(message || '');
   }
   setLoading(false);
 };

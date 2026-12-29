@@ -36,13 +36,14 @@ const role = new URLSearchParams(location.search).get('role');
 const own = ['channel.read_own', 'channel.manage_own', 'channel.test_own'];
 const user = {
   id: 2,
-  role: ['root', 'batch'].includes(role) ? 100 : 10,
+  role: ['root', 'batch', 'paged', 'tagged'].includes(role) ? 100 : 10,
   admin_permissions:
     role === 'hybrid' ? [...own, 'channel.read'] : role === 'read' ? ['channel.read_own'] : own,
 };
 localStorage.clear();
 localStorage.setItem('user', JSON.stringify(user));
-localStorage.setItem('enable-batch-delete', String(role === 'batch'));
+localStorage.setItem('enable-batch-delete', String(['batch', 'hybrid', 'tagged'].includes(role)));
+localStorage.setItem('enable-tag-mode', String(role === 'tagged'));
 localStorage.setItem('channel_models', JSON.stringify({ 1: ['gpt-4o'] }));
 window.calls = [];
 const sample = {
@@ -94,8 +95,37 @@ API.put = async (url, data) => {
 API.get = async (url, config) => {
   window.calls.push(url);
   const reply = (data) => ({ data: { success: true, data } });
-  if (url.startsWith('/api/channel/?') || url.startsWith('/api/channel/search?'))
+  if (url.startsWith('/api/channel/?') || url.startsWith('/api/channel/search?')) {
+    if (!config?.disableDuplicate) throw new Error('cannot share reads across permissions');
+    if (window.failList) return { data: { success: false, message: '渠道查询失败' } };
+    const query = new URL(url, location.href).searchParams;
+    if (query.get('created_by') === '3') return reply({ items: [items[1]], total: 1 });
+    if (window.holdNext) {
+      window.holdNext = false;
+      await new Promise((resolve) => {
+        window.releaseList = resolve;
+      });
+      return reply({ items: [{ ...sample, name: 'LateResult' }], total: 1 });
+    }
+    if (role === 'paged' && query.get('created_by') === '2') {
+      const lastPage = query.get('p') === '2';
+      const transferred = window.posted.length > 0;
+      return reply({
+        items: lastPage ? (transferred ? [] : [{ ...sample, id: 201, name: 'LastPage' }]) : [sample],
+        total: transferred ? 10 : 11,
+      });
+    }
     return reply({ items, total: items.length, category_counts: {} });
+  }
+  if (url === '/api/channel/usage') {
+    window.usageQuery = config.params;
+    return reply({
+      items,
+      total: 1,
+      as_of: 1700000000,
+      usage_summary: { total_quota: 0, total_requests: 0 },
+    });
+  }
   if (url === '/api/channel/owner_options')
     return reply([
       { id: 2, username: 'ops', assignable: true },
@@ -103,18 +133,35 @@ API.get = async (url, config) => {
     ]);
   if (url === '/api/channel_concurrency/stats')
     return reply({ enabled: true, config: { default_max_concurrency: 25 }, channels: [] });
-  if (url === '/api/channel/101')
+  if (url.startsWith('/api/channel/test/101?')) {
+    await new Promise((resolve) => {
+      window.finishTest = resolve;
+    });
+    return { data: { success: true, time: 1 } };
+  }
+  if (url === '/api/channel/102') return reply({ ...items[1], group: '两家共用', auto_ban: 1 });
+  if (url === '/api/channel/101') {
+    if (window.delayDetails)
+      await new Promise((resolve) => {
+        window.showOldDetails = resolve;
+      });
     return reply({
       ...sample,
       group: 'default,legacy',
       base_url: 'https://example.test',
       auto_ban: 1,
     });
+  }
   if (url.startsWith('/api/channel/tag/models?')) return reply('gpt-4o');
   if (url === '/api/channel/models') return reply([{ id: 'gpt-4o' }]);
   if (url === '/api/group/') {
     if (!config?.params?.with_models) throw new Error('missing catalog flag');
     if (role === 'read' && attempts++ === 0) return { data: { success: false } };
+    if (window.restricted)
+      return reply({
+        groups: ['default'],
+        models: [{ vendor: 'OpenAI', name: 'gpt-4o', groups: ['default'] }],
+      });
     return reply({
       groups: ['default', '两家共用', '无模型组'],
       models: [
@@ -126,17 +173,25 @@ API.get = async (url, config) => {
   if (url === '/api/models') return reply({ 1: ['gpt-4o'] });
   return reply([]);
 };
-createRoot(document.getElementById('root')).render(
-  <MemoryRouter>
-    <UserContext.Provider value={[{ user }, () => {}]}>
-      {role === 'tag' ? (
-        <EditTagModal visible tag="shared" handleClose={() => {}} refresh={() => {}} />
-      ) : (
-        <ChannelsPage />
-      )}
-    </UserContext.Provider>
-  </MemoryRouter>,
-);
+const root = createRoot(document.getElementById('root'));
+const render = (user) =>
+  root.render(
+    <MemoryRouter>
+      <UserContext.Provider value={[{ user }, () => {}]}>
+        {role === 'tag' ? (
+          <EditTagModal visible tag="shared" handleClose={() => {}} refresh={() => {}} />
+        ) : (
+          <ChannelsPage />
+        )}
+      </UserContext.Provider>
+    </MemoryRouter>,
+  );
+render(user);
+window.restrict = () => {
+  window.restricted = true;
+  items.length = 1;
+  render({ ...user, admin_permissions: own });
+};
 `,
   );
   const { config } = await loadConfigFromFile(
@@ -226,6 +281,82 @@ createRoot(document.getElementById('root')).render(
     return page.evaluate(() => window.posted);
   };
   try {
+    await navigate('tagged', 390);
+    await click('展开');
+    await visible('ExampleOther');
+    await click('选择渠道 #101', 'body', '.semi-checkbox');
+    await click('选择渠道 #102', 'body', '.semi-checkbox');
+    await click('批量指派归属人');
+    await visible('已选择 2 个渠道');
+    assert.ok(
+      await page.$eval(
+        '.semi-modal',
+        (el) => el.getBoundingClientRect().width <= innerWidth,
+      ),
+    );
+    assert.deepEqual((await assign('other'))[0].data.ids.sort(), [101, 102]);
+    await navigate('hybrid', 390);
+    await visible('ExampleOther');
+    const mobileOptions = await page.evaluate(() =>
+      [...document.querySelectorAll('.semi-checkbox')]
+        .filter((el) => el.innerText.includes('选择渠道 #'))
+        .map((el) => [el.innerText.trim(), el.querySelector('input').disabled]),
+    );
+    assert.deepEqual(mobileOptions, [
+      ['选择渠道 #101', false],
+      ['选择渠道 #102', true],
+    ]);
+
+    await navigate('batch');
+    await page.evaluate(() => {
+      window.delayDetails = true;
+    });
+    await click('编辑', 'tbody tr:first-child');
+    await page.waitForFunction(() => window.showOldDetails);
+    await click('取消', '.channel-editor-footer');
+    await page.waitForSelector('.channel-editor-footer', { hidden: true });
+    await click('编辑', 'tbody tr:nth-child(2)');
+    await page.waitForFunction(
+      () => document.getElementById('name')?.value === 'ExampleOther',
+    );
+    await page.evaluate(() => window.showOldDetails());
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
+    const editedName = await page.$eval('#name', (input) => input.value);
+    const editorGroups = await page.$eval(
+      '.channel-editor-group-picker',
+      (el) => el.innerText,
+    );
+    assert.equal(editedName, 'ExampleOther');
+    assert.ok(
+      editorGroups.includes('两家共用') && !editorGroups.includes('legacy'),
+    );
+
+    await navigate('batch');
+    await click('测试', 'tbody tr:first-child');
+    await page.waitForFunction(() => window.finishTest);
+    await page.evaluate(() =>
+      [...document.querySelectorAll('.semi-select')]
+        .find((s) => s.innerText.includes('全部归属人'))
+        .click(),
+    );
+    await click('other', 'body', '.semi-select-option');
+    await page.waitForFunction(
+      () => !document.querySelector('tbody').innerText.includes('ExampleOwn'),
+    );
+    await page.evaluate(() => window.finishTest());
+    await page.waitForFunction(() =>
+      document.body.innerText.includes('测试成功'),
+    );
+    assert.doesNotMatch(
+      await page.$eval('tbody', (el) => el.innerText),
+      /ExampleOwn/,
+    );
+
     await navigate('own');
     await click('编辑', 'tbody tr:first-child');
     const picker = '.channel-editor-group-section';
@@ -272,6 +403,18 @@ createRoot(document.getElementById('root')).render(
     const tag = await page.evaluate(() => window.saved[0]);
     assert.equal(tag.url, '/api/channel/tag');
     assert.equal(tag.data.groups, '无模型组');
+    assert.ok(
+      !('models' in tag.data),
+      'A group edit must preserve the models of every channel',
+    );
+    await page.type('input[placeholder="输入自定义模型名称"]', 'second-model');
+    await click('填入');
+    await click('保存', '.channel-editor-footer');
+    await page.waitForFunction(() => window.saved.length === 2);
+    assert.equal(
+      await page.evaluate(() => window.saved[1].data.models),
+      'gpt-4o,second-model',
+    );
 
     await navigate('read', 390);
     assert.doesNotMatch(await body(), /ExampleOwn|批量指派归属人|添加渠道/);
@@ -304,6 +447,114 @@ createRoot(document.getElementById('root')).render(
     await navigate('hybrid');
     assert.match(await body(), /ExampleOther/);
     assert.doesNotMatch(await body(), /指派/);
+    await click('模型分组');
+    await click('两家共用', '.semi-modal');
+    await page.waitForFunction(() =>
+      window.calls.some((u) => u.includes('/api/channel/search?')),
+    );
+    await page.evaluate(() =>
+      [...document.querySelectorAll('.semi-select')]
+        .find((s) => s.innerText.includes('两家共用'))
+        .click(),
+    );
+    await click('全部分组', 'body', '.semi-select-option');
+    await page.waitForFunction(
+      () =>
+        window.calls.filter((u) => u.startsWith('/api/channel/?')).length ===
+          2 && !document.querySelector('button.semi-button-loading'),
+    );
+    await page.evaluate(() => {
+      window.holdNext = true;
+    });
+    await click('刷新');
+    await page.waitForFunction(() => window.releaseList);
+    await page.evaluate(() => window.restrict());
+    await page.waitForFunction(
+      () =>
+        !document.body.innerText.includes('ExampleOther') &&
+        document.body.innerText.includes('ExampleOwn'),
+    );
+    await page.evaluate(() => window.releaseList());
+    await click('模型分组');
+    await visible('gpt-4o');
+    assert.doesNotMatch(await body(), /ExampleOther|LateResult|claude-sonnet/);
+
+    await navigate('tagged');
+    await visible('启用全部');
+    await page.evaluate(() =>
+      [...document.querySelectorAll('.semi-select')]
+        .find((s) => s.innerText === '全部')
+        .click(),
+    );
+    await click('已启用', 'body', '.semi-select-option');
+    await page.waitForFunction(
+      () =>
+        window.calls.some((u) => u.includes('status=enabled')) &&
+        !document.body.innerText.includes('启用全部'),
+    );
+    await page.evaluate(() =>
+      [...document.querySelectorAll('.semi-select')]
+        .find((s) => s.innerText === '已启用')
+        .click(),
+    );
+    await click('全部', 'body', '.semi-select-option');
+    await visible('启用全部');
+    await click('用量视图');
+    await visible('筛选范围消耗');
+    await click('模型分组');
+    await click('两家共用', '.semi-modal');
+    await page.waitForFunction(
+      () =>
+        window.usageQuery?.group === '两家共用' &&
+        document.body.innerText.includes('筛选范围消耗'),
+    );
+    assert.equal(await page.evaluate(() => window.usageQuery.tag_mode), true);
+    assert.doesNotMatch(
+      await page.$eval('tbody tr:first-child', (row) => row.innerText),
+      /编辑/,
+    );
+
+    await navigate('paged');
+    await page.evaluate(() =>
+      [...document.querySelectorAll('.semi-select')]
+        .find((s) => s.innerText.includes('全部归属人'))
+        .click(),
+    );
+    await click('ops', 'body', '.semi-select-option');
+    await click('2', 'body', '.semi-page-item');
+    await visible('LastPage');
+    await click('指派', 'tbody tr:first-child');
+    assert.deepEqual((await assign('other'))[0].data, {
+      ids: [201],
+      owner_id: 3,
+    });
+    await visible('ExampleOwn');
+    const pages = await page.evaluate(() =>
+      window.calls
+        .filter((u) => u.includes('created_by=2'))
+        .map((u) => new URL(u, location.href).searchParams.get('p')),
+    );
+    assert.deepEqual(pages, ['1', '2', '2', '1']);
+    await click('模型分组');
+    await click('两家共用', '.semi-modal');
+    await page.waitForFunction(() =>
+      window.calls.some(
+        (u) => u.includes('/api/channel/search?') && u.includes('created_by=2'),
+      ),
+    );
+    await click('重置');
+    await page.waitForFunction(() =>
+      document.body.innerText.includes('ExampleOther'),
+    );
+    const reset = await page.evaluate(() =>
+      window.calls.filter((u) => u.includes('page_size')).at(-1),
+    );
+    assert.ok(
+      reset.startsWith('/api/channel/?') &&
+        !reset.includes('created_by=') &&
+        !reset.includes('group='),
+    );
+
     await navigate('root');
     await click('指派', 'tbody tr:first-child');
     await visible('#101 · ExampleOwn');
@@ -338,11 +589,39 @@ createRoot(document.getElementById('root')).render(
     assert.deepEqual(batch.data.ids.sort(), [101, 102]);
     assert.equal(batch.data.owner_id, 0);
 
+    await navigate('batch');
+    await page.click('thead .semi-checkbox');
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('button')].some(
+        (b) => b.innerText.includes('批量指派') && !b.disabled,
+      ),
+    );
+    await page.evaluate(() => {
+      window.failList = true;
+    });
+    await click('刷新');
+    await visible('渠道查询失败');
+    assert.doesNotMatch(await body(), /ExampleOwn|ExampleOther/);
+    assert.ok(
+      await page.evaluate(
+        () =>
+          [...document.querySelectorAll('button')].find((b) =>
+            b.innerText.includes('批量指派'),
+          ).disabled,
+      ),
+    );
+    await page.evaluate(() => {
+      window.failList = false;
+    });
+    await click('刷新');
+    await visible('ExampleOther');
+    assert.deepEqual(await page.evaluate(() => window.posted), []);
+
     assert.deepEqual(pageErrors, []);
-    // showError logs the simulated assignment failure once.
-    assert.deepEqual(consoleErrors, ['指派失败，请重试']);
+    // Only the simulated assignment and list failures should be logged.
+    assert.deepEqual(consoleErrors, ['指派失败，请重试', '渠道查询失败']);
     console.log(
-      'PASS channel catalog, mobile, retry, group filters, cross-vendor edits, tag updates, single and batch ownership',
+      'PASS channel catalog, mobile, retry, group filters, cross-vendor edits, tag updates, permission changes, stale requests, pagination, single and batch ownership',
     );
   } catch (error) {
     console.error(

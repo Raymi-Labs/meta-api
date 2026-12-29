@@ -160,6 +160,10 @@ test('mixed channel permissions apply independently to rows, groups and selected
   );
   assert.equal(channelRowAccess(root, '7').canManageChannel(group), false);
   assert.equal(channelRowAccess(root, '7').canManageChannel(own), true);
+  const partial = { children: [own], partialTag: true };
+  assert.equal(channelRowAccess(root).canManageChannel(partial), false);
+  assert.equal(channelRowAccess(root).canTestChannel(partial), false);
+  assert.equal(channelRowAccess(root).canManageChannel(own), true);
   assert.equal(
     channelRowAccess({
       id: 7,

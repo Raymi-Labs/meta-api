@@ -91,6 +91,10 @@ const EditTagModal = (props) => {
     quota_policy_count_limit: 0,
   };
   const [inputs, setInputs] = useState(originInputs);
+  // The tag endpoint suggests the longest list from a single channel.
+  // Sending that suggestion unedited would replace every member's models.
+  const initialModels = useRef('');
+  const modelsEdited = useRef(false);
   const [quotaPolicyOriginal, setQuotaPolicyOriginal] = useState(null);
   const [canEditQuota, setCanEditQuota] = useState(false);
   const [tagQuotaUsage, setTagQuotaUsage] = useState(null);
@@ -131,6 +135,7 @@ const EditTagModal = (props) => {
   );
 
   const handleInputChange = (name, value) => {
+    if (name === 'models') modelsEdited.current = true;
     if (name === 'model_mapping') {
       setModelMappingClearRequested(false);
     }
@@ -259,8 +264,9 @@ const EditTagModal = (props) => {
     if (inputs.groups?.length) {
       data.groups = inputs.groups.join(',');
     }
-    if (formVals.models && formVals.models.length > 0) {
-      data.models = formVals.models.join(',');
+    const models = inputs.models?.join(',');
+    if (modelsEdited.current && models && models !== initialModels.current) {
+      data.models = models;
     }
     if (
       formVals.param_override !== undefined &&
@@ -427,6 +433,9 @@ const EditTagModal = (props) => {
   useEffect(() => {
     if (!visible || !tag) return;
     let cancelled = false;
+    initialModels.current = '';
+    modelsEdited.current = false;
+    setCustomModel('');
     setCanEditQuota(false);
     setQuotaPolicyOriginal(null);
     setTagQuotaUsage(null);
@@ -436,11 +445,15 @@ const EditTagModal = (props) => {
       try {
         const res = await API.get(
           `/api/channel/tag/models?tag=${encodeURIComponent(tag)}`,
+          { disableDuplicate: true },
         );
-        if (cancelled) return;
+        if (cancelled || modelsEdited.current) return;
         if (res?.data?.success) {
-          const models = res.data.data ? res.data.data.split(',') : [];
-          handleInputChange('models', models);
+          initialModels.current = res.data.data || '';
+          const models = initialModels.current
+            ? initialModels.current.split(',')
+            : [];
+          setInputs((draft) => ({ ...draft, models }));
           setTagSectionsOpen((state) => ({
             ...state,
             model: models.length > 0,
@@ -449,9 +462,9 @@ const EditTagModal = (props) => {
           showError(res.data.message);
         }
       } catch (error) {
-        showError(error.message);
+        if (!cancelled) showError(error.message);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 

@@ -61,7 +61,7 @@ const BatchOwnerModal = ({
       onCancel={() => !assigningOwner && setOwnerTargets([])}
       maskClosable={false}
       centered={true}
-      size='small'
+      width={'min(448px, 95vw)'}
       className='!rounded-lg'
     >
       <div className='mb-3'>

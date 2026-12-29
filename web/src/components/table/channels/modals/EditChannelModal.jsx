@@ -640,9 +640,10 @@ const EditChannelModal = (props) => {
     }
   };
 
-  const loadChannel = () =>
+  const loadChannel = (isCurrent) =>
     loadChannelDetails({
       API,
+      isCurrent,
       channelId,
       formApiRef,
       getChannelModels,
@@ -670,7 +671,6 @@ const EditChannelModal = (props) => {
       setLoading,
       setMultiKeyMode,
       setMultiToSingle,
-      showError,
     });
 
   const fetchUpstreamModelList = async (name, options = {}) => {
@@ -914,11 +914,19 @@ const EditChannelModal = (props) => {
   }, [inputs]);
 
   useEffect(() => {
+    let cancelled = false;
     setModelSearchValue('');
     if (props.visible) {
       if (isEdit) {
-        loadChannel();
+        loadChannel(() => !cancelled).catch((error) => {
+          if (cancelled) return;
+          showError(
+            error.response ? error : error.message || t('加载失败，请重试'),
+          );
+          props.handleClose();
+        });
       } else {
+        setLoading(false);
         formApiRef.current?.setValues(getInitValues());
       }
       fetchModelGroups();
@@ -947,6 +955,9 @@ const EditChannelModal = (props) => {
       // 统一的模态框关闭重置逻辑
       resetModalState();
     }
+    return () => {
+      cancelled = true;
+    };
   }, [props.visible, channelId]);
 
   useEffect(() => {
