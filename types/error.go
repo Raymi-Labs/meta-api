@@ -84,6 +84,7 @@ const (
 	ErrorCodeBadResponseBody        ErrorCode = "bad_response_body"
 	ErrorCodeEmptyResponse          ErrorCode = "empty_response"
 	ErrorCodeAwsInvokeError         ErrorCode = "aws_invoke_error"
+	ErrorCodeModelRetired           ErrorCode = "model_retired"
 	ErrorCodeModelNotFound          ErrorCode = "model_not_found"
 	ErrorCodeNoAvailableChannel     ErrorCode = "no_available_channel"
 	ErrorCodePromptBlocked          ErrorCode = "prompt_blocked"

@@ -209,6 +209,9 @@ func collectPendingUpstreamModelChangesFromModels(
 	}
 
 	pendingAdd := lo.Filter(upstreamModels, func(modelName string, _ int) bool {
+		if model.ModelRetired(modelName) {
+			return false
+		}
 		if _, ok := coveredUpstreamSet[modelName]; ok {
 			return false
 		}
@@ -698,7 +701,7 @@ func applyChannelUpstreamModelUpdates(
 	settings := channel.GetOtherSettings()
 	pendingAddModels := normalizeModelNames(settings.UpstreamModelUpdateLastDetectedModels)
 	pendingRemoveModels := normalizeModelNames(settings.UpstreamModelUpdateLastRemovedModels)
-	addModels := intersectModelNames(addModelsInput, pendingAddModels)
+	addModels := lo.Filter(intersectModelNames(addModelsInput, pendingAddModels), func(name string, _ int) bool { return !model.ChannelModelRetired(channel, name) })
 	ignoreModels := intersectModelNames(ignoreModelsInput, pendingAddModels)
 	removeModels := intersectModelNames(removeModelsInput, pendingRemoveModels)
 	removeModels = subtractModelNames(removeModels, addModels)
