@@ -52,6 +52,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { timestamp2string } from '../../../helpers';
 import { useCPAData } from '../hooks/useCPAData';
+import { MonitoredSiteName } from './UpstreamWebsiteLink';
 import CPASiteModal from './CPASiteModal';
 import {
   filterCPAAccounts,
@@ -229,9 +230,7 @@ function CPASiteCard({
         <div className='flex items-start justify-between gap-3'>
           <div className='min-w-0 flex-1'>
             <div className='flex flex-wrap items-center gap-2'>
-              <Text strong className='truncate'>
-                {site.name || site.host}
-              </Text>
+              <MonitoredSiteName site={site} kind='cpa' t={t} />
               <Tag color={status.color} size='small'>
                 {t(status.label)}
               </Tag>

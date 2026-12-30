@@ -19,6 +19,8 @@ For commercial licensing, please contact support@quantumnous.com
 import dayjs from 'dayjs';
 
 export const DEFAULT_BALANCE_ALERT_THRESHOLD_USD = 50;
+// Custom group names are strings, including the literal '__unconfigured__'.
+export const UPSTREAM_ACCOUNT_UNCONFIGURED_GROUP = -1;
 
 export const createDefaultUpstreamAccountDraft = () => ({
   id: 0,
@@ -82,6 +84,106 @@ export const getUpstreamAccountSuggestedName = (baseUrl) => {
       .split('/')[0]
       .replace(/^www\./i, '');
   }
+};
+
+// Strip known API endpoints while preserving a console mounted under a subpath.
+export const getUpstreamAccountWebsiteUrl = (rawUrl) => {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed || /[\\\s]/.test(trimmed)) return '';
+  const authority = trimmed.replace(/^https?:\/\//i, '').split(/[/?#]/, 1)[0];
+  if (!authority || authority.includes('@') || authority.endsWith(':'))
+    return '';
+  if (
+    !/^https?:\/\//i.test(trimmed) &&
+    /^[a-z][a-z0-9+.-]*:/i.test(trimmed) &&
+    !/^(?:localhost|[^:]+\.[^:]+):\d+$/i.test(authority)
+  ) {
+    return '';
+  }
+  try {
+    const parsed = new URL(normalizeUpstreamAccountBaseUrl(trimmed));
+    if (
+      !['http:', 'https:'].includes(parsed.protocol) ||
+      !parsed.hostname ||
+      parsed.port === '0' ||
+      parsed.username ||
+      parsed.password
+    ) {
+      return '';
+    }
+    const path = parsed.pathname
+      .replace(/\/+$/, '')
+      .replace(/(?:\/(?:v1\/usage|api\/v1|v1beta|v1))+$/i, '');
+    return parsed.origin + path;
+  } catch {
+    return '';
+  }
+};
+
+export const createUpstreamAccountDraftFromCandidate = (candidate) => {
+  const base = createDefaultUpstreamAccountDraft();
+  if (!candidate) return base;
+  const baseUrl = normalizeUpstreamAccountBaseUrl(
+    candidate.base_url || candidate.host || '',
+  );
+  const accountType = normalizeUpstreamAccountType(
+    candidate.suggested_account_type || 'newapi',
+  );
+  return {
+    ...base,
+    account_type: accountType,
+    resource_display_mode:
+      accountType === 'sub2api' ? 'wallet' : base.resource_display_mode,
+    base_url: baseUrl,
+    name:
+      String(candidate.suggested_name || '').trim() ||
+      getUpstreamAccountSuggestedName(baseUrl),
+  };
+};
+
+export const filterUnconfiguredCandidates = (candidates, options = {}) => {
+  const { searchQuery = '', includeDisabledOnly = false } = options;
+  let result = Array.isArray(candidates) ? [...candidates] : [];
+  if (!includeDisabledOnly) {
+    result = result.filter((item) => item?.has_active_channel !== false);
+  }
+  const q = String(searchQuery || '')
+    .trim()
+    .toLowerCase();
+  if (!q) return result;
+  return result.filter((item) => {
+    const directFields = [
+      item?.host,
+      item?.suggested_name,
+      item?.base_url,
+      ...(Array.isArray(item?.channel_urls) ? item.channel_urls : []),
+    ];
+    if (
+      directFields.some((field) =>
+        String(field || '')
+          .toLowerCase()
+          .includes(q),
+      )
+    ) {
+      return true;
+    }
+    return (
+      Array.isArray(item?.channels) &&
+      item.channels.some((channel) =>
+        [
+          channel?.name,
+          channel?.type_name,
+          channel?.group,
+          channel?.tag,
+          channel?.base_url,
+        ].some((field) =>
+          String(field || '')
+            .toLowerCase()
+            .includes(q),
+        ),
+      )
+    );
+  });
 };
 
 export const UPSTREAM_ACCOUNT_GROUP_NAME_MAX_LENGTH = 64;
@@ -904,6 +1006,9 @@ export const filterUpstreamAccountsByScope = (accounts, options = {}) => {
   }
 
   if (groupFilter && groupFilter !== '__all__') {
+    if (groupFilter === UPSTREAM_ACCOUNT_UNCONFIGURED_GROUP) {
+      return [];
+    }
     if (groupFilter === '__ungrouped__') {
       result = result.filter((item) => !String(item?.group_name || '').trim());
     } else {

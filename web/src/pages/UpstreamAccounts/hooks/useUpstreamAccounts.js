@@ -21,6 +21,7 @@ import { API, showError, showSuccess } from '../../../helpers';
 import i18n from '../../../i18n/i18n';
 import {
   createDefaultUpstreamAccountDraft,
+  createUpstreamAccountDraftFromCandidate,
   normalizeBalanceAlertThresholdUSD,
   getUpstreamAccountDraftValidation,
   getUpstreamAccountSuggestedName,
@@ -33,7 +34,7 @@ import {
 
 const UPSTREAM_ACCOUNTS_API = '/api/upstream_accounts';
 
-export const useUpstreamAccounts = () => {
+export const useUpstreamAccounts = (walletActive) => {
   const [accounts, setAccounts] = useState([]);
   const [accountsLoading, setAccountsLoading] = useState(true);
   const [accountDraft, setAccountDraft] = useState(
@@ -56,8 +57,19 @@ export const useUpstreamAccounts = () => {
     DEFAULT_BALANCE_ALERT_THRESHOLD_USD,
   );
   const [savingAlertThreshold, setSavingAlertThreshold] = useState(false);
+  const [unconfiguredItems, setUnconfiguredItems] = useState([]);
+  const [ignoredDiscoveryItems, setIgnoredDiscoveryItems] = useState([]);
+  const [unconfiguredChannelScope, setUnconfiguredChannelScope] =
+    useState('none');
+  const [unconfiguredLoading, setUnconfiguredLoading] = useState(false);
+  const [unconfiguredError, setUnconfiguredError] = useState(false);
+  const [ignoringHost, setIgnoringHost] = useState('');
+  const [restoringHost, setRestoringHost] = useState('');
   // 全局警戒线设置的写入版本号：保存发起后，任何更早发起的读取 / 保存响应都不得覆盖新值
   const alertSettingsVersionRef = useRef(0);
+  const discoveryRequestVersionRef = useRef(0);
+  const accountsRequestVersionRef = useRef(0);
+  const saveInFlight = useRef(false);
 
   const editingAccount = useMemo(
     () =>
@@ -67,9 +79,13 @@ export const useUpstreamAccounts = () => {
   );
 
   const loadAccounts = useCallback(async () => {
+    const version = ++accountsRequestVersionRef.current;
     setAccountsLoading(true);
     try {
-      const res = await API.get(UPSTREAM_ACCOUNTS_API);
+      const res = await API.get(UPSTREAM_ACCOUNTS_API, {
+        disableDuplicate: true,
+      });
+      if (accountsRequestVersionRef.current !== version) return [];
       if (!res.data.success) {
         showError(res.data.message);
         return [];
@@ -78,10 +94,11 @@ export const useUpstreamAccounts = () => {
       setAccounts(nextAccounts);
       return nextAccounts;
     } catch (error) {
-      showError(error);
+      if (accountsRequestVersionRef.current === version) showError(error);
       return [];
     } finally {
-      setAccountsLoading(false);
+      if (accountsRequestVersionRef.current === version)
+        setAccountsLoading(false);
     }
   }, []);
 
@@ -104,10 +121,54 @@ export const useUpstreamAccounts = () => {
     }
   }, []);
 
+  const loadUnconfigured = useCallback(async () => {
+    const requestVersion = ++discoveryRequestVersionRef.current;
+    setUnconfiguredLoading(true);
+    try {
+      // A refresh after a write must never reuse the pre-write GET.
+      const res = await API.get(`${UPSTREAM_ACCOUNTS_API}/unconfigured`, {
+        disableDuplicate: true,
+        skipErrorHandler: true,
+        skipGlobalLoading: true,
+      });
+      if (discoveryRequestVersionRef.current !== requestVersion) return;
+      const data = res.data?.data;
+      if (
+        !res.data?.success ||
+        !['none', 'own', 'all'].includes(data?.channel_scope) ||
+        !Array.isArray(data.items) ||
+        !Array.isArray(data.ignored)
+      ) {
+        throw new Error('Invalid upstream discovery response');
+      }
+      setUnconfiguredError(false);
+      setUnconfiguredChannelScope(data.channel_scope);
+      setUnconfiguredItems(data.channel_scope === 'none' ? [] : data.items);
+      setIgnoredDiscoveryItems(
+        data.channel_scope === 'none' ? [] : data.ignored,
+      );
+    } catch {
+      if (discoveryRequestVersionRef.current !== requestVersion) return;
+      setUnconfiguredError(true);
+      setUnconfiguredChannelScope('none');
+      setUnconfiguredItems([]);
+      setIgnoredDiscoveryItems([]);
+    } finally {
+      if (discoveryRequestVersionRef.current === requestVersion) {
+        setUnconfiguredLoading(false);
+      }
+    }
+  }, []);
+
   useEffect(() => {
-    // 并行加载账户列表和默认警戒线
-    Promise.all([loadAccounts(), loadDefaultAlertThreshold()]);
+    loadAccounts();
+    loadDefaultAlertThreshold();
   }, [loadAccounts, loadDefaultAlertThreshold]);
+
+  // CRS / CPA sites can change while this tab stays mounted.
+  useEffect(() => {
+    if (walletActive) loadUnconfigured();
+  }, [walletActive, loadUnconfigured]);
 
   useEffect(() => {
     if (!accounts.length) {
@@ -262,6 +323,15 @@ export const useUpstreamAccounts = () => {
     setSideSheetVisible(true);
   }, [resetAccountDraftUiState]);
 
+  const openCreateSideSheetFromCandidate = useCallback(
+    (candidate) => {
+      setAccountDraft(createUpstreamAccountDraftFromCandidate(candidate));
+      resetAccountDraftUiState();
+      setSideSheetVisible(true);
+    },
+    [resetAccountDraftUiState],
+  );
+
   const openEditSideSheet = useCallback(
     (accountId) => {
       const account = accounts.find((item) => item.id === accountId);
@@ -292,7 +362,9 @@ export const useUpstreamAccounts = () => {
     [accounts],
   );
 
-  const closeSideSheet = useCallback(() => setSideSheetVisible(false), []);
+  const closeSideSheet = useCallback(() => {
+    if (!saveInFlight.current) setSideSheetVisible(false);
+  }, []);
 
   const openDetailSideSheet = useCallback((accountId) => {
     if (!accountId) return;
@@ -335,19 +407,21 @@ export const useUpstreamAccounts = () => {
         } else if (!suppressReadyToast) {
           showSuccess('账户数据已刷新');
         }
-        await loadAccounts();
         return syncedStatus !== 'failed';
       } catch (error) {
         showError(error);
         return false;
       } finally {
-        setSyncingAccountId(0);
+        // The record already exists even if the first sync was rejected or timed out.
+        await loadAccounts();
+        setSyncingAccountId((current) => (current === accountId ? 0 : current));
       }
     },
     [loadAccounts],
   );
 
   const saveAccount = useCallback(async () => {
+    if (saveInFlight.current) return;
     setAccountDraftSubmitted(true);
     const validation = getUpstreamAccountDraftValidation(accountDraft, {
       allowSuggestedName: !accountNameManuallyEdited,
@@ -356,6 +430,7 @@ export const useUpstreamAccounts = () => {
       showError(validation.firstError);
       return;
     }
+    saveInFlight.current = true;
     setSavingAccount(true);
     try {
       const preparedDraft = prepareUpstreamAccountDraftForSave(accountDraft, {
@@ -368,31 +443,41 @@ export const useUpstreamAccounts = () => {
         : UPSTREAM_ACCOUNTS_API;
       const res = await API[method](url, preparedDraft);
       if (!res.data.success) return showError(res.data.message);
-      if (isEditing) {
-        showSuccess('上游账户已更新');
-        await loadAccounts();
-        setEditingAccountId(preparedDraft.id);
-      } else {
-        const createdAccountId = res.data.data?.id || 0;
-        showSuccess('上游账户已创建，正在自动同步');
-        setEditingAccountId(createdAccountId);
-        if (createdAccountId > 0) {
-          await syncAccountInternal(createdAccountId);
-        } else {
-          await loadAccounts();
-        }
+      const saved = res.data.data;
+      const id = saved?.id || preparedDraft.id;
+      // Publish only the response (masked credentials). Release the form before
+      // remote sync so a later response cannot close a new draft.
+      if (saved?.id) {
+        ++accountsRequestVersionRef.current;
+        setAccountsLoading(false);
+        setAccounts((prev) => [
+          ...prev.filter((item) => item.id !== id),
+          saved,
+        ]);
+        setEditingAccountId(id);
       }
       setSideSheetVisible(false);
       resetAccountDraft();
+      showSuccess(
+        isEditing ? '上游账户已更新' : '上游账户已创建，正在自动同步',
+      );
+      loadUnconfigured();
+      if (!isEditing && id > 0) {
+        syncAccountInternal(id);
+      } else {
+        loadAccounts();
+      }
     } catch (error) {
       showError(error);
     } finally {
+      saveInFlight.current = false;
       setSavingAccount(false);
     }
   }, [
     accountDraft,
     accountNameManuallyEdited,
     loadAccounts,
+    loadUnconfigured,
     resetAccountDraft,
     syncAccountInternal,
   ]);
@@ -410,13 +495,13 @@ export const useUpstreamAccounts = () => {
       const res = await API.post(`${UPSTREAM_ACCOUNTS_API}/sync_all`);
       if (!res.data.success) return showError(res.data.message);
       showSuccess('全部账户已刷新');
-      await loadAccounts();
+      await Promise.all([loadAccounts(), loadUnconfigured()]);
     } catch (error) {
       showError(error);
     } finally {
       setSyncingAllAccounts(false);
     }
-  }, [loadAccounts]);
+  }, [loadAccounts, loadUnconfigured]);
 
   const deleteAccount = useCallback(
     async (accountId) => {
@@ -426,7 +511,7 @@ export const useUpstreamAccounts = () => {
         const res = await API.delete(`${UPSTREAM_ACCOUNTS_API}/${accountId}`);
         if (!res.data.success) return showError(res.data.message);
         showSuccess('上游账户已删除');
-        await loadAccounts();
+        await Promise.all([loadAccounts(), loadUnconfigured()]);
         if (Number(editingAccountId || 0) === Number(accountId)) {
           setDetailSideSheetVisible(false);
           setAccountTrend(null);
@@ -439,7 +524,59 @@ export const useUpstreamAccounts = () => {
         setDeletingAccountId(0);
       }
     },
-    [editingAccountId, loadAccounts, resetAccountDraft],
+    [editingAccountId, loadAccounts, loadUnconfigured, resetAccountDraft],
+  );
+
+  const ignoreDiscoveryHost = useCallback(
+    async (host) => {
+      if (!host) return false;
+      setIgnoringHost(host);
+      try {
+        const res = await API.post(
+          `${UPSTREAM_ACCOUNTS_API}/unconfigured/ignore`,
+          { host },
+        );
+        if (!res.data.success) {
+          showError(res.data.message);
+          return false;
+        }
+        showSuccess(i18n.t('已忽略该站点，可在已忽略列表中恢复'));
+        await loadUnconfigured();
+        return true;
+      } catch (error) {
+        showError(error);
+        return false;
+      } finally {
+        setIgnoringHost('');
+      }
+    },
+    [loadUnconfigured],
+  );
+
+  const restoreDiscoveryHost = useCallback(
+    async (host) => {
+      if (!host) return false;
+      setRestoringHost(host);
+      try {
+        const res = await API.post(
+          `${UPSTREAM_ACCOUNTS_API}/unconfigured/restore`,
+          { host },
+        );
+        if (!res.data.success) {
+          showError(res.data.message);
+          return false;
+        }
+        showSuccess(i18n.t('已恢复到未配置分组'));
+        await loadUnconfigured();
+        return true;
+      } catch (error) {
+        showError(error);
+        return false;
+      } finally {
+        setRestoringHost('');
+      }
+    },
+    [loadUnconfigured],
   );
 
   const saveDefaultAlertThreshold = useCallback(async (nextUSD) => {
@@ -506,7 +643,9 @@ export const useUpstreamAccounts = () => {
     deleteAccount,
     resetAccountDraft,
     loadAccounts,
+    loadUnconfigured,
     openCreateSideSheet,
+    openCreateSideSheetFromCandidate,
     openEditSideSheet,
     closeSideSheet,
     openDetailSideSheet,
@@ -514,5 +653,14 @@ export const useUpstreamAccounts = () => {
     defaultAlertThresholdUSD,
     savingAlertThreshold,
     saveDefaultAlertThreshold,
+    unconfiguredItems,
+    ignoredDiscoveryItems,
+    unconfiguredChannelScope,
+    unconfiguredLoading,
+    unconfiguredError,
+    ignoringHost,
+    restoringHost,
+    ignoreDiscoveryHost,
+    restoreDiscoveryHost,
   };
 };

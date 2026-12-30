@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 
 	"github.com/gin-gonic/gin"
@@ -30,6 +31,8 @@ var upstreamAccountErrorMap = map[error]string{
 	model.ErrUpstreamAccountPasswordEmpty:         "sub2api 密码不能为空",
 	model.ErrUpstreamAccountGroupTooLong:          "账户分组名称不能超过 64 个字符",
 	model.ErrUpstreamAccountAlertThresholdInvalid: "余额警戒线必须为不小于 0 的有效数字",
+	model.ErrUpstreamAccountDiscoveryHostInvalid:  "无效的上游站点地址或域名",
+	model.ErrUpstreamAccountDiscoveryIgnoreLimit:  "已忽略站点数量已达上限",
 }
 
 func upstreamAccountApiError(c *gin.Context, err error) {
@@ -197,4 +200,56 @@ func GetOpenRouterAccountFinance(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, data)
+}
+
+func GetUnconfiguredUpstreamAccounts(c *gin.Context) {
+	var ownerFilter *int
+	if ownerID, scoped := channelReadScopeOwnerID(c); scoped {
+		if ownerID <= 0 || !contextHasAdminPermission(c, constant.PermChannelReadOwn) {
+			common.ApiSuccess(c, &model.UpstreamAccountDiscoveryResult{
+				ChannelScope: "none",
+				Items:        []model.UpstreamAccountDiscoveryCandidate{},
+				Ignored:      []model.UpstreamAccountDiscoveryCandidate{},
+			})
+			return
+		}
+		ownerFilter = &ownerID
+	}
+	result, err := model.DiscoverUnconfiguredUpstreamAccounts(ownerFilter)
+	if err != nil {
+		upstreamAccountApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, result)
+}
+
+func IgnoreUnconfiguredUpstreamHost(c *gin.Context) {
+	setUpstreamDiscoveryIgnored(c, true)
+}
+
+func RestoreUnconfiguredUpstreamHost(c *gin.Context) {
+	setUpstreamDiscoveryIgnored(c, false)
+}
+
+func setUpstreamDiscoveryIgnored(c *gin.Context, ignored bool) {
+	// A host may span several owners. The route requires account management,
+	// and only a global channel reader can change this shared list.
+	if !canReadAllChannels(c) {
+		rejectChannelScopeForbidden(c, "修改全站忽略名单需要查看全部渠道的权限")
+		return
+	}
+	var req struct {
+		Host string `json:"host"`
+	}
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil || common.Unmarshal(body, &req) != nil {
+		common.ApiErrorMsg(c, "参数错误")
+		return
+	}
+	host, err := model.SetUpstreamDiscoveryIgnored(req.Host, ignored)
+	if err != nil {
+		upstreamAccountApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"host": host, "ignored": ignored})
 }

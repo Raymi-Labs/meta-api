@@ -34,7 +34,7 @@ func setupUpstreamAccountControllerTestDB(t *testing.T) *gorm.DB {
 		common.OptionMap = oldMap
 		common.OptionMapRWMutex.Unlock()
 	})
-	if err := db.AutoMigrate(&model.Option{}, &model.UpstreamAccount{}, &model.UpstreamAccountSnapshot{}); err != nil {
+	if err := db.AutoMigrate(&model.Option{}, &model.Channel{}, &model.UpstreamAccount{}, &model.UpstreamAccountSnapshot{}, &model.CRSSite{}, &model.CPASite{}); err != nil {
 		t.Fatalf("migrate controller test db: %v", err)
 	}
 	return db
@@ -175,4 +175,68 @@ func upstreamAccountUpdateContext(t *testing.T, path, body string) (*gin.Context
 	ctx.Request = httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))
 	ctx.Request.Header.Set("Content-Type", "application/json")
 	return ctx, recorder
+}
+
+func TestUnconfiguredUpstreamAccountDiscoveryController(t *testing.T) {
+	db := setupUpstreamAccountControllerTestDB(t)
+	baseURL := "https://new-relay.example.com/v1?api_key=query-secret#fragment-secret"
+	ch := &model.Channel{
+		Name:    "new-relay-openai",
+		Type:    1,
+		Key:     "sk-secret-do-not-leak",
+		Status:  common.ChannelStatusEnabled,
+		BaseURL: &baseURL,
+		Group:   "default",
+	}
+	if err := db.Create(ch).Error; err != nil {
+		t.Fatalf("seed channel: %v", err)
+	}
+
+	resp := upstreamAccountControllerRequest(t, GetUnconfiguredUpstreamAccounts, http.MethodGet, "/api/upstream_accounts/unconfigured", "")
+	for _, secret := range []string{"sk-secret-do-not-leak", "query-secret", "fragment-secret"} {
+		if strings.Contains(resp.Body.String(), secret) {
+			t.Fatalf("discovery endpoint leaked channel secret: %s", resp.Body.String())
+		}
+	}
+	var discovered struct {
+		Success bool                                 `json:"success"`
+		Data    model.UpstreamAccountDiscoveryResult `json:"data"`
+	}
+	if err := common.Unmarshal(resp.Body.Bytes(), &discovered); err != nil || !discovered.Success || len(discovered.Data.Items) != 1 {
+		t.Fatalf("unexpected discovery response: %s err=%v", resp.Body.String(), err)
+	}
+	if discovered.Data.Items[0].Host != "new-relay.example.com" || discovered.Data.Items[0].BaseURL != "https://new-relay.example.com" {
+		t.Fatalf("unexpected candidate: %+v", discovered.Data.Items[0])
+	}
+
+	// Invalid ignore / restore payloads rejected
+	for _, body := range []string{"{", "{}", `{"host":""}`, `{"host":"javascript:alert(1)"}`} {
+		badIgnore := upstreamAccountControllerRequest(t, IgnoreUnconfiguredUpstreamHost, http.MethodPost, "/api/upstream_accounts/unconfigured/ignore", body)
+		if !strings.Contains(badIgnore.Body.String(), `"success":false`) {
+			t.Fatalf("expected invalid ignore rejected for body=%s got %s", body, badIgnore.Body.String())
+		}
+		badRestore := upstreamAccountControllerRequest(t, RestoreUnconfiguredUpstreamHost, http.MethodPost, "/api/upstream_accounts/unconfigured/restore", body)
+		if !strings.Contains(badRestore.Body.String(), `"success":false`) {
+			t.Fatalf("expected invalid restore rejected for body=%s got %s", body, badRestore.Body.String())
+		}
+	}
+
+	// Ignore and restore round-trip
+	ignoreResp := upstreamAccountControllerRequest(t, IgnoreUnconfiguredUpstreamHost, http.MethodPost, "/api/upstream_accounts/unconfigured/ignore", `{"host":"https://new-relay.example.com/v1"}`)
+	if !strings.Contains(ignoreResp.Body.String(), `"success":true`) || !strings.Contains(ignoreResp.Body.String(), `"new-relay.example.com"`) {
+		t.Fatalf("unexpected ignore response: %s", ignoreResp.Body.String())
+	}
+	afterIgnore := upstreamAccountControllerRequest(t, GetUnconfiguredUpstreamAccounts, http.MethodGet, "/api/upstream_accounts/unconfigured", "")
+	if err := common.Unmarshal(afterIgnore.Body.Bytes(), &discovered); err != nil || !discovered.Success || len(discovered.Data.Items) != 0 || len(discovered.Data.Ignored) != 1 {
+		t.Fatalf("expected moved to ignored: %s err=%v", afterIgnore.Body.String(), err)
+	}
+
+	restoreResp := upstreamAccountControllerRequest(t, RestoreUnconfiguredUpstreamHost, http.MethodPost, "/api/upstream_accounts/unconfigured/restore", `{"host":"new-relay.example.com"}`)
+	if !strings.Contains(restoreResp.Body.String(), `"success":true`) {
+		t.Fatalf("unexpected restore response: %s", restoreResp.Body.String())
+	}
+	afterRestore := upstreamAccountControllerRequest(t, GetUnconfiguredUpstreamAccounts, http.MethodGet, "/api/upstream_accounts/unconfigured", "")
+	if err := common.Unmarshal(afterRestore.Body.Bytes(), &discovered); err != nil || !discovered.Success || len(discovered.Data.Items) != 1 || len(discovered.Data.Ignored) != 0 {
+		t.Fatalf("expected restored to items: %s err=%v", afterRestore.Body.String(), err)
+	}
 }

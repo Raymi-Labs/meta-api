@@ -35,6 +35,7 @@ import {
 import {
   AlertCircle,
   AlertTriangle,
+  Compass,
   Pencil,
   RefreshCw,
   Search,
@@ -47,6 +48,7 @@ import {
   collectUpstreamAccountGroups,
   displayThresholdToUSD,
   filterAndSortUpstreamAccounts,
+  filterUnconfiguredCandidates,
   filterUpstreamAccountsByScope,
   formatMoney,
   getDisplayCurrency,
@@ -54,8 +56,14 @@ import {
   getWalletStatusMeta,
   isAccountBelowBalanceAlert,
   normalizeUpstreamAccountViewPrefs,
+  UPSTREAM_ACCOUNT_UNCONFIGURED_GROUP,
   usdToDisplayThreshold,
 } from '../utils';
+import UpstreamWebsiteLink from './UpstreamWebsiteLink';
+import {
+  IgnoredDiscoveryModal,
+  UnconfiguredCandidateCard,
+} from './UnconfiguredSites';
 import AccountDetailSideSheet from './AccountDetailSideSheet';
 import AccountEditSideSheet from './AccountEditSideSheet';
 
@@ -126,6 +134,7 @@ const AccountCard = ({
   openDetailSideSheet,
   deleteAccount,
   deletingAccountId,
+  canManage = false,
   t,
 }) => {
   const domainLabel = getUpstreamAccountSuggestedName(item.base_url);
@@ -161,9 +170,15 @@ const AccountCard = ({
       <div className='flex flex-wrap items-start justify-between gap-x-3 gap-y-2 px-4 pt-3 pb-2'>
         <div className='min-w-[12rem] flex-1'>
           <div className='flex min-w-0 flex-wrap items-center gap-2'>
-            <Title heading={6} ellipsis style={{ margin: 0, maxWidth: '100%' }}>
-              {item.name}
-            </Title>
+            <UpstreamWebsiteLink url={item.base_url} t={t}>
+              <Title
+                heading={6}
+                ellipsis
+                style={{ margin: 0, maxWidth: '100%', color: 'inherit' }}
+              >
+                {item.name}
+              </Title>
+            </UpstreamWebsiteLink>
             {item.group_name ? (
               <Tag
                 color='blue'
@@ -202,30 +217,34 @@ const AccountCard = ({
             >
               {t('详情')}
             </Button>
-            <Button
-              type='tertiary'
-              icon={<RefreshCw size={14} />}
-              loading={syncingAccountId === item.id}
-              onClick={() => syncAccount(item.id)}
-              size='small'
-              aria-label={t('同步账户')}
-            />
-            <Button
-              type='tertiary'
-              icon={<Pencil size={14} />}
-              onClick={() => openEditSideSheet(item.id)}
-              size='small'
-              aria-label={t('编辑账户')}
-            />
-            <Button
-              type='danger'
-              theme='borderless'
-              icon={<Trash2 size={14} />}
-              loading={deletingAccountId === item.id}
-              onClick={confirmDelete}
-              size='small'
-              aria-label={t('删除账户')}
-            />
+            {canManage ? (
+              <>
+                <Button
+                  type='tertiary'
+                  icon={<RefreshCw size={14} />}
+                  loading={syncingAccountId === item.id}
+                  onClick={() => syncAccount(item.id)}
+                  size='small'
+                  aria-label={t('同步账户')}
+                />
+                <Button
+                  type='tertiary'
+                  icon={<Pencil size={14} />}
+                  onClick={() => openEditSideSheet(item.id)}
+                  size='small'
+                  aria-label={t('编辑账户')}
+                />
+                <Button
+                  type='danger'
+                  theme='borderless'
+                  icon={<Trash2 size={14} />}
+                  loading={deletingAccountId === item.id}
+                  onClick={confirmDelete}
+                  size='small'
+                  aria-label={t('删除账户')}
+                />
+              </>
+            ) : null}
           </Space>
         </div>
       </div>
@@ -440,6 +459,18 @@ const UpstreamWalletCard = ({
   defaultAlertThresholdUSD,
   savingAlertThreshold,
   saveDefaultAlertThreshold,
+  unconfiguredItems = [],
+  ignoredDiscoveryItems = [],
+  unconfiguredChannelScope = 'none',
+  unconfiguredLoading = false,
+  unconfiguredError = false,
+  ignoringHost = '',
+  restoringHost = '',
+  loadUnconfigured,
+  openCreateSideSheetFromCandidate,
+  ignoreDiscoveryHost,
+  restoreDiscoveryHost,
+  canManage = false,
   t,
 }) => {
   const formatMoneyFn =
@@ -450,6 +481,16 @@ const UpstreamWalletCard = ({
   const [sortBy, setSortBy] = useState(initialPrefs.sortBy);
   const [viewMode, setViewMode] = useState(initialPrefs.viewMode);
   const [onlyAlerts, setOnlyAlerts] = useState(false);
+  const [includeDisabledUnconfigured, setIncludeDisabledUnconfigured] =
+    useState(false);
+  const [ignoredModalVisible, setIgnoredModalVisible] = useState(false);
+  const canIgnore = canManage && unconfiguredChannelScope === 'all';
+  const discoveryBusy =
+    unconfiguredLoading || !!ignoringHost || !!restoringHost;
+
+  useEffect(() => {
+    if (!ignoredDiscoveryItems.length) setIgnoredModalVisible(false);
+  }, [ignoredDiscoveryItems.length]);
 
   useEffect(() => {
     writeViewPrefs({ viewMode, sortBy });
@@ -465,11 +506,52 @@ const UpstreamWalletCard = ({
     if (
       groupFilter !== '__all__' &&
       groupFilter !== '__ungrouped__' &&
-      !availableGroups.includes(groupFilter)
+      (groupFilter === UPSTREAM_ACCOUNT_UNCONFIGURED_GROUP
+        ? unconfiguredChannelScope === 'none'
+        : !availableGroups.includes(groupFilter))
     ) {
       setGroupFilter('__all__');
     }
-  }, [availableGroups, groupFilter]);
+  }, [availableGroups, groupFilter, unconfiguredChannelScope]);
+
+  const isUnconfiguredFilter =
+    groupFilter === UPSTREAM_ACCOUNT_UNCONFIGURED_GROUP;
+
+  const matchingCandidates = useMemo(
+    () =>
+      filterUnconfiguredCandidates(unconfiguredItems, {
+        searchQuery,
+        includeDisabledOnly: true,
+      }),
+    [unconfiguredItems, searchQuery],
+  );
+  const activeCandidates = useMemo(
+    () =>
+      matchingCandidates.filter((item) => item.has_active_channel !== false),
+    [matchingCandidates],
+  );
+  const activeUnconfiguredTotal = activeCandidates.length;
+  const disabledOnlyUnconfiguredTotal =
+    matchingCandidates.length - activeUnconfiguredTotal;
+  const filteredUnconfigured = includeDisabledUnconfigured
+    ? matchingCandidates
+    : activeCandidates;
+
+  const hasAnyDiscoveryData =
+    unconfiguredItems.length > 0 || ignoredDiscoveryItems.length > 0;
+
+  const showUnconfiguredSection =
+    unconfiguredChannelScope !== 'none' &&
+    !onlyAlerts &&
+    (isUnconfiguredFilter ||
+      (groupFilter === '__all__' &&
+        (matchingCandidates.length > 0 ||
+          (!searchQuery.trim() && ignoredDiscoveryItems.length > 0))));
+
+  const showUnconfiguredBanner =
+    unconfiguredChannelScope !== 'none' &&
+    !onlyAlerts &&
+    (activeUnconfiguredTotal > 0 || isUnconfiguredFilter);
 
   // 预警数量基于“搜索 + 分组”后的范围计算，不受“仅看预警”影响，
   // 以保证切换到仅看预警后依然可以看到入口并切回全部。
@@ -536,9 +618,113 @@ const UpstreamWalletCard = ({
       openDetailSideSheet={openDetailSideSheet}
       deleteAccount={deleteAccount}
       deletingAccountId={deletingAccountId}
+      canManage={canManage}
       t={t}
     />
   );
+
+  const renderUnconfiguredSection = () => {
+    if (!showUnconfiguredSection) return null;
+    return (
+      <section
+        data-upstream-section='unconfigured'
+        data-upstream-section-name={t('未配置')}
+      >
+        <div className='mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-semi-color-fill-1 px-3 py-2'>
+          <div className='flex min-w-0 flex-wrap items-center gap-2'>
+            <Compass
+              size={15}
+              className='shrink-0 text-semi-color-primary'
+              aria-hidden='true'
+            />
+            <Title heading={6} ellipsis style={{ margin: 0 }}>
+              {t('未配置')}
+            </Title>
+            <Tag
+              size='small'
+              color={filteredUnconfigured.length > 0 ? 'blue' : 'grey'}
+              shape='circle'
+              data-upstream-section-count={filteredUnconfigured.length}
+            >
+              {filteredUnconfigured.length}
+            </Tag>
+            <Text type='tertiary' size='small' className='hidden sm:inline'>
+              {t('来自渠道 URL 自动发现')}
+            </Text>
+          </div>
+          <div className='flex flex-wrap items-center gap-1.5'>
+            {disabledOnlyUnconfiguredTotal > 0 ? (
+              <Button
+                size='small'
+                type={includeDisabledUnconfigured ? 'primary' : 'tertiary'}
+                theme={includeDisabledUnconfigured ? 'light' : 'borderless'}
+                onClick={() => setIncludeDisabledUnconfigured((prev) => !prev)}
+                data-testid='toggle-disabled-unconfigured'
+              >
+                {t('含已停用渠道 ({{count}})', {
+                  count: disabledOnlyUnconfiguredTotal,
+                })}
+              </Button>
+            ) : null}
+            {ignoredDiscoveryItems.length > 0 ? (
+              <Button
+                size='small'
+                type='tertiary'
+                theme='borderless'
+                onClick={() => setIgnoredModalVisible(true)}
+                data-testid='open-ignored-discovery-modal'
+              >
+                {t('已忽略 ({{count}})', {
+                  count: ignoredDiscoveryItems.length,
+                })}
+              </Button>
+            ) : null}
+            {typeof loadUnconfigured === 'function' ? (
+              <Button
+                size='small'
+                type='tertiary'
+                theme='borderless'
+                icon={<RefreshCw size={13} />}
+                loading={unconfiguredLoading}
+                onClick={loadUnconfigured}
+                aria-label={t('刷新未配置发现')}
+              />
+            ) : null}
+          </div>
+        </div>
+        {filteredUnconfigured.length > 0 ? (
+          <div className='grid gap-3 md:grid-cols-2 2xl:grid-cols-3'>
+            {filteredUnconfigured.map((candidate) => (
+              <UnconfiguredCandidateCard
+                key={candidate.host}
+                candidate={candidate}
+                canManage={canManage}
+                canIgnore={canIgnore}
+                discoveryBusy={discoveryBusy}
+                ignoringHost={ignoringHost}
+                onConfigure={openCreateSideSheetFromCandidate}
+                onIgnore={ignoreDiscoveryHost}
+                t={t}
+              />
+            ))}
+          </div>
+        ) : isUnconfiguredFilter ? (
+          <div className='rounded-xl border border-dashed border-semi-color-border bg-semi-color-fill-0 px-4 py-6 text-center'>
+            <Text type='tertiary' size='small'>
+              {unconfiguredLoading
+                ? t('正在加载')
+                : searchQuery.trim() && !matchingCandidates.length
+                  ? t('没有匹配的账户')
+                  : disabledOnlyUnconfiguredTotal ||
+                      ignoredDiscoveryItems.length
+                    ? t('暂无未配置的活跃渠道站点')
+                    : t('所有渠道站点均已配置监控')}
+            </Text>
+          </div>
+        ) : null}
+      </section>
+    );
+  };
 
   const getSectionTitle = (section) => {
     if (section.type === 'alert') return t('低于警戒线');
@@ -547,12 +733,20 @@ const UpstreamWalletCard = ({
   };
 
   const renderAccountList = () => {
-    if (filteredAndSorted.length === 0) {
+    if (isUnconfiguredFilter) {
+      return renderUnconfiguredSection();
+    }
+
+    if (filteredAndSorted.length === 0 && !showUnconfiguredSection) {
       return (
         <Empty
           image={null}
           description={
-            hasActiveFilters ? t('没有匹配的账户') : t('点击右上角新建账户')
+            hasActiveFilters
+              ? t('没有匹配的账户')
+              : canManage
+                ? t('点击右上角新建账户')
+                : t('暂无数据')
           }
         >
           {hasActiveFilters ? (
@@ -614,20 +808,73 @@ const UpstreamWalletCard = ({
               </section>
             );
           })}
+          {renderUnconfiguredSection()}
         </div>
       );
     }
 
     return (
-      <div className='grid gap-3 md:grid-cols-2 2xl:grid-cols-3'>
-        {filteredAndSorted.map(renderAccountCard)}
+      <div className='space-y-6'>
+        {filteredAndSorted.length > 0 ? (
+          <div className='grid gap-3 md:grid-cols-2 2xl:grid-cols-3'>
+            {filteredAndSorted.map(renderAccountCard)}
+          </div>
+        ) : null}
+        {renderUnconfiguredSection()}
       </div>
     );
   };
 
+  const groupFilterOptions = useMemo(() => {
+    const options = [{ label: t('全部分组'), value: '__all__' }];
+    if (
+      unconfiguredChannelScope !== 'none' &&
+      (hasAnyDiscoveryData || isUnconfiguredFilter)
+    ) {
+      options.push({
+        label:
+          activeUnconfiguredTotal > 0
+            ? `${t('未配置')} (${activeUnconfiguredTotal})`
+            : t('未配置'),
+        value: UPSTREAM_ACCOUNT_UNCONFIGURED_GROUP,
+      });
+    }
+    options.push({ label: t('未分组'), value: '__ungrouped__' });
+    availableGroups.forEach((group) => {
+      options.push({ label: group, value: group });
+    });
+    return options;
+  }, [
+    activeUnconfiguredTotal,
+    availableGroups,
+    hasAnyDiscoveryData,
+    isUnconfiguredFilter,
+    t,
+    unconfiguredChannelScope,
+  ]);
+
   return (
     <Card bordered={false} className='rounded-xl'>
-      {accounts.length > 0 ? (
+      {unconfiguredError ? (
+        <div
+          role='alert'
+          data-testid='upstream-discovery-error'
+          className='mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-semi-color-warning-light-default px-3 py-2 text-sm text-semi-color-warning'
+        >
+          <span>
+            {t('未配置')} · {t('渠道加载失败')}
+          </span>
+          <Button
+            size='small'
+            type='tertiary'
+            loading={unconfiguredLoading}
+            onClick={loadUnconfigured}
+          >
+            {t('重试')}
+          </Button>
+        </div>
+      ) : null}
+      {accounts.length > 0 || hasAnyDiscoveryData || isUnconfiguredFilter ? (
         <div className='space-y-3'>
           {/* 工具栏 */}
           <div
@@ -648,15 +895,13 @@ const UpstreamWalletCard = ({
               <div className='grid grid-cols-2 gap-2 sm:flex sm:items-center'>
                 <Select
                   value={groupFilter}
-                  onChange={setGroupFilter}
-                  optionList={[
-                    { label: t('全部分组'), value: '__all__' },
-                    { label: t('未分组'), value: '__ungrouped__' },
-                    ...availableGroups.map((group) => ({
-                      label: group,
-                      value: group,
-                    })),
-                  ]}
+                  onChange={(nextValue) => {
+                    setGroupFilter(nextValue);
+                    if (nextValue === UPSTREAM_ACCOUNT_UNCONFIGURED_GROUP) {
+                      setOnlyAlerts(false);
+                    }
+                  }}
+                  optionList={groupFilterOptions}
                   size='small'
                   className='w-full sm:w-auto'
                   style={{ minWidth: 140 }}
@@ -687,13 +932,15 @@ const UpstreamWalletCard = ({
                   <Radio value='flat'>{t('平铺')}</Radio>
                   <Radio value='grouped'>{t('按分组')}</Radio>
                 </RadioGroup>
-                <AlertThresholdPopover
-                  value={defaultAlertThresholdUSD}
-                  onSave={saveDefaultAlertThreshold}
-                  saving={savingAlertThreshold}
-                  status={status}
-                  t={t}
-                />
+                {canManage ? (
+                  <AlertThresholdPopover
+                    value={defaultAlertThresholdUSD}
+                    onSave={saveDefaultAlertThreshold}
+                    saving={savingAlertThreshold}
+                    status={status}
+                    t={t}
+                  />
+                ) : null}
               </div>
             </div>
             {alertCount > 0 || onlyAlerts ? (
@@ -718,14 +965,64 @@ const UpstreamWalletCard = ({
                 </Button>
               </div>
             ) : null}
+            {showUnconfiguredBanner ? (
+              <div
+                className='flex flex-wrap items-center justify-between gap-2 rounded-lg bg-semi-color-primary-light-default px-2.5 py-2 text-xs text-semi-color-primary'
+                data-testid='upstream-account-unconfigured-banner'
+              >
+                <span className='flex min-w-0 items-center gap-1.5'>
+                  <Compass size={13} className='shrink-0' />
+                  {activeUnconfiguredTotal > 0
+                    ? t('发现 {{count}} 个渠道站点尚未配置监控', {
+                        count: activeUnconfiguredTotal,
+                      })
+                    : t('暂无未配置的活跃渠道站点')}
+                </span>
+                <Button
+                  type='tertiary'
+                  size='small'
+                  onClick={() =>
+                    setGroupFilter((prev) =>
+                      prev === UPSTREAM_ACCOUNT_UNCONFIGURED_GROUP
+                        ? '__all__'
+                        : UPSTREAM_ACCOUNT_UNCONFIGURED_GROUP,
+                    )
+                  }
+                >
+                  {isUnconfiguredFilter ? t('查看全部') : t('查看未配置')}
+                </Button>
+              </div>
+            ) : null}
           </div>
 
           {/* 账户列表或分组视图 */}
           {renderAccountList()}
         </div>
       ) : (
-        <Empty image={null} description={t('点击右上角新建账户')} />
+        <Empty
+          image={null}
+          description={
+            unconfiguredLoading
+              ? t('正在加载')
+              : canManage
+                ? t('点击右上角新建账户')
+                : t('暂无数据')
+          }
+        />
       )}
+
+      <IgnoredDiscoveryModal
+        visible={ignoredModalVisible}
+        onClose={() => setIgnoredModalVisible(false)}
+        items={ignoredDiscoveryItems}
+        canManage={canManage}
+        canIgnore={canIgnore}
+        discoveryBusy={discoveryBusy}
+        restoringHost={restoringHost}
+        onRestore={restoreDiscoveryHost}
+        onConfigure={openCreateSideSheetFromCandidate}
+        t={t}
+      />
 
       <AccountEditSideSheet
         visible={sideSheetVisible}

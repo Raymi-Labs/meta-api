@@ -22,7 +22,10 @@ import { Button, Card, Skeleton, Tabs, Typography } from '@douyinfe/semi-ui';
 import { Plus, RefreshCw, Server, ServerCog, WalletCards } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useIsMobile } from '@/hooks/common/useIsMobile';
+import { ADMIN_PERMISSIONS, hasAdminPerm } from '@/helpers/adminPermissions';
+import { getStoredUser } from '@/helpers/storage';
 import { StatusContext } from '../../context/Status';
+import { UserContext } from '../../context/User';
 import OpenRouterAccountDashboard from './components/OpenRouterAccountDashboard';
 import CPAAccountDashboard from './components/CPAAccountDashboard';
 import CRSDashboardCard from './components/CRSDashboardCard';
@@ -33,14 +36,35 @@ import { formatMoney } from './utils';
 const { Text, Title } = Typography;
 
 const UpstreamAccountsPage = () => {
+  const [userState] = useContext(UserContext);
+  const user = userState?.user ?? getStoredUser();
+  const canManage = hasAdminPerm(
+    ADMIN_PERMISSIONS.UPSTREAM_ACCOUNT_MANAGE,
+    user,
+  );
+  const channelScope = hasAdminPerm(ADMIN_PERMISSIONS.CHANNEL_READ, user)
+    ? 'all'
+    : hasAdminPerm(ADMIN_PERMISSIONS.CHANNEL_READ_OWN, user)
+      ? 'own'
+      : 'none';
+  // Reset lists and drafts on a role or ownership-scope change.
+  return (
+    <UpstreamAccountsContent
+      key={`${user?.id}:${channelScope}:${canManage}`}
+      canManageUpstreamAccounts={canManage}
+    />
+  );
+};
+
+const UpstreamAccountsContent = ({ canManageUpstreamAccounts }) => {
   const { t } = useTranslation();
   const [statusState] = useContext(StatusContext);
   const [activeTab, setActiveTab] = useState('wallet');
-  const accountsHook = useUpstreamAccounts();
+  const accountsHook = useUpstreamAccounts(activeTab === 'wallet');
   const isMobile = useIsMobile();
 
   // 上游账户的全局操作只渲染一处：桌面端并入页签栏右侧，移动端放在列表上方单独一行
-  const walletActions = (
+  const walletActions = canManageUpstreamAccounts ? (
     <div
       className='flex items-center justify-end gap-2'
       data-testid='upstream-account-actions'
@@ -62,7 +86,7 @@ const UpstreamAccountsPage = () => {
         {t('新建')}
       </Button>
     </div>
-  );
+  ) : null;
 
   return (
     <div className='space-y-4 px-2 pb-6'>
@@ -150,6 +174,20 @@ const UpstreamAccountsPage = () => {
                 saveDefaultAlertThreshold={
                   accountsHook.saveDefaultAlertThreshold
                 }
+                unconfiguredItems={accountsHook.unconfiguredItems}
+                ignoredDiscoveryItems={accountsHook.ignoredDiscoveryItems}
+                unconfiguredChannelScope={accountsHook.unconfiguredChannelScope}
+                unconfiguredLoading={accountsHook.unconfiguredLoading}
+                unconfiguredError={accountsHook.unconfiguredError}
+                ignoringHost={accountsHook.ignoringHost}
+                restoringHost={accountsHook.restoringHost}
+                loadUnconfigured={accountsHook.loadUnconfigured}
+                openCreateSideSheetFromCandidate={
+                  accountsHook.openCreateSideSheetFromCandidate
+                }
+                ignoreDiscoveryHost={accountsHook.ignoreDiscoveryHost}
+                restoreDiscoveryHost={accountsHook.restoreDiscoveryHost}
+                canManage={canManageUpstreamAccounts}
                 t={t}
               />
             )}

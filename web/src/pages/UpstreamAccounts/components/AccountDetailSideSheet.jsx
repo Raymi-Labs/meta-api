@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import React from 'react';
 import { Empty, SideSheet, Spin, Tag, Typography } from '@douyinfe/semi-ui';
+import UpstreamWebsiteLink from './UpstreamWebsiteLink';
 import { useIsMobile } from '@/hooks/common/useIsMobile';
 import dayjs from 'dayjs';
 import {
@@ -169,9 +170,15 @@ const AccountDetailSideSheet = ({
                     {groupName || t('未分组')}
                   </Tag>
                 </div>
-                <Text type='tertiary' size='small' className='mt-1 block'>
-                  {domainLabel || account.base_url}
-                </Text>
+                <UpstreamWebsiteLink
+                  url={account.base_url}
+                  className='mt-1 text-xs text-semi-color-primary'
+                  t={t}
+                >
+                  <span className='truncate'>
+                    {domainLabel || account.base_url}
+                  </span>
+                </UpstreamWebsiteLink>
                 {domainLabel && domainLabel !== account.base_url ? (
                   <Text type='tertiary' size='small' className='mt-1 block'>
                     {account.base_url}

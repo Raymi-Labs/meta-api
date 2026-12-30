@@ -524,6 +524,7 @@ func SaveUpstreamAccount(account UpstreamAccount) (*UpstreamAccountOption, error
 		}
 		account = existing
 	}
+	clearIgnoredDiscoveryHostIfPresent(account.BaseURL)
 	state, err := buildUpstreamAccountState(account, 0)
 	if err != nil {
 		return nil, err

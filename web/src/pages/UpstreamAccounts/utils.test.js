@@ -22,14 +22,18 @@ import path from 'node:path';
 import {
   DEFAULT_BALANCE_ALERT_THRESHOLD_USD,
   UPSTREAM_ACCOUNT_RISK_I18N_KEYS,
+  UPSTREAM_ACCOUNT_UNCONFIGURED_GROUP,
   buildAccountResourceMetrics,
   buildUpstreamAccountGroupSections,
   collectUpstreamAccountGroups,
+  createUpstreamAccountDraftFromCandidate,
   displayThresholdToUSD,
   filterAndSortUpstreamAccounts,
+  filterUnconfiguredCandidates,
   filterUpstreamAccountsByScope,
   getAccountResourceSummaryTones,
   getDisplayCurrency,
+  getUpstreamAccountWebsiteUrl,
   isAccountBelowBalanceAlert,
   normalizeBalanceAlertThresholdUSD,
   normalizeUpstreamAccountViewPrefs,
@@ -821,6 +825,146 @@ describe('normalizeUpstreamAccountViewPrefs', () => {
   });
 });
 
+describe('website url normalization and channel discovery helpers', () => {
+  it('builds safe clickable website urls and strips API suffixes only', () => {
+    expect(getUpstreamAccountWebsiteUrl('https://relay.example.com')).toBe(
+      'https://relay.example.com',
+    );
+    expect(getUpstreamAccountWebsiteUrl('https://relay.example.com/v1/')).toBe(
+      'https://relay.example.com',
+    );
+    expect(
+      getUpstreamAccountWebsiteUrl('https://sub.example.com/api/v1/'),
+    ).toBe('https://sub.example.com');
+    expect(
+      getUpstreamAccountWebsiteUrl('https://sub.example.com/v1/usage?foo=1#a'),
+    ).toBe('https://sub.example.com');
+    expect(
+      getUpstreamAccountWebsiteUrl('https://relay.example.com/v1beta'),
+    ).toBe('https://relay.example.com');
+    expect(
+      getUpstreamAccountWebsiteUrl('https://relay.example.com:8443/newapi/v1'),
+    ).toBe('https://relay.example.com:8443/newapi');
+    expect(getUpstreamAccountWebsiteUrl('relay.example.com')).toBe(
+      'https://relay.example.com',
+    );
+    expect(getUpstreamAccountWebsiteUrl('relay.example.com:8443/team/v1')).toBe(
+      'https://relay.example.com:8443/team',
+    );
+    expect(getUpstreamAccountWebsiteUrl('[::1]:8000/v1')).toBe(
+      'https://[::1]:8000',
+    );
+    for (const invalid of [
+      'https://user:pass@example.com',
+      'https://trusted.example@other.example',
+      '//other.example',
+      '/relative/path',
+      'https:///other.example',
+      'https://bad.example:0',
+      'javascript:123',
+    ]) {
+      expect(getUpstreamAccountWebsiteUrl(invalid)).toBe('');
+    }
+    expect(getUpstreamAccountWebsiteUrl('javascript:alert(1)')).toBe('');
+    expect(getUpstreamAccountWebsiteUrl('data:text/html,hi')).toBe('');
+    expect(getUpstreamAccountWebsiteUrl('ftp://files.example.com')).toBe('');
+    expect(getUpstreamAccountWebsiteUrl('')).toBe('');
+  });
+
+  it('pre-fills account draft from unconfigured discovery candidate', () => {
+    const draft = createUpstreamAccountDraftFromCandidate({
+      host: 'relay.example.com',
+      base_url: 'https://relay.example.com',
+      suggested_name: 'relay.example.com',
+      suggested_account_type: 'newapi',
+    });
+    expect(draft.id).toBe(0);
+    expect(draft.base_url).toBe('https://relay.example.com');
+    expect(draft.name).toBe('relay.example.com');
+    expect(draft.account_type).toBe('newapi');
+    expect(draft.enabled).toBe(true);
+
+    const subDraft = createUpstreamAccountDraftFromCandidate({
+      host: 'sub.example.com',
+      suggested_account_type: 'sub2api',
+    });
+    expect(subDraft.account_type).toBe('sub2api');
+    expect(subDraft.resource_display_mode).toBe('wallet');
+    expect(subDraft.base_url).toBe('https://sub.example.com');
+    expect(subDraft.name).toBe('sub.example.com');
+  });
+
+  it('filters unconfigured candidates by active state and search terms across channels', () => {
+    const candidates = [
+      {
+        host: 'alpha.example.com',
+        base_url: 'https://alpha.example.com',
+        suggested_name: 'alpha.example.com',
+        has_active_channel: true,
+        channel_urls: ['https://alpha.example.com/v1'],
+        channels: [
+          {
+            id: 1,
+            name: '主力Claude',
+            type_name: 'Anthropic',
+            group: 'vip',
+            tag: '主线',
+            base_url: 'https://alpha.example.com/v1',
+          },
+        ],
+      },
+      {
+        host: 'retired.example.com',
+        base_url: 'https://retired.example.com',
+        suggested_name: 'retired.example.com',
+        has_active_channel: false,
+        channel_urls: ['https://retired.example.com/v1'],
+        channels: [
+          {
+            id: 2,
+            name: '旧备用',
+            type_name: 'OpenAI',
+            group: 'default',
+            tag: '',
+            base_url: 'https://retired.example.com/v1',
+          },
+        ],
+      },
+    ];
+
+    const namedGroup = [{ name: 'relay', group_name: '__unconfigured__' }];
+    expect(
+      filterUpstreamAccountsByScope(namedGroup, {
+        groupFilter: '__unconfigured__',
+      }),
+    ).toEqual(namedGroup);
+    expect(filterUnconfiguredCandidates(candidates).map((c) => c.host)).toEqual(
+      ['alpha.example.com'],
+    );
+    expect(
+      filterUnconfiguredCandidates(candidates, {
+        includeDisabledOnly: true,
+      }).map((c) => c.host),
+    ).toEqual(['alpha.example.com', 'retired.example.com']);
+    expect(
+      filterUnconfiguredCandidates(candidates, { searchQuery: '主线' }).map(
+        (c) => c.host,
+      ),
+    ).toEqual(['alpha.example.com']);
+    expect(
+      filterUnconfiguredCandidates(candidates, {
+        searchQuery: '旧备用',
+        includeDisabledOnly: true,
+      }).map((c) => c.host),
+    ).toEqual(['retired.example.com']);
+    expect(
+      filterUpstreamAccountsByScope(fixtureAccounts(), {
+        groupFilter: UPSTREAM_ACCOUNT_UNCONFIGURED_GROUP,
+      }),
+    ).toEqual([]);
+  });
+});
+
 describe('dynamic risk labels are translated in every locale', () => {
   const localeDir = path.join(import.meta.dir, '../../i18n/locales');
   const locales = fs
@@ -845,6 +989,29 @@ describe('dynamic risk labels are translated in every locale', () => {
         '自定义警戒线',
         '已关闭预警',
         '未分组',
+        '打开网站 {{url}}',
+        '来自渠道 URL 自动发现',
+        '发现 {{count}} 个渠道站点尚未配置监控',
+        '查看未配置',
+        '启用 {{count}}',
+        '自动停用 {{count}}',
+        '已停用 {{count}}',
+        '仅已停用',
+        '配置添加',
+        '恢复',
+        '直接配置',
+        '已忽略 ({{count}})',
+        '已忽略的站点',
+        '含已停用渠道 ({{count}})',
+        '更多渠道',
+        '关联渠道 ({{count}})',
+        '原始渠道地址',
+        '刷新未配置发现',
+        '暂无未配置的活跃渠道站点',
+        '所有渠道站点均已配置监控',
+        '当前没有关联渠道',
+        '已忽略该站点，可在已忽略列表中恢复',
+        '已恢复到未配置分组',
       ]) {
         expect(typeof dictionary[key]).toBe('string');
         expect(dictionary[key].trim().length).toBeGreaterThan(0);

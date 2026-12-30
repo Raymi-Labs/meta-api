@@ -436,6 +436,7 @@ func SetApiRouter(router *gin.Engine) {
 		{
 			upstreamAccountRoute.GET("", middleware.RequireAdminPermission(constant.PermUpstreamAccountRead), controller.GetUpstreamAccounts)
 			upstreamAccountRoute.GET("/settings", middleware.RequireAdminPermission(constant.PermUpstreamAccountRead), controller.GetUpstreamAccountSettings)
+			upstreamAccountRoute.GET("/unconfigured", middleware.RequireAdminPermission(constant.PermUpstreamAccountRead), controller.GetUnconfiguredUpstreamAccounts)
 			upstreamAccountRoute.GET("/:id/trend", middleware.RequireAdminPermission(constant.PermUpstreamAccountRead), controller.GetUpstreamAccountTrend)
 			upstreamAccountRoute.GET("/:id/openrouter/finance", middleware.RequireAdminPermission(constant.PermUpstreamAccountRead), controller.GetOpenRouterAccountFinance)
 			upstreamAccountRoute.GET("/:id/cash/report", middleware.RequireAdminPermission(constant.PermUpstreamAccountRead), controller.GetUpstreamCashReport)
@@ -444,6 +445,8 @@ func SetApiRouter(router *gin.Engine) {
 
 			upstreamAccountRoute.POST("", middleware.RequireAdminPermission(constant.PermUpstreamAccountManage), controller.SaveUpstreamAccount)
 			upstreamAccountRoute.PUT("/settings", middleware.RequireAdminPermission(constant.PermUpstreamAccountManage), controller.UpdateUpstreamAccountSettings)
+			upstreamAccountRoute.POST("/unconfigured/ignore", middleware.RequireAdminPermission(constant.PermUpstreamAccountManage), controller.IgnoreUnconfiguredUpstreamHost)
+			upstreamAccountRoute.POST("/unconfigured/restore", middleware.RequireAdminPermission(constant.PermUpstreamAccountManage), controller.RestoreUnconfiguredUpstreamHost)
 			upstreamAccountRoute.PUT("/:id", middleware.RequireAdminPermission(constant.PermUpstreamAccountManage), controller.SaveUpstreamAccount)
 			upstreamAccountRoute.DELETE("/:id", middleware.RequireAdminPermission(constant.PermUpstreamAccountManage), controller.DeleteUpstreamAccount)
 			upstreamAccountRoute.POST("/sync_all", middleware.RequireAdminPermission(constant.PermUpstreamAccountManage), controller.SyncAllUpstreamAccounts)

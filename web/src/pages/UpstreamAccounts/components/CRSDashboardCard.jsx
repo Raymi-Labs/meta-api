@@ -33,6 +33,7 @@ import { Eye, Pencil, Plus, RefreshCw, Server, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { timestamp2string } from '../../../helpers/date';
 import { useCRSData } from '../hooks/useCRSData';
+import { MonitoredSiteName } from './UpstreamWebsiteLink';
 import CRSAccountUsageOverview from './CRSAccountUsageOverview';
 import CRSSiteDetailSideSheet from './CRSSiteDetailSideSheet';
 import CRSSiteModal from './CRSSiteModal';
@@ -255,9 +256,7 @@ function SiteCard({
         <div className='flex items-start justify-between gap-2'>
           <div className='min-w-0 flex-1'>
             <div className='flex flex-wrap items-center gap-2'>
-              <span className='truncate text-sm font-semibold'>
-                {site.name || site.host}
-              </span>
+              <MonitoredSiteName site={site} kind='crs' t={t} />
               {statusTag}
               {site.group ? (
                 <Tag color='blue' size='small'>

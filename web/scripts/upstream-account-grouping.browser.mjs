@@ -209,6 +209,9 @@ async function handle(request) {
     if (holdSettingsGet) await holdSettingsGet.promise;
     return ok(snapshot);
   }
+  if (p === '/api/upstream_accounts/unconfigured') {
+    return ok({ channel_scope: 'all', items: [], ignored: [] });
+  }
   if (p === '/api/upstream_accounts' && method === 'GET') return ok(accounts);
   if (p === '/api/upstream_accounts/2/sync' && method === 'POST')
     return ok(accounts.find((item) => item.id === 2));
