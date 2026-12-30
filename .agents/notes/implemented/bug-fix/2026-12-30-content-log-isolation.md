@@ -12,7 +12,7 @@ Status: implemented
 - [JSONL 导出](../../../../controller/log_content.go)复用[使用日志筛选](../../../../model/log_admin_query.go)。按日志 ID 倒序分批查询，使用请求 ID 和用户 ID 关联正文。同一请求有多条匹配的重试记录时只导出一次。
 - [独立库](../../../../model/request_content_log.go)只有精确的 `local` 或 `sqlite://` 前缀指定 SQLite。启动和重连在后台进行，状态锁只保护连接切换。每次最多一个连接任务，失败后再次访问可在 30 秒冷却期后重试。握手超时为 3 秒，连接与迁移共用 15 秒上下文。列表不等待初始化。关闭后的旧连接任务不能覆盖新连接。
 - [中继](../../../../controller/relay.go)写出错误后再取实际 HTTP 状态，已提交的 200 流仍可标记失败。关闭思考采集时，[OpenAI 转换](../../../../relay/channel/openai/relay-openai.go)保留原字段供采集识别，客户端仍收到正常转换后的数据。[提取器](../../../../service/content_log_extract.go)分别跟踪文本、思考和各工具参数中的媒体头，跨事件跳过 Base64，在生成预览前过滤。
-- [写入队列](../../../../service/content_log_capture.go)的容量检查、投递与关闭受同一把锁保护。只有预留到位置才计入本地额度。启用 Redis 时由工作线程按入队的 UTC 日期原子检查、递增并设置过期时间。无法确认配额时跳过受限采集，继续模型中继。
+- [写入队列](../../../../service/content_log_capture.go)的条数、[排队正文字节数](../feature/2026-12-30-content-log-unlimited.md)、投递与关闭受同一把锁保护。只有预留到位置才计入本地额度。启用 Redis 时由工作线程按入队的 UTC 日期原子检查、递增并设置过期时间。无法确认配额时跳过受限采集，继续模型中继。
 
 ## Alternatives considered
 

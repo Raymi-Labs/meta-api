@@ -342,3 +342,125 @@ func TestContentCaptureDailyCapRetryAndAsyncFlush(t *testing.T) {
 	require.EqualValues(t, 1, stats.WrittenTotal)
 	require.EqualValues(t, 0, stats.DroppedTotal)
 }
+
+func TestContentLogUnlimitedHistoryAndReply(t *testing.T) {
+	require.Equal(t, "a 测试", compactPreviewText(" a \n\t测试 ", 4))
+	require.Equal(t, "a...", compactPreviewText(" a \n\t测试 end", 4))
+	opts := ContentExtractOptions{MaxChars: 0, IncludeSystemPrompt: true, IncludeReasoning: true}
+	const proto = ContentLogProtocolOpenAIChat
+	system := strings.Repeat("s", 8192)
+	long := strings.Repeat("中文🙂", 90000)
+	body, err := common.Marshal(map[string]any{"messages": []map[string]string{
+		{"role": "system", "content": system},
+		{"role": "user", "content": "start"},
+		{"role": "assistant", "content": long},
+		{"role": "user", "content": "finish"},
+	}})
+	require.NoError(t, err)
+	req, preview, n := ExtractRequestContent(proto, body, opts)
+	require.Equal(t, system, req.System)
+	require.Len(t, req.Messages, 3)
+	require.Equal(t, 3, n)
+	require.Equal(t, long, req.Messages[1].Content)
+	require.Equal(t, "finish", preview)
+	require.False(t, req.Truncated)
+
+	msg := map[string]string{"content": long, "reasoning_content": "thought"}
+	encode := func(key string) []byte {
+		b, err := common.Marshal(map[string]any{"choices": []map[string]any{{key: msg}}})
+		require.NoError(t, err)
+		return b
+	}
+	reply, preview := ExtractNonStreamResponseContent(proto, encode("message"), "", opts)
+	require.Equal(t, long, reply.Text)
+	require.Equal(t, "thought", reply.Reasoning)
+	require.False(t, reply.Truncated)
+	require.Len(t, []rune(preview), contentLogPreviewMaxRunes)
+	a := newContentStreamAccumulator(proto, opts)
+	frame := append(append([]byte("data: "), encode("delta")...), '\n', '\n')
+	for i := 0; i < 3; i++ {
+		a.FeedBytes(frame[:200])
+		a.FeedBytes(frame[200:])
+	}
+	stream, _ := a.Finish()
+	require.False(t, stream.Truncated)
+	require.Equal(t, strings.Repeat(long, 3), stream.Text)
+	require.Equal(t, "thoughtthoughtthought", stream.Reasoning)
+	errReply, _ := ExtractNonStreamResponseContent(proto, []byte(`{"error":{"message":"error summary"}}`), "", opts)
+	require.Equal(t, "error summary", errReply.ErrorMessage)
+
+	opts.MaxChars = 65536
+	req, _, _ = ExtractRequestContent(proto, body, opts)
+	require.True(t, req.Truncated)
+	reply, _ = ExtractNonStreamResponseContent(proto, encode("message"), "", opts)
+	require.True(t, reply.Truncated)
+	require.Len(t, []rune(reply.Text), 65536)
+}
+
+func TestContentLogUnlimitedCaptureGuards(t *testing.T) {
+	const proto = ContentLogProtocolOpenAIChat
+	opts := ContentExtractOptions{IncludeReasoning: true}
+	a := newContentStreamAccumulator(proto, opts)
+	a.appendText(strings.Repeat("x", contentLogMaxRawBodyBytes-1))
+	a.appendReasoning("文")
+	resp, _ := a.Finish()
+	require.True(t, resp.Truncated)
+	require.Empty(t, resp.Reasoning)
+	a.Reset()
+	a.appendText("retry")
+	resp, _ = a.Finish()
+	require.False(t, resp.Truncated)
+	require.Equal(t, "retry", resp.Text)
+
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	_, err := gz.Write([]byte(strings.Repeat("a", contentLogMaxCaptureRawBuf+1)))
+	require.NoError(t, err)
+	require.NoError(t, gz.Close())
+	resp, _ = ExtractNonStreamResponseContent(proto, buf.Bytes(), "gzip", opts)
+	require.True(t, resp.Truncated)
+}
+
+func TestContentLogUnlimitedAsyncRoundTrip(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1)
+	defer pool.Close()
+	require.NoError(t, db.AutoMigrate(&model.RequestContentLog{}))
+	defer model.SetContentLogDBForTest(db)()
+	defer operation_setting.SetContentLogSetting(operation_setting.ContentLogSetting{Enabled: true, SampleRate: 100})()
+	ResetContentLogWriterForTest()
+	defer ResetContentLogWriterForTest()
+	long := strings.Repeat("a", 1100000)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"messages":[{"role":"user","content":"`+long+`"}]}`))
+	defer common.CleanupBodyStorage(c)
+	w := MaybeStartContentLogCapture(c, types.RelayFormatOpenAI, 5, "sample", "default", "test", false)
+	require.NotNil(t, w)
+	_, err = w.WriteString(`{"choices":[{"message":{"content":"` + long + `"}}]}`)
+	require.NoError(t, err)
+	w.FinalizeAndEnqueue(c, ContentLogCaptureMeta{RequestID: "unlimited", UserID: 5}, true, "")
+	require.NoError(t, FlushContentLogWriter(context.Background()))
+	row, err := model.GetRequestContentLogByRequestID(context.Background(), "unlimited")
+	require.NoError(t, err)
+	require.False(t, row.RequestTruncated || row.ResponseTruncated)
+	require.Contains(t, string(row.RequestContent), long)
+	require.Contains(t, string(row.ResponseContent), long)
+	require.Zero(t, contentLogQueuedBytes)
+}
+
+func TestContentLogQueuedBytesLimit(t *testing.T) {
+	ResetContentLogWriterForTest()
+	defer ResetContentLogWriterForTest()
+	contentLogWriterMu.Lock()
+	contentLogQueue = make(chan contentLogWriteTask, 5)
+	contentLogWriterStarted = true
+	contentLogQueuedBytes = contentLogQueueMaxBytes - 4
+	contentLogWriterMu.Unlock()
+	row := &model.RequestContentLog{RequestContent: "{}", ResponseContent: "{}"}
+	require.True(t, enqueueRequestContentLog(row, 0))
+	require.False(t, enqueueRequestContentLog(row, 0))
+	require.EqualValues(t, 1, GetContentLogWriterStats().DroppedTotal)
+}

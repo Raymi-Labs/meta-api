@@ -23,6 +23,7 @@ import (
 
 const (
 	contentLogQueueCapacity     = 1024
+	contentLogQueueMaxBytes     = 128 << 20 // queued JSON, independent of the row count
 	contentLogWorkerCount       = 2
 	contentLogWriteTimeout      = 5 * time.Second
 	contentLogMaxRawBodyBytes   = 8 << 20 // skip extracting absurdly large non-text bodies
@@ -49,6 +50,7 @@ type contentLogWriteTask struct {
 var (
 	contentLogWriterMu      sync.Mutex
 	contentLogQueue         chan contentLogWriteTask
+	contentLogQueuedBytes   int
 	contentLogWorkersWG     sync.WaitGroup
 	contentLogWriterStarted bool
 	contentLogWriterClosed  bool
@@ -166,9 +168,9 @@ func MaybeStartContentLogCapture(c *gin.Context, relayFormat types.RelayFormat, 
 		return nil
 	}
 
-	rawLimit := max(snap.MaxResponseChars*8, 512<<10)
-	if rawLimit > contentLogMaxCaptureRawBuf {
-		rawLimit = contentLogMaxCaptureRawBuf
+	rawLimit := contentLogMaxCaptureRawBuf
+	if snap.MaxResponseChars > 0 {
+		rawLimit = min(rawLimit, max(snap.MaxResponseChars*8, 512<<10))
 	}
 	w := &ContentCaptureWriter{
 		ResponseWriter: c.Writer,
@@ -423,8 +425,8 @@ func (w *ContentCaptureWriter) FinalizeAndEnqueue(c *gin.Context, meta ContentLo
 		MessageCount:      msgCount,
 		RequestPreview:    reqPreview,
 		ResponsePreview:   respPreview,
-		RequestContent:    string(reqJSONBytes),
-		ResponseContent:   string(respJSONBytes),
+		RequestContent:    model.ContentLogJSON(reqJSONBytes),
+		ResponseContent:   model.ContentLogJSON(respJSONBytes),
 		RequestTruncated:  extractedReq.Truncated,
 		ResponseTruncated: extractedResp.Truncated,
 		RequestSizeBytes:  reqSizeBytes,
@@ -457,6 +459,9 @@ func runContentLogWorker(ch <-chan contentLogWriteTask) {
 		if task.row == nil {
 			continue
 		}
+		contentLogWriterMu.Lock()
+		contentLogQueuedBytes -= len(task.row.RequestContent) + len(task.row.ResponseContent)
+		contentLogWriterMu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), contentLogWriteTimeout)
 		if task.redisLimit > 0 && !consumeRedisContentLogQuota(ctx, task.row.UserId, task.redisLimit, task.queuedAt) {
 			cancel()
@@ -483,7 +488,8 @@ func enqueueRequestContentLog(row *model.RequestContentLog, limit int) bool {
 	contentLogWriterMu.Lock()
 	defer contentLogWriterMu.Unlock()
 	ch := contentLogQueueLocked()
-	if ch == nil || len(ch) == cap(ch) {
+	size := len(row.RequestContent) + len(row.ResponseContent)
+	if ch == nil || len(ch) == cap(ch) || size > contentLogQueueMaxBytes-contentLogQueuedBytes {
 		contentLogDroppedTotal.Add(1)
 		return false
 	}
@@ -496,6 +502,7 @@ func enqueueRequestContentLog(row *model.RequestContentLog, limit int) bool {
 			return false
 		}
 	}
+	contentLogQueuedBytes += size
 	ch <- task
 	contentLogEnqueuedTotal.Add(1)
 	return true
@@ -530,6 +537,7 @@ func ResetContentLogWriterForTest() {
 	_ = FlushContentLogWriter(context.Background())
 	contentLogWriterMu.Lock()
 	contentLogQueue = nil
+	contentLogQueuedBytes = 0
 	contentLogWriterStarted = false
 	contentLogWriterClosed = false
 	contentLogWriterMu.Unlock()

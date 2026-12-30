@@ -60,6 +60,9 @@ func TestRequestContentLogRBACAndEndpoints(t *testing.T) {
 	require.NoError(t, err)
 
 	now := time.Now().Unix()
+	longReply := strings.Repeat("测试", 140000) + "end"
+	replyJSON, err := common.Marshal(service.ExtractedResponseContent{Text: longReply, FinishReason: "end_turn"})
+	require.NoError(t, err)
 	require.NoError(t, h.db.Create(&model.Log{
 		UserId:    customer.Id,
 		Username:  customer.Username,
@@ -87,7 +90,7 @@ func TestRequestContentLogRBACAndEndpoints(t *testing.T) {
 		RequestPreview:   "Write a Go parser",
 		ResponsePreview:  "Here is a Go parser",
 		RequestContent:   `{"messages":[{"role":"user","content":"Write a Go parser"}]}`,
-		ResponseContent:  `{"text":"Here is a Go parser","finish_reason":"end_turn"}`,
+		ResponseContent:  model.ContentLogJSON(replyJSON),
 		CreatedAt:        now - 10,
 	}))
 
@@ -142,12 +145,13 @@ func TestRequestContentLogRBACAndEndpoints(t *testing.T) {
 	require.Equal(t, "req-content-001", detail.RequestId)
 	require.Len(t, detail.Request.Messages, 1)
 	require.Equal(t, "Write a Go parser", detail.Request.Messages[0].Content)
-	require.Equal(t, "Here is a Go parser", detail.Response.Text)
+	require.Equal(t, longReply, detail.Response.Text)
 
 	authExport := doRaw(authorizedStaff.Id, common.RoleAdminUser, http.MethodGet, exportURL)
 	require.Equal(t, http.StatusOK, authExport.Code)
 	require.Contains(t, authExport.Header().Get("Content-Type"), "application/x-ndjson")
 	scanner := bufio.NewScanner(bytes.NewReader(authExport.Body.Bytes()))
+	scanner.Buffer(nil, 2<<20)
 	var exportedLines []map[string]any
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -158,8 +162,10 @@ func TestRequestContentLogRBACAndEndpoints(t *testing.T) {
 		require.NoError(t, common.Unmarshal([]byte(line), &obj))
 		exportedLines = append(exportedLines, obj)
 	}
+	require.NoError(t, scanner.Err())
 	require.Len(t, exportedLines, 1)
 	require.Equal(t, "req-content-001", exportedLines[0]["request_id"])
+	require.Equal(t, longReply, exportedLines[0]["response"].(map[string]any)["text"])
 
 	require.False(t, h.call(authorizedStaff.Id, common.RoleAdminUser, http.MethodGet, "/api/log/content/status", nil).Success)
 	require.False(t, h.call(authorizedStaff.Id, common.RoleAdminUser, http.MethodDelete, fmt.Sprintf("/api/log/content/?target_timestamp=%d", now), nil).Success)

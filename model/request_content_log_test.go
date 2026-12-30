@@ -149,11 +149,11 @@ func TestRequestContentLogDialects(t *testing.T) {
 			reqField := stmt.Schema.LookUpField("RequestContent")
 			respField := stmt.Schema.LookUpField("ResponseContent")
 			if dialect.Name() == "mysql" {
-				require.Equal(t, "mediumtext", dialect.DataTypeOf(reqField))
-				require.Equal(t, "mediumtext", dialect.DataTypeOf(respField))
+				require.Equal(t, "mediumtext NOT NULL", db.Migrator().FullDataTypeOf(reqField).SQL)
+				require.Equal(t, "mediumtext NOT NULL", db.Migrator().FullDataTypeOf(respField).SQL)
 			} else {
-				require.Equal(t, "varchar(1048576)", dialect.DataTypeOf(reqField))
-				require.Equal(t, "varchar(1048576)", dialect.DataTypeOf(respField))
+				require.Equal(t, "text NOT NULL", db.Migrator().FullDataTypeOf(reqField).SQL)
+				require.Equal(t, "text NOT NULL", db.Migrator().FullDataTypeOf(respField).SQL)
 			}
 
 			var sqlText string

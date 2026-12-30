@@ -136,16 +136,8 @@ func buildContentLogSnapshot(raw ContentLogSetting) ContentLogSettingSnapshot {
 	} else if normalized.MaxRecordsPerUserPerDay > ContentLogMaxUserCap {
 		normalized.MaxRecordsPerUserPerDay = ContentLogMaxUserCap
 	}
-	if normalized.MaxRequestChars < ContentLogMinCharsLimit {
-		normalized.MaxRequestChars = ContentLogDefaultCharsLimit
-	} else if normalized.MaxRequestChars > ContentLogMaxCharsLimit {
-		normalized.MaxRequestChars = ContentLogMaxCharsLimit
-	}
-	if normalized.MaxResponseChars < ContentLogMinCharsLimit {
-		normalized.MaxResponseChars = ContentLogDefaultCharsLimit
-	} else if normalized.MaxResponseChars > ContentLogMaxCharsLimit {
-		normalized.MaxResponseChars = ContentLogMaxCharsLimit
-	}
+	normalized.MaxRequestChars = normalizeContentLogChars(raw.MaxRequestChars)
+	normalized.MaxResponseChars = normalizeContentLogChars(raw.MaxResponseChars)
 	if normalized.RetentionDays < 0 {
 		normalized.RetentionDays = 0
 	} else if normalized.RetentionDays > ContentLogMaxRetentionDays {
@@ -164,6 +156,15 @@ func buildContentLogSnapshot(raw ContentLogSetting) ContentLogSettingSnapshot {
 		excludeGroups:     parseLowerTokenSet(normalized.ExcludeGroups),
 		includeModels:     parseLowerTokenList(normalized.IncludeModels),
 	}
+}
+
+// Only an explicit zero disables character trimming. Missing fields are
+// rejected by ParseContentLogSettings before the snapshot is published.
+func normalizeContentLogChars(limit int) int {
+	if limit != 0 && limit < ContentLogMinCharsLimit {
+		return ContentLogDefaultCharsLimit
+	}
+	return min(limit, ContentLogMaxCharsLimit)
 }
 
 func splitFilterTokens(raw string) []string {
@@ -313,9 +314,12 @@ func ValidateContentLogOption(key, value string) error {
 		}
 		return nil
 	case "content_log_setting.max_request_chars", "content_log_setting.max_response_chars":
+		if value == "0" {
+			return nil
+		}
 		n, err := strconv.Atoi(value)
 		if err != nil || n < ContentLogMinCharsLimit || n > ContentLogMaxCharsLimit {
-			return fmt.Errorf("单侧内容长度上限必须是 %d 到 %d 之间的整数", ContentLogMinCharsLimit, ContentLogMaxCharsLimit)
+			return fmt.Errorf("单侧内容长度上限必须为 0（不限）或 %d 到 %d 之间的整数", ContentLogMinCharsLimit, ContentLogMaxCharsLimit)
 		}
 		return nil
 	case "content_log_setting.retention_days":

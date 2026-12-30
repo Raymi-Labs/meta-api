@@ -79,11 +79,13 @@ const NUMERIC_RULES = {
     label: '单用户每日上限',
   },
   'content_log_setting.max_request_chars': {
+    allowUnlimited: true,
     min: 1024,
     max: 262144,
     label: '单条请求最大字符',
   },
   'content_log_setting.max_response_chars': {
+    allowUnlimited: true,
     min: 1024,
     max: 262144,
     label: '单条回复最大字符',
@@ -95,6 +97,13 @@ const NUMERIC_RULES = {
   },
 };
 
+function validNumber(value, rule) {
+  if (rule.allowUnlimited && (value === 0 || value === '0')) return true;
+  if (!String(value ?? '').trim()) return false;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= rule.min && n <= rule.max;
+}
+
 function parseOptions(options) {
   const next = { ...DEFAULT_INPUTS };
   for (const key of Object.keys(DEFAULT_INPUTS)) {
@@ -104,12 +113,9 @@ function parseOptions(options) {
       continue;
     }
     if (key in NUMERIC_RULES) {
-      const n = Number(options[key]);
-      const rule = NUMERIC_RULES[key];
-      next[key] =
-        Number.isInteger(n) && n >= rule.min && n <= rule.max
-          ? n
-          : DEFAULT_INPUTS[key];
+      next[key] = validNumber(options[key], NUMERIC_RULES[key])
+        ? Number(options[key])
+        : DEFAULT_INPUTS[key];
       continue;
     }
     next[key] = String(options[key] ?? '');
@@ -191,14 +197,14 @@ export default function SettingsContentLog(props) {
     }
 
     for (const [key, rule] of Object.entries(NUMERIC_RULES)) {
-      const n = String(inputs[key] ?? '').trim() ? Number(inputs[key]) : NaN;
-      if (!Number.isInteger(n) || n < rule.min || n > rule.max) {
+      if (!validNumber(inputs[key], rule)) {
+        const range = t('{{label}} 必须在 {{min}} - {{max}} 之间', {
+          label: t(rule.label),
+          min: rule.min,
+          max: rule.max,
+        });
         showError(
-          t('{{label}} 必须在 {{min}} - {{max}} 之间', {
-            label: t(rule.label),
-            min: rule.min,
-            max: rule.max,
-          }),
+          rule.allowUnlimited ? `${range} · ${t('0 表示不限')}` : range,
         );
         return;
       }
@@ -408,9 +414,13 @@ export default function SettingsContentLog(props) {
               <Form.Switch
                 field='content_log_setting.include_system_prompt'
                 label={t('记录系统提示词')}
-                extraText={t(
-                  '保留 system / instructions（自动限长，便于识别客户端类型）。',
-                )}
+                extraText={
+                  Number(inputs['content_log_setting.max_request_chars']) === 0
+                    ? 'system / instructions'
+                    : t(
+                        '保留 system / instructions（自动限长，便于识别客户端类型）。',
+                      )
+                }
                 checkedText='｜'
                 uncheckedText='〇'
                 onChange={setField('content_log_setting.include_system_prompt')}
@@ -475,10 +485,10 @@ export default function SettingsContentLog(props) {
               <Form.InputNumber
                 field='content_log_setting.max_request_chars'
                 label={t('单条请求最大字符')}
-                min={1024}
+                min={0}
                 max={262144}
                 step={4096}
-                extraText={t('超长优先保留首轮与最新消息')}
+                extraText={`${t('0 表示不限')} · 1024–262144`}
                 onChange={setField('content_log_setting.max_request_chars')}
                 style={{ width: '100%' }}
               />
@@ -487,10 +497,10 @@ export default function SettingsContentLog(props) {
               <Form.InputNumber
                 field='content_log_setting.max_response_chars'
                 label={t('单条回复最大字符')}
-                min={1024}
+                min={0}
                 max={262144}
                 step={4096}
-                extraText={t('流式增量拼接上限')}
+                extraText={`${t('0 表示不限')} · 1024–262144`}
                 onChange={setField('content_log_setting.max_response_chars')}
                 style={{ width: '100%' }}
               />

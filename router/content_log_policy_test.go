@@ -97,13 +97,21 @@ func TestContentLogPartialOptions(t *testing.T) {
 	require.False(t, save().Success)
 	require.False(t, operation_setting.GetContentLogSetting().Enabled)
 	fields["content_log_setting.include_users"] = "42"
+	fields["content_log_setting.max_request_chars"] = "0"
+	fields["content_log_setting.max_response_chars"] = "65536"
 	result := save()
 	require.True(t, result.Success, result.Message)
+	require.Zero(t, operation_setting.GetContentLogSetting().MaxRequestChars)
+	require.Equal(t, 65536, operation_setting.GetContentLogSetting().MaxResponseChars)
+	fields["content_log_setting.max_response_chars"] = "0"
+	require.True(t, save().Success)
+	require.Zero(t, operation_setting.GetContentLogSetting().MaxResponseChars)
 	require.True(t, operation_setting.GetContentLogSetting().Enabled)
 	require.True(t, operation_setting.GetContentLogSetting().MatchesUser(42, "alice"))
 	fields["content_log_setting.include_users"] = ""
 	fields["content_log_setting.sample_rate"] = "0"
 	require.False(t, save().Success)
+	require.Zero(t, operation_setting.GetContentLogSetting().MaxResponseChars)
 	require.False(t, operation_setting.GetContentLogSetting().MatchesUser(7, "bob"))
 	var row model.Option
 	require.NoError(t, h.db.Where(&model.Option{Key: "content_log_setting.include_users"}).First(&row).Error)

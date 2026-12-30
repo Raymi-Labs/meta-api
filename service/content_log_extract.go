@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 )
 
 const (
@@ -34,7 +35,7 @@ var dataURIHeader = regexp.MustCompile("(?i)data:([a-z0-9.+_/-]*)(?:;[a-z0-9.+_=
 var dataURIHeaderTail = regexp.MustCompile("(?i)(?:d|da|dat|data|data:[a-z0-9.+_/;=-]{0,256})$")
 
 type ContentExtractOptions struct {
-	MaxChars            int
+	MaxChars            int // 0 keeps all readable text within the transport safeguards.
 	IncludeSystemPrompt bool
 	IncludeReasoning    bool
 }
@@ -79,10 +80,6 @@ func ExtractRequestContent(protocol string, body []byte, opts ContentExtractOpti
 	if len(body) == 0 {
 		return result, "", 0
 	}
-	if opts.MaxChars <= 0 {
-		opts.MaxChars = 32768
-	}
-
 	var root map[string]any
 	if err := common.Unmarshal(body, &root); err != nil || root == nil {
 		return result, "", 0
@@ -856,8 +853,11 @@ func truncateMessageToBudget(m ExtractedMessage, budget int) (ExtractedMessage, 
 // turn (if space permits), and the newest conversation turns so user-tagging
 // pipelines always see the active intent even on very long multi-turn histories.
 func applyRequestCharBudget(system string, messages []ExtractedMessage, maxChars int) (string, []ExtractedMessage, bool) {
-	if maxChars <= 0 {
-		maxChars = 32768
+	if maxChars == 0 {
+		return system, messages, false
+	}
+	if maxChars < 0 {
+		maxChars = operation_setting.ContentLogDefaultCharsLimit
 	}
 	truncated := false
 	remaining := maxChars
@@ -993,15 +993,18 @@ func ExtractNonStreamResponseContent(protocol string, body []byte, contentEncodi
 	if len(body) == 0 {
 		return result, ""
 	}
-	if opts.MaxChars <= 0 {
-		opts.MaxChars = 32768
+	if opts.MaxChars < 0 {
+		opts.MaxChars = operation_setting.ContentLogDefaultCharsLimit
 	}
 
 	decoded := body
 	if strings.Contains(strings.ToLower(contentEncoding), "gzip") {
 		if gz, err := gzip.NewReader(bytes.NewReader(body)); err == nil {
-			limited, readErr := io.ReadAll(io.LimitReader(gz, int64(max(opts.MaxChars*8, 2<<20))))
+			limited, readErr := io.ReadAll(io.LimitReader(gz, contentLogMaxCaptureRawBuf+1))
 			_ = gz.Close()
+			if len(limited) > contentLogMaxCaptureRawBuf {
+				return ExtractedResponseContent{Truncated: true}, ""
+			}
 			if readErr == nil && len(limited) > 0 {
 				decoded = limited
 			}
@@ -1015,7 +1018,11 @@ func ExtractNonStreamResponseContent(protocol string, body []byte, contentEncodi
 
 	media := make(map[string]int)
 	if errMsg := extractErrorEnvelopeMessage(root); errMsg != "" {
-		result.ErrorMessage = truncateRunesWithEllipsis(sanitizeInlineDataURIs(errMsg, media), min(opts.MaxChars, 2048))
+		errorLimit := 2048
+		if opts.MaxChars > 0 {
+			errorLimit = min(errorLimit, opts.MaxChars)
+		}
+		result.ErrorMessage = truncateRunesWithEllipsis(sanitizeInlineDataURIs(errMsg, media), errorLimit)
 		if len(media) > 0 {
 			result.MediaSummary = media
 		}
@@ -1196,7 +1203,14 @@ func extractGeminiResponse(root map[string]any, opts ContentExtractOptions, out 
 }
 
 func applyResponseCharBudget(resp *ExtractedResponseContent, maxChars int) {
-	if resp == nil || maxChars <= 0 {
+	if resp == nil {
+		return
+	}
+	if len(resp.ToolCalls) > contentLogMaxToolCalls {
+		resp.ToolCalls = resp.ToolCalls[:contentLogMaxToolCalls]
+		resp.Truncated = true
+	}
+	if maxChars <= 0 {
 		return
 	}
 	remaining := maxChars
@@ -1222,10 +1236,6 @@ func applyResponseCharBudget(resp *ExtractedResponseContent, maxChars int) {
 		} else {
 			remaining -= n
 		}
-	}
-	if len(resp.ToolCalls) > contentLogMaxToolCalls {
-		resp.ToolCalls = resp.ToolCalls[:contentLogMaxToolCalls]
-		resp.Truncated = true
 	}
 	for i := range resp.ToolCalls {
 		argCap := min(contentLogMaxToolArgRunes, max(remaining, 0))
@@ -1281,8 +1291,8 @@ type streamToolState struct {
 
 func newContentStreamAccumulator(protocol string, opts ContentExtractOptions) *contentStreamAccumulator {
 	maxChars := opts.MaxChars
-	if maxChars <= 0 {
-		maxChars = 32768
+	if maxChars < 0 {
+		maxChars = operation_setting.ContentLogDefaultCharsLimit
 	}
 	return &contentStreamAccumulator{
 		protocol:         protocol,
@@ -1391,6 +1401,21 @@ func (a *contentStreamAccumulator) appendFiltered(filter *contentMediaFilter, bu
 		return
 	}
 	cleaned := filter.clean(delta, a.ensureMediaMap(), final)
+	// An SSE stream can run indefinitely. Even with no character budget,
+	// bound the accumulated buffers by the raw-body memory safeguard.
+	if limit == 0 {
+		remaining := contentLogMaxRawBodyBytes - a.textBuf.Len() - a.reasoningBuf.Len()
+		if len(cleaned) > remaining {
+			a.truncated = true
+			for remaining > 0 && !utf8.RuneStart(cleaned[remaining]) {
+				remaining--
+			}
+			cleaned = cleaned[:remaining]
+		}
+		buf.WriteString(cleaned)
+		*used += utf8.RuneCountInString(cleaned)
+		return
+	}
 	remaining := limit - *used
 	n := utf8.RuneCountInString(cleaned)
 	if n > remaining {
@@ -1761,11 +1786,24 @@ func truncateRunesWithEllipsis(s string, maxRunes int) string {
 }
 
 func compactPreviewText(s string, maxRunes int) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
+	if maxRunes <= 0 {
 		return ""
 	}
-	fields := strings.Fields(s)
-	joined := strings.Join(fields, " ")
-	return truncateRunesWithEllipsis(joined, maxRunes)
+	// A preview must not allocate a word list or retain a full history.
+	var out strings.Builder
+	remaining := maxRunes
+	for word := range strings.FieldsSeq(s) {
+		if out.Len() > 0 {
+			out.WriteByte(' ')
+			remaining--
+		}
+		for _, r := range word {
+			out.WriteRune(r)
+			remaining--
+			if remaining < 0 {
+				return truncateRunesWithEllipsis(out.String(), maxRunes)
+			}
+		}
+	}
+	return out.String()
 }

@@ -19,6 +19,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
+	"gorm.io/gorm/schema"
 )
 
 const (
@@ -48,37 +49,48 @@ var (
 
 var dsnCredentialPattern = regexp.MustCompile(`([a-zA-Z0-9_.-]+):([^@\s/]+)@`)
 
+// Preserve the existing MySQL column type. PostgreSQL needs text rather
+// than varchar(1048576) for extracted histories without a character limit.
+type ContentLogJSON string
+
+func (ContentLogJSON) GormDBDataType(db *gorm.DB, _ *schema.Field) string {
+	if db.Dialector.Name() == "mysql" {
+		return "mediumtext"
+	}
+	return "text"
+}
+
 // RequestContentLog stores extracted readable request/response content in an
 // isolated table (optionally on a dedicated database server via CONTENT_LOG_SQL_DSN)
 // for downstream user profiling and tagging.
 type RequestContentLog struct {
-	Id                int64  `json:"id" gorm:"primaryKey;autoIncrement"`
-	RequestId         string `json:"request_id" gorm:"type:varchar(64);uniqueIndex:idx_rcl_request_id;not null"`
-	UserId            int    `json:"user_id" gorm:"index:idx_rcl_user_time,priority:1;not null;default:0"`
-	Username          string `json:"username" gorm:"type:varchar(128);index:idx_rcl_username;not null;default:''"`
-	TokenId           int    `json:"token_id" gorm:"index;not null;default:0"`
-	TokenName         string `json:"token_name" gorm:"type:varchar(128);not null;default:''"`
-	ChannelId         int    `json:"channel_id" gorm:"index;not null;default:0"`
-	GroupName         string `json:"group_name" gorm:"type:varchar(64);index:idx_rcl_group_time,priority:1;not null;default:''"`
-	ModelName         string `json:"model_name" gorm:"type:varchar(128);index:idx_rcl_model_time,priority:1;not null;default:''"`
-	UpstreamModelName string `json:"upstream_model_name" gorm:"type:varchar(128);not null;default:''"`
-	Protocol          string `json:"protocol" gorm:"type:varchar(32);index;not null;default:''"`
-	Endpoint          string `json:"endpoint" gorm:"type:varchar(128);not null;default:''"`
-	IsStream          bool   `json:"is_stream" gorm:"not null;default:false"`
-	StatusCode        int    `json:"status_code" gorm:"not null;default:0"`
-	IsSuccess         bool   `json:"is_success" gorm:"index;not null;default:false"`
-	PromptTokens      int    `json:"prompt_tokens" gorm:"not null;default:0"`
-	CompletionTokens  int    `json:"completion_tokens" gorm:"not null;default:0"`
-	MessageCount      int    `json:"message_count" gorm:"not null;default:0"`
-	RequestPreview    string `json:"request_preview" gorm:"type:varchar(512);not null;default:''"`
-	ResponsePreview   string `json:"response_preview" gorm:"type:varchar(512);not null;default:''"`
-	RequestContent    string `json:"request_content" gorm:"size:1048576;not null"`
-	ResponseContent   string `json:"response_content" gorm:"size:1048576;not null"`
-	RequestTruncated  bool   `json:"request_truncated" gorm:"not null;default:false"`
-	ResponseTruncated bool   `json:"response_truncated" gorm:"not null;default:false"`
-	RequestSizeBytes  int    `json:"request_size_bytes" gorm:"not null;default:0"`
-	ResponseSizeBytes int    `json:"response_size_bytes" gorm:"not null;default:0"`
-	CreatedAt         int64  `json:"created_at" gorm:"bigint;index:idx_rcl_created_at;index:idx_rcl_user_time,priority:2;index:idx_rcl_group_time,priority:2;index:idx_rcl_model_time,priority:2;not null"`
+	Id                int64          `json:"id" gorm:"primaryKey;autoIncrement"`
+	RequestId         string         `json:"request_id" gorm:"type:varchar(64);uniqueIndex:idx_rcl_request_id;not null"`
+	UserId            int            `json:"user_id" gorm:"index:idx_rcl_user_time,priority:1;not null;default:0"`
+	Username          string         `json:"username" gorm:"type:varchar(128);index:idx_rcl_username;not null;default:''"`
+	TokenId           int            `json:"token_id" gorm:"index;not null;default:0"`
+	TokenName         string         `json:"token_name" gorm:"type:varchar(128);not null;default:''"`
+	ChannelId         int            `json:"channel_id" gorm:"index;not null;default:0"`
+	GroupName         string         `json:"group_name" gorm:"type:varchar(64);index:idx_rcl_group_time,priority:1;not null;default:''"`
+	ModelName         string         `json:"model_name" gorm:"type:varchar(128);index:idx_rcl_model_time,priority:1;not null;default:''"`
+	UpstreamModelName string         `json:"upstream_model_name" gorm:"type:varchar(128);not null;default:''"`
+	Protocol          string         `json:"protocol" gorm:"type:varchar(32);index;not null;default:''"`
+	Endpoint          string         `json:"endpoint" gorm:"type:varchar(128);not null;default:''"`
+	IsStream          bool           `json:"is_stream" gorm:"not null;default:false"`
+	StatusCode        int            `json:"status_code" gorm:"not null;default:0"`
+	IsSuccess         bool           `json:"is_success" gorm:"index;not null;default:false"`
+	PromptTokens      int            `json:"prompt_tokens" gorm:"not null;default:0"`
+	CompletionTokens  int            `json:"completion_tokens" gorm:"not null;default:0"`
+	MessageCount      int            `json:"message_count" gorm:"not null;default:0"`
+	RequestPreview    string         `json:"request_preview" gorm:"type:varchar(512);not null;default:''"`
+	ResponsePreview   string         `json:"response_preview" gorm:"type:varchar(512);not null;default:''"`
+	RequestContent    ContentLogJSON `json:"request_content" gorm:"not null"`
+	ResponseContent   ContentLogJSON `json:"response_content" gorm:"not null"`
+	RequestTruncated  bool           `json:"request_truncated" gorm:"not null;default:false"`
+	ResponseTruncated bool           `json:"response_truncated" gorm:"not null;default:false"`
+	RequestSizeBytes  int            `json:"request_size_bytes" gorm:"not null;default:0"`
+	ResponseSizeBytes int            `json:"response_size_bytes" gorm:"not null;default:0"`
+	CreatedAt         int64          `json:"created_at" gorm:"bigint;index:idx_rcl_created_at;index:idx_rcl_user_time,priority:2;index:idx_rcl_group_time,priority:2;index:idx_rcl_model_time,priority:2;not null"`
 }
 
 func (RequestContentLog) TableName() string {

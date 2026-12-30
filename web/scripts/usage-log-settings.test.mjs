@@ -19,7 +19,7 @@ const submit = source.slice(
   source.indexOf('  const onCleanHistory ='),
 );
 
-async function save(changes, { incomplete, success = true } = {}) {
+async function save(changes, { incomplete, success = true, stored = {} } = {}) {
   const events = [];
   const api = {
     async put(path, body) {
@@ -33,10 +33,12 @@ async function save(changes, { incomplete, success = true } = {}) {
     'API',
     'events',
     'toBoolean',
+    'stored',
     `
     ${fields}
     const options = Object.fromEntries(Object.entries(DEFAULT_INPUTS).map(([k,v]) => [k,String(v)]));
     options['content_log_setting.include_users'] = '42';
+    Object.assign(options, stored);
     if (incomplete) delete options['content_log_setting.include_users'];
     const props = { options, refresh: () => events.push('refresh') };
     const savedInputs = parseOptions(options);
@@ -49,7 +51,7 @@ async function save(changes, { incomplete, success = true } = {}) {
     return onSubmit();
     `,
   );
-  await run(changes, incomplete, api, events, toBoolean);
+  await run(changes, incomplete, api, events, toBoolean, stored);
   return events;
 }
 
@@ -63,6 +65,27 @@ test('enable and allowlist are submitted together with all unchanged fields', as
   assert.equal(bundle['content_log_setting.include_users'], '42');
   assert.equal(bundle['content_log_setting.record_only_success'], 'true');
   assert.deepEqual(events.slice(1), ['saved', 'refresh', 'status']);
+});
+
+test('character limits can be disabled independently and survive a reload', async () => {
+  const req = 'content_log_setting.max_request_chars';
+  const res = 'content_log_setting.max_response_chars';
+  const first = await save({ [req]: 0, [res]: 65536 });
+  const stored = JSON.parse(first[0].body.value);
+  assert.equal(stored[req], '0');
+  assert.equal(stored[res], '65536');
+  const next = await save({ [res]: '0' }, { stored });
+  const both = JSON.parse(next[0].body.value);
+  assert.equal(both[req], '0');
+  assert.equal(both[res], '0');
+  assert.deepEqual(await save({ [req]: 0, [res]: 0 }, { stored: both }), [
+    'unchanged',
+  ]);
+  for (const key of [req, res]) {
+    for (const invalid of ['', null, ' ', -1, 1, 1023, 1024.5, 262145]) {
+      assert.deepEqual(await save({ [key]: invalid }), ['error']);
+    }
+  }
 });
 
 test('incomplete settings, blank numbers and rejected allowlists never enable separately', async () => {

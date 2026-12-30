@@ -31,6 +31,10 @@ func TestContentLogPolicyTransactionAndReload(t *testing.T) {
 		}
 		fields["content_log_setting.enabled"] = enabled
 		fields["content_log_setting.include_users"] = ids
+		if enabled == "true" {
+			fields["content_log_setting.max_request_chars"] = "0"
+			fields["content_log_setting.max_response_chars"] = "0"
+		}
 		payload, err := common.Marshal(fields)
 		require.NoError(t, err)
 		return string(payload)
@@ -56,6 +60,9 @@ func TestContentLogPolicyTransactionAndReload(t *testing.T) {
 	require.False(t, operation_setting.GetContentLogSetting().Enabled)
 	loadContentLogOptions(rows)
 	require.True(t, operation_setting.GetContentLogSetting().Enabled)
+	require.Zero(t, operation_setting.GetContentLogSetting().MaxRequestChars)
+	require.Zero(t, operation_setting.GetContentLogSetting().MaxResponseChars)
+	require.Equal(t, "0", common.OptionMap["content_log_setting.max_request_chars"])
 	require.False(t, operation_setting.GetContentLogSetting().MatchesUser(7, "other"))
 
 	var wg sync.WaitGroup

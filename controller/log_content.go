@@ -59,8 +59,8 @@ type requestContentLogDetailResponse struct {
 	CreatedAtUTC      string          `json:"created_at_utc"`
 }
 
-func safeRawJSON(raw string) json.RawMessage {
-	trimmed := strings.TrimSpace(raw)
+func safeRawJSON(raw model.ContentLogJSON) json.RawMessage {
+	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "" || !common.Valid([]byte(trimmed)) {
 		return json.RawMessage("{}")
 	}

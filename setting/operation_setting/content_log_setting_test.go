@@ -62,3 +62,29 @@ func TestContentLogSettingFilters(t *testing.T) {
 	require.True(t, snap.MatchesModel("GPT-5.2"))
 	require.False(t, snap.MatchesModel("gemini-2.5-pro"))
 }
+
+func TestContentLogExplicitZeroOnly(t *testing.T) {
+	for _, field := range []string{"max_request_chars", "max_response_chars"} {
+		for _, value := range []string{"", " ", "-1", "-0", "1", "1023", "0.0", "262145"} {
+			require.Error(t, ValidateContentLogOption(ContentLogPrefix+field, value), value)
+		}
+		fields := ContentLogDefaults()
+		delete(fields, field)
+		_, err := ParseContentLogSettings(fields)
+		require.Error(t, err)
+		for _, value := range []string{"0", "1024", "262144"} {
+			fields[field] = value
+			parsed, err := ParseContentLogSettings(fields)
+			require.NoError(t, err)
+			snap := buildContentLogSnapshot(parsed)
+			require.Equal(t, parsed, snap.ContentLogSetting)
+			if value == "0" && field == "max_request_chars" {
+				require.Zero(t, snap.MaxRequestChars)
+				require.Equal(t, ContentLogDefaultCharsLimit, snap.MaxResponseChars)
+			} else if value == "0" {
+				require.Equal(t, ContentLogDefaultCharsLimit, snap.MaxRequestChars)
+				require.Zero(t, snap.MaxResponseChars)
+			}
+		}
+	}
+}
