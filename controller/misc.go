@@ -632,16 +632,21 @@ func GetHomePageContent(c *gin.Context) {
 	common.OptionMapRWMutex.RLock()
 	content := common.OptionMap["HomePageContent"]
 	modules := common.OptionMap["HeaderNavModules"]
+	serverAddress := system_setting.ServerAddress
 	common.OptionMapRWMutex.RUnlock()
 
 	response := gin.H{"success": true, "message": "", "data": content}
 	if content == "" {
-		// These are approved public milestones, never account totals or process uptime.
+		// Only the configured official site inherits these milestones, never a request Host.
+		var defaultUsers, defaultYears int
+		if common.CanonicalLoginOrigin(serverAddress) == common.MetaLoginOrigin {
+			defaultUsers, defaultYears = 50_000, 1
+		}
 		stats := gin.H{}
-		if users := common.GetEnvOrDefault("HOME_SERVED_USERS_MIN", 0); users > 0 {
+		if users := common.GetEnvOrDefault("HOME_SERVED_USERS_MIN", defaultUsers); users > 0 {
 			stats["served_users_min"] = users
 		}
-		if years := common.GetEnvOrDefault("HOME_OPERATING_YEARS", 0); years > 0 {
+		if years := common.GetEnvOrDefault("HOME_OPERATING_YEARS", defaultYears); years > 0 {
 			stats["operating_years"] = years
 		}
 		if publicCatalogEnabled(modules) {
