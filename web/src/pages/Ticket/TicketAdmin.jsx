@@ -98,7 +98,7 @@ const CATEGORY_LABELS = {
   other: '其他问题',
 };
 
-function TicketQueue({ initialId, onIdChange }) {
+function TicketQueue({ initialId, onIdChange, onOpenFeedback }) {
   const { t, i18n } = useTranslation();
   const [statuses, setStatuses] = useState([
     'open',
@@ -286,6 +286,7 @@ function TicketQueue({ initialId, onIdChange }) {
           ticketId={selectedTicketId}
           onClose={() => setSelectedTicketId(null)}
           onUpdate={() => loadTickets(pagination.currentPage)}
+          onOpenFeedback={onOpenFeedback}
         />
       )}
     </>
@@ -382,6 +383,40 @@ function TicketAdmin() {
     [setParams],
   );
 
+  const openTicket = useCallback(
+    (ticketId) => {
+      const id = positiveId(ticketId);
+      if (!id || !allowedTabs.includes('tickets')) return;
+      setParams(
+        (current) => {
+          const updated = new URLSearchParams(current);
+          updated.set('tab', 'tickets');
+          updated.set('id', String(id));
+          return updated;
+        },
+        { replace: false },
+      );
+    },
+    [allowedTabs, setParams],
+  );
+
+  const openFeedback = useCallback(
+    (feedbackId) => {
+      const id = positiveId(feedbackId);
+      if (!id || !allowedTabs.includes('desktop-feedback')) return;
+      setParams(
+        (current) => {
+          const updated = new URLSearchParams(current);
+          updated.set('tab', 'desktop-feedback');
+          updated.set('id', String(id));
+          return updated;
+        },
+        { replace: false },
+      );
+    },
+    [allowedTabs, setParams],
+  );
+
   const tabLabel = (key, label) => {
     const count = counts?.[key] || 0;
     return (
@@ -435,6 +470,11 @@ function TicketAdmin() {
             key='tickets'
             initialId={initialId}
             onIdChange={syncId}
+            onOpenFeedback={
+              allowedTabs.includes('desktop-feedback')
+                ? openFeedback
+                : undefined
+            }
           />
         )}
         {tab !== 'tickets' && (
@@ -458,6 +498,9 @@ function TicketAdmin() {
                 embedded
                 initialId={initialId}
                 onIdChange={syncId}
+                onOpenTicket={
+                  allowedTabs.includes('tickets') ? openTicket : undefined
+                }
               />
             )}
           </Suspense>

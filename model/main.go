@@ -403,6 +403,9 @@ func migrateDB() error {
 		if err := ensureUpstreamAccountColumnsSQLite(); err != nil {
 			return err
 		}
+		if err := ensureDesktopFeedbackColumnsSQLite(); err != nil {
+			return err
+		}
 	} else {
 		if err := DB.AutoMigrate(&SubscriptionPlan{}); err != nil {
 			return err
@@ -599,6 +602,9 @@ func migrateDBFast() error {
 			return err
 		}
 		if err := ensureUpstreamAccountColumnsSQLite(); err != nil {
+			return err
+		}
+		if err := ensureDesktopFeedbackColumnsSQLite(); err != nil {
 			return err
 		}
 	} else {
@@ -936,6 +942,32 @@ func ensureUpstreamAccountColumnsSQLite() error {
 		}
 	}
 	return nil
+}
+
+func ensureDesktopFeedbackColumnsSQLite() error {
+	if !common.UsingSQLite {
+		return nil
+	}
+	tableName := "desktop_feedbacks"
+	if !DB.Migrator().HasTable(tableName) {
+		return nil
+	}
+	var cols []struct {
+		Name string `gorm:"column:name"`
+	}
+	if err := DB.Raw("PRAGMA table_info(`" + tableName + "`)").Scan(&cols).Error; err != nil {
+		return err
+	}
+	existing := make(map[string]struct{}, len(cols))
+	for _, c := range cols {
+		existing[c.Name] = struct{}{}
+	}
+	if _, ok := existing["ticket_id"]; !ok {
+		if err := DB.Exec("ALTER TABLE `" + tableName + "` ADD COLUMN `ticket_id` integer NOT NULL DEFAULT 0").Error; err != nil {
+			return err
+		}
+	}
+	return DB.Exec("CREATE INDEX IF NOT EXISTS `idx_desktop_feedbacks_ticket_id` ON `" + tableName + "` (`ticket_id`)").Error
 }
 
 // migrateSubscriptionPlanPriceAmount migrates price_amount column from float/double to decimal(10,6)

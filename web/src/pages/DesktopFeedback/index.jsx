@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   Banner,
@@ -14,7 +21,15 @@ import {
   Typography,
 } from '@douyinfe/semi-ui';
 import { IconRefresh } from '@douyinfe/semi-icons';
+import { UserContext } from '../../context/User';
+import {
+  ADMIN_PERMISSIONS,
+  hasAdminPerm,
+  hasAnyAdminPerm,
+} from '../../helpers/adminPermissions';
 import { API } from '../../helpers/apiCore';
+import { getStoredUser } from '../../helpers/storage';
+import { showError, showSuccess } from '../../helpers/toast';
 import { TICKET_QUEUE_CHANGED } from '../../hooks/common/useNotifications';
 
 const timeText = (value) =>
@@ -34,8 +49,20 @@ export default function DesktopFeedback({
   embedded = false,
   initialId,
   onIdChange,
+  onOpenTicket,
 }) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const [userState] = useContext(UserContext);
+  const currentUser = userState?.user || getStoredUser();
+  const canWriteTicket = hasAdminPerm(
+    ADMIN_PERMISSIONS.TICKET_WRITE,
+    currentUser,
+  );
+  const canReadTicket = hasAnyAdminPerm(
+    [ADMIN_PERMISSIONS.TICKET_READ, ADMIN_PERMISSIONS.TICKET_WRITE],
+    currentUser,
+  );
   const [filters, setFilters] = useState({
     status: '',
     platform: '',
@@ -54,6 +81,8 @@ export default function DesktopFeedback({
   const [detailError, setDetailError] = useState('');
   const [nextStatus, setNextStatus] = useState('pending');
   const [saving, setSaving] = useState(false);
+  const [creatingTicketId, setCreatingTicketId] = useState(null);
+  const busy = saving || creatingTicketId !== null;
   const listGeneration = useRef(0);
   const detailGeneration = useRef(0);
   const openedId = useRef(null);
@@ -124,7 +153,7 @@ export default function DesktopFeedback({
   };
 
   const closeDetail = () => {
-    if (saving) return;
+    if (busy) return;
     detailGeneration.current += 1;
     openedId.current = null;
     setSelectedId(null);
@@ -146,8 +175,74 @@ export default function DesktopFeedback({
     [],
   );
 
+  const openTicket = (ticketId) => {
+    const id = Number(ticketId);
+    if (!Number.isInteger(id) || id <= 0 || !canReadTicket) return;
+    if (onOpenTicket) {
+      onOpenTicket(id);
+    } else {
+      navigate(`/console/ticket-admin?tab=tickets&id=${id}`);
+    }
+  };
+
+  const createTicket = async (feedbackId, fromDetail = false) => {
+    if (!feedbackId || !canWriteTicket || busy) return;
+    setCreatingTicketId(feedbackId);
+    if (fromDetail) setDetailError('');
+    else setError('');
+    try {
+      const response = await API.post(
+        `/api/desktop-feedback/${feedbackId}/ticket`,
+        {},
+        { skipErrorHandler: true },
+      );
+      if (!response.data?.success) {
+        throw new Error(response.data?.message || t('生成工单失败'));
+      }
+      const data = response.data.data || {};
+      const ticketId = Number(data.ticketId);
+      const updated = data.feedback;
+      if (updated) {
+        setRows((current) =>
+          current.map((item) => (item.id === updated.id ? updated : item)),
+        );
+        setDetail((current) =>
+          current?.id === updated.id ? updated : current,
+        );
+        if (detail?.id === updated.id) {
+          setNextStatus(updated.status);
+        }
+      }
+      window.dispatchEvent(new Event(TICKET_QUEUE_CHANGED));
+      if (ticketId > 0) {
+        showSuccess(
+          data.created
+            ? t('已生成工单 #{{id}}', { id: ticketId })
+            : t('已关联工单 #{{id}}', { id: ticketId }),
+        );
+        if (canReadTicket) {
+          openTicket(ticketId);
+        } else {
+          void load();
+        }
+      } else {
+        void load();
+      }
+    } catch (failure) {
+      const message =
+        failure?.response?.data?.message ||
+        failure.message ||
+        t('生成工单失败');
+      if (fromDetail) setDetailError(message);
+      else setError(message);
+      showError(message);
+    } finally {
+      setCreatingTicketId(null);
+    }
+  };
+
   const saveStatus = async () => {
-    if (!detail || saving) return;
+    if (!detail || busy) return;
     setSaving(true);
     setDetailError('');
     try {
@@ -170,23 +265,23 @@ export default function DesktopFeedback({
   };
 
   const columns = [
-    { title: 'ID', dataIndex: 'id', width: 80 },
+    { title: 'ID', dataIndex: 'id', width: 64 },
     {
       title: t('创建时间'),
       dataIndex: 'createdAt',
       render: timeText,
-      width: 180,
+      width: 156,
     },
-    { title: t('用户 ID'), dataIndex: 'userId', width: 90 },
-    { title: t('版本'), dataIndex: 'appVersion', width: 100 },
-    { title: t('操作系统'), dataIndex: 'platform', width: 110 },
+    { title: t('用户 ID'), dataIndex: 'userId', width: 76 },
+    { title: t('版本'), dataIndex: 'appVersion', width: 88 },
+    { title: t('操作系统'), dataIndex: 'platform', width: 88 },
     {
       title: t('问题描述'),
       dataIndex: 'description',
       render: (value) => (
         <div
           style={{
-            maxWidth: 360,
+            maxWidth: 320,
             overflowWrap: 'anywhere',
             whiteSpace: 'pre-wrap',
           }}
@@ -195,13 +290,47 @@ export default function DesktopFeedback({
         </div>
       ),
     },
-    { title: t('状态'), dataIndex: 'status', width: 100, render: statusTag },
+    { title: t('状态'), dataIndex: 'status', width: 88, render: statusTag },
     {
       title: t('操作'),
-      width: 100,
-      render: (_, row) => (
-        <Button onClick={() => void openDetail(row.id)}>{t('查看详情')}</Button>
-      ),
+      width: 184,
+      render: (_, row) => {
+        const ticketId = Number(row.ticketId) || 0;
+        return (
+          <Space spacing='tight'>
+            <Button size='small' onClick={() => void openDetail(row.id)}>
+              {t('查看详情')}
+            </Button>
+            {ticketId > 0 ? (
+              canReadTicket ? (
+                <Button
+                  size='small'
+                  type='primary'
+                  theme='light'
+                  onClick={() => openTicket(ticketId)}
+                >
+                  {t('工单 #{{id}}', { id: ticketId })}
+                </Button>
+              ) : (
+                <Tag size='small' color='blue'>
+                  {t('工单 #{{id}}', { id: ticketId })}
+                </Tag>
+              )
+            ) : canWriteTicket ? (
+              <Button
+                size='small'
+                type='primary'
+                theme='solid'
+                loading={creatingTicketId === row.id}
+                disabled={busy}
+                onClick={() => void createTicket(row.id, false)}
+              >
+                {t('生成工单')}
+              </Button>
+            ) : null}
+          </Space>
+        );
+      },
     },
   ];
 
@@ -277,7 +406,7 @@ export default function DesktopFeedback({
         dataSource={rows}
         loading={loading}
         empty={t('暂无数据')}
-        scroll={{ x: 1000 }}
+        scroll={{ x: 960 }}
         pagination={{
           currentPage: page,
           pageSize: 20,
@@ -305,8 +434,8 @@ export default function DesktopFeedback({
         width='min(760px, calc(100vw - 32px))'
         bodyStyle={{ maxHeight: '65vh', overflowY: 'auto' }}
         footer={null}
-        maskClosable={!saving}
-        closable={!saving}
+        maskClosable={!busy}
+        closable={!busy}
       >
         {detailLoading && <Spin />}
         {detailError && (
@@ -335,6 +464,22 @@ export default function DesktopFeedback({
               <br />
               {t('页面')}: {detail.context.view || '-'} · {t('工具')}:{' '}
               {detail.context.tool || '-'}
+              {Number(detail.ticketId) > 0 && (
+                <>
+                  <br />
+                  {t('关联工单')}:{' '}
+                  {canReadTicket ? (
+                    <Typography.Text
+                      link
+                      onClick={() => openTicket(detail.ticketId)}
+                    >
+                      #{detail.ticketId}
+                    </Typography.Text>
+                  ) : (
+                    `#${detail.ticketId}`
+                  )}
+                </>
+              )}
             </div>
             <div>
               <Typography.Title heading={6}>{t('问题描述')}</Typography.Title>
@@ -359,23 +504,49 @@ export default function DesktopFeedback({
                 <div>{t('暂无数据')}</div>
               )}
             </div>
-            <Space>
+            <Space wrap>
               <Select
                 aria-label={t('状态')}
                 value={nextStatus}
                 onChange={setNextStatus}
-                disabled={saving}
+                disabled={busy}
                 optionList={statuses}
                 style={{ width: 150 }}
               />
               <Button
                 theme='solid'
                 loading={saving}
-                disabled={saving || nextStatus === detail.status}
+                disabled={busy || nextStatus === detail.status}
                 onClick={() => void saveStatus()}
               >
                 {t('保存')}
               </Button>
+              {Number(detail.ticketId) > 0 ? (
+                canReadTicket ? (
+                  <Button
+                    type='primary'
+                    theme='light'
+                    disabled={busy}
+                    onClick={() => openTicket(detail.ticketId)}
+                  >
+                    {t('前往工单 #{{id}}', { id: detail.ticketId })}
+                  </Button>
+                ) : (
+                  <Tag color='blue'>
+                    {t('工单 #{{id}}', { id: detail.ticketId })}
+                  </Tag>
+                )
+              ) : canWriteTicket ? (
+                <Button
+                  type='primary'
+                  theme='solid'
+                  loading={creatingTicketId === detail.id}
+                  disabled={busy}
+                  onClick={() => void createTicket(detail.id, true)}
+                >
+                  {t('生成工单')}
+                </Button>
+              ) : null}
             </Space>
           </div>
         )}

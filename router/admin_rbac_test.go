@@ -393,3 +393,147 @@ func TestAdminRBACMultiRoleLiveRevocationAndBoundaries(t *testing.T) {
 	require.False(t, h.call(staff.Id, common.RoleAdminUser, http.MethodGet, "/api/desktop-update/status", nil).Success)
 	require.False(t, h.call(staff.Id, common.RoleAdminUser, http.MethodPut, fmt.Sprintf("/api/user/%d/admin-roles", customer.Id), map[string]any{"role_ids": []int{}}).Success)
 }
+
+func TestDesktopFeedbackToTicketRBACAndFlow(t *testing.T) {
+	h := setupAdminRBACTest(t)
+	require.NoError(t, model.MigrateAdminRBAC(h.db))
+
+	root := h.createUser("root", common.RoleRootUser)
+	customer := h.createUser("cust", common.RoleCommonUser)
+	feedbackOnly := h.createUser("fbonly", common.RoleCommonUser)
+	ticketOnly := h.createUser("tkonly", common.RoleCommonUser)
+	support := h.createUser("support", common.RoleCommonUser)
+
+	createRole := func(name string, perms []string) int {
+		t.Helper()
+		resp := h.call(root.Id, common.RoleRootUser, http.MethodPost, "/api/admin/roles", map[string]any{
+			"name":        name,
+			"permissions": perms,
+		})
+		require.True(t, resp.Success, resp.Message)
+		return int(resp.Data.(map[string]any)["id"].(float64))
+	}
+	fbRoleID := createRole("仅客户端反馈", []string{constant.PermDesktopFeedbackManage})
+	tkRoleID := createRole("仅工单处理", []string{constant.PermTicketWrite})
+	supportRoleID := createRole("反馈与工单", []string{constant.PermDesktopFeedbackManage, constant.PermTicketWrite})
+
+	assign := func(userID, roleID int) {
+		t.Helper()
+		resp := h.call(root.Id, common.RoleRootUser, http.MethodPut, fmt.Sprintf("/api/user/%d/admin-roles", userID), map[string]any{
+			"role_ids": []int{roleID},
+		})
+		require.True(t, resp.Success, resp.Message)
+	}
+	assign(feedbackOnly.Id, fbRoleID)
+	assign(ticketOnly.Id, tkRoleID)
+	assign(support.Id, supportRoleID)
+
+	// Customer submits desktop feedback.
+	submitResp := h.call(customer.Id, common.RoleCommonUser, http.MethodPost, "/api/user/desktop-feedback", map[string]any{
+		"reportId":    "d7149591-4139-4c52-a0a2-1fa4ae45958b",
+		"description": "客户端模型列表空白",
+		"appVersion":  "0.1.110",
+		"platform":    "macos",
+		"context":     map[string]any{"view": "models", "tool": "dsh"},
+		"errors": []map[string]any{
+			{"occurredAt": "2026-12-30T01:00:00Z", "source": "ipc", "message": "HTTP 502 from models endpoint"},
+		},
+	})
+	require.True(t, submitResp.Success, submitResp.Message)
+	feedbackID := int64(submitResp.Data.(map[string]any)["id"].(float64))
+
+	// Fill customer's 5 open ticket slots and recent creation window so we prove
+	// staff conversion bypasses user anti-spam caps.
+	for i := 0; i < 5; i++ {
+		require.NoError(t, h.db.Create(&model.Ticket{
+			UserID: customer.Id, Subject: fmt.Sprintf("existing-%d", i), Category: model.TicketCategoryOther,
+			Status: model.TicketStatusOpen, CreatedAt: 1, UpdatedAt: 1, LastMessageAt: 1, StatusUpdatedAt: 1,
+		}).Error)
+	}
+
+	convertPath := fmt.Sprintf("/api/desktop-feedback/%d/ticket", feedbackID)
+	// Ordinary user, feedback-only staff, and ticket-only staff are all denied.
+	for _, tc := range []struct {
+		name string
+		uid  int
+		role int
+	}{
+		{"customer", customer.Id, common.RoleCommonUser},
+		{"feedbackOnly", feedbackOnly.Id, common.RoleAdminUser},
+		{"ticketOnly", ticketOnly.Id, common.RoleAdminUser},
+	} {
+		denied := h.call(tc.uid, tc.role, http.MethodPost, convertPath, map[string]any{})
+		require.False(t, denied.Success, "%s must be denied", tc.name)
+		require.Equal(t, http.StatusForbidden, denied.Code, "%s must get 403", tc.name)
+	}
+
+	// Verify staff pending counts before conversion: 1 pending feedback, 5 open tickets.
+	beforeCounts := h.call(support.Id, common.RoleAdminUser, http.MethodGet, "/api/admin/ticket/unread", nil)
+	require.True(t, beforeCounts.Success)
+	beforeMap := beforeCounts.Data.(map[string]any)
+	require.EqualValues(t, 1, beforeMap["desktop_feedback_pending_count"])
+	require.EqualValues(t, 5, beforeMap["pending_count"])
+
+	// Support staff (with both desktop_feedback.manage and ticket.write) converts feedback in one click.
+	convResp := h.call(support.Id, common.RoleAdminUser, http.MethodPost, convertPath, map[string]any{})
+	require.True(t, convResp.Success, convResp.Message)
+	convData := convResp.Data.(map[string]any)
+	require.Equal(t, true, convData["created"])
+	ticketID := int(convData["ticketId"].(float64))
+	require.Greater(t, ticketID, 0)
+	fbDetail := convData["feedback"].(map[string]any)
+	require.EqualValues(t, ticketID, fbDetail["ticketId"])
+	require.Equal(t, model.DesktopFeedbackInProgress, fbDetail["status"])
+
+	// Second click is strictly idempotent.
+	convAgain := h.call(support.Id, common.RoleAdminUser, http.MethodPost, convertPath, map[string]any{})
+	require.True(t, convAgain.Success)
+	require.Equal(t, false, convAgain.Data.(map[string]any)["created"])
+	require.EqualValues(t, ticketID, convAgain.Data.(map[string]any)["ticketId"])
+
+	// Counts update: pending feedback drops 1->0, pending ticket increases 5->6, staff unread stays 0.
+	afterCounts := h.call(support.Id, common.RoleAdminUser, http.MethodGet, "/api/admin/ticket/unread", nil)
+	require.True(t, afterCounts.Success)
+	afterMap := afterCounts.Data.(map[string]any)
+	require.EqualValues(t, 0, afterMap["desktop_feedback_pending_count"])
+	require.EqualValues(t, 6, afterMap["pending_count"])
+	require.EqualValues(t, 0, afterMap["count"])
+
+	// Customer sees 1 unread ticket and can read/reply to it without seeing admin back-link fields.
+	userUnread := h.call(customer.Id, common.RoleCommonUser, http.MethodGet, "/api/ticket/unread", nil)
+	require.True(t, userUnread.Success)
+	require.EqualValues(t, 1, userUnread.Data.(map[string]any)["count"])
+
+	userTicketResp := h.call(customer.Id, common.RoleCommonUser, http.MethodGet, fmt.Sprintf("/api/ticket/%d", ticketID), nil)
+	require.True(t, userTicketResp.Success)
+	userTicketData := userTicketResp.Data.(map[string]any)
+	_, hasBackLinkForUser := userTicketData["desktop_feedback_id"]
+	require.False(t, hasBackLinkForUser)
+	ticketObj := userTicketData["ticket"].(map[string]any)
+	require.Equal(t, model.TicketStatusInProgress, ticketObj["status"])
+	require.EqualValues(t, support.Id, ticketObj["assignee"])
+	require.Contains(t, ticketObj["subject"].(string), fmt.Sprintf("[客户端反馈 #%d]", feedbackID))
+	userMsgs := userTicketData["messages"].([]any)
+	require.GreaterOrEqual(t, len(userMsgs), 1)
+	require.Contains(t, userMsgs[0].(map[string]any)["body"].(string), "HTTP 502 from models endpoint")
+
+	// Admin with desktop_feedback.manage gets desktop_feedback_id back-link; ticket-only admin does NOT.
+	supportTicketResp := h.call(support.Id, common.RoleAdminUser, http.MethodGet, fmt.Sprintf("/api/admin/ticket/%d", ticketID), nil)
+	require.True(t, supportTicketResp.Success)
+	require.EqualValues(t, feedbackID, supportTicketResp.Data.(map[string]any)["desktop_feedback_id"])
+
+	ticketOnlyResp := h.call(ticketOnly.Id, common.RoleAdminUser, http.MethodGet, fmt.Sprintf("/api/admin/ticket/%d", ticketID), nil)
+	require.True(t, ticketOnlyResp.Success)
+	_, hasBackLinkWithoutPerm := ticketOnlyResp.Data.(map[string]any)["desktop_feedback_id"]
+	require.False(t, hasBackLinkWithoutPerm)
+
+	// Closing the ticket does not silently change the feedback status.
+	closeResp := h.call(support.Id, common.RoleAdminUser, http.MethodPut, fmt.Sprintf("/api/admin/ticket/%d/status", ticketID), map[string]any{
+		"status": model.TicketStatusClosed,
+	})
+	require.True(t, closeResp.Success)
+	fbAfterClose := h.call(support.Id, common.RoleAdminUser, http.MethodGet, fmt.Sprintf("/api/desktop-feedback/%d", feedbackID), nil)
+	require.True(t, fbAfterClose.Success)
+	require.Equal(t, model.DesktopFeedbackInProgress, fbAfterClose.Data.(map[string]any)["status"])
+	require.EqualValues(t, ticketID, fbAfterClose.Data.(map[string]any)["ticketId"])
+}

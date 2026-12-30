@@ -489,14 +489,21 @@ func AdminGetTicket(c *gin.Context) {
 		logs, _ = model.GetTicketRelatedLogs(ctx, ticket.UserID, ticket.RequestID, 50)
 	}
 
+	data := gin.H{
+		"ticket":   ticket,
+		"messages": messages,
+		"logs":     logs,
+	}
+	if contextHasAdminPermission(c, constant.PermDesktopFeedbackManage) {
+		if feedbackID, err := model.GetDesktopFeedbackIDByTicketID(ctx, ticket.ID); err == nil && feedbackID > 0 {
+			data["desktop_feedback_id"] = feedbackID
+		}
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
-		"data": gin.H{
-			"ticket":   ticket,
-			"messages": messages,
-			"logs":     logs,
-		},
+		"data":    data,
 	})
 }
 

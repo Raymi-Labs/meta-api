@@ -1,6 +1,7 @@
 package router
 
 import (
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
@@ -349,6 +350,7 @@ func SetApiRouter(router *gin.Engine) {
 			desktopFeedbackRoute.GET("/", controller.GetDesktopFeedbackList)
 			desktopFeedbackRoute.GET("/:id", controller.GetDesktopFeedback)
 			desktopFeedbackRoute.PATCH("/:id", controller.UpdateDesktopFeedback)
+			desktopFeedbackRoute.POST("/:id/ticket", middleware.RequireAdminPermission(constant.PermTicketWrite), middleware.TicketAccountAuth(common.RoleAdminUser), middleware.TicketRequestBodyLimit(), controller.CreateDesktopFeedbackTicket)
 		}
 
 		routeInsightRoute := apiRouter.Group("/route_insight")

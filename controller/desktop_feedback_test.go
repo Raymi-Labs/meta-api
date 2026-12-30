@@ -96,3 +96,95 @@ func TestDesktopFeedbackAuthorizationPersistenceAndManagement(t *testing.T) {
 	require.Equal(t, 500, w.Code)
 	require.NotContains(t, w.Body.String(), "切换模型失败")
 }
+
+func TestDesktopFeedbackCreateTicketEndpoint(t *testing.T) {
+	db, user := setupContentSafetyControllerTest(t)
+	require.NoError(t, db.AutoMigrate(&model.DesktopFeedback{}, &model.Ticket{}, &model.TicketMessage{}))
+
+	r := gin.New()
+	r.Use(sessions.Sessions("fixture", cookie.NewStore([]byte("desktop-feedback-ticket-session"))))
+	r.Use(func(c *gin.Context) {
+		s := sessions.Default(c)
+		s.Set("id", user.Id)
+		s.Set("username", user.Username)
+		s.Set("role", common.RoleAdminUser)
+		s.Set("status", common.UserStatusEnabled)
+		c.Next()
+	})
+	r.POST("/api/desktop-feedback/:id/ticket", middleware.AdminAuth(), CreateDesktopFeedbackTicket)
+
+	feedback := &model.DesktopFeedback{
+		UserID:      user.Id,
+		ReportID:    "b7149591-4139-4c52-a0a2-1fa4ae45958b",
+		Description: "模型切换失败",
+		AppVersion:  "0.1.108",
+		Platform:    "macos",
+		View:        "home",
+		Tool:        "dsh",
+		Errors:      `[{"occurredAt":"2026-10-26T01:00:00Z","source":"toast","message":"network timeout"}]`,
+		Status:      model.DesktopFeedbackPending,
+		CreatedAt:   1792976400,
+		UpdatedAt:   1792976400,
+	}
+	require.NoError(t, db.Create(feedback).Error)
+
+	call := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", path, strings.NewReader("{}"))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("New-Api-User", fmt.Sprint(user.Id))
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+
+	require.Equal(t, 400, call("/api/desktop-feedback/bad/ticket").Code)
+	require.Equal(t, 404, call("/api/desktop-feedback/99999/ticket").Code)
+
+	w1 := call(fmt.Sprintf("/api/desktop-feedback/%d/ticket", feedback.ID))
+	require.Equal(t, 200, w1.Code)
+	require.Contains(t, w1.Body.String(), `"created":true`)
+	require.Contains(t, w1.Body.String(), `"status":"in_progress"`)
+
+	var resp1 struct {
+		Success bool `json:"success"`
+		Data    struct {
+			TicketID int `json:"ticketId"`
+			Created  bool `json:"created"`
+			Feedback struct {
+				TicketID int    `json:"ticketId"`
+				Status   string `json:"status"`
+			} `json:"feedback"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(w1.Body.Bytes(), &resp1))
+	require.True(t, resp1.Success)
+	require.Greater(t, resp1.Data.TicketID, 0)
+	require.Equal(t, resp1.Data.TicketID, resp1.Data.Feedback.TicketID)
+
+	// Repeat call is idempotent and returns created=false with the same ticketId.
+	w2 := call(fmt.Sprintf("/api/desktop-feedback/%d/ticket", feedback.ID))
+	require.Equal(t, 200, w2.Code)
+	var resp2 struct {
+		Success bool `json:"success"`
+		Data    struct {
+			TicketID int  `json:"ticketId"`
+			Created  bool `json:"created"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(w2.Body.Bytes(), &resp2))
+	require.True(t, resp2.Success)
+	require.False(t, resp2.Data.Created)
+	require.Equal(t, resp1.Data.TicketID, resp2.Data.TicketID)
+
+	// Disabled owner cannot have a normal ticket created.
+	disabledUser := &model.User{Username: "disabled_fb_owner", AffCode: "disfb1", Status: common.UserStatusDisabled, Role: common.RoleCommonUser}
+	require.NoError(t, db.Create(disabledUser).Error)
+	disabledFeedback := &model.DesktopFeedback{
+		UserID: disabledUser.Id, ReportID: "c7149591-4139-4c52-a0a2-1fa4ae45958b",
+		Description: "cannot open", AppVersion: "0.1.108", Platform: "macos", Errors: "[]", Status: model.DesktopFeedbackPending,
+	}
+	require.NoError(t, db.Create(disabledFeedback).Error)
+	wDisabled := call(fmt.Sprintf("/api/desktop-feedback/%d/ticket", disabledFeedback.ID))
+	require.Equal(t, 400, wDisabled.Code)
+	require.Contains(t, wDisabled.Body.String(), "已被封禁")
+}

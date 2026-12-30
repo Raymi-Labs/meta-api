@@ -8316,6 +8316,14 @@
     "所有渠道站点均已配置监控": "Tüm kanal siteleri izleme için yapılandırıldı",
     "当前没有关联渠道": "Şu anda bağlı kanal yok",
     "已忽略该站点，可在已忽略列表中恢复": "Site yok sayıldı. Yok sayılanlar listesinden geri yükleyebilirsiniz.",
-    "已恢复到未配置分组": "Yapılandırılmamış grubuna geri yüklendi"
+    "已恢复到未配置分组": "Yapılandırılmamış grubuna geri yüklendi",
+    "生成工单": "Talep oluştur",
+    "生成工单失败": "Talep oluşturulamadı",
+    "已生成工单 #{{id}}": "#{{id}} numaralı talep oluşturuldu",
+    "已关联工单 #{{id}}": "#{{id}} numaralı taleple ilişkilendirildi",
+    "工单 #{{id}}": "Talep #{{id}}",
+    "前往工单 #{{id}}": "Talep #{{id}} aç",
+    "关联工单": "Bağlı talep",
+    "关联客户端反馈": "Bağlı istemci geri bildirimi"
   }
 }

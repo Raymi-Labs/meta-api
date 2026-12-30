@@ -8528,6 +8528,14 @@
     "所有渠道站点均已配置监控": "All channel sites are configured for monitoring",
     "当前没有关联渠道": "No linked channels currently",
     "已忽略该站点，可在已忽略列表中恢复": "Site ignored. You can restore it from the ignored list.",
-    "已恢复到未配置分组": "Restored to the unconfigured group"
+    "已恢复到未配置分组": "Restored to the unconfigured group",
+    "生成工单": "Create ticket",
+    "生成工单失败": "Failed to create ticket",
+    "已生成工单 #{{id}}": "Ticket #{{id}} created",
+    "已关联工单 #{{id}}": "Linked to ticket #{{id}}",
+    "工单 #{{id}}": "Ticket #{{id}}",
+    "前往工单 #{{id}}": "Open ticket #{{id}}",
+    "关联工单": "Linked ticket",
+    "关联客户端反馈": "Linked client feedback"
   }
 }

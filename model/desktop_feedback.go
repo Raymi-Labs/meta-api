@@ -2,11 +2,20 @@ package model
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 	"time"
+	"unicode"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
+)
+
+var (
+	ErrDesktopFeedbackUserNotFound = errors.New("反馈所属用户不存在，无法生成工单")
+	ErrDesktopFeedbackUserDisabled = errors.New("反馈所属用户账号已被封禁，无法生成工单")
 )
 
 const (
@@ -26,6 +35,7 @@ type DesktopFeedback struct {
 	Tool        string `gorm:"size:64;not null"`
 	Errors      string `gorm:"size:131072;not null"`
 	Status      string `gorm:"size:16;not null;index"`
+	TicketID    int    `gorm:"not null;default:0;index"`
 	CreatedAt   int64  `gorm:"not null;index"`
 	UpdatedAt   int64  `gorm:"not null"`
 	UpdatedBy   int    `gorm:"not null;default:0"`
@@ -106,4 +116,147 @@ func UpdateDesktopFeedbackStatus(ctx context.Context, id int64, status string, a
 	}
 	// MySQL may report no changed rows for a repeated update; read by ID to distinguish absence.
 	return GetDesktopFeedback(ctx, id)
+}
+
+func GetDesktopFeedbackIDByTicketID(ctx context.Context, ticketID int) (int64, error) {
+	if ticketID <= 0 {
+		return 0, nil
+	}
+	var row DesktopFeedback
+	err := desktopFeedbackDB(ctx).Select("id").Where("ticket_id = ?", ticketID).Order("id ASC").First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return row.ID, nil
+}
+
+// CreateTicketFromDesktopFeedback atomically converts a feedback report into at
+// most one support ticket under a row lock on desktop_feedbacks. Repeated or
+// concurrent calls return the already-linked ticket with created=false.
+func CreateTicketFromDesktopFeedback(
+	ctx context.Context,
+	feedbackID int64,
+	actorID int,
+	buildDraft func(*DesktopFeedback) (subject, body string, err error),
+) (*Ticket, *DesktopFeedback, bool, error) {
+	if actorID < 0 {
+		actorID = 0
+	}
+	var (
+		ticket          *Ticket
+		updatedFeedback *DesktopFeedback
+		created         bool
+	)
+	err := desktopFeedbackDB(ctx).Transaction(func(tx *gorm.DB) error {
+		var feedback DesktopFeedback
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&feedback, feedbackID).Error; err != nil {
+			return err
+		}
+		if feedback.TicketID > 0 {
+			var existing Ticket
+			err := tx.First(&existing, feedback.TicketID).Error
+			if err == nil {
+				ticket = &existing
+				updatedFeedback = &feedback
+				created = false
+				return nil
+			}
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+		}
+
+		var user User
+		if err := tx.Select("id", "status").First(&user, feedback.UserID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrDesktopFeedbackUserNotFound
+			}
+			return err
+		}
+		if user.Status != 1 {
+			return ErrDesktopFeedbackUserDisabled
+		}
+
+		subject, body, err := buildDraft(&feedback)
+		if err != nil {
+			return err
+		}
+		subject = strings.TrimSpace(subject)
+		body = strings.TrimSpace(body)
+		if !ValidTicketSubject(subject) {
+			return ErrTicketSubjectTooLong
+		}
+		if !ValidTicketMessageBody(body) {
+			return ErrTicketMessageTooLong
+		}
+		if strings.IndexFunc(subject, unicode.IsControl) >= 0 || strings.IndexFunc(body, invalidTicketBodyRune) >= 0 {
+			return errors.New("标题或内容包含无效字符")
+		}
+
+		now := time.Now().Unix()
+		newTicket := &Ticket{
+			UserID:          feedback.UserID,
+			Subject:         subject,
+			Category:        TicketCategoryOther,
+			Status:          TicketStatusInProgress,
+			Assignee:        actorID,
+			RequestID:       "",
+			UserUnread:      true,
+			StaffUnread:     false,
+			LastMessageAt:   now,
+			StatusUpdatedAt: now,
+			CreatedAt:       now,
+			UpdatedAt:       now,
+		}
+		if err := tx.Create(newTicket).Error; err != nil {
+			return err
+		}
+		if err := tx.Create(&TicketMessage{
+			TicketID:   newTicket.ID,
+			SenderID:   feedback.UserID,
+			SenderRole: TicketSenderUser,
+			Body:       body,
+			IsInternal: false,
+			CreatedAt:  now,
+		}).Error; err != nil {
+			return err
+		}
+		if err := tx.Create(&TicketMessage{
+			TicketID:   newTicket.ID,
+			SenderID:   0,
+			SenderRole: TicketSenderSystem,
+			Event:      "created_from_desktop_feedback",
+			Body:       fmt.Sprintf("管理员 #%d 从客户端反馈 #%d 生成了工单", actorID, feedback.ID),
+			IsInternal: false,
+			CreatedAt:  now,
+		}).Error; err != nil {
+			return err
+		}
+
+		nextStatus := feedback.Status
+		if nextStatus == DesktopFeedbackPending {
+			nextStatus = DesktopFeedbackInProgress
+		}
+		if err := tx.Model(&DesktopFeedback{}).Where("id = ?", feedback.ID).Updates(map[string]interface{}{
+			"ticket_id":  newTicket.ID,
+			"status":     nextStatus,
+			"updated_at": now,
+			"updated_by": actorID,
+		}).Error; err != nil {
+			return err
+		}
+
+		feedback.TicketID = newTicket.ID
+		feedback.Status = nextStatus
+		feedback.UpdatedAt = now
+		feedback.UpdatedBy = actorID
+		ticket = newTicket
+		updatedFeedback = &feedback
+		created = true
+		return nil
+	})
+	return ticket, updatedFeedback, created, err
 }

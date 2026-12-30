@@ -8648,6 +8648,14 @@
     "所有渠道站点均已配置监控": "Tous les sites de canal sont configurés pour la surveillance",
     "当前没有关联渠道": "Aucun canal associé actuellement",
     "已忽略该站点，可在已忽略列表中恢复": "Site ignoré. Vous pouvez le restaurer depuis la liste des ignorés.",
-    "已恢复到未配置分组": "Restauré dans le groupe non configuré"
+    "已恢复到未配置分组": "Restauré dans le groupe non configuré",
+    "生成工单": "Créer un ticket",
+    "生成工单失败": "Échec de la création du ticket",
+    "已生成工单 #{{id}}": "Ticket #{{id}} créé",
+    "已关联工单 #{{id}}": "Lié au ticket #{{id}}",
+    "工单 #{{id}}": "Ticket #{{id}}",
+    "前往工单 #{{id}}": "Ouvrir le ticket #{{id}}",
+    "关联工单": "Ticket lié",
+    "关联客户端反馈": "Retour client lié"
   }
 }

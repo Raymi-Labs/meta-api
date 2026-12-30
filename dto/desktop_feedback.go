@@ -30,5 +30,12 @@ type DesktopFeedbackDetail struct {
 	DesktopFeedbackReceipt
 	DesktopFeedbackRequest
 	UserID    int   `json:"userId"`
+	TicketID  int   `json:"ticketId"`
 	UpdatedAt int64 `json:"updatedAt"`
+}
+
+type DesktopFeedbackTicketResult struct {
+	TicketID int                    `json:"ticketId"`
+	Created  bool                   `json:"created"`
+	Feedback *DesktopFeedbackDetail `json:"feedback"`
 }

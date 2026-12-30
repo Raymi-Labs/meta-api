@@ -4,8 +4,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/stretchr/testify/require"
 )
 
@@ -61,4 +65,93 @@ func TestDesktopFeedbackMultilineSecrets(t *testing.T) {
 	} {
 		require.NotContains(t, RedactDesktopFeedbackText(raw, 4000), "opaque-secret")
 	}
+}
+
+func TestBuildDesktopFeedbackTicketDraft(t *testing.T) {
+	encodedErrors, err := common.Marshal([]dto.DesktopFeedbackError{
+		{OccurredAt: "2026-10-26T01:00:00Z", Source: "toast", Message: "request failed with ```fenced``` text"},
+		{OccurredAt: "2026-10-26T01:01:00Z", Source: "ipc", Message: "timeout waiting for upstream"},
+	})
+	require.NoError(t, err)
+	row := &model.DesktopFeedback{
+		ID:          11,
+		UserID:      7,
+		ReportID:    "a7149591-4139-4c52-a0a2-1fa4ae45958b",
+		Description: "\n  \t 模型切换失败\x00详情 \n第二行补充说明",
+		AppVersion:  "0.1.108",
+		Platform:    "macos",
+		View:        "home",
+		Tool:        "dsh",
+		Errors:      string(encodedErrors),
+		Status:      model.DesktopFeedbackPending,
+		TicketID:    42,
+		CreatedAt:   1792976400,
+	}
+
+	detail, err := DesktopFeedbackDetail(row)
+	require.NoError(t, err)
+	require.Equal(t, 42, detail.TicketID)
+
+	subject, body, err := BuildDesktopFeedbackTicketDraft(row)
+	require.NoError(t, err)
+	require.True(t, model.ValidTicketSubject(subject))
+	require.True(t, model.ValidTicketMessageBody(body))
+	require.Equal(t, -1, strings.IndexFunc(subject, unicode.IsControl))
+	require.Equal(t, "[客户端反馈 #11] 模型切换失败 详情", subject)
+	require.Contains(t, body, "反馈编号")
+	require.Contains(t, body, "0.1.108")
+	require.Contains(t, body, "macos")
+	require.Contains(t, body, "home / dsh")
+	require.Contains(t, body, "第二行补充说明")
+	require.Contains(t, body, "````text\nrequest failed with ```fenced``` text\n````")
+	require.Contains(t, body, "timeout waiting for upstream")
+
+	// Oversized description (4000 runes) + 10 oversized errors (2000 runes each) must stay <= 5000 runes.
+	hugeErrors := make([]dto.DesktopFeedbackError, 10)
+	for i := range hugeErrors {
+		hugeErrors[i] = dto.DesktopFeedbackError{
+			OccurredAt: "2026-10-26T01:00:00Z",
+			Source:     "ipc",
+			Message:    strings.Repeat("错", 1990) + "```tail```",
+		}
+	}
+	hugeEncoded, err := common.Marshal(hugeErrors)
+	require.NoError(t, err)
+	hugeRow := &model.DesktopFeedback{
+		ID:          99,
+		UserID:      7,
+		Description: strings.Repeat("问", 4000),
+		AppVersion:  "0.1.109",
+		Platform:    "windows",
+		View:        "settings",
+		Tool:        "mcode",
+		Errors:      string(hugeEncoded),
+		CreatedAt:   1792976400,
+	}
+	hugeSubject, hugeBody, err := BuildDesktopFeedbackTicketDraft(hugeRow)
+	require.NoError(t, err)
+	require.Equal(t, 100, utf8.RuneCountInString(hugeSubject))
+	require.True(t, strings.HasSuffix(hugeSubject, "…"))
+	require.True(t, model.ValidTicketSubject(hugeSubject))
+	require.True(t, model.ValidTicketMessageBody(hugeBody))
+	require.LessOrEqual(t, utf8.RuneCountInString(hugeBody), 5000)
+	require.Contains(t, hugeBody, "完整描述请查看客户端反馈 #99")
+	require.Contains(t, hugeBody, "完整详情请查看客户端反馈 #99")
+
+	// Short description + huge errors keeps the entire description intact.
+	shortDescRow := *hugeRow
+	shortDescRow.Description = "简短的复现步骤描述"
+	_, shortDescBody, err := BuildDesktopFeedbackTicketDraft(&shortDescRow)
+	require.NoError(t, err)
+	require.LessOrEqual(t, utf8.RuneCountInString(shortDescBody), 5000)
+	require.Contains(t, shortDescBody, "简短的复现步骤描述")
+	require.NotContains(t, shortDescBody, "完整描述请查看")
+
+	// 4000-rune description with no errors keeps the entire description intact.
+	noErrRow := *hugeRow
+	noErrRow.Errors = "[]"
+	_, noErrBody, err := BuildDesktopFeedbackTicketDraft(&noErrRow)
+	require.NoError(t, err)
+	require.LessOrEqual(t, utf8.RuneCountInString(noErrBody), 5000)
+	require.Contains(t, noErrBody, strings.Repeat("问", 4000))
 }

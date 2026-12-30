@@ -149,3 +149,34 @@ func UpdateDesktopFeedback(c *gin.Context) {
 	}
 	common.ApiSuccess(c, detail)
 }
+
+func CreateDesktopFeedbackTicket(c *gin.Context) {
+	id, ok := desktopFeedbackID(c)
+	if !ok {
+		return
+	}
+	ticket, row, created, err := model.CreateTicketFromDesktopFeedback(
+		c.Request.Context(),
+		id,
+		c.GetInt("id"),
+		service.BuildDesktopFeedbackTicketDraft,
+	)
+	if err != nil {
+		if errors.Is(err, model.ErrDesktopFeedbackUserNotFound) || errors.Is(err, model.ErrDesktopFeedbackUserDisabled) {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+			return
+		}
+		desktopFeedbackFailure(c, err)
+		return
+	}
+	detail, err := service.DesktopFeedbackDetail(row)
+	if err != nil {
+		desktopFeedbackFailure(c, err)
+		return
+	}
+	common.ApiSuccess(c, dto.DesktopFeedbackTicketResult{
+		TicketID: ticket.ID,
+		Created:  created,
+		Feedback: detail,
+	})
+}

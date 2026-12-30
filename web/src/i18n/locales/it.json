@@ -8316,6 +8316,14 @@
     "所有渠道站点均已配置监控": "Tutti i siti di canale sono configurati per il monitoraggio",
     "当前没有关联渠道": "Nessun canale collegato al momento",
     "已忽略该站点，可在已忽略列表中恢复": "Sito ignorato. Puoi ripristinarlo dall’elenco degli ignorati.",
-    "已恢复到未配置分组": "Ripristinato nel gruppo non configurato"
+    "已恢复到未配置分组": "Ripristinato nel gruppo non configurato",
+    "生成工单": "Crea ticket",
+    "生成工单失败": "Impossibile creare il ticket",
+    "已生成工单 #{{id}}": "Ticket #{{id}} creato",
+    "已关联工单 #{{id}}": "Collegato al ticket #{{id}}",
+    "工单 #{{id}}": "Ticket #{{id}}",
+    "前往工单 #{{id}}": "Apri ticket #{{id}}",
+    "关联工单": "Ticket collegato",
+    "关联客户端反馈": "Feedback del client collegato"
   }
 }

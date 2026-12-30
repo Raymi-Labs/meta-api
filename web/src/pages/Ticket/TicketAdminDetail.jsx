@@ -81,12 +81,13 @@ const SENDER_ROLE_LABELS = {
   staff: '管理员',
 };
 
-function TicketAdminDetail({ ticketId, onClose, onUpdate }) {
+function TicketAdminDetail({ ticketId, onClose, onUpdate, onOpenFeedback }) {
   const { t, i18n } = useTranslation();
   const [loading, setLoading] = useState(true);
   const [ticket, setTicket] = useState(null);
   const [messages, setMessages] = useState([]);
   const [logs, setLogs] = useState([]);
+  const [desktopFeedbackId, setDesktopFeedbackId] = useState(0);
   const [statusUpdating, setStatusUpdating] = useState(false);
 
   const detailRequestRef = useRef(0);
@@ -105,6 +106,7 @@ function TicketAdminDetail({ ticketId, onClose, onUpdate }) {
         setTicket(res.data.data.ticket);
         setMessages(conversationMessages(res.data.data.messages));
         setLogs(res.data.data.logs || []);
+        setDesktopFeedbackId(Number(res.data.data.desktop_feedback_id) || 0);
       } else {
         showError(res.data.message);
         onClose();
@@ -288,6 +290,18 @@ function TicketAdminDetail({ ticketId, onClose, onUpdate }) {
               <Text type='tertiary'>
                 {t('关联请求ID')}: {ticket.request_id}
               </Text>
+            </div>
+          )}
+          {desktopFeedbackId > 0 && (
+            <div style={{ marginTop: 8 }}>
+              <Text type='tertiary'>{t('关联客户端反馈')}: </Text>
+              {onOpenFeedback ? (
+                <Text link onClick={() => onOpenFeedback(desktopFeedbackId)}>
+                  #{desktopFeedbackId}
+                </Text>
+              ) : (
+                <Text type='tertiary'>#{desktopFeedbackId}</Text>
+              )}
             </div>
           )}
           {ticket.assignee && (
