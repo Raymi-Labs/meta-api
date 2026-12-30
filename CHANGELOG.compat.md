@@ -1,5 +1,12 @@
 # 本地兼容更新
 
+## v1.73.0 — 2026-12-31
+
+- **缓存前缀亲和**　在未携带显式会话头/字段的对话请求中，网关在 Gemini `cachedContent` 之后、首条用户消息之前优先识别 ≥ 2048 字节的共享系统前缀（`syspfx:`，覆盖 Anthropic `system`、OpenAI Chat 开头 `system`/`developer`、Responses `instructions` 与 Gemini `systemInstruction`/`system_instruction`，带 `cache_control` 断点时自动截断尾部动态块）及首条用户消息显式前置缓存块（`upfx:`），减少尾部变化请求在多渠道间轮询导致的重复缓存写入。短动态系统提示词与普通多轮对话继续沿用原有首条用户消息指纹，显式会话标识优先级不变。
+- **Claude 思考签名自愈开关**　「模型设置 → Claude 设置」新增全局开关 `claude.thinking_signature_heal_enabled`（默认开启，保持线上中转号池兼容），Anthropic 渠道的「渠道额外设置」新增三态覆盖 `claude_thinking_signature_heal_mode`（继承默认 / 强制开启 / 强制关闭）。关闭后，HTTP 400、包装 500 及 SSE 首帧无效签名拒绝将直接返回上游错误，不再剥离历史思考块重试；全局或渠道透传请求体开启时始终禁用自愈。同步加固配置持久化与并发重载的线程安全及多语言文案。
+- **Anthropic `/v1/messages` 错误契约**　统一 `/v1/messages`（及子路径）全链路的本地与中间件错误响应（覆盖鉴权、限流、分发、输出预算校验、413 请求体超限、系统过载、非法 gzip、panic 恢复、缺失 `error.type` 的 200/SSE 错误及 404 路由）为 Anthropic 官方 `{"type":"error","error":{"type":"<8种标准类型>","message":"..."}}` 格式，不再输出 `"new_api_error"` 或缺少顶层 `"type"`；同时脱敏服务端内部错误，保持 OpenAI/Gemini 响应形态与服务端失败日志原始 `error_code` 不变。
+- **兼容与迁移**　无需数据库迁移，向后兼容现有渠道与选项配置。注意：若已有客户端在 `/v1/messages` 端点按字符串匹配旧的 `"new_api_error"`、`"new_api_panic"` 或 `error.code` 字段，需改为按 Anthropic 标准的 8 种 `error.type` 分类处理（OpenAI 端点与后台日志不受影响）。升级后请刷新控制台页面以加载新增开关项。
+
 ## v1.72.1 — 2026-12-31
 
 - **使用日志**　所有角色（包括 Root）的页面均已移除「导出内容 (JSONL)」和「复制完整 JSON」。有权限的管理员仍可逐条查看对话。普通「导出日志」继续导出用量 CSV，不含对话正文。
