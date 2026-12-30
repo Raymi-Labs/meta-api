@@ -187,7 +187,7 @@ print(response.choices[0].message.content)`
       unit: 'year',
       unitDisplay: 'long',
     }).format(years);
-    metrics.push([t('稳定运营'), duration]);
+    metrics.push([t('稳定运营'), duration + '+']);
   }
   if (modelCount) {
     metrics.push([
