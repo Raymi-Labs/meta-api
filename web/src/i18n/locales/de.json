@@ -1,5 +1,16 @@
 {
   "translation": {
+    "站点别名": "Website-Aliasse",
+    "别名仅用于识别已配置的站点，不改变渠道请求或监控地址。": "Aliasse kennzeichnen überwachte Websites, ohne Kanalanfragen oder Überwachungsadressen zu ändern.",
+    "别名地址": "Alias-Adresse",
+    "已监控站点": "Überwachte Website",
+    "搜索域名或账户名称": "Domain oder Kontonamen suchen",
+    "关联站点": "Verknüpfen",
+    "目标站点已无监控": "Website wird nicht mehr überwacht",
+    "确认解除关联？": "Alias entfernen?",
+    "解除关联": "Entfernen",
+    "已解除关联": "Verknüpfung entfernt",
+    "已关联站点": "Website verknüpft",
     "全选本页": "Seite auswählen",
     "全选筛选结果": "Alle Treffer auswählen",
     "清空选择": "Auswahl aufheben",

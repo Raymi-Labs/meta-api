@@ -59,6 +59,9 @@ export const useUpstreamAccounts = (walletActive) => {
   const [savingAlertThreshold, setSavingAlertThreshold] = useState(false);
   const [unconfiguredItems, setUnconfiguredItems] = useState([]);
   const [ignoredDiscoveryItems, setIgnoredDiscoveryItems] = useState([]);
+  const [configuredSites, setConfiguredSites] = useState({});
+  const [siteAliases, setSiteAliases] = useState({});
+  const [savingSiteAlias, setSavingSiteAlias] = useState(false);
   const [unconfiguredChannelScope, setUnconfiguredChannelScope] =
     useState('none');
   const [unconfiguredLoading, setUnconfiguredLoading] = useState(false);
@@ -143,6 +146,12 @@ export const useUpstreamAccounts = (walletActive) => {
       }
       setUnconfiguredError(false);
       setUnconfiguredChannelScope(data.channel_scope);
+      setConfiguredSites(
+        data.channel_scope === 'all' ? data.configured_sites || {} : {},
+      );
+      setSiteAliases(
+        data.channel_scope === 'all' ? data.site_aliases || {} : {},
+      );
       setUnconfiguredItems(data.channel_scope === 'none' ? [] : data.items);
       setIgnoredDiscoveryItems(
         data.channel_scope === 'none' ? [] : data.ignored,
@@ -151,6 +160,8 @@ export const useUpstreamAccounts = (walletActive) => {
       if (discoveryRequestVersionRef.current !== requestVersion) return;
       setUnconfiguredError(true);
       setUnconfiguredChannelScope('none');
+      setConfiguredSites({});
+      setSiteAliases({});
       setUnconfiguredItems([]);
       setIgnoredDiscoveryItems([]);
     } finally {
@@ -527,6 +538,31 @@ export const useUpstreamAccounts = (walletActive) => {
     [editingAccountId, loadAccounts, loadUnconfigured, resetAccountDraft],
   );
 
+  const changeSiteAlias = useCallback(
+    async (host, targetHost, remove = false) => {
+      setSavingSiteAlias(true);
+      try {
+        const res = await API.post(
+          `${UPSTREAM_ACCOUNTS_API}/site_aliases${remove ? '/remove' : ''}`,
+          { host: host.trim(), target_host: targetHost },
+        );
+        if (!res.data.success) {
+          showError(res.data.message);
+          return false;
+        }
+        showSuccess(remove ? i18n.t('已解除关联') : i18n.t('已关联站点'));
+        await loadUnconfigured();
+        return true;
+      } catch (error) {
+        showError(error);
+        return false;
+      } finally {
+        setSavingSiteAlias(false);
+      }
+    },
+    [loadUnconfigured],
+  );
+
   const ignoreDiscoveryHost = useCallback(
     async (host) => {
       if (!host) return false;
@@ -655,6 +691,10 @@ export const useUpstreamAccounts = (walletActive) => {
     saveDefaultAlertThreshold,
     unconfiguredItems,
     ignoredDiscoveryItems,
+    configuredSites,
+    siteAliases,
+    savingSiteAlias,
+    changeSiteAlias,
     unconfiguredChannelScope,
     unconfiguredLoading,
     unconfiguredError,

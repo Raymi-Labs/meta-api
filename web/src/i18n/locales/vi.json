@@ -1,5 +1,16 @@
 {
   "translation": {
+    "站点别名": "Bí danh trang web",
+    "别名仅用于识别已配置的站点，不改变渠道请求或监控地址。": "Bí danh giúp nhận biết trang web đã được giám sát mà không thay đổi yêu cầu của kênh hay địa chỉ giám sát.",
+    "别名地址": "Địa chỉ bí danh",
+    "已监控站点": "Trang đang giám sát",
+    "搜索域名或账户名称": "Tìm tên miền hoặc tên tài khoản",
+    "关联站点": "Liên kết trang",
+    "目标站点已无监控": "Trang không còn được giám sát",
+    "确认解除关联？": "Hủy liên kết bí danh này?",
+    "解除关联": "Hủy liên kết",
+    "已解除关联": "Đã hủy liên kết",
+    "已关联站点": "Đã liên kết trang",
     "全选本页": "Chọn cả trang",
     "全选筛选结果": "Chọn mọi kết quả",
     "清空选择": "Bỏ chọn",

@@ -178,4 +178,29 @@ func TestUpstreamAccountDiscoveryRBACAndScope(t *testing.T) {
 	require.True(t, afterRestore.Success)
 	require.Len(t, afterRestore.Data.(map[string]any)["items"].([]any), 2)
 	require.Empty(t, afterRestore.Data.(map[string]any)["ignored"].([]any))
+
+	require.NoError(t, h.db.Create(&model.UpstreamAccount{
+		AccountType: model.UpstreamAccountTypeNewAPI, Name: "panel", BaseURL: "https://panel.example.com/v1", AccessTokenEncrypted: "enc",
+	}).Error)
+	const aliases = "/api/upstream_accounts/site_aliases"
+	body := map[string]any{"host": "beta.relay.example.com", "target_host": "panel.example.com"}
+	for _, user := range []*model.User{normalUser, auditor, accountOnly, ownChannelReader} {
+		for _, endpoint := range []string{aliases, aliases + "/remove"} {
+			require.Equal(t, http.StatusForbidden, h.doJSON(user, http.MethodPost, endpoint, body).Code)
+		}
+	}
+	require.False(t, h.doJSON(accountManager, http.MethodPost, aliases, map[string]any{"host": "incomplete.example"}).Success)
+	added := h.doJSON(accountManager, http.MethodPost, aliases, body)
+	require.True(t, added.Success, added.Message)
+	full := h.doJSON(auditor, http.MethodGet, "/api/upstream_accounts/unconfigured", nil).Data.(map[string]any)
+	require.Equal(t, map[string]any{"beta.relay.example.com": "panel.example.com"}, full["site_aliases"])
+	require.Len(t, full["items"], 1)
+	for _, user := range []*model.User{accountOnly, ownChannelReader} {
+		scoped := h.doJSON(user, http.MethodGet, "/api/upstream_accounts/unconfigured", nil).Data.(map[string]any)
+		require.NotContains(t, scoped, "site_aliases")
+		require.NotContains(t, scoped, "configured_sites")
+		require.Empty(t, scoped["items"])
+	}
+	require.True(t, h.doJSON(accountManager, http.MethodPost, aliases+"/remove", body).Success)
+	require.Len(t, h.doJSON(root, http.MethodGet, "/api/upstream_accounts/unconfigured", nil).Data.(map[string]any)["items"], 2)
 }

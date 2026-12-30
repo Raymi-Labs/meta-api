@@ -240,3 +240,12 @@ func TestUnconfiguredUpstreamAccountDiscoveryController(t *testing.T) {
 		t.Fatalf("expected restored to items: %s err=%v", afterRestore.Body.String(), err)
 	}
 }
+
+func TestUpstreamSiteAliasRefusesGenericOptionWrites(t *testing.T) {
+	setupUpstreamAccountControllerTestDB(t)
+	body := `{"key":"UpstreamAccountSiteAliases","value":"{}"}`
+	response := upstreamAccountControllerRequest(t, UpdateOption, http.MethodPut, "/api/option/", body)
+	if !strings.Contains(response.Body.String(), `"success":false`) || !strings.Contains(response.Body.String(), "站点别名") {
+		t.Fatalf("generic option update must not bypass alias validation: %s", response.Body.String())
+	}
+}

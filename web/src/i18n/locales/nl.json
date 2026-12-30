@@ -1,5 +1,16 @@
 {
   "translation": {
+    "站点别名": "Websitealiassen",
+    "别名仅用于识别已配置的站点，不改变渠道请求或监控地址。": "Aliassen herkennen bewaakte websites zonder kanaalverzoeken of bewakingsadressen te wijzigen.",
+    "别名地址": "Aliasadres",
+    "已监控站点": "Bewaakte website",
+    "搜索域名或账户名称": "Zoek op domein of accountnaam",
+    "关联站点": "Site koppelen",
+    "目标站点已无监控": "Website wordt niet meer bewaakt",
+    "确认解除关联？": "Deze alias ontkoppelen?",
+    "解除关联": "Ontkoppelen",
+    "已解除关联": "Alias ontkoppeld",
+    "已关联站点": "Website gekoppeld",
     "全选本页": "Pagina selecteren",
     "全选筛选结果": "Alle resultaten selecteren",
     "清空选择": "Selectie wissen",

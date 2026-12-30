@@ -195,6 +195,8 @@ const initialCandidates = [
 ];
 
 let accounts = structuredClone(initialAccounts);
+const aliases = new Map();
+let rejectNextAlias = false;
 let ignoredSet = new Set();
 let currentUser = {
   id: 1,
@@ -237,6 +239,7 @@ const buildDiscoveryResponse = () => {
   for (const item of initialCandidates) {
     const hostKey = normalizeHostFromUrl(item.host);
     if (configuredHosts.has(hostKey) || hostKey === otherMonitorHost) continue;
+    if (configuredHosts.has(aliases.get(hostKey))) continue;
     if (ignoredSet.has(hostKey)) {
       ignored.push(item);
     } else {
@@ -244,6 +247,13 @@ const buildDiscoveryResponse = () => {
     }
   }
   return {
+    configured_sites: Object.fromEntries(
+      accounts.map((account) => [
+        normalizeHostFromUrl(account.base_url),
+        [account.name],
+      ]),
+    ),
+    site_aliases: Object.fromEntries(aliases),
     channel_scope: currentUser.admin_permissions?.includes('channel.read_own')
       ? 'own'
       : 'all',
@@ -267,6 +277,8 @@ async function handle(request) {
   if (p === '/api/status') return ok(status);
   if (p === '/api/user/self') return ok(currentUser);
   if (p === '/api/notice') return ok('');
+  if (p === '/api/user/retirement_notices') return ok([]);
+  if (p === '/api/models/retirements/pending') return ok(0);
   if (p === '/api/upstream_accounts/settings') {
     return ok({ default_balance_alert_threshold_usd: 50 });
   }
@@ -284,6 +296,23 @@ async function handle(request) {
       await gate.release.promise;
     }
     return ok(snapshot);
+  }
+  if (
+    p.startsWith('/api/upstream_accounts/site_aliases') &&
+    method === 'POST'
+  ) {
+    const { host, target_host: target } = JSON.parse(request.postData());
+    if (rejectNextAlias) {
+      rejectNextAlias = false;
+      return json({ success: false, message: 'alias conflict' });
+    }
+    if (p.endsWith('/remove')) {
+      assert.equal(aliases.get(host), target);
+      aliases.delete(host);
+    } else {
+      aliases.set(normalizeHostFromUrl(host), target);
+    }
+    return ok(null);
   }
   if (p === '/api/upstream_accounts/unconfigured/ignore' && method === 'POST') {
     const body = JSON.parse(request.postData());
@@ -527,6 +556,60 @@ try {
     },
   ]);
 
+  // Linking a second address is independent of account creation and ignore.
+  const aliasHost = 'beta-proxy.example.com:8443';
+  const aliasTool = '[data-testid="manage-site-aliases"]';
+  const aliasModal = '[data-testid="site-alias-modal"]';
+  const saveAlias = '[data-testid="site-alias-save"]';
+  const selectPanel = async (page) => {
+    await page.locator('[data-testid="site-alias-target"]').click();
+    await page.waitForSelector('.semi-select-option', { visible: true });
+    await page.keyboard.type('main-newapi');
+    await page.waitForFunction(
+      () => document.querySelectorAll('.semi-select-option').length === 1,
+    );
+    await page.click('.semi-select-option');
+    await page.waitForSelector(saveAlias + ':enabled');
+  };
+  await desktop.click(`[data-unconfigured-link="${aliasHost}"]`);
+  await desktop.waitForSelector(aliasModal, { visible: true });
+  assert.equal(
+    await desktop.$eval(aliasModal + ' input', (el) => el.value),
+    aliasHost,
+  );
+  await selectPanel(desktop);
+  rejectNextAlias = true;
+  await desktop.click(saveAlias);
+  await desktop.waitForFunction(() =>
+    document.body.innerText.includes('alias conflict'),
+  );
+  assert.deepEqual(consoleErrors.splice(0), ['alias conflict']);
+  assert.equal(aliases.size, 0);
+  assert.ok(await desktop.$(`[data-unconfigured-card="${aliasHost}"]`));
+  await desktop.click(saveAlias);
+  await desktop.waitForSelector(aliasModal, { hidden: true });
+  await desktop.waitForSelector(`[data-unconfigured-card="${aliasHost}"]`, {
+    hidden: true,
+  });
+  assert.equal(aliases.get(aliasHost), 'main-newapi.example.com');
+  assert.equal(createdPayloads.length, 0);
+  assert.equal(ignoreCalls.length, 0);
+  await desktop.click(aliasTool);
+  const unlink = `[data-unlink-alias="${aliasHost}"]`;
+  await desktop.waitForSelector(unlink, { visible: true });
+  await desktop.locator(unlink).click();
+  const confirm = '.semi-popconfirm .semi-button-primary';
+  await desktop.waitForSelector(confirm, { visible: true });
+  await desktop.locator(confirm).click();
+  await desktop.waitForSelector(unlink, { hidden: true });
+  await desktop.waitForSelector(`[data-unconfigured-card="${aliasHost}"]`);
+  assert.equal(aliases.size, 0);
+  await desktop.keyboard.press('Escape');
+  await desktop.waitForSelector(aliasModal, { hidden: true });
+  await desktop.waitForFunction(
+    () => !document.body.innerText.includes('已解除关联'),
+  );
+
   // A failed refresh must clear stale candidates, leave monitors usable and allow retry.
   const refresh = '[aria-label="刷新未配置发现"]';
   failNextDiscovery = true;
@@ -643,8 +726,12 @@ try {
   await desktop.waitForSelector(
     '[data-ignored-restore="beta-proxy.example.com:8443"]',
   );
-  await desktop.click('[data-ignored-restore="beta-proxy.example.com:8443"]');
-  await settle(desktop, 250);
+  await desktop
+    .locator('[data-ignored-restore="beta-proxy.example.com:8443"]')
+    .click();
+  await desktop.waitForSelector(
+    '[data-unconfigured-card="beta-proxy.example.com:8443"]',
+  );
   assert.deepEqual(restoreCalls, ['beta-proxy.example.com:8443']);
   // Close modal
   await desktop.keyboard.press('Escape');
@@ -858,6 +945,7 @@ try {
   // 2. Read-only admin check (has upstream_account.read + channel.read, NO upstream_account.manage)
   accounts = structuredClone(initialAccounts);
   ignoredSet = new Set();
+  aliases.set('other.example.com', 'main-newapi.example.com');
   const readonlyPage = await open(DESKTOP, {
     user: {
       id: 2,
@@ -892,6 +980,11 @@ try {
     ).length === 2,
     'readonly auditor still gets clickable site links',
   );
+  assert.equal(await readonlyPage.$('[data-unconfigured-link]'), null);
+  await readonlyPage.click(aliasTool);
+  await readonlyPage.waitForSelector('[data-site-alias="other.example.com"]');
+  assert.equal(await readonlyPage.$(saveAlias), null);
+  assert.equal(await readonlyPage.$('[data-unlink-alias]'), null);
   await readonlyPage.close();
 
   // Account managers with only own-channel scope may configure, but the
@@ -915,7 +1008,10 @@ try {
   await scoped.click('[data-testid="open-ignored-discovery-modal"]');
   await scoped.waitForSelector('[data-ignored-configure]');
   assert.equal(await scoped.$('[data-ignored-restore]'), null);
+  assert.equal(await scoped.$(aliasTool), null);
+  assert.equal(await scoped.$('[data-unconfigured-link]'), null);
   await scoped.close();
+  aliases.clear();
 
   // 3. Zero configured accounts + unconfigured candidates still renders unconfigured group
   accounts = [];
@@ -975,6 +1071,17 @@ try {
   assert.ok(unconfText.includes('Include disabled (1)'), unconfText);
   assert.ok(unconfText.includes('Configure & Add'), unconfText);
   await assertNoHorizontalOverflow(mobileEn, 'mobile en');
+  await mobileEn.click(aliasTool);
+  await mobileEn.waitForSelector(aliasModal, { visible: true });
+  await mobileEn.type(aliasModal + ' input', 'http://192.0.2.10:56854/v1');
+  await selectPanel(mobileEn);
+  await mobileEn.click(saveAlias);
+  await mobileEn.waitForSelector('[data-site-alias="192.0.2.10:56854"]');
+  assert.equal(aliases.get('192.0.2.10:56854'), 'main-newapi.example.com');
+  assert.ok(
+    (await mobileEn.$eval(aliasModal, (el) => el.innerText)).includes('Unlink'),
+  );
+  await assertNoHorizontalOverflow(mobileEn, 'mobile alias');
   await mobileEn.close();
 
   assert.deepEqual(pageErrors, [], 'page errors');

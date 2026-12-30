@@ -26,7 +26,7 @@ import {
   Tag,
   Typography,
 } from '@douyinfe/semi-ui';
-import { EyeOff, Plus, RotateCcw } from 'lucide-react';
+import { EyeOff, Link2, Plus, RotateCcw } from 'lucide-react';
 import UpstreamWebsiteLink from './UpstreamWebsiteLink';
 
 const { Text, Title } = Typography;
@@ -44,6 +44,7 @@ export const UnconfiguredCandidateCard = ({
   ignoringHost,
   onConfigure,
   onIgnore,
+  onLink,
   t,
 }) => {
   const displayName = candidate.suggested_name || candidate.host;
@@ -224,7 +225,7 @@ export const UnconfiguredCandidateCard = ({
       </div>
 
       {canManage ? (
-        <div className='flex items-center justify-end gap-2 border-t border-semi-color-border px-4 py-2.5'>
+        <div className='flex flex-wrap items-center justify-end gap-2 border-t border-semi-color-border px-4 py-2.5'>
           {canIgnore ? (
             <Button
               type='tertiary'
@@ -236,6 +237,17 @@ export const UnconfiguredCandidateCard = ({
               data-unconfigured-ignore={candidate.host}
             >
               {t('忽略')}
+            </Button>
+          ) : null}
+          {onLink ? (
+            <Button
+              size='small'
+              disabled={discoveryBusy}
+              icon={<Link2 size={13} />}
+              onClick={() => onLink(candidate.host)}
+              data-unconfigured-link={candidate.host}
+            >
+              {t('关联站点')}
             </Button>
           ) : null}
           <Button

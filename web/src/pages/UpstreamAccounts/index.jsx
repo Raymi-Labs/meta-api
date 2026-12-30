@@ -176,6 +176,10 @@ const UpstreamAccountsContent = ({ canManageUpstreamAccounts }) => {
                 }
                 unconfiguredItems={accountsHook.unconfiguredItems}
                 ignoredDiscoveryItems={accountsHook.ignoredDiscoveryItems}
+                configuredSites={accountsHook.configuredSites}
+                siteAliases={accountsHook.siteAliases}
+                savingSiteAlias={accountsHook.savingSiteAlias}
+                changeSiteAlias={accountsHook.changeSiteAlias}
                 unconfiguredChannelScope={accountsHook.unconfiguredChannelScope}
                 unconfiguredLoading={accountsHook.unconfiguredLoading}
                 unconfiguredError={accountsHook.unconfiguredError}

@@ -448,6 +448,8 @@ func SetApiRouter(router *gin.Engine) {
 
 			upstreamAccountRoute.POST("", middleware.RequireAdminPermission(constant.PermUpstreamAccountManage), controller.SaveUpstreamAccount)
 			upstreamAccountRoute.PUT("/settings", middleware.RequireAdminPermission(constant.PermUpstreamAccountManage), controller.UpdateUpstreamAccountSettings)
+			upstreamAccountRoute.POST("/site_aliases", middleware.RequireAdminPermission(constant.PermUpstreamAccountManage), controller.AddUpstreamSiteAlias)
+			upstreamAccountRoute.POST("/site_aliases/remove", middleware.RequireAdminPermission(constant.PermUpstreamAccountManage), controller.RemoveUpstreamSiteAlias)
 			upstreamAccountRoute.POST("/unconfigured/ignore", middleware.RequireAdminPermission(constant.PermUpstreamAccountManage), controller.IgnoreUnconfiguredUpstreamHost)
 			upstreamAccountRoute.POST("/unconfigured/restore", middleware.RequireAdminPermission(constant.PermUpstreamAccountManage), controller.RestoreUnconfiguredUpstreamHost)
 			upstreamAccountRoute.PUT("/:id", middleware.RequireAdminPermission(constant.PermUpstreamAccountManage), controller.SaveUpstreamAccount)

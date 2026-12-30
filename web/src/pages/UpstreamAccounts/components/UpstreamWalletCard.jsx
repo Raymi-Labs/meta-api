@@ -36,6 +36,7 @@ import {
   AlertCircle,
   AlertTriangle,
   Compass,
+  Link2,
   Pencil,
   RefreshCw,
   Search,
@@ -59,6 +60,7 @@ import {
   UPSTREAM_ACCOUNT_UNCONFIGURED_GROUP,
   usdToDisplayThreshold,
 } from '../utils';
+import SiteAliasModal from './SiteAliasModal';
 import UpstreamWebsiteLink from './UpstreamWebsiteLink';
 import {
   IgnoredDiscoveryModal,
@@ -461,6 +463,10 @@ const UpstreamWalletCard = ({
   saveDefaultAlertThreshold,
   unconfiguredItems = [],
   ignoredDiscoveryItems = [],
+  configuredSites = {},
+  siteAliases = {},
+  savingSiteAlias = false,
+  changeSiteAlias,
   unconfiguredChannelScope = 'none',
   unconfiguredLoading = false,
   unconfiguredError = false,
@@ -484,9 +490,18 @@ const UpstreamWalletCard = ({
   const [includeDisabledUnconfigured, setIncludeDisabledUnconfigured] =
     useState(false);
   const [ignoredModalVisible, setIgnoredModalVisible] = useState(false);
+  const [aliasCandidate, setAliasCandidate] = useState(null);
   const canIgnore = canManage && unconfiguredChannelScope === 'all';
+  const canAddAlias = canIgnore && Object.keys(configuredSites).length > 0;
+  const showAliases =
+    unconfiguredChannelScope === 'all' &&
+    (canAddAlias || Object.keys(siteAliases).length > 0);
   const discoveryBusy =
-    unconfiguredLoading || !!ignoringHost || !!restoringHost;
+    unconfiguredLoading || !!ignoringHost || !!restoringHost || savingSiteAlias;
+
+  useEffect(() => {
+    if (!showAliases) setAliasCandidate(null);
+  }, [showAliases]);
 
   useEffect(() => {
     if (!ignoredDiscoveryItems.length) setIgnoredModalVisible(false);
@@ -704,6 +719,7 @@ const UpstreamWalletCard = ({
                 ignoringHost={ignoringHost}
                 onConfigure={openCreateSideSheetFromCandidate}
                 onIgnore={ignoreDiscoveryHost}
+                onLink={canAddAlias ? setAliasCandidate : null}
                 t={t}
               />
             ))}
@@ -874,7 +890,10 @@ const UpstreamWalletCard = ({
           </Button>
         </div>
       ) : null}
-      {accounts.length > 0 || hasAnyDiscoveryData || isUnconfiguredFilter ? (
+      {accounts.length > 0 ||
+      hasAnyDiscoveryData ||
+      isUnconfiguredFilter ||
+      showAliases ? (
         <div className='space-y-3'>
           {/* 工具栏 */}
           <div
@@ -932,6 +951,18 @@ const UpstreamWalletCard = ({
                   <Radio value='flat'>{t('平铺')}</Radio>
                   <Radio value='grouped'>{t('按分组')}</Radio>
                 </RadioGroup>
+                {showAliases ? (
+                  <Button
+                    size='small'
+                    type='tertiary'
+                    icon={<Link2 size={14} />}
+                    onClick={() => setAliasCandidate('')}
+                    disabled={discoveryBusy}
+                    data-testid='manage-site-aliases'
+                  >
+                    {t('站点别名')}
+                  </Button>
+                ) : null}
                 {canManage ? (
                   <AlertThresholdPopover
                     value={defaultAlertThresholdUSD}
@@ -1010,6 +1041,19 @@ const UpstreamWalletCard = ({
           }
         />
       )}
+
+      {showAliases && aliasCandidate !== null ? (
+        <SiteAliasModal
+          initialHost={aliasCandidate}
+          sites={configuredSites}
+          aliases={siteAliases}
+          busy={discoveryBusy}
+          canManage={canManage}
+          onChange={changeSiteAlias}
+          onClose={() => setAliasCandidate(null)}
+          t={t}
+        />
+      ) : null}
 
       <IgnoredDiscoveryModal
         visible={ignoredModalVisible}

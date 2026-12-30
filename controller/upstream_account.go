@@ -33,6 +33,9 @@ var upstreamAccountErrorMap = map[error]string{
 	model.ErrUpstreamAccountAlertThresholdInvalid: "余额警戒线必须为不小于 0 的有效数字",
 	model.ErrUpstreamAccountDiscoveryHostInvalid:  "无效的上游站点地址或域名",
 	model.ErrUpstreamAccountDiscoveryIgnoreLimit:  "已忽略站点数量已达上限",
+	model.ErrUpstreamSiteAliasConflict:            "该地址已被占用，请检查已有监控或解除原关联",
+	model.ErrUpstreamSiteAliasTarget:              "请选择已有监控的站点",
+	model.ErrUpstreamSiteAliasLimit:               "站点别名数量已达上限",
 }
 
 func upstreamAccountApiError(c *gin.Context, err error) {
@@ -252,4 +255,33 @@ func setUpstreamDiscoveryIgnored(c *gin.Context, ignored bool) {
 		return
 	}
 	common.ApiSuccess(c, gin.H{"host": host, "ignored": ignored})
+}
+
+func AddUpstreamSiteAlias(c *gin.Context) {
+	setUpstreamSiteAlias(c, false)
+}
+
+func RemoveUpstreamSiteAlias(c *gin.Context) {
+	setUpstreamSiteAlias(c, true)
+}
+
+func setUpstreamSiteAlias(c *gin.Context, remove bool) {
+	if !canReadAllChannels(c) {
+		rejectChannelScopeForbidden(c, "修改站点别名需要查看全部渠道的权限")
+		return
+	}
+	var req struct {
+		Host       string `json:"host"`
+		TargetHost string `json:"target_host"`
+	}
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil || common.Unmarshal(body, &req) != nil {
+		common.ApiErrorMsg(c, "参数错误")
+		return
+	}
+	if err := model.SetUpstreamSiteAlias(req.Host, req.TargetHost, remove); err != nil {
+		upstreamAccountApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, nil)
 }

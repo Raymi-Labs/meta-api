@@ -1,5 +1,16 @@
 {
   "translation": {
+    "站点别名": "Aliases de sites",
+    "别名仅用于识别已配置的站点，不改变渠道请求或监控地址。": "Os aliases identificam sites monitorados sem alterar as solicitações dos canais ou URLs de monitoramento.",
+    "别名地址": "Endereço do alias",
+    "已监控站点": "Site monitorado",
+    "搜索域名或账户名称": "Pesquisar domínio ou nome da conta",
+    "关联站点": "Vincular site",
+    "目标站点已无监控": "Site sem monitoramento",
+    "确认解除关联？": "Desvincular este alias?",
+    "解除关联": "Desvincular",
+    "已解除关联": "Alias desvinculado",
+    "已关联站点": "Site vinculado",
     "全选本页": "Selecionar página",
     "全选筛选结果": "Selecionar todos os resultados",
     "清空选择": "Limpar seleção",

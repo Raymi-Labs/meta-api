@@ -16,7 +16,6 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"golang.org/x/net/idna"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 const (
@@ -58,6 +57,9 @@ type UpstreamAccountDiscoveryResult struct {
 	ChannelScope string                              `json:"channel_scope"`
 	Items        []UpstreamAccountDiscoveryCandidate `json:"items"`
 	Ignored      []UpstreamAccountDiscoveryCandidate `json:"ignored"`
+	// Full channel readers only. A host can have multiple monitored accounts.
+	ConfiguredSites map[string][]string `json:"configured_sites,omitempty"`
+	SiteAliases     map[string]string   `json:"site_aliases,omitempty"`
 }
 
 var (
@@ -246,42 +248,46 @@ type discoveryChannelRow struct {
 	Setting *string `gorm:"column:setting"`
 }
 
-func collectConfiguredUpstreamHostSet() (map[string]struct{}, map[int]struct{}, error) {
-	configuredHosts := make(map[string]struct{})
+func collectConfiguredUpstreamSites(db *gorm.DB) (map[string][]string, map[int]struct{}, error) {
+	configuredHosts := make(map[string][]string)
 	existingCRSSiteIDs := make(map[int]struct{})
 
-	add := func(raw string) {
+	add := func(raw, name string) {
 		if host, _, _, ok := NormalizeUpstreamDiscoveryHost(raw); ok {
-			configuredHosts[host] = struct{}{}
+			configuredHosts[host] = append(configuredHosts[host], strings.TrimSpace(name))
 		}
 	}
 	// These tables migrate with the application. A failed read must not
 	// classify a monitored site as unconfigured.
-	var accounts []struct{ AccountType, BaseURL string }
-	if err := DB.Model(&UpstreamAccount{}).Select("account_type", "base_url").Find(&accounts).Error; err != nil {
+	var accounts []struct{ AccountType, BaseURL, Name string }
+	if err := db.Model(&UpstreamAccount{}).Select("account_type", "base_url", "name").Find(&accounts).Error; err != nil {
 		return nil, nil, err
 	}
 	for _, account := range accounts {
 		if strings.EqualFold(strings.TrimSpace(account.AccountType), UpstreamAccountTypeOpenRouter) {
-			add(openRouterAccountBaseURL)
+			add(openRouterAccountBaseURL, account.Name)
 		} else {
-			add(account.BaseURL)
+			add(account.BaseURL, account.Name)
 		}
 	}
 	var crsSites []CRSSite
-	if err := DB.Select("id", "host", "scheme").Find(&crsSites).Error; err != nil {
+	if err := db.Select("id", "host", "scheme", "name").Find(&crsSites).Error; err != nil {
 		return nil, nil, err
 	}
 	for _, site := range crsSites {
 		existingCRSSiteIDs[site.Id] = struct{}{}
-		add(site.BaseURL())
+		add(site.BaseURL(), site.Name)
 	}
 	var cpaSites []CPASite
-	if err := DB.Select("host", "scheme").Find(&cpaSites).Error; err != nil {
+	if err := db.Select("host", "scheme", "name").Find(&cpaSites).Error; err != nil {
 		return nil, nil, err
 	}
 	for _, site := range cpaSites {
-		add(site.BaseURL())
+		add(site.BaseURL(), site.Name)
+	}
+	for host, names := range configuredHosts {
+		slices.Sort(names)
+		configuredHosts[host] = slices.Compact(names)
 	}
 	return configuredHosts, existingCRSSiteIDs, nil
 }
@@ -322,50 +328,27 @@ func SetUpstreamDiscoveryIgnored(rawHost string, ignored bool) (string, error) {
 		return "", ErrUpstreamAccountDiscoveryHostInvalid
 	}
 
-	// Keep local OptionMap publication in commit order. The row lock protects
-	// read-modify-write across replicas. SQLite takes a write lock on INSERT.
-	upstreamDiscoveryWriteMu.Lock()
-	defer upstreamDiscoveryWriteMu.Unlock()
-	option := Option{Key: UpstreamAccountIgnoredDiscoveryHostsOptionKey, Value: "[]"}
-	err := DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&option).Error; err != nil {
-			return err
-		}
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&option).Error; err != nil {
-			return err
-		}
-		hosts, err := parseIgnoredUpstreamDiscoveryHosts(option.Value)
-		if err != nil {
-			return err
-		}
-		idx, found := slices.BinarySearch(hosts, host)
+	err := updateDiscoverySettings(func(tx *gorm.DB, settings *upstreamDiscoverySettings) error {
+		idx, found := slices.BinarySearch(settings.ignored, host)
 		if found == ignored {
 			return nil
 		}
 		if ignored {
-			if len(hosts) >= maxIgnoredUpstreamDiscoveryHosts {
+			if _, linked := settings.aliases[host]; linked {
+				return ErrUpstreamSiteAliasConflict
+			}
+			if len(settings.ignored) >= maxIgnoredUpstreamDiscoveryHosts {
 				return ErrUpstreamAccountDiscoveryIgnoreLimit
 			}
-			hosts = slices.Insert(hosts, idx, host)
+			settings.ignored = slices.Insert(settings.ignored, idx, host)
 		} else {
-			hosts = slices.Delete(hosts, idx, idx+1)
+			settings.ignored = slices.Delete(settings.ignored, idx, idx+1)
 		}
-		encoded, err := common.Marshal(hosts)
-		if err != nil {
-			return err
-		}
-		option.Value = string(encoded)
-		return tx.Model(&option).Update("value", option.Value).Error
+		return nil
 	})
 	if err != nil {
 		return "", err
 	}
-	common.OptionMapRWMutex.Lock()
-	if common.OptionMap == nil {
-		common.OptionMap = make(map[string]string)
-	}
-	common.OptionMap[option.Key] = option.Value
-	common.OptionMapRWMutex.Unlock()
 	return host, nil
 }
 
@@ -428,14 +411,26 @@ func DiscoverUnconfiguredUpstreamAccounts(ownerID *int) (*UpstreamAccountDiscove
 		Ignored:      make([]UpstreamAccountDiscoveryCandidate, 0),
 	}
 
-	configuredHosts, existingCRSSiteIDs, err := collectConfiguredUpstreamHostSet()
+	configuredHosts, existingCRSSiteIDs, err := collectConfiguredUpstreamSites(DB)
 	if err != nil {
 		return nil, err
 	}
-	ignoredHostsList, err := GetIgnoredUpstreamDiscoveryHosts()
+	settings, err := readDiscoverySettings(DB, false)
 	if err != nil {
 		return nil, err
 	}
+	if ownerID == nil {
+		result.ConfiguredSites = configuredHosts
+		result.SiteAliases = settings.aliases
+	}
+	// Only direct monitors confer coverage. A stale alias stays removable but
+	// cannot hide a channel after the last monitor for its target disappears.
+	covered := func(host string) bool {
+		_, direct := configuredHosts[host]
+		_, linked := configuredHosts[settings.aliases[host]]
+		return direct || linked
+	}
+	ignoredHostsList := settings.ignored
 	ignoredHostSet := make(map[string]struct{}, len(ignoredHostsList))
 	for _, host := range ignoredHostsList {
 		ignoredHostSet[host] = struct{}{}
@@ -484,7 +479,7 @@ func DiscoverUnconfiguredUpstreamAccounts(ownerID *int) (*UpstreamAccountDiscove
 		if isBuiltInOfficialUpstreamHost(hostKey) {
 			continue
 		}
-		if _, configured := configuredHosts[hostKey]; configured {
+		if covered(hostKey) {
 			continue
 		}
 
@@ -574,7 +569,7 @@ func DiscoverUnconfiguredUpstreamAccounts(ownerID *int) (*UpstreamAccountDiscove
 			if _, alreadyAdded := seenIgnored[hostKey]; alreadyAdded {
 				continue
 			}
-			if _, configured := configuredHosts[hostKey]; configured {
+			if covered(hostKey) {
 				continue
 			}
 			_, rootURL, ok := discoveryHostKey(hostKey)

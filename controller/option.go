@@ -89,7 +89,7 @@ func GetOptions(c *gin.Context) {
 				value = "5"
 			}
 		}
-		if common.IsPulseConfigKey(k) || strings.HasSuffix(k, "Token") ||
+		if k == model.UpstreamAccountSiteAliasesOptionKey || common.IsPulseConfigKey(k) || strings.HasSuffix(k, "Token") ||
 			strings.HasSuffix(k, "Secret") ||
 			(strings.HasSuffix(k, "Key") && !isVisiblePublicKeyOption(k)) ||
 			strings.HasSuffix(k, "secret") ||
@@ -143,6 +143,11 @@ func UpdateOption(c *gin.Context) {
 			"success": false,
 			"message": "无效的参数",
 		})
+		return
+	}
+	// Site alias validation and concurrent edits go through the discovery API.
+	if strings.EqualFold(strings.TrimSpace(option.Key), model.UpstreamAccountSiteAliasesOptionKey) {
+		common.ApiErrorMsg(c, "请通过账户管理修改站点别名")
 		return
 	}
 	rawValue := option.Value
