@@ -692,23 +692,6 @@ const LoginForm = () => {
               </Button>
             )}
           </div>
-          {turnstileEnabled && hasTurnstileOAuthOptions && (
-            <div className='auth-captcha mt-3'>
-              <Turnstile
-                sitekey={turnstileSiteKey}
-                onLoad={(_, boundTurnstile) => {
-                  turnstileWidgetRef.current = boundTurnstile;
-                }}
-                onVerify={(token, boundTurnstile) => {
-                  turnstileWidgetRef.current = boundTurnstile;
-                  setTurnstileToken(token);
-                }}
-                onExpire={() => setTurnstileToken('')}
-                onError={() => setTurnstileToken('')}
-                onTimeout={() => setTurnstileToken('')}
-              />
-            </div>
-          )}
           <Divider margin='22px' align='center'>
             {t('或')}
           </Divider>
@@ -733,6 +716,23 @@ const LoginForm = () => {
           onChange={(value) => handleChange('password', value)}
         />
         <AuthConsent status={status} value={consent} onChange={setConsent} />
+        {turnstileEnabled && hasTurnstileOAuthOptions && (
+          <div className='auth-captcha'>
+            <Turnstile
+              sitekey={turnstileSiteKey}
+              onLoad={(_, boundTurnstile) => {
+                turnstileWidgetRef.current = boundTurnstile;
+              }}
+              onVerify={(token, boundTurnstile) => {
+                turnstileWidgetRef.current = boundTurnstile;
+                setTurnstileToken(token);
+              }}
+              onExpire={() => setTurnstileToken('')}
+              onError={() => setTurnstileToken('')}
+              onTimeout={() => setTurnstileToken('')}
+            />
+          </div>
+        )}
         <Button
           theme='solid'
           type='primary'

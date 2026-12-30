@@ -29,7 +29,7 @@ Status: implemented
    - 将公开的 `TurnstileSiteKey` 加入 `isVisiblePublicKeyOption`，Root 在系统设置可回显当前 Site Key，`TurnstileSecretKey` 继续不向前端下发。
 4. **前端认证表单与 OAuth 发起（[oauthTurnstile.js](../../../../web/src/helpers/oauthTurnstile.js)、[api.js](../../../../web/src/helpers/api.js)、[LoginForm.jsx](../../../../web/src/components/auth/LoginForm.jsx)、[RegisterForm.jsx](../../../../web/src/components/auth/RegisterForm.jsx)、[PasswordResetForm.jsx](../../../../web/src/components/auth/PasswordResetForm.jsx)）**
    - `buildOAuthStatePath` 与 `getOAuthState`/`prepareOAuthState` 透传编码后的 `turnstile` 参数并返回是否成功发起跳转。
-   - `LoginForm` 密码登录不检查、不发送 `turnstile`；仅存在可建号的 OAuth/微信入口时在第三方按钮下方挂载 Turnstile，点击 OAuth/微信前校验 token，失败或弹窗发起后恢复按钮状态并重置 widget。与[认证同屏表单与独立协议确认](./2026-10-25-auth-form-layout.md)互链保留同屏排版与独立协议确认约束；[Gmail 邮箱别名限制与注册查重](../bug-fix/2026-12-29-gmail-canonical-email-dedup.md)的邮箱查重与个人改绑流程保持不变。
+   - `LoginForm` 密码登录不检查、不发送 `turnstile`；仅存在可建号的 OAuth/微信入口时显示 Turnstile。验证框与注册页位置一致，位于协议勾选区下方、「继续」按钮上方。点击 OAuth/微信前校验 token，失败或弹窗发起后恢复按钮状态并重置 widget。与[认证同屏表单与独立协议确认](./2026-10-25-auth-form-layout.md)互链保留同屏排版与独立协议确认约束；[Gmail 邮箱别名限制与注册查重](../bug-fix/2026-12-29-gmail-canonical-email-dedup.md)的邮箱查重与个人改绑流程保持不变。
    - `RegisterForm` 所有 OAuth 与微信入口补齐 Turnstile 校验、透传和重置。
    - `PasswordResetForm` 接入 `StatusContext`（保留 `localStorage` 回退）、以 `params` 安全编码邮箱与 `turnstile`、仅发送成功后启动 30 秒倒计时，并在 `finally` 中重置 widget 与 loading 状态。
 
@@ -47,7 +47,7 @@ Status: implemented
   - `go test -count=1 ./model -run 'Test.*User|Test.*Option'` 与 `go vet ./middleware/... ./controller/... ./router/... ./model/...` 通过。
 - 前端与真实浏览器验收：
   - `bun test scripts/turnstile-auth.test.mjs`、`bun run test:auth-consent`、`bun run test:auth-redirect`、`node --test scripts/canonical-login.test.mjs`、`bun run check:language-resources`（36/36 全语言资源校验）、`eslint`、`prettier --check` 与 `vite build` 全部通过。
-  - Headless Chrome 执行 `node scripts/turnstile-auth.browser.mjs`：验证 `/login` 密码登录在 Turnstile 未完成前直接无参提交，而 GitHub OAuth 必须等待 Turnstile 并在失败后重置 widget 与按钮；`/register` 验证 OAuth（含邀请码）、发验证码与注册提交依次消费并重置 3 轮 token；`/reset` 验证失败不误锁 30 秒倒计时、自动重置后二次提交成功并启动倒计时。
+  - Headless Chrome 执行 `node scripts/turnstile-auth.browser.mjs`：在 1280px 和 375px 宽度下核对 `/login` 的隐私政策、验证框和「继续」按钮从上到下排列且互不遮挡。密码登录在 Turnstile 未完成时仍能提交且不携带验证令牌，而 GitHub OAuth 必须等待 Turnstile 并在失败后重置 widget 与按钮；`/register` 验证 OAuth（含邀请码）、发验证码与注册提交依次消费并重置 3 轮 token；`/reset` 验证失败不误锁 30 秒倒计时、自动重置后二次提交成功并启动倒计时。
   - Headless Chrome 执行 `node scripts/personal-settings.browser.mjs` 通过，确认已登录用户改绑邮箱的 Turnstile 与限流重试无回归。
 - 接口与笔记校验：`docs/openapi/api.json` JSON 校验与 `make verify-notes` 通过。
 

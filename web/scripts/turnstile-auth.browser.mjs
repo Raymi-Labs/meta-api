@@ -70,6 +70,7 @@ async function main() {
     await page.setViewport({ width: 1280, height: 900 });
     const requests = [];
     const state = {
+      status: { ...baseStatus },
       resetPasswordShouldSucceed: false,
       oauthStateShouldSucceed: false,
       registerShouldSucceed: false,
@@ -101,6 +102,7 @@ async function main() {
           const id = `w-${window.__turnstileEvents.renders}`;
           const el = document.createElement('div');
           el.dataset.turnstileWidget = id;
+          el.style.cssText = 'width: 300px; height: 65px';
           el.textContent = 'Mock Turnstile';
           container.appendChild(el);
           window.__turnstileEvents.callbacks.push(options.callback);
@@ -177,7 +179,7 @@ async function main() {
         });
 
       if (parsed.pathname === '/api/status') {
-        return json({ success: true, message: '', data: baseStatus });
+        return json({ success: true, message: '', data: state.status });
       }
       if (parsed.pathname === '/api/user/logout') {
         return json({ success: true, message: '' });
@@ -226,6 +228,28 @@ async function main() {
   }
 
   try {
+    // The login widget sits between the privacy policy and Continue on both layouts.
+    {
+      const { page, state } = await createIsolatedPage();
+      state.status.user_agreement_enabled = true;
+      state.status.privacy_policy_enabled = true;
+      await page.goto(`${base}/login`, { waitUntil: 'networkidle0' });
+      await page.waitForSelector('[data-turnstile-widget]');
+      for (const width of [1280, 375]) {
+        await page.setViewport({ width, height: 900 });
+        const inOrder = await page.evaluate(() => {
+          const rect = (selector) =>
+            document.querySelector(selector).getBoundingClientRect();
+          const privacy = rect('.auth-consent a[href="/privacy-policy"]');
+          const widget = rect('[data-turnstile-widget]');
+          const submit = rect('.auth-submit');
+          return privacy.bottom < widget.top && widget.bottom < submit.top;
+        });
+        assert.ok(inOrder, `misplaced login Turnstile at ${width}px`);
+      }
+      await page.close();
+    }
+
     // Scenario 1: /login password login does NOT require Turnstile, while OAuth DOES require Turnstile and recovers on error.
     {
       const { page, requests } = await createIsolatedPage({
