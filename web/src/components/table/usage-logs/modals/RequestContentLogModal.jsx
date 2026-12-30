@@ -29,7 +29,6 @@ import {
   Tag,
   Typography,
 } from '@douyinfe/semi-ui';
-import { Copy } from 'lucide-react';
 import { timestamp2string } from '../../../../helpers';
 
 const { Text, Title } = Typography;
@@ -90,7 +89,6 @@ const RequestContentLogModal = ({
   contentLogError,
   contentLogData,
   contentLogRequestId,
-  copyText,
   t,
 }) => {
   const req = contentLogData?.request || {};
@@ -98,11 +96,6 @@ const RequestContentLogModal = ({
   const messages = Array.isArray(req.messages) ? req.messages : [];
   const toolNames = Array.isArray(req.tool_names) ? req.tool_names : [];
   const respToolCalls = Array.isArray(resp.tool_calls) ? resp.tool_calls : [];
-
-  const handleCopyJSON = (event) => {
-    if (!contentLogData) return;
-    copyText(event, JSON.stringify(contentLogData, null, 2));
-  };
 
   return (
     <Modal
@@ -121,24 +114,15 @@ const RequestContentLogModal = ({
       width={860}
       style={{ maxWidth: '94vw' }}
       bodyStyle={{ maxHeight: '74vh', overflowY: 'auto' }}
-      footer={
-        <Space>
-          {contentLogData && (
-            <Button
-              size='small'
-              icon={<Copy size={14} />}
-              onClick={handleCopyJSON}
-            >
-              {t('复制完整 JSON')}
-            </Button>
-          )}
-          <Button onClick={closeContentLogModal}>{t('关闭')}</Button>
-        </Space>
-      }
+      footer={<Button onClick={closeContentLogModal}>{t('关闭')}</Button>}
     >
       <Spin spinning={contentLogLoading}>
         {contentLogError ? (
-          <Banner type='danger' closeIcon={null} description={contentLogError} />
+          <Banner
+            type='danger'
+            closeIcon={null}
+            description={contentLogError}
+          />
         ) : !contentLogData ? (
           !contentLogLoading && <Empty description={t('暂无内容记录')} />
         ) : (
@@ -283,9 +267,7 @@ const RequestContentLogModal = ({
                           </Collapse.Panel>
                         </Collapse>
                       )}
-                      {msg.content && (
-                        <pre style={preStyle}>{msg.content}</pre>
-                      )}
+                      {msg.content && <pre style={preStyle}>{msg.content}</pre>}
                       {Array.isArray(msg.tool_calls) &&
                         msg.tool_calls.length > 0 && (
                           <div style={{ marginTop: 6 }}>

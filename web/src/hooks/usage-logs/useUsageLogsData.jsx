@@ -103,8 +103,6 @@ export const useLogsData = (
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const exportInFlight = useRef(false);
-  const [exportingContent, setExportingContent] = useState(false);
-  const exportContentInFlight = useRef(false);
   const [contentLogModalVisible, setContentLogModalVisible] = useState(false);
   const [contentLogLoading, setContentLogLoading] = useState(false);
   const [contentLogError, setContentLogError] = useState('');
@@ -1098,63 +1096,6 @@ export const useLogsData = (
     setContentLogLoading(false);
   };
 
-  const exportContentLogs = () => {
-    if (!isAdminUser || !canReadLogContent) return;
-    const session = getQuerySession();
-    const { startTimestamp, endTimestamp } = normalizeLogQueryValues();
-    if (
-      !startTimestamp ||
-      endTimestamp < startTimestamp ||
-      endTimestamp - startTimestamp > 31 * 86400
-    ) {
-      showError(t('请选择有效时间范围，单次导出最多 31 天'));
-      return;
-    }
-    Modal.confirm({
-      title: t('导出请求/返回内容 (JSONL)'),
-      content: t(
-        '按当前筛选条件导出已记录的对话正文为 JSONL（每行一条 JSON，含用户、模型、请求消息与模型回复），单次最多 31 天、5000 条，可直接用于离线用户打标签。',
-      ),
-      onOk: async () => {
-        if (!aliveRef.current || exportContentInFlight.current) return;
-        exportContentInFlight.current = true;
-        setExportingContent(true);
-        try {
-          const query = await session.parameters();
-          if (!aliveRef.current) return;
-          const response = await API.get(
-            `/api/log/content/export?${buildQueryString(query)}`,
-            { responseType: 'blob', timeout: 65000, skipErrorHandler: true },
-          );
-          if (!aliveRef.current) return;
-          if (
-            !String(response.headers['content-type']).includes(
-              'application/x-ndjson',
-            )
-          ) {
-            throw { response };
-          }
-          const url = URL.createObjectURL(response.data);
-          const link = document.createElement('a');
-          link.href = url;
-          link.download = `request-content-logs-${new Date().toISOString().slice(0, 10)}.jsonl`;
-          link.click();
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
-        } catch (error) {
-          if (!aliveRef.current) return;
-          showError(
-            t(
-              await readLogExportError(error, '导出失败，请缩小筛选范围后重试'),
-            ),
-          );
-        } finally {
-          exportContentInFlight.current = false;
-          if (aliveRef.current) setExportingContent(false);
-        }
-      },
-    });
-  };
-
   // Page handlers
   const handlePageChange = (page) => {
     setActivePage(page);
@@ -1291,8 +1232,6 @@ export const useLogsData = (
     setGroupPrivacy,
     exporting,
     exportLogs,
-    exportingContent,
-    exportContentLogs,
     canReadLogContent,
     contentLogModalVisible,
     contentLogLoading,

@@ -379,7 +379,7 @@ export default function SettingsContentLog(props) {
                   )}
                   <Text size='small' type='tertiary'>
                     {t(
-                      '配置环境变量 CONTENT_LOG_SQL_DSN 可将对话正文独立写入备用服务器数据库，不占用主业务服务器磁盘；内容仅限 Root 或显式授予 log.content_read 权限的角色查看与导出。',
+                      '设置 CONTENT_LOG_SQL_DSN 可将对话正文存入独立数据库，节省业务服务器磁盘空间。仅 Root 或获授 log.content_read 权限的角色可在使用日志中逐条查看正文。',
                     )}
                   </Text>
                 </div>

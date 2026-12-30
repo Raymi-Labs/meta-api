@@ -43,7 +43,7 @@ Writing full payloads directly into `logs` or synchronously into the primary bus
      - `GET /api/log/content/:request_id` (`PermLogContentRead`): structured conversation detail.
      - `GET /api/log/content/export` (`PermLogContentRead`): filtered NDJSON (`application/x-ndjson`) export (31-day window, default 5000 / max 50000 rows, 128 MB cap, temp-file atomic delivery).
    - Admin `GET /api/log/` ([controller/log.go](../../../../controller/log.go)) attaches transient `has_content: true` via a 1-second-bounded indexed `request_id IN` lookup only when the caller holds `log.content_read` (degrading silently if `CONTENT_LOG_DB` is offline).
-   - UI adds [SettingsContentLog.jsx](../../../../web/src/pages/Setting/Operation/SettingsContentLog.jsx) under Operation Settings and [RequestContentLogModal.jsx](../../../../web/src/components/table/usage-logs/modals/RequestContentLogModal.jsx) plus JSONL export in Usage Logs, translated across all 17 site languages.
+   - UI adds [SettingsContentLog.jsx](../../../../web/src/pages/Setting/Operation/SettingsContentLog.jsx) under Operation Settings and [RequestContentLogModal.jsx](../../../../web/src/components/table/usage-logs/modals/RequestContentLogModal.jsx) in Usage Logs, translated across all 17 site languages. The [frontend export decision](../simplification/2026-12-31-remove-content-log-export-ui.md) supersedes the original JSONL download and full JSON copy actions for all roles.
 
 ## Alternatives considered
 
@@ -58,7 +58,7 @@ Writing full payloads directly into `logs` or synchronously into the primary bus
 The [capture and export safeguards](../bug-fix/2026-12-30-content-log-isolation.md) supersede the initial plan to switch to memory counters during a Redis outage. A fresh counter cannot enforce a quota already consumed by another worker or node. Export requires an associated usage record and deduplicates retries.
 
 - **Benefits**:
-  - Operators can collect clean, cross-protocol conversation corpora bounded per user per day and export directly to JSONL or query `request_content_logs` on a secondary server for user tagging without consuming primary server disk.
+  - Operators can collect clean, cross-protocol conversation corpora bounded per user per day and export to JSONL through the authorized API or query `request_content_logs` on a secondary server for user tagging without consuming primary server disk.
   - Zero overhead when disabled (`enabled: false`), non-blocking async writes when enabled, and fail-soft degradation if a dedicated secondary DB goes offline.
   - Strict separation from user-facing log endpoints and default-deny RBAC (`log.content_read` Root-only by default).
 - **Costs and limits**:

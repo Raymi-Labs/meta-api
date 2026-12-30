@@ -19,15 +19,12 @@ For commercial licensing, please contact support@quantumnous.com
 
 import React from 'react';
 import { Button } from '@douyinfe/semi-ui';
-import { RefreshCw, Columns3, Download, FileJson } from 'lucide-react';
+import { RefreshCw, Columns3, Download } from 'lucide-react';
 import CompactModeToggle from '../../common/ui/CompactModeToggle';
 
 const LogsActions = ({
   exporting,
   exportLogs,
-  exportingContent,
-  exportContentLogs,
-  canReadLogContent = false,
   loadingStat,
   compactMode,
   setCompactMode,
@@ -115,18 +112,6 @@ const LogsActions = ({
               onClick={exportLogs}
             >
               {t('导出日志')}
-            </Button>
-          )}
-          {isAdminUser && canReadLogContent && (
-            <Button
-              size='small'
-              theme='light'
-              icon={<FileJson size={15} />}
-              loading={exportingContent}
-              disabled={exportingContent}
-              onClick={exportContentLogs}
-            >
-              {t('导出内容 (JSONL)')}
             </Button>
           )}
           <CompactModeToggle
