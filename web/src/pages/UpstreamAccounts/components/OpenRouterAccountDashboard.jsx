@@ -1,3 +1,22 @@
+/*
+Copyright (C) 2025 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Banner,
@@ -13,6 +32,7 @@ import {
   Typography,
 } from '@douyinfe/semi-ui';
 import { API, showError, showSuccess } from '../../../helpers';
+import { isRequestCanceled } from '../../../helpers/requestCancel';
 import OpenRouterConsumption from './OpenRouterConsumption';
 
 const { Text } = Typography;
@@ -65,7 +85,11 @@ export default function OpenRouterAccountDashboard({
       try {
         const { data: response } = await API.get(
           `${endpoint}/${selected}/openrouter/finance`,
-          { signal: controller.signal, skipErrorHandler: true },
+          {
+            signal: controller.signal,
+            disableDuplicate: true,
+            skipErrorHandler: true,
+          },
         );
         if (sequence.current !== request) return;
         if (!response.success) throw new Error(response.message);
@@ -73,7 +97,11 @@ export default function OpenRouterAccountDashboard({
         setError('');
         if (response.data?.refreshing) delay = 2000;
       } catch (e) {
-        if (!controller.signal.aborted && sequence.current === request)
+        if (
+          !controller.signal.aborted &&
+          !isRequestCanceled(e) &&
+          sequence.current === request
+        )
           setError(e.message);
       } finally {
         if (sequence.current === request && !controller.signal.aborted) {

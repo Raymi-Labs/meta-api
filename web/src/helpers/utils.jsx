@@ -36,6 +36,7 @@ import { TABLE_COMPACT_MODES_KEY } from '../constants';
 import { MOBILE_BREAKPOINT } from '../hooks/common/useIsMobile';
 import RichContent from '../components/common/RichContent';
 import { formatModelPricingUnitPrice } from './modelPricingCurrency';
+import { isRequestCanceled } from './requestCancel';
 
 const HTMLToastContent = ({ htmlContent }) => {
   return <RichContent content={htmlContent} mode='html' />;
@@ -146,10 +147,13 @@ if (isMobileScreen) {
 }
 
 export function showError(error) {
+  if (isRequestCanceled(error)) {
+    return;
+  }
   console.error(error);
-  if (error.message) {
+  if (error?.message) {
     if (error.name === 'AxiosError') {
-      switch (error.response.status) {
+      switch (error.response?.status) {
         case 401:
           // 清除用户状态
           clearStoredUser();

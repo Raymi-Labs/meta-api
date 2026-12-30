@@ -24,6 +24,7 @@ import React from 'react';
 import { MOBILE_BREAKPOINT } from '../hooks/common/useIsMobile';
 import i18n from '../i18n/i18n';
 import RichContent from '../components/common/RichContent';
+import { isRequestCanceled } from './requestCancel';
 
 const HTMLToastContent = ({ htmlContent }) => {
   return <RichContent content={htmlContent} mode='html' />;
@@ -47,10 +48,13 @@ if (isMobileScreen) {
 }
 
 export function showError(error) {
+  if (isRequestCanceled(error)) {
+    return;
+  }
   console.error(error);
-  if (error.message) {
+  if (error?.message) {
     if (error.name === 'AxiosError') {
-      switch (error.response.status) {
+      switch (error.response?.status) {
         case 401:
           clearStoredUser();
           window.location.href = '/login?expired=true';

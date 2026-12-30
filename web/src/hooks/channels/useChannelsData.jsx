@@ -83,6 +83,7 @@ import {
   buildChannelCategoryQuery,
   CHANNEL_CATEGORY_ALL,
 } from '../../helpers/channelCategory';
+import { isRequestCanceled } from '../../helpers/requestCancel';
 
 const EMPTY_CHANNEL_CONCURRENCY_SNAPSHOT = {
   loaded: false,
@@ -1083,7 +1084,7 @@ export const useChannelsData = () => {
         : [];
       setTagTestChannels(channelList);
     } catch (error) {
-      if (signal.aborted) return;
+      if (signal.aborted || isRequestCanceled(error)) return;
       showError(
         error?.response?.data?.message ||
           error?.message ||
@@ -1374,7 +1375,7 @@ export const useChannelsData = () => {
       }
       let res = await API.get(url, {
         signal,
-        disableDuplicate: silent || trackModelState,
+        disableDuplicate: Boolean(signal) || silent || trackModelState,
         skipErrorHandler: true,
       });
       if (signal.aborted) return;
@@ -1476,7 +1477,7 @@ export const useChannelsData = () => {
 
       return result;
     } catch (error) {
-      if (signal.aborted) return;
+      if (signal.aborted || isRequestCanceled(error)) return;
       const failedResult = {
         success: false,
         message:

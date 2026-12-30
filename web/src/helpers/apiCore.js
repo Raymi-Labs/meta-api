@@ -21,8 +21,10 @@ import axios from 'axios';
 import { getUserIdFromLocalStorage } from './storage';
 import { beginGlobalLoading, endGlobalLoading } from './globalLoading';
 import { getSiteLanguageSnapshot } from './siteLanguage';
+import { isRequestCanceled } from './requestCancel';
 
 const GLOBAL_LOADING_TRACKED_KEY = '__globalLoadingTracked';
+const GLOBAL_LOADING_CLEANUP_KEY = '__globalLoadingCleanup';
 const REQUEST_LANGUAGE_KEY = '__siteLanguage';
 
 const createAPIHeaders = () => ({
@@ -33,21 +35,56 @@ const createAPIHeaders = () => ({
 const shouldTrackGlobalLoading = (config = {}) =>
   config.skipGlobalLoading !== true;
 
-const markGlobalLoadingStarted = (config = {}) => {
-  if (!shouldTrackGlobalLoading(config)) {
-    return config;
-  }
-  config[GLOBAL_LOADING_TRACKED_KEY] = true;
-  beginGlobalLoading();
-  return config;
-};
-
 const markGlobalLoadingFinished = (config) => {
   if (!config?.[GLOBAL_LOADING_TRACKED_KEY]) {
     return;
   }
   delete config[GLOBAL_LOADING_TRACKED_KEY];
+  const cleanup = config[GLOBAL_LOADING_CLEANUP_KEY];
+  if (typeof cleanup === 'function') {
+    delete config[GLOBAL_LOADING_CLEANUP_KEY];
+    cleanup();
+  }
   endGlobalLoading();
+};
+
+const markGlobalLoadingStarted = (config = {}) => {
+  if (
+    !shouldTrackGlobalLoading(config) ||
+    config.cancelToken?.reason ||
+    config.signal?.aborted
+  ) {
+    return config;
+  }
+  config[GLOBAL_LOADING_TRACKED_KEY] = true;
+  beginGlobalLoading();
+  const cleanups = [];
+  if (config.cancelToken) {
+    const onCancel = () => markGlobalLoadingFinished(config);
+    if (
+      typeof config.cancelToken.subscribe === 'function' &&
+      typeof config.cancelToken.unsubscribe === 'function'
+    ) {
+      config.cancelToken.subscribe(onCancel);
+      cleanups.push(() => config.cancelToken.unsubscribe(onCancel));
+    } else if (typeof config.cancelToken.promise?.then === 'function') {
+      const sub = config.cancelToken.promise.then(onCancel);
+      if (typeof sub?.cancel === 'function') {
+        cleanups.push(() => sub.cancel());
+      }
+    }
+  }
+  if (config.signal && typeof config.signal.addEventListener === 'function') {
+    const onAbort = () => markGlobalLoadingFinished(config);
+    config.signal.addEventListener('abort', onAbort, { once: true });
+    cleanups.push(() => config.signal.removeEventListener('abort', onAbort));
+  }
+  if (cleanups.length > 0) {
+    config[GLOBAL_LOADING_CLEANUP_KEY] = () => {
+      cleanups.forEach((fn) => fn());
+    };
+  }
+  return config;
 };
 
 function patchAPIInstance(instance) {
@@ -64,7 +101,7 @@ function patchAPIInstance(instance) {
       ...config,
       [REQUEST_LANGUAGE_KEY]: getSiteLanguageSnapshot().language,
     };
-    if (config?.disableDuplicate) {
+    if (config?.disableDuplicate || config?.signal || config?.cancelToken) {
       return originalGet(url, config);
     }
 
@@ -108,7 +145,11 @@ function attachAPIInterceptors(instance) {
     },
     (error) => {
       markGlobalLoadingFinished(error?.config);
-      if (error.config && error.config.skipErrorHandler) {
+      if (
+        axios.isCancel(error) ||
+        isRequestCanceled(error) ||
+        error?.config?.skipErrorHandler
+      ) {
         return Promise.reject(error);
       }
       import('./toast')
