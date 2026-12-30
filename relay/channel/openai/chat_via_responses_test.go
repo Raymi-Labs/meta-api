@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// Tests changing the process-wide stream timeout or Gin mode cannot run in parallel.
 func setResponsesStreamTestTimeout(t *testing.T) {
 	t.Helper()
 	original := constant.StreamingTimeout
@@ -26,7 +27,6 @@ func setResponsesStreamTestTimeout(t *testing.T) {
 }
 
 func TestOaiResponsesToChatStreamHandler_CountsWebSearchCalls(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	gin.SetMode(gin.TestMode)
@@ -67,7 +67,6 @@ func TestOaiResponsesToChatStreamHandler_CountsWebSearchCalls(t *testing.T) {
 }
 
 func TestOaiResponsesToChatStreamHandler_PreservesTextBeforeModernToolCall(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	recorder, usage, relayErr := runTextThenToolCallStream(t, dto.ChatToolProtocolModern)
@@ -84,7 +83,6 @@ func TestOaiResponsesToChatStreamHandler_PreservesTextBeforeModernToolCall(t *te
 }
 
 func TestOaiResponsesToChatStreamHandler_ProjectsTextBeforeLegacyFunctionCall(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	recorder, usage, relayErr := runTextThenToolCallStream(t, dto.ChatToolProtocolLegacy)
@@ -100,7 +98,6 @@ func TestOaiResponsesToChatStreamHandler_ProjectsTextBeforeLegacyFunctionCall(t 
 }
 
 func TestOaiResponsesToChatStreamHandler_EmitsFunctionCallFoundOnlyAtCompletion(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	gin.SetMode(gin.TestMode)
@@ -167,7 +164,6 @@ func runTextThenToolCallStream(t *testing.T, protocol dto.ChatToolProtocol) (*ht
 }
 
 func TestOaiResponsesToChatHandler_AcceptsObjectToolChoiceAndProjectsUsage(t *testing.T) {
-	t.Parallel()
 
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
@@ -242,7 +238,6 @@ func mapKeys(value map[string]any) []string {
 }
 
 func TestOaiResponsesToChatStreamHandler_ClaudeWebSearchEmitsAnthropicBlocks(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	gin.SetMode(gin.TestMode)
@@ -350,7 +345,6 @@ func mustJSONQuote(t *testing.T, value string) string {
 }
 
 func TestOaiResponsesToChatStreamHandler_ReturnsIncompleteError(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	gin.SetMode(gin.TestMode)
@@ -385,7 +379,6 @@ func TestOaiResponsesToChatStreamHandler_ReturnsIncompleteError(t *testing.T) {
 }
 
 func TestOaiResponsesToChatStreamHandler_HandlesTopLevelErrorEvent(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	gin.SetMode(gin.TestMode)

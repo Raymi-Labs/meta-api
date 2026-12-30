@@ -95,6 +95,8 @@ const LogsTable = (logsData) => {
     openChannelAffinityUsageCacheModal,
     hasExpandableRows,
     isAdminUser,
+    canReadLogContent,
+    openContentLogModal,
     billingDisplayMode,
     t,
     COLUMN_KEYS,
@@ -110,7 +112,9 @@ const LogsTable = (logsData) => {
       copyText,
       showUserInfoFunc,
       openChannelAffinityUsageCacheModal,
+      openContentLogModal,
       isAdminUser,
+      canReadLogContent,
       billingDisplayMode,
     });
   }, [
@@ -119,7 +123,9 @@ const LogsTable = (logsData) => {
     copyText,
     showUserInfoFunc,
     openChannelAffinityUsageCacheModal,
+    openContentLogModal,
     isAdminUser,
+    canReadLogContent,
     billingDisplayMode,
   ]);
 
@@ -170,6 +176,22 @@ const LogsTable = (logsData) => {
               t={t}
             />
           )}
+          {isAdminUser &&
+            canReadLogContent &&
+            record.has_content &&
+            record.request_id && (
+              <Button
+                size='small'
+                theme='light'
+                type='primary'
+                onClick={(event) => {
+                  event.stopPropagation();
+                  openContentLogModal(record.request_id);
+                }}
+              >
+                {t('查看对话内容')}
+              </Button>
+            )}
           <Button
             size='small'
             type='tertiary'

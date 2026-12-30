@@ -252,6 +252,9 @@ func InitOptionMap() {
 		common.OptionMap[k] = v
 	}
 
+	for field, value := range operation_setting.ContentLogDefaults() {
+		common.OptionMap[operation_setting.ContentLogPrefix+field] = value
+	}
 	common.OptionMapRWMutex.Unlock()
 	loadOptionsFromDatabase()
 }
@@ -264,17 +267,21 @@ func loadOptionsFromDatabase() {
 	pulseConfigOptionMutex.Lock()
 	defer pulseConfigOptionMutex.Unlock()
 	tieredBillingOptionMutex.Lock()
+	contentLogOptionMutex.Lock()
 	options, err := AllOption()
 	if err != nil {
+		contentLogOptionMutex.Unlock()
 		tieredBillingOptionMutex.Unlock()
 		common.SysLog("failed to load options from database; retaining current configuration")
 		return
 	}
+	loadContentLogOptions(options)
+	contentLogOptionMutex.Unlock()
 	loadPulseConfigOptions(options)
 	loadTieredBillingOptions(options)
 	tieredBillingOptionMutex.Unlock()
 	for _, option := range options {
-		if common.IsRetiredPulseConfigKey(option.Key) || common.IsPulseConfigKey(option.Key) || option.Key == "billing_setting.billing_mode" || option.Key == "billing_setting.billing_expr" {
+		if isContentLogOption(option.Key) || common.IsRetiredPulseConfigKey(option.Key) || common.IsPulseConfigKey(option.Key) || option.Key == "billing_setting.billing_mode" || option.Key == "billing_setting.billing_expr" {
 			continue
 		}
 		err := updateOptionMap(option.Key, option.Value)
@@ -339,6 +346,12 @@ func isGroupGroupRatioOption(key string) bool {
 }
 
 func UpdateOption(key string, value string) error {
+	if isContentLogOption(key) {
+		if key != operation_setting.ContentLogBundleKey {
+			return errContentLogOptionKey
+		}
+		return saveContentLogOptions(value)
+	}
 	if strings.EqualFold(strings.TrimSpace(key), operation_setting.InvoiceContentOptionsKey) {
 		if key != operation_setting.InvoiceContentOptionsKey {
 			return errInvoiceContentOptionKey
@@ -459,6 +472,9 @@ func UpdateOption(key string, value string) error {
 			return err
 		}
 		// SQL collations may match aliases that Go does not (case, accents, padding).
+		if isContentLogOption(option.Key) {
+			return errContentLogOptionKey
+		}
 		if option.Key == operation_setting.InvoiceContentOptionsKey {
 			return errInvoiceContentOptionKey
 		}

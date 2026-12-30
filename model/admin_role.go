@@ -617,7 +617,7 @@ func resolveLegacyFallbackAccess(userID int, role int) *ResolvedAdminAccess {
 		}
 	}
 	if role >= common.RoleAdminUser {
-		all := constant.AllAdminPermissionCodes()
+		perms := constant.LegacyAdminDefaultPermissionCodes()
 		return &ResolvedAdminAccess{
 			UserId:         userID,
 			LiveRole:       role,
@@ -625,8 +625,8 @@ func resolveLegacyFallbackAccess(userID int, role int) *ResolvedAdminAccess {
 			IsRoot:         false,
 			IsActive:       true,
 			Roles:          []AdminRoleSummary{},
-			PermissionList: all,
-			Permissions:    buildPermissionSet(all),
+			PermissionList: perms,
+			Permissions:    buildPermissionSet(perms),
 		}
 	}
 	return &ResolvedAdminAccess{

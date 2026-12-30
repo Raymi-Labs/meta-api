@@ -551,6 +551,13 @@ func SetApiRouter(router *gin.Engine) {
 		logRoute.GET("/export", middleware.RequireAdminPermission(constant.PermLogExport), controller.ExportAllLogs)
 		logRoute.GET("/self/export", middleware.UserAuth(), controller.ExportUserLogs)
 		logRoute.GET("/self/search", middleware.UserAuth(), middleware.SearchRateLimit(), controller.SearchUserLogs)
+		logContentRoute := logRoute.Group("/content")
+		{
+			logContentRoute.GET("/status", middleware.RootAuth(), controller.GetContentLogStatus)
+			logContentRoute.GET("/export", middleware.RequireAdminPermission(constant.PermLogContentRead), controller.ExportRequestContentLogs)
+			logContentRoute.GET("/:request_id", middleware.RequireAdminPermission(constant.PermLogContentRead), controller.GetRequestContentLog)
+			logContentRoute.DELETE("/", middleware.RootAuth(), controller.DeleteHistoryContentLogs)
+		}
 		contentSafetyRoute := apiRouter.Group("/content-safety")
 		{
 			contentSafetyRoute.GET("/self", middleware.UserAuth(), controller.GetSelfContentSafetyState)

@@ -598,6 +598,16 @@ func UpdateOption(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if option.Key == operation_setting.ContentLogBundleKey {
+		// Keep filter contents out of the management log.
+		model.RecordLogWithAdminInfo(c.GetInt("id"), model.LogTypeManage,
+			"管理员更新请求/返回内容日志配置",
+			map[string]interface{}{
+				"admin_id":       c.GetInt("id"),
+				"admin_username": c.GetString("username"),
+				"option_key":     option.Key,
+			})
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",

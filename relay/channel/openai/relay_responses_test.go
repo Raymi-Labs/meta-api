@@ -143,7 +143,6 @@ func TestShouldScheduleMissingResponsesCompletedCooldownKeepsUpstreamErrors(t *t
 }
 
 func TestOaiResponsesStreamHandler_ResponseFailedReturnsOriginalErrorWithoutCooldown(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	c, recorder := newResponsesStreamTestContext()
@@ -171,7 +170,6 @@ func TestOaiResponsesStreamHandler_ResponseFailedReturnsOriginalErrorWithoutCool
 }
 
 func TestOaiResponsesStreamHandler_EarlyOverloadIsRetryableBeforeOutput(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	c, recorder := newResponsesStreamTestContext()
@@ -195,7 +193,6 @@ func TestOaiResponsesStreamHandler_EarlyOverloadIsRetryableBeforeOutput(t *testi
 }
 
 func TestOaiResponsesStreamHandler_OverloadAfterOutputIsForwardedWithoutRetry(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	c, recorder := newResponsesStreamTestContext()
@@ -222,7 +219,6 @@ func TestOaiResponsesStreamHandler_OverloadAfterOutputIsForwardedWithoutRetry(t 
 }
 
 func TestOaiResponsesStreamHandler_EventOnlyResponseFailedIsRecognized(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	c, recorder := newResponsesStreamTestContext()
@@ -247,7 +243,6 @@ func TestOaiResponsesStreamHandler_EventOnlyResponseFailedIsRecognized(t *testin
 }
 
 func TestOaiResponsesStreamHandler_CompletedWithFailedStatusNeverSignalsSuccess(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	c, recorder := newResponsesStreamTestContext()
@@ -267,7 +262,6 @@ func TestOaiResponsesStreamHandler_CompletedWithFailedStatusNeverSignalsSuccess(
 }
 
 func TestOaiResponsesStreamHandler_TopLevelContextLimitErrorDoesNotCooldown(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	c, recorder := newResponsesStreamTestContext()
@@ -289,7 +283,6 @@ func TestOaiResponsesStreamHandler_TopLevelContextLimitErrorDoesNotCooldown(t *t
 }
 
 func TestOaiResponsesStreamHandler_DoneWithoutSemanticTerminalIsChannelFault(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	c, recorder := newResponsesStreamTestContext()
@@ -307,7 +300,6 @@ func TestOaiResponsesStreamHandler_DoneWithoutSemanticTerminalIsChannelFault(t *
 }
 
 func TestOaiResponsesStreamHandler_ClientCancelDoesNotCooldownOrBill(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	c, recorder := newResponsesStreamTestContext()
@@ -327,7 +319,6 @@ func TestOaiResponsesStreamHandler_ClientCancelDoesNotCooldownOrBill(t *testing.
 }
 
 func TestOaiResponsesStreamHandler_FailsWhenMissingCompletedWithoutOutputAfterEOF(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	c, recorder := newResponsesStreamTestContext()
@@ -361,7 +352,6 @@ func TestOaiResponsesStreamHandler_FailsWhenMissingCompletedWithoutOutputAfterEO
 }
 
 func TestOaiResponsesStreamHandler_FailsInsteadOfSynthesizingCompletedWhenOutputIsPartial(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	c, recorder := newResponsesStreamTestContext()
@@ -394,7 +384,6 @@ func TestOaiResponsesStreamHandler_FailsInsteadOfSynthesizingCompletedWhenOutput
 }
 
 func TestOaiResponsesStreamHandler_FailsWhenMissingCompletedWithoutOutputAfterScannerError(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	c, recorder := newResponsesStreamTestContext()
@@ -424,7 +413,6 @@ func TestOaiResponsesStreamHandler_FailsWhenMissingCompletedWithoutOutputAfterSc
 }
 
 func TestOaiResponsesStreamHandler_DoesNotSynthesizeCompletedWhenOutputExistsAfterScannerError(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	c, recorder := newResponsesStreamTestContext()
@@ -457,7 +445,6 @@ func TestOaiResponsesStreamHandler_DoesNotSynthesizeCompletedWhenOutputExistsAft
 }
 
 func TestOaiResponsesStreamHandler_AutoContinuesBeforeSyntheticCompleted(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	c, recorder := newResponsesStreamTestContext()
@@ -492,7 +479,6 @@ func TestOaiResponsesStreamHandler_AutoContinuesBeforeSyntheticCompleted(t *test
 }
 
 func TestOaiResponsesStreamHandler_ContinuationOutputOnlyFiltersLifecycleEvents(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	c, recorder := newResponsesStreamTestContext()
@@ -523,7 +509,6 @@ func TestOaiResponsesStreamHandler_ContinuationOutputOnlyFiltersLifecycleEvents(
 }
 
 func TestOaiResponsesStreamHandler_DoesNotDuplicateCompleted(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	c, recorder := newResponsesStreamTestContext()
@@ -553,7 +538,6 @@ func TestOaiResponsesStreamHandler_DoesNotDuplicateCompleted(t *testing.T) {
 }
 
 func TestOaiResponsesStreamHandler_RecordsCompletedSummary(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	c, recorder := newResponsesStreamTestContext()
@@ -593,7 +577,6 @@ func TestOaiResponsesStreamHandler_RecordsCompletedSummary(t *testing.T) {
 }
 
 func TestOaiResponsesStreamHandler_RecordsMessageOnlyCompletedSummary(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	c, _ := newResponsesStreamTestContext()
@@ -626,7 +609,6 @@ func TestOaiResponsesStreamHandler_RecordsMessageOnlyCompletedSummary(t *testing
 }
 
 func TestOaiResponsesStreamHandler_FailsWhenCompletedHasNoOutput(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	c, recorder := newResponsesStreamTestContext()
@@ -695,7 +677,6 @@ func TestOaiResponsesStreamHandler_ToolOnlyCompletionRemainsSuccessful(t *testin
 }
 
 func TestOaiResponsesStreamHandler_ChannelTestFailsWhenCompletedMissing(t *testing.T) {
-	t.Parallel()
 	setResponsesStreamTestTimeout(t)
 
 	c, recorder := newResponsesStreamTestContext()

@@ -75,6 +75,7 @@ export const useLogsData = (
   admin = hasAdminPerm(ADMIN_PERMISSIONS.LOG_READ),
 ) => {
   const canExportAllLogs = hasAdminPerm(ADMIN_PERMISSIONS.LOG_EXPORT);
+  const canReadLogContent = hasAdminPerm(ADMIN_PERMISSIONS.LOG_CONTENT_READ);
   const { t } = useTranslation();
 
   // Define column keys for selection
@@ -102,6 +103,14 @@ export const useLogsData = (
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const exportInFlight = useRef(false);
+  const [exportingContent, setExportingContent] = useState(false);
+  const exportContentInFlight = useRef(false);
+  const [contentLogModalVisible, setContentLogModalVisible] = useState(false);
+  const [contentLogLoading, setContentLogLoading] = useState(false);
+  const [contentLogError, setContentLogError] = useState('');
+  const [contentLogData, setContentLogData] = useState(null);
+  const [contentLogRequestId, setContentLogRequestId] = useState('');
+  const contentLogRequestCounter = useRef(0);
   const [loadingStat, setLoadingStat] = useState(false);
   const [activePage, setActivePage] = useState(1);
   const [logCount, setLogCount] = useState(0);
@@ -1050,6 +1059,102 @@ export const useLogsData = (
     });
   };
 
+  const openContentLogModal = async (requestId) => {
+    if (!requestId || !isAdminUser || !canReadLogContent) return;
+    const reqSeq = ++contentLogRequestCounter.current;
+    setContentLogRequestId(requestId);
+    setContentLogData(null);
+    setContentLogError('');
+    setContentLogModalVisible(true);
+    setContentLogLoading(true);
+    try {
+      const res = await API.get(
+        `/api/log/content/${encodeURIComponent(requestId)}`,
+        { disableDuplicate: true },
+      );
+      if (!aliveRef.current || reqSeq !== contentLogRequestCounter.current) {
+        return;
+      }
+      const { success, message, data } = res.data;
+      if (success && data) {
+        setContentLogData(data);
+      } else {
+        setContentLogError(t(message || '未找到该请求的内容记录'));
+      }
+    } catch (error) {
+      if (aliveRef.current && reqSeq === contentLogRequestCounter.current) {
+        setContentLogError(t(error?.message || '加载请求内容失败'));
+      }
+    } finally {
+      if (aliveRef.current && reqSeq === contentLogRequestCounter.current) {
+        setContentLogLoading(false);
+      }
+    }
+  };
+
+  const closeContentLogModal = () => {
+    contentLogRequestCounter.current++;
+    setContentLogModalVisible(false);
+    setContentLogLoading(false);
+  };
+
+  const exportContentLogs = () => {
+    if (!isAdminUser || !canReadLogContent) return;
+    const session = getQuerySession();
+    const { startTimestamp, endTimestamp } = normalizeLogQueryValues();
+    if (
+      !startTimestamp ||
+      endTimestamp < startTimestamp ||
+      endTimestamp - startTimestamp > 31 * 86400
+    ) {
+      showError(t('请选择有效时间范围，单次导出最多 31 天'));
+      return;
+    }
+    Modal.confirm({
+      title: t('导出请求/返回内容 (JSONL)'),
+      content: t(
+        '按当前筛选条件导出已记录的对话正文为 JSONL（每行一条 JSON，含用户、模型、请求消息与模型回复），单次最多 31 天、5000 条，可直接用于离线用户打标签。',
+      ),
+      onOk: async () => {
+        if (!aliveRef.current || exportContentInFlight.current) return;
+        exportContentInFlight.current = true;
+        setExportingContent(true);
+        try {
+          const query = await session.parameters();
+          if (!aliveRef.current) return;
+          const response = await API.get(
+            `/api/log/content/export?${buildQueryString(query)}`,
+            { responseType: 'blob', timeout: 65000, skipErrorHandler: true },
+          );
+          if (!aliveRef.current) return;
+          if (
+            !String(response.headers['content-type']).includes(
+              'application/x-ndjson',
+            )
+          ) {
+            throw { response };
+          }
+          const url = URL.createObjectURL(response.data);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = `request-content-logs-${new Date().toISOString().slice(0, 10)}.jsonl`;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (error) {
+          if (!aliveRef.current) return;
+          showError(
+            t(
+              await readLogExportError(error, '导出失败，请缩小筛选范围后重试'),
+            ),
+          );
+        } finally {
+          exportContentInFlight.current = false;
+          if (aliveRef.current) setExportingContent(false);
+        }
+      },
+    });
+  };
+
   // Page handlers
   const handlePageChange = (page) => {
     setActivePage(page);
@@ -1131,6 +1236,7 @@ export const useLogsData = (
       statRequestCounter.current++;
       topUsersRequestCounter.current++;
       groupSummaryRequest.current++;
+      contentLogRequestCounter.current++;
     };
   }, []);
 
@@ -1185,6 +1291,16 @@ export const useLogsData = (
     setGroupPrivacy,
     exporting,
     exportLogs,
+    exportingContent,
+    exportContentLogs,
+    canReadLogContent,
+    contentLogModalVisible,
+    contentLogLoading,
+    contentLogError,
+    contentLogData,
+    contentLogRequestId,
+    openContentLogModal,
+    closeContentLogModal,
     fromChannelUsage: Boolean(usageLink),
     groupSummaryVisible,
     setGroupSummaryVisible,

@@ -94,6 +94,52 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		defer ws.Close()
 	}
 
+	// Register before the error responder. Finalize only after it writes the
+	// client-facing error or leaves the already-committed stream status intact.
+	var contentCapture *service.ContentCaptureWriter
+	defer func() {
+		if contentCapture != nil {
+			promptTokens := c.GetInt(model.ContextKeyLoggedPromptTokens)
+			completionTokens := c.GetInt(model.ContextKeyLoggedCompletionTokens)
+			if promptTokens == 0 && completionTokens == 0 && relayInfo.GroupHealthTokenUsage != nil {
+				promptTokens = int(relayInfo.GroupHealthTokenUsage.InputTokens)
+				completionTokens = int(relayInfo.GroupHealthTokenUsage.OutputTokens)
+			}
+			if promptTokens == 0 {
+				promptTokens = relayInfo.GetEstimatePromptTokens()
+			}
+			if completionTokens == 0 && relayInfo.PerformanceOutputTokens > 0 {
+				completionTokens = int(relayInfo.PerformanceOutputTokens)
+			}
+			fallbackErrMsg := ""
+			if newAPIError != nil {
+				fallbackErrMsg = newAPIError.Error()
+			}
+			channelID := 0
+			upstreamModel := ""
+			if relayInfo.ChannelMeta != nil {
+				channelID = relayInfo.ChannelId
+				upstreamModel = relayInfo.UpstreamModelName
+			}
+			contentCapture.FinalizeAndEnqueue(c, service.ContentLogCaptureMeta{
+				RequestID:         requestId,
+				UserID:            relayInfo.UserId,
+				Username:          c.GetString("username"),
+				TokenID:           relayInfo.TokenId,
+				TokenName:         c.GetString("token_name"),
+				ChannelID:         channelID,
+				GroupName:         relayInfo.UsingGroup,
+				ModelName:         relayInfo.OriginModelName,
+				UpstreamModelName: upstreamModel,
+				Endpoint:          c.Request.URL.Path,
+				IsStream:          relayInfo.IsStream,
+				PromptTokens:      promptTokens,
+				CompletionTokens:  completionTokens,
+			}, c.GetBool(service.RequestOutcomeKey), fallbackErrMsg)
+			c.Writer = contentCapture.ResponseWriter
+		}
+	}()
+
 	defer func() {
 		if newAPIError != nil {
 			helper.StopStreamKeepAlive(c)
@@ -159,6 +205,19 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		return
 	}
 
+	c.Set(service.RequestLogStreamKey, relayInfo.IsStream)
+	contentCapture = service.MaybeStartContentLogCapture(
+		c,
+		relayFormat,
+		relayInfo.UserId,
+		c.GetString("username"),
+		relayInfo.UsingGroup,
+		relayInfo.OriginModelName,
+		relayInfo.IsStream,
+	)
+	if contentCapture != nil {
+		c.Writer = contentCapture
+	}
 	var healthRequest *grouphealth.Request
 	relayInfo.ManagedServiceTier = c.GetBool(service.ManagedServiceTierKey)
 	relayInfo.RequestedServiceTier = c.GetString(service.RequestedServiceTierKey)
@@ -177,7 +236,6 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}()
 	}
 
-	c.Set(service.RequestLogStreamKey, relayInfo.IsStream)
 	defer func() {
 		success := newAPIError == nil && (healthWriter == nil || !healthWriter.failed.Load()) &&
 			(c.Request.Context().Err() == nil || relayInfo.StreamStatus.HasDeliveredCompletion()) && c.Writer.Status() < 400 && relayInfo.StreamStatus.IsSuccessful()
@@ -425,6 +483,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			if healthRequest != nil {
 				grouphealth.ResetAttempt(relayInfo)
 				healthWriter.beginAttempt()
+			}
+			if contentCapture != nil {
+				contentCapture.BeginAttempt()
 			}
 
 			// Pre-authorize Claude refusal retry for this attempt

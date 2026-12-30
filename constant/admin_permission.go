@@ -53,10 +53,11 @@ const (
 	PermDeploymentManage = "deployment.manage"
 
 	// 7. 数据与日志 (Analytics & Logs)
-	PermDashboardRead = "dashboard.read"
-	PermLogRead       = "log.read"
-	PermLogExport     = "log.export"
-	PermLogDelete     = "log.delete"
+	PermDashboardRead  = "dashboard.read"
+	PermLogRead        = "log.read"
+	PermLogExport      = "log.export"
+	PermLogDelete      = "log.delete"
+	PermLogContentRead = "log.content_read"
 
 	// 8. 企业与推广 (Enterprise & Invite)
 	PermEnterpriseRead   = "enterprise.read"
@@ -150,6 +151,7 @@ var adminPermissionCatalog = []AdminPermissionMeta{
 	{Code: PermLogRead, Group: "analytics", GroupLabel: "数据与日志", Label: "查看全站日志", Description: "查看全站使用日志（含渠道与失败诊断详情）、绘图日志、任务日志与分组汇总", Risk: AdminPermissionRiskSensitive},
 	{Code: PermLogExport, Group: "analytics", GroupLabel: "数据与日志", Label: "导出全站日志", Description: "批量导出全站使用日志 CSV", Risk: AdminPermissionRiskSensitive, DependsOn: []string{PermLogRead}},
 	{Code: PermLogDelete, Group: "analytics", GroupLabel: "数据与日志", Label: "删除历史日志", Description: "按时间批量清理全站历史使用日志", Risk: AdminPermissionRiskHigh, DependsOn: []string{PermLogRead}},
+	{Code: PermLogContentRead, Group: "analytics", GroupLabel: "数据与日志", Label: "查看与导出请求内容", Description: "查看和导出已记录的模型请求与返回对话内容（含提示词与回复，高敏感，默认仅 Root 持有）", Risk: AdminPermissionRiskHigh, DependsOn: []string{PermLogRead}},
 
 	// 企业与推广
 	{Code: PermEnterpriseRead, Group: "enterprise", GroupLabel: "企业与推广", Label: "查看平台企业", Description: "查看企业申请、企业列表、成员/用量/流水/令牌/审计与只读待对账预留", Risk: AdminPermissionRiskSensitive},
@@ -179,12 +181,30 @@ var allAdminPermissionCodes = func() []string {
 	return codes
 }()
 
+// optInOnlyAdminPermissions lists ultra-sensitive permissions that Root always
+// possesses, can explicitly assign to a role, and must never be auto-granted to
+// legacy_admin or pre-RBAC fallback staff accounts.
+var optInOnlyAdminPermissions = map[string]struct{}{
+	PermLogContentRead: {},
+}
+
+var legacyAdminDefaultPermissionCodes = func() []string {
+	codes := make([]string, 0, len(allAdminPermissionCodes))
+	for _, code := range allAdminPermissionCodes {
+		if _, optIn := optInOnlyAdminPermissions[code]; optIn {
+			continue
+		}
+		codes = append(codes, code)
+	}
+	return codes
+}()
+
 var adminRoleTemplates = []AdminRoleTemplate{
 	{
 		Code:        AdminRoleCodeLegacyAdmin,
 		Name:        "全权管理员",
-		Description: "兼容历史普通管理员权限，包含除超级管理员独占项外的全部后台权限",
-		Permissions: allAdminPermissionCodes,
+		Description: "兼容历史普通管理员权限，包含除超级管理员独占项与显式高敏授权项外的全部后台权限",
+		Permissions: legacyAdminDefaultPermissionCodes,
 		IsSystem:    true,
 	},
 	{
@@ -284,6 +304,12 @@ func GetAdminPermissionCatalog() []AdminPermissionMeta {
 func AllAdminPermissionCodes() []string {
 	out := make([]string, len(allAdminPermissionCodes))
 	copy(out, allAdminPermissionCodes)
+	return out
+}
+
+func LegacyAdminDefaultPermissionCodes() []string {
+	out := make([]string, len(legacyAdminDefaultPermissionCodes))
+	copy(out, legacyAdminDefaultPermissionCodes)
 	return out
 }
 

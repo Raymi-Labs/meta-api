@@ -52,6 +52,10 @@ func sendStreamData(c *gin.Context, info *relaycommon.RelayInfo, data string, fo
 		return sendFormatted(lastStreamResponse)
 	}
 
+	if finish := service.CaptureOriginalChatDelta(c, data); finish != nil {
+		defer finish()
+	}
+
 	hasThinkingContent := false
 	hasContent := false
 	var thinkingContent strings.Builder

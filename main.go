@@ -224,9 +224,10 @@ func main() {
 				model.StopQuotaDataUpdater()
 			}
 		},
-		flushHealth: grouphealth.Flush,
-		flushRoute:  routeinsight.Flush,
-		closeDB:     model.CloseDB,
+		flushHealth:     grouphealth.Flush,
+		flushRoute:      routeinsight.Flush,
+		flushContentLog: service.FlushContentLogWriter,
+		closeDB:         model.CloseDB,
 	})
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		common.FatalLog("failed to start HTTP server: " + err.Error())
@@ -255,6 +256,7 @@ func startMasterSchedulers() {
 	controller.StartOfficialReasoningCatalogTask()
 	controller.StartModelDescriptionTranslationTask()
 	service.StartLogRetentionTask()
+	service.StartContentLogRetentionTask()
 	service.StartPulseBenefitLogTask()
 	service.StartEnterpriseMaintenanceTask()
 	service.StartTicketAutoTransitionTask()
@@ -286,12 +288,12 @@ func resolveShutdownTimeout(raw string) time.Duration {
 }
 
 type shutdownSteps struct {
-	shutdownHTTP            func(context.Context) error
-	cancelLease             func()
-	releaseLease            func(context.Context)
-	flushBatch, flushQuota  func()
-	flushHealth, flushRoute func(context.Context) error
-	closeDB                 func() error
+	shutdownHTTP                             func(context.Context) error
+	cancelLease                              func()
+	releaseLease                             func(context.Context)
+	flushBatch, flushQuota                   func()
+	flushHealth, flushRoute, flushContentLog func(context.Context) error
+	closeDB                                  func() error
 }
 
 func shutdownApplication(grace time.Duration, steps shutdownSteps) {
@@ -312,6 +314,11 @@ func shutdownApplication(grace time.Duration, steps shutdownSteps) {
 	}
 	if err := steps.flushRoute(ctx); err != nil {
 		common.SysError("failed to flush route insight metrics: " + err.Error())
+	}
+	if steps.flushContentLog != nil {
+		if err := steps.flushContentLog(ctx); err != nil {
+			common.SysError("failed to flush request content logs: " + err.Error())
+		}
 	}
 	cancel()
 	if err := steps.closeDB(); err != nil {
@@ -393,6 +400,12 @@ func InitResources() error {
 
 	// Initialize SQL Database
 	err = model.InitLogDB()
+	if err != nil {
+		return err
+	}
+
+	// Initialize Content Log Database (optional CONTENT_LOG_SQL_DSN, fail-soft)
+	err = model.InitContentLogDB()
 	if err != nil {
 		return err
 	}

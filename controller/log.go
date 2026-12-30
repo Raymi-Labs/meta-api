@@ -1,10 +1,13 @@
 package controller
 
 import (
+	"context"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 
@@ -31,6 +34,26 @@ func listUsageLogs(c *gin.Context, admin bool) {
 	if err != nil {
 		common.ApiError(c, err)
 		return
+	}
+	if admin && len(logs) > 0 && contextHasAdminPermission(c, constant.PermLogContentRead) {
+		requestIDs := make([]string, 0, len(logs))
+		for _, item := range logs {
+			if item != nil && item.RequestId != "" {
+				requestIDs = append(requestIDs, item.RequestId)
+			}
+		}
+		if len(requestIDs) > 0 {
+			lookupCtx, cancel := context.WithTimeout(c.Request.Context(), time.Second)
+			existing, lookupErr := model.FindExistingContentLogRequestIDs(lookupCtx, requestIDs)
+			cancel()
+			if lookupErr == nil && len(existing) > 0 {
+				for _, item := range logs {
+					if item != nil && existing[item.RequestId] {
+						item.HasContent = true
+					}
+				}
+			}
+		}
 	}
 	page.SetTotal(int(total))
 	page.SetItems(logs)

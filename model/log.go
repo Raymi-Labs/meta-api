@@ -43,6 +43,8 @@ type Log struct {
 	// 付款方只在本人日志里按令牌归属回填，不落库。
 	Payer          string `json:"payer,omitempty" gorm:"-"`
 	EnterpriseName string `json:"enterprise_name,omitempty" gorm:"-"`
+	// HasContent 仅在具备 log.content_read 权限的管理员列表查询时按 request_id 批量回填，不落库。
+	HasContent bool `json:"has_content,omitempty" gorm:"-"`
 }
 
 type PublicTokenLogItem struct {
@@ -294,7 +296,16 @@ type RecordConsumeLogParams struct {
 	Other            map[string]interface{} `json:"other"`
 }
 
+const (
+	ContextKeyLoggedPromptTokens     = "content_log_prompt_tokens"
+	ContextKeyLoggedCompletionTokens = "content_log_completion_tokens"
+)
+
 func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) {
+	if c != nil {
+		c.Set(ContextKeyLoggedPromptTokens, params.PromptTokens)
+		c.Set(ContextKeyLoggedCompletionTokens, params.CompletionTokens)
+	}
 	recordCashUsage(c, userId, params)
 	if !common.LogConsumeEnabled {
 		return

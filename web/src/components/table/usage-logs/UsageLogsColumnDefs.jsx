@@ -553,7 +553,9 @@ export const getLogsColumns = ({
   copyText,
   showUserInfoFunc,
   openChannelAffinityUsageCacheModal,
+  openContentLogModal,
   isAdminUser,
+  canReadLogContent = false,
   billingDisplayMode = 'price',
 }) => {
   return [
@@ -990,24 +992,53 @@ export const getLogsColumns = ({
           t,
         );
 
+        const contentBadge =
+          isAdminUser &&
+          canReadLogContent &&
+          record.has_content &&
+          record.request_id &&
+          openContentLogModal ? (
+            <div style={{ marginTop: 4 }}>
+              <Tag
+                size='small'
+                color='indigo'
+                style={{ cursor: 'pointer' }}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  openContentLogModal(record.request_id);
+                }}
+              >
+                {t('查看对话内容')}
+              </Tag>
+            </div>
+          ) : null;
+
         if (!detailSummary) {
           return (
-            <Typography.Paragraph
-              ellipsis={{
-                rows: 2,
-                showTooltip: {
-                  type: 'popover',
-                  opts: { style: { width: 240 } },
-                },
-              }}
-              style={{ maxWidth: 200, marginBottom: 0 }}
-            >
-              {text}
-            </Typography.Paragraph>
+            <div>
+              <Typography.Paragraph
+                ellipsis={{
+                  rows: 2,
+                  showTooltip: {
+                    type: 'popover',
+                    opts: { style: { width: 240 } },
+                  },
+                }}
+                style={{ maxWidth: 200, marginBottom: 0 }}
+              >
+                {text}
+              </Typography.Paragraph>
+              {contentBadge}
+            </div>
           );
         }
 
-        return renderCompactDetailSummary(detailSummary.segments);
+        return (
+          <div>
+            {renderCompactDetailSummary(detailSummary.segments)}
+            {contentBadge}
+          </div>
+        );
       },
     },
   ];

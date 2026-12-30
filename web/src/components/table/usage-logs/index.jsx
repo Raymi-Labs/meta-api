@@ -31,6 +31,7 @@ import ChannelAffinityUsageCacheModal from './modals/ChannelAffinityUsageCacheMo
 import ParamOverrideModal from './modals/ParamOverrideModal';
 import TopUsersDrawer from './modals/TopUsersDrawer';
 import LogGroupSummaryModal from './modals/LogGroupSummaryModal';
+import RequestContentLogModal from './modals/RequestContentLogModal';
 import { useLogsData } from '../../../hooks/usage-logs/useUsageLogsData';
 import { useIsMobile } from '../../../hooks/common/useIsMobile';
 import { createCardProPagination } from '../../../helpers/utils';
@@ -52,6 +53,9 @@ const LogsPageContent = ({ admin }) => {
       <ParamOverrideModal {...logsData} />
       <TopUsersDrawer {...logsData} />
       {logsData.isAdminUser && <LogGroupSummaryModal {...logsData} />}
+      {logsData.isAdminUser && logsData.canReadLogContent && (
+        <RequestContentLogModal {...logsData} />
+      )}
 
       {/* Main Content */}
       {logsData.fromChannelUsage && (

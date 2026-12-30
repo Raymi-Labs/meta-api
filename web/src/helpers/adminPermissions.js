@@ -76,6 +76,7 @@ export const ADMIN_PERMISSIONS = {
   LOG_READ: 'log.read',
   LOG_EXPORT: 'log.export',
   LOG_DELETE: 'log.delete',
+  LOG_CONTENT_READ: 'log.content_read',
 
   // 企业与推广
   ENTERPRISE_READ: 'enterprise.read',
@@ -160,8 +161,13 @@ export function getUserAdminPermissionSet(user) {
     return new Set(target.admin_permissions);
   }
   // Backward compatibility before /api/user/self refreshes a pre-RBAC cached user object.
+  // Never auto-grant opt-in ultra-sensitive permissions (like LOG_CONTENT_READ) to non-root.
   if (Number(target.role) >= 10) {
-    return new Set(ALL_ADMIN_PERMISSIONS);
+    return new Set(
+      ALL_ADMIN_PERMISSIONS.filter(
+        (perm) => perm !== ADMIN_PERMISSIONS.LOG_CONTENT_READ,
+      ),
+    );
   }
   return new Set();
 }

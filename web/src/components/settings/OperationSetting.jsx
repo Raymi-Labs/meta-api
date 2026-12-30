@@ -24,6 +24,7 @@ import SettingsHeaderNavModules from '../../pages/Setting/Operation/SettingsHead
 import SettingsSidebarModulesAdmin from '../../pages/Setting/Operation/SettingsSidebarModulesAdmin';
 import SettingsSensitiveWords from '../../pages/Setting/Operation/SettingsSensitiveWords';
 import SettingsLog from '../../pages/Setting/Operation/SettingsLog';
+import SettingsContentLog from '../../pages/Setting/Operation/SettingsContentLog';
 import SettingsMonitoring from '../../pages/Setting/Operation/SettingsMonitoring';
 import SettingsChannelConcurrency from '../../pages/Setting/Operation/SettingsChannelConcurrency';
 import SettingsInviteTier from '../../pages/Setting/Operation/SettingsInviteTier';
@@ -168,6 +169,10 @@ const OperationSetting = () => {
         {/* 日志设置 */}
         <Card style={{ marginTop: '10px' }}>
           <SettingsLog options={inputs} refresh={onRefresh} />
+        </Card>
+        {/* 请求与模型返回内容记录 */}
+        <Card style={{ marginTop: '10px' }}>
+          <SettingsContentLog options={inputs} refresh={onRefresh} />
         </Card>
         {/* 监控设置 */}
         <Card style={{ marginTop: '10px' }}>
