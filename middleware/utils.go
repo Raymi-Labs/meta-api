@@ -45,8 +45,14 @@ func abortWithOpenAiMessage(c *gin.Context, statusCode int, message string, code
 	if public := original.ForClient(id); public != original {
 		writeRelayMiddlewareError(c, statusCode, public)
 	} else if IsClaudeMessagesRequest(c) {
+		// Authentication and token limits can surface raw database or Redis errors.
+		// Keep those details on the already recorded failure only.
+		publicMessage := message
+		if statusCode == http.StatusInternalServerError || original.GetErrorCode() == types.ErrorCodeGetChannelFailed {
+			publicMessage = http.StatusText(statusCode)
+		}
 		clientErr := types.NewErrorWithStatusCode(
-			fmt.Errorf("%s", common.MessageWithRequestId(message, id)),
+			fmt.Errorf("%s", common.MessageWithRequestId(publicMessage, id)),
 			types.ErrorCode(codeStr),
 			statusCode,
 		)

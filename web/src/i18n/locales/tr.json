@@ -8334,6 +8334,9 @@
     "关联客户端反馈": "Bağlı istemci geri bildirimi",
     "启用 Claude 思考签名自愈": "Claude Düşünme İmzası Otomatik Onarımını Etkinleştir",
     "开启后，非透传 Anthropic 渠道遇到无效 thinking signature 拒绝时，会剥离历史 thinking 块并同渠道重试一次；关闭后将直接透传上游错误。单个渠道可在渠道额外设置中覆盖此开关。": "Etkinleştirildiğinde, passthrough olmayan Anthropic kanalları geçersiz thinking signature reddi aldığında geçmiş thinking bloklarını kaldırır ve aynı kanalda bir kez yeniden dener. Devre dışı bırakıldığında üst akış hatası doğrudan döndürülür. Tekil kanallar bunu Kanal Ek Ayarları içinden geçersiz kılabilir.",
+    "继承默认": "Varsayılanı devral",
+    "强制开启": "Her zaman açık",
+    "强制关闭": "Her zaman kapalı",
     "Claude 思考签名自愈": "Claude Düşünme İmzası Otomatik Onarımı",
     "覆盖全局 Claude 思考签名自愈开关。强制关闭时遇到无效签名拒绝将直接返回上游错误，不剥离历史思考块重试；透传请求体模式下始终不生效。": "Genel Claude düşünme imzası otomatik onarım anahtarını geçersiz kılar. Zorla kapatıldığında geçersiz imza retleri thinking blokları kaldırılmadan doğrudan üst akış hatasını döndürür. İstek gövdesi passthrough modunda her zaman devre dışıdır."
   }

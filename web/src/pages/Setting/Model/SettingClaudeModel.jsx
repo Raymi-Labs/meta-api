@@ -146,11 +146,10 @@ export default function SettingClaudeModel(props) {
     setLoading(true);
     Promise.all(requestQueue)
       .then((res) => {
-        if (requestQueue.length === 1) {
-          if (res.includes(undefined)) return;
-        } else if (requestQueue.length > 1) {
-          if (res.includes(undefined))
-            return showError(t('部分保存失败，请重试'));
+        if (res.some((response) => !response?.data?.success)) {
+          return showError(
+            res.length > 1 ? t('部分保存失败，请重试') : t('保存失败，请重试'),
+          );
         }
         showSuccess(t('保存成功'));
         props.refresh();

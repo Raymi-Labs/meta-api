@@ -946,7 +946,7 @@ func (frame *claudeStreamFrame) handle(c *gin.Context, info *relaycommon.RelayIn
 		return types.NewError(err, types.ErrorCodeBadResponseBody)
 	}
 	claudeResponse := &frame.response
-	if claudeError := claudeResponse.GetClaudeError(); claudeError != nil && claudeError.Type != "" {
+	if claudeError := responseError(claudeResponse); claudeError != nil {
 		statusCode := 0
 		if len(fallbackStatus) > 0 {
 			statusCode = fallbackStatus[0]
@@ -1223,7 +1223,7 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeBadResponseBody)
 	}
-	if claudeError := claudeResponse.GetClaudeError(); claudeError != nil && claudeError.Type != "" {
+	if claudeError := responseError(&claudeResponse); claudeError != nil {
 		statusCode := http.StatusInternalServerError
 		if httpResp != nil {
 			statusCode = httpResp.StatusCode
@@ -1270,6 +1270,24 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 
 	service.IOCopyBytesGracefully(c, httpResp, responseData)
 	return nil
+}
+
+// An error event must not be copied as a successful message, even if a
+// compatible upstream omitted error.type or sent only an error code.
+func responseError(response *dto.ClaudeResponse) *types.ClaudeError {
+	err := response.GetClaudeError()
+	if err == nil && response.Type == "error" {
+		return &types.ClaudeError{Type: "upstream_error"}
+	}
+	if err != nil && err.Type == "" {
+		if fields, ok := response.Error.(map[string]any); ok {
+			err.Type, _ = fields["code"].(string)
+		}
+		if response.Type != "error" && err.Type == "" && err.Message == "" {
+			return nil // Some successful responses include an empty error object.
+		}
+	}
+	return err
 }
 
 func resolveClaudeErrorStatusCode(claudeError *types.ClaudeError, fallbackStatus int) int {

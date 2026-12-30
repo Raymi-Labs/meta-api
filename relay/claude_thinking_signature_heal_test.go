@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
@@ -515,4 +516,23 @@ func TestTryHealClaudeInvalidThinkingSignatureBoundaries(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClaudeHealConcurrentConfigReload(t *testing.T) {
+	const key = "claude.thinking_signature_heal_enabled"
+	before := config.GlobalConfig.ExportAllConfigs()[key]
+	t.Cleanup(func() { require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{key: before})) })
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 10000; i++ {
+			isClaudeThinkingSignatureHealEnabled(info)
+		}
+	}()
+	for _, value := range []string{"true", "false"} {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{key: value}))
+		require.Equal(t, value == "true", isClaudeThinkingSignatureHealEnabled(info))
+	}
+	<-done
 }

@@ -2,6 +2,8 @@
 
 Status: implemented
 
+[签名自愈开关](../feature/2026-12-31-gateway-cache-affinity-signature-switch-and-claude-errors.md)统一控制 HTTP 400、包装 500 与 SSE 首帧拒绝的重试，关闭时仍保留原有的错误分类和状态处理。
+
 ## Problem
 
 生产中同一句签名拒绝可能来自 HTTP 400、上游包装的 500，或 HTTP 200 开流后的 error 事件。已有补救只读 HTTP 400。部分 400 在管理员日志中显示 unknown_error，脱敏路径和请求号已经能匹配，但日志不保存原始错误类型和请求历史，不能从一条记录断定上游使用了哪种占位类型。

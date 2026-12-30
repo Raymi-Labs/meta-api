@@ -74,6 +74,16 @@ func TestRelayClaudeThinkingSignatureHeal(t *testing.T) {
 			rejectionStatus: 500, errorMessage: relaySigMsg, wantCalls: 2, wantHealed: true, wantSuccess: true,
 		},
 		{
+			name: "non_stream/channel_disabled_wrapped", errorType: "invalid_request_error",
+			rejectionStatus: 500, errorMessage: relaySigMsg, wantCalls: 1,
+			channelHealMode: dto.CapabilityModeDisabled, wantFailCategory: "thinking_signature",
+		},
+		{
+			name: "stream/global_disabled_initial_rejection", stream: true, errorType: "invalid_request_error",
+			rejectionStatus: 200, errorMessage: relaySigMsg, wantCalls: 1,
+			globalHealOff: true, wantFailCategory: "thinking_signature",
+		},
+		{
 			name: "stream/initial_rejection", stream: true, errorType: "invalid_request_error",
 			rejectionStatus: 200, errorMessage: maskedSigMsg, wantCalls: 2, wantHealed: true, wantSuccess: true,
 		},

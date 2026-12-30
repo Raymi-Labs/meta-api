@@ -84,6 +84,15 @@ func TestRedisRateLimiter_ReturnsInternalServerErrorOnEvaluatorFailure(t *testin
 	redisRateLimiter(ctx, 3, 60, "GW")
 	require.Equal(t, http.StatusInternalServerError, ctx.Writer.Status())
 	require.True(t, ctx.IsAborted())
+
+	recorder = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/messages/unknown", nil)
+	redisRateLimiter(ctx, 3, 60, "GW")
+	require.Equal(t, http.StatusInternalServerError, recorder.Code)
+	require.Contains(t, recorder.Body.String(), `"type":"error"`)
+	require.Contains(t, recorder.Body.String(), `"type":"api_error"`)
+	require.NotContains(t, recorder.Body.String(), "redis down")
 }
 
 func TestRedisRateLimitRequestCancellation(t *testing.T) {

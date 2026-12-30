@@ -255,3 +255,30 @@ func TestPromptPrefixSystemPrefixPinsTailVariations(t *testing.T) {
 		require.False(t, found, "explicit session header must not collide with syspfx fallback binding")
 	})
 }
+
+func TestPromptPrefixBreakpointAndByteBoundaries(t *testing.T) {
+	fingerprint := func(body string) string { return promptPrefixFingerprint("u:12", []byte(body)) }
+	gemini := `{"%s":{"parts":[{"text":"short"}]},"contents":[{"parts":[{"text":"hi"}]}]}`
+	camel := fingerprint(fmt.Sprintf(gemini, "systemInstruction"))
+	require.NotEmpty(t, camel)
+	require.Equal(t, camel, fingerprint(fmt.Sprintf(gemini, "system_instruction")))
+
+	prefix := strings.Repeat("甲", 682) + "ab"
+	require.Len(t, prefix, minCachedSystemPrefixBytes)
+	system := func(prompt string) string {
+		return fingerprint(fmt.Sprintf(`{"system":%q,"messages":[{"role":"user","content":"hi"}]}`, prompt))
+	}
+	require.True(t, strings.HasPrefix(system(prefix), "syspfx:u:12:"))
+	require.True(t, strings.HasPrefix(system(prefix[:len(prefix)-1]), "pfx:u:12:"))
+	require.Equal(t, system(prefix), system(prefix+"<environment_details>time</environment_details>"))
+	require.Equal(t, system(strings.Repeat("甲", 3000)+"a"), system(strings.Repeat("甲", 3000)+"b"))
+	invalidText := fmt.Sprintf(`{"system":[{"text":{"ignored":%q}}],"messages":[{"role":"user","content":"hi"}]}`, prefix)
+	require.True(t, strings.HasPrefix(fingerprint(invalidText), "pfx:u:12:"))
+
+	responses := func(tail, breakpoint string) string {
+		return fingerprint(fmt.Sprintf(`{"instructions":"ab","input":[{"role":"developer","content":[{"type":"input_text","text":%q,"cache_control":{"type":"ephemeral"}},{"type":"input_text","text":%q,"cache_control":{"type":%s}}]},{"role":"system","content":%q},{"role":"user","content":%q}]}`, prefix[0:2046], tail, breakpoint, tail, tail))
+	}
+	require.True(t, strings.HasPrefix(responses("a", "null"), "syspfx:u:12:"))
+	require.Equal(t, responses("a", "null"), responses("b", "true"))
+	require.NotEqual(t, responses("a", `"ephemeral"`), responses("b", `"ephemeral"`))
+}

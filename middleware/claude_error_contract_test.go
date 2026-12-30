@@ -177,3 +177,45 @@ func TestClaudeMessagesMiddlewareErrorEnvelope(t *testing.T) {
 		}
 	})
 }
+
+func TestClaudePanicDoesNotExposeDetailsOrCorruptStream(t *testing.T) {
+	for _, recoverer := range []gin.HandlerFunc{PanicRecover(), RelayPanicRecover(), RequestFailureLog()} {
+		for _, stream := range []bool{false, true} {
+			r := gin.New()
+			r.Use(recoverer, RouteTag("relay"))
+			r.POST("/v1/messages", func(c *gin.Context) {
+				if stream {
+					c.Header("Content-Type", "text/event-stream")
+					c.String(http.StatusOK, "event: ping\ndata: {}\n\n")
+				}
+				panic("private request data")
+			})
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/messages", nil))
+			body := w.Body.String()
+			require.NotContains(t, body, "private request data")
+			if stream {
+				require.Equal(t, http.StatusOK, w.Code)
+				require.Equal(t, 1, strings.Count(body, "event: error"))
+				_, body, _ = strings.Cut(body, "event: error\ndata: ")
+			} else {
+				require.Equal(t, http.StatusInternalServerError, w.Code)
+			}
+			require.True(t, gjson.Valid(body))
+			require.Equal(t, "error", gjson.Get(body, "type").Str)
+			require.Equal(t, "api_error", gjson.Get(body, "error.type").Str)
+		}
+	}
+}
+
+func TestClaudeInternalFailureOnlyKeepsDetailInLogs(t *testing.T) {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	c.Set(common.RequestIdKey, "req-local")
+	abortWithOpenAiMessage(c, http.StatusInternalServerError, "private database detail")
+	require.NotContains(t, w.Body.String(), "private database detail")
+	require.Contains(t, w.Body.String(), "req-local")
+	require.Equal(t, "api_error", gjson.Get(w.Body.String(), "error.type").Str)
+	require.Equal(t, "private database detail", c.MustGet("final_request_failure").(*types.NewAPIError).Error())
+}

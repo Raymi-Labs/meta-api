@@ -183,7 +183,9 @@ func hashContentPart(h *boundedPrefixHasher, part gjson.Result, depth int) {
 	partType := strings.ToLower(strings.TrimSpace(part.Get("type").String()))
 	switch partType {
 	case "", "text", "input_text", "output_text":
-		h.writeField("text", canonicalizePromptText(part.Get("text").String()))
+		if text := part.Get("text"); text.Type == gjson.String {
+			h.writeField("text", canonicalizePromptText(text.String()))
+		}
 	case "image_url":
 		url := strings.TrimSpace(part.Get("image_url.url").String())
 		if url == "" {
@@ -219,8 +221,8 @@ func hashContentPart(h *boundedPrefixHasher, part gjson.Result, depth int) {
 		h.writeField("tool_result", strings.TrimSpace(part.Get("tool_use_id").String()))
 		hashContentAtDepth(h, part.Get("content"), depth+1)
 	default:
-		if text := part.Get("text").String(); strings.TrimSpace(text) != "" {
-			h.writeField(partType, canonicalizePromptText(text))
+		if text := part.Get("text"); text.Type == gjson.String && strings.TrimSpace(text.String()) != "" {
+			h.writeField(partType, canonicalizePromptText(text.String()))
 		} else if contentField := part.Get("content"); contentField.Exists() {
 			hashContentAtDepth(h, contentField, depth+1)
 		}
@@ -250,7 +252,7 @@ func hashContentAtDepth(h *boundedPrefixHasher, content gjson.Result, depth int)
 
 func hasCacheControl(res gjson.Result) bool {
 	cc := res.Get("cache_control")
-	return cc.Exists() && cc.IsObject() && strings.TrimSpace(cc.Get("type").String()) != ""
+	return cc.IsObject() && strings.TrimSpace(cc.Get("type").Str) != ""
 }
 
 func lastCacheControlIndex(arr gjson.Result) (lastIdx int, total int) {
@@ -306,32 +308,30 @@ func hashLeadingSystemItems(h *boundedPrefixHasher, items gjson.Result) {
 	if !items.Exists() || !items.IsArray() {
 		return
 	}
-	var leading []gjson.Result
-	lastCachedItemIdx := -1
+	// Keep only indices. A long run of tiny system items can be many times
+	// larger than the input if each parsed result is retained in a slice.
+	count, lastCachedItemIdx := 0, -1
 	items.ForEach(func(_, item gjson.Result) bool {
 		role := strings.ToLower(strings.TrimSpace(item.Get("role").String()))
 		if role != "system" && role != "developer" {
 			return false
 		}
-		idx := len(leading)
-		leading = append(leading, item)
 		if hasCacheControl(item) {
-			lastCachedItemIdx = idx
+			lastCachedItemIdx = count
 		} else if partIdx, _ := lastCacheControlIndex(item.Get("content")); partIdx >= 0 {
-			lastCachedItemIdx = idx
+			lastCachedItemIdx = count
 		}
+		count++
 		return true
 	})
-	if len(leading) == 0 {
+	if lastCachedItemIdx >= 0 {
+		count = lastCachedItemIdx + 1
+	}
+	if count == 0 {
 		return
 	}
-	if lastCachedItemIdx >= 0 {
-		leading = leading[:lastCachedItemIdx+1]
-	}
-	for i, item := range leading {
-		if h.remaining <= 0 {
-			break
-		}
+	items.ForEach(func(idx, item gjson.Result) bool {
+		i := int(idx.Int())
 		content := item.Get("content")
 		if content.Exists() && content.Type != gjson.Null {
 			if i == lastCachedItemIdx && !hasCacheControl(item) {
@@ -339,12 +339,11 @@ func hashLeadingSystemItems(h *boundedPrefixHasher, items gjson.Result) {
 			} else {
 				hashCanonicalContent(h, content)
 			}
-			continue
-		}
-		if text := item.Get("text"); text.Exists() && text.Type == gjson.String {
+		} else if text := item.Get("text"); text.Type == gjson.String {
 			h.writeField("text", canonicalizePromptText(text.String()))
 		}
-	}
+		return i+1 < count && h.remaining > 0
+	})
 }
 
 // extractSystemPrefixFingerprint pins tail-variation requests that share a
@@ -494,11 +493,8 @@ func hasNonEmptyJSONField(body []byte, path string) bool {
 	}
 }
 
-// extractPromptPrefixFingerprint computes a deterministic, token/user-scoped
-// fingerprint of the conversation's opening user turn (ignoring mutable
-// cache_control annotations and dynamic system prompts). Different concurrent
-// conversations of the same user hash to distinct keys, while turn 1..N of the
-// same conversation share the same fingerprint.
+// extractPromptPrefixFingerprint scopes explicit cache references, substantial
+// shared prefixes and the opening user turn to one token or user, in that order.
 //
 // Tiny single-turn probes (e.g. a lone "OK"/"hi" with no system/instructions/
 // tools/media) are intentionally skipped: they are far below upstream prompt
@@ -536,6 +532,7 @@ func promptPrefixFingerprint(scope string, body []byte) string {
 	multiTurn := false
 	hasContext := hasNonEmptyJSONField(body, "system") ||
 		hasNonEmptyJSONField(body, "systemInstruction") ||
+		hasNonEmptyJSONField(body, "system_instruction") ||
 		hasNonEmptyJSONField(body, "instructions") ||
 		hasNonEmptyJSONField(body, "tools")
 

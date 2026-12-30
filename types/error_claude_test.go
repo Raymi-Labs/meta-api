@@ -150,3 +150,13 @@ func TestToClaudeErrorTrimsNilTypeOnFallback(t *testing.T) {
 		require.Equal(t, "not_found_error", err.ToClaudeError().Type)
 	}
 }
+
+func TestClaudeBodyLimitAndEmptyErrors(t *testing.T) {
+	limit := WithOpenAIError(OpenAIError{Type: "invalid_request_error", Code: "request_body_too_large", Message: "too large"}, http.StatusRequestEntityTooLarge)
+	require.Equal(t, "request_too_large", limit.ToClaudeError().Type)
+	require.Equal(t, "invalid_request_error", limit.ToOpenAIError().Type)
+	var missing *NewAPIError
+	require.Equal(t, "api_error", missing.ToClaudeError().Type)
+	require.NotEmpty(t, missing.ToOpenAIError().Message)
+	require.Equal(t, "api_error", WithClaudeError(ClaudeError{Message: " "}, 500).ToClaudeError().Message)
+}

@@ -613,3 +613,26 @@ func TestRouteErrorUntypedClaudeBody(t *testing.T) {
 		require.Empty(t, rec.Body.String())
 	}
 }
+
+func TestClaudeUntypedErrorsNeverForwardedAsSuccess(t *testing.T) {
+	for _, tc := range []struct{ data, want string }{
+		{`{"type":"error","error":{"message":"invalid response"}}`, "api_error"},
+		{`{"type":"error","error":{"code":"rate_limit_error","message":"rate limited"}}`, "rate_limit_error"},
+		{`{"error":{"message":"invalid response"}}`, "api_error"},
+		{`{"type":"error"}`, "api_error"},
+	} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		info := &relaycommon.RelayInfo{RelayFormat: types.RelayFormatClaude}
+		state := &ClaudeResponseInfo{}
+		for _, apiErr := range []*types.NewAPIError{
+			HandleClaudeResponseData(c, info, state, &http.Response{StatusCode: 200}, []byte(tc.data)),
+			HandleStreamResponseData(c, info, state, tc.data, 200),
+		} {
+			require.NotNil(t, apiErr)
+			require.Equal(t, tc.want, apiErr.ToClaudeError().Type)
+			require.NotEmpty(t, apiErr.ToClaudeError().Message)
+			require.Empty(t, w.Body.String())
+		}
+	}
+}

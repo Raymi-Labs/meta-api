@@ -33,6 +33,10 @@ func SetRouter(router *gin.Engine, buildFS embed.FS, indexPage []byte) {
 		frontendBaseUrl = strings.TrimSuffix(frontendBaseUrl, "/")
 		router.NoRoute(func(c *gin.Context) {
 			c.Set(middleware.RouteTagKey, "web")
+			if middleware.IsClaudeMessagesRequest(c) {
+				controller.RelayNotFound(c)
+				return
+			}
 			if redirectMalformedFullwidthQuery(c) {
 				return
 			}

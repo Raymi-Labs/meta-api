@@ -180,7 +180,8 @@ func isClaudeThinkingSignatureHealEnabled(info *relaycommon.RelayInfo) bool {
 	if info == nil || info.ChannelMeta == nil {
 		return false
 	}
-	if model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled {
+	passThrough, enabled := model_setting.ClaudeSignatureHealSettings()
+	if passThrough || info.ChannelSetting.PassThroughBodyEnabled {
 		return false
 	}
 	switch info.ChannelSetting.GetClaudeThinkingSignatureHealMode() {
@@ -189,7 +190,7 @@ func isClaudeThinkingSignatureHealEnabled(info *relaycommon.RelayInfo) bool {
 	case dto.CapabilityModeDisabled:
 		return false
 	default:
-		return model_setting.GetClaudeSettings().ThinkingSignatureHealEnabled
+		return enabled
 	}
 }
 

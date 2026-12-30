@@ -321,6 +321,10 @@ func userRedisRateLimiter(c *gin.Context, maxRequestNum int, duration int64, mar
 			return
 		}
 		fmt.Println(err.Error())
+		if IsClaudeMessagesRequest(c) {
+			abortWithOpenAiMessage(c, http.StatusInternalServerError, "rate_limit_check_failed")
+			return
+		}
 		c.Status(http.StatusInternalServerError)
 		c.Abort()
 		return

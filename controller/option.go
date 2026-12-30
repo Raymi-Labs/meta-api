@@ -569,16 +569,6 @@ func UpdateOption(c *gin.Context) {
 			})
 			return
 		}
-	case "claude.thinking_signature_heal_enabled":
-		boolVal, parseErr := strconv.ParseBool(strings.TrimSpace(option.Value.(string)))
-		if parseErr != nil {
-			c.JSON(http.StatusOK, gin.H{
-				"success": false,
-				"message": "Claude 思考签名自愈开关必须是布尔值",
-			})
-			return
-		}
-		option.Value = strconv.FormatBool(boolVal)
 	case "ClaudeToOpenAIReasoningMap":
 		err = validateClaudeToOpenAIReasoningMap(option.Value.(string))
 		if err != nil {

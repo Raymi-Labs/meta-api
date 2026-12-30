@@ -277,6 +277,9 @@ func (e *NewAPIError) SetMessage(message string) {
 }
 
 func (e *NewAPIError) ToOpenAIError() OpenAIError {
+	if e == nil {
+		return OpenAIError{Type: string(ErrorTypeNewAPIError), Message: http.StatusText(http.StatusInternalServerError)}
+	}
 	var result OpenAIError
 	switch e.errorType {
 	case ErrorTypeOpenAIError:
@@ -395,10 +398,17 @@ func claudeErrorTypeFromOpenAI(openAIError OpenAIError, statusCode int) string {
 	case ErrorCode:
 		code = string(value)
 	}
+	// The gateway's body limit is stored in the OpenAI shape for all protocols.
+	if statusCode == http.StatusRequestEntityTooLarge && code == "request_body_too_large" {
+		return claudeErrorTypeForStatus(statusCode)
+	}
 	return upstreamClaudeErrorType(statusCode, openAIError.Type, code)
 }
 
 func (e *NewAPIError) ToClaudeError() ClaudeError {
+	if e == nil {
+		return ClaudeError{Type: "api_error", Message: http.StatusText(http.StatusInternalServerError)}
+	}
 	var result ClaudeError
 	switch e.errorType {
 	case ErrorTypeOpenAIError:
@@ -426,10 +436,7 @@ func (e *NewAPIError) ToClaudeError() ClaudeError {
 	if e.errorCode != ErrorCodeCountTokenFailed {
 		result.Message = common.MaskSensitiveInfo(result.Message)
 	}
-	if result.Message == "" {
-		result.Message = string(e.errorType)
-	}
-	if result.Message == "" {
+	if strings.TrimSpace(result.Message) == "" {
 		result.Message = result.Type
 	}
 	return result

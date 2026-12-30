@@ -41,6 +41,16 @@ func init() {
 	config.GlobalConfig.Register("claude", &claudeSettings)
 }
 
+// ClaudeSignatureHealSettings reads the two switches together, without touching
+// the unrelated default-token map while a configuration reload replaces it.
+func ClaudeSignatureHealSettings() (passThrough, enabled bool) {
+	config.GlobalConfig.ReadLocked(func() {
+		passThrough = globalSettings.PassThroughRequestEnabled
+		enabled = claudeSettings.ThinkingSignatureHealEnabled
+	})
+	return
+}
+
 // GetClaudeSettings 获取Claude配置
 func GetClaudeSettings() *ClaudeSettings {
 	// check default max tokens must have default key

@@ -3,7 +3,6 @@ package middleware
 import (
 	"time"
 
-	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
@@ -22,14 +21,7 @@ func RequestFailureLog() gin.HandlerFunc {
 			// Relay itself owns billing and protocol-aware stream recovery.
 			// Also cover early failures in authentication and distribution.
 			if recover() != nil {
-				apiErr := service.NewRelayPanicError(c)
-				service.MarkRequestFailure(c, apiErr)
-				c.Set(service.RequestOutcomeKey, false)
-				c.Abort()
-				if !c.Writer.Written() && c.Request.Context().Err() == nil {
-					apiErr.SetMessage(common.MessageWithRequestId(apiErr.Error(), c.GetString(common.RequestIdKey)))
-					writeRelayMiddlewareError(c, apiErr.StatusCode, apiErr)
-				}
+				recoverRelayFailure(c)
 			}
 			service.RecordFinalRequestFailure(c, time.Since(start))
 			service.ObserveQuotaNoticeOutcome(c)

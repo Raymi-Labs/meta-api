@@ -37,6 +37,21 @@ func (cm *ConfigManager) Get(name string) interface{} {
 	return cm.configs[name]
 }
 
+// ReadLocked reads related fields atomically with respect to Update and LoadFromDB.
+// The callback must not call other ConfigManager methods.
+func (cm *ConfigManager) ReadLocked(read func()) {
+	cm.mutex.RLock()
+	defer cm.mutex.RUnlock()
+	read()
+}
+
+// Update applies a live option update under the same lock used by bulk reloads.
+func (cm *ConfigManager) Update(name string, fields map[string]string) error {
+	cm.mutex.Lock()
+	defer cm.mutex.Unlock()
+	return updateConfigFromMap(cm.configs[name], fields)
+}
+
 // LoadFromDB 从数据库加载配置
 func (cm *ConfigManager) LoadFromDB(options map[string]string) error {
 	cm.mutex.Lock()
@@ -68,23 +83,16 @@ func (cm *ConfigManager) LoadFromDB(options map[string]string) error {
 
 // SaveToDB 将配置保存到数据库
 func (cm *ConfigManager) SaveToDB(updateFunc func(key, value string) error) error {
-	cm.mutex.RLock()
-	defer cm.mutex.RUnlock()
-
-	for name, config := range cm.configs {
-		configMap, err := configToMap(config)
-		if err != nil {
+	// A persistence callback may itself publish an option through Update.
+	values, err := cm.snapshot()
+	if err != nil {
+		return err
+	}
+	for key, value := range values {
+		if err := updateFunc(key, value); err != nil {
 			return err
 		}
-
-		for key, value := range configMap {
-			dbKey := name + "." + key
-			if err := updateFunc(dbKey, value); err != nil {
-				return err
-			}
-		}
 	}
-
 	return nil
 }
 
@@ -283,14 +291,23 @@ func UpdateConfigFromMap(config interface{}, configMap map[string]string) error 
 
 // ExportAllConfigs 导出所有已注册的配置为扁平结构
 func (cm *ConfigManager) ExportAllConfigs() map[string]string {
+	values, _ := cm.snapshot()
+	return values
+}
+
+func (cm *ConfigManager) snapshot() (map[string]string, error) {
 	cm.mutex.RLock()
 	defer cm.mutex.RUnlock()
 
 	result := make(map[string]string)
+	var firstErr error
 
 	for name, cfg := range cm.configs {
 		configMap, err := ConfigToMap(cfg)
 		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
 			continue
 		}
 
@@ -300,5 +317,5 @@ func (cm *ConfigManager) ExportAllConfigs() map[string]string {
 		}
 	}
 
-	return result
+	return result, firstErr
 }

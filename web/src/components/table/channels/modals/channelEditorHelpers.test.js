@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 
 import { describe, expect, test } from 'bun:test';
 import {
+  CAPABILITY_MODE_OPTIONS,
   getChannelEditorDisclosureState,
   getTagEditorDisclosureState,
 } from './editor/channelEditorHelpers.js';
@@ -275,4 +276,16 @@ describe('tag editor disclosure state', () => {
     );
     expect(state.quotaSummary).toBe('1 configured');
   });
+});
+
+test('translates every Claude heal mode in all site languages', async () => {
+  const locales = new URL('../../../../i18n/locales/', import.meta.url);
+  const files = Array.from(new Bun.Glob('*.json').scanSync(locales.pathname));
+  expect(files.length).toBeGreaterThanOrEqual(17);
+  for (const file of files) {
+    const { translation } = await Bun.file(new URL(file, locales)).json();
+    for (const { label } of CAPABILITY_MODE_OPTIONS) {
+      expect(translation[label]?.trim()).toBeTruthy();
+    }
+  }
 });

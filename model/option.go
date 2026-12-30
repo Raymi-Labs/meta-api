@@ -41,6 +41,11 @@ var tieredBillingOptionMutex sync.Mutex
 // publish its list after a newer save. Readers only take the snapshot lock.
 var invoiceContentOptionMutex sync.Mutex
 
+// A reload must not publish an older value after an administrator disables healing.
+var claudeHealOptionMutex sync.Mutex
+
+const claudeHealOptionKey = "claude.thinking_signature_heal_enabled"
+
 var errInvoiceContentOptionKey = fmt.Errorf("开票类目配置键必须为 %s", operation_setting.InvoiceContentOptionsKey)
 
 func AllOption() ([]*Option, error) {
@@ -260,6 +265,8 @@ func InitOptionMap() {
 }
 
 func loadOptionsFromDatabase() {
+	claudeHealOptionMutex.Lock()
+	defer claudeHealOptionMutex.Unlock()
 	invoiceContentOptionMutex.Lock()
 	defer invoiceContentOptionMutex.Unlock()
 	groupOptionsMutex.Lock()
@@ -346,6 +353,22 @@ func isGroupGroupRatioOption(key string) bool {
 }
 
 func UpdateOption(key string, value string) error {
+	if strings.EqualFold(strings.TrimSpace(key), claudeHealOptionKey) {
+		enabled, err := strconv.ParseBool(strings.TrimSpace(value))
+		if key != claudeHealOptionKey || err != nil {
+			return errors.New("Claude 思考签名自愈开关必须是布尔值")
+		}
+		claudeHealOptionMutex.Lock()
+		defer claudeHealOptionMutex.Unlock()
+		option := Option{Key: key, Value: strconv.FormatBool(enabled)}
+		if err := DB.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "key"}},
+			DoUpdates: clause.AssignmentColumns([]string{"key", "value"}),
+		}).Create(&option).Error; err != nil {
+			return err
+		}
+		return updateOptionMap(key, option.Value)
+	}
 	if isContentLogOption(key) {
 		if key != operation_setting.ContentLogBundleKey {
 			return errContentLogOptionKey
@@ -475,6 +498,9 @@ func UpdateOption(key string, value string) error {
 		if isContentLogOption(option.Key) {
 			return errContentLogOptionKey
 		}
+		if option.Key == claudeHealOptionKey {
+			return errors.New("invalid Claude signature heal option key")
+		}
 		if option.Key == operation_setting.InvoiceContentOptionsKey {
 			return errInvoiceContentOptionKey
 		}
@@ -567,6 +593,13 @@ func updateOptionMap(key string, value string) (err error) {
 }
 
 func updateOptionMapUnlocked(key string, value string) (err error) {
+	if key == claudeHealOptionKey {
+		enabled, parseErr := strconv.ParseBool(strings.TrimSpace(value))
+		if parseErr != nil {
+			return parseErr
+		}
+		value = strconv.FormatBool(enabled)
+	}
 	if isGroupGroupRatioOption(key) {
 		value, err = ratio_setting.NormalizeGroupGroupRatioJSON(value)
 		if err != nil {
@@ -1108,7 +1141,9 @@ func handleConfigUpdate(key, value string) (bool, error) {
 	configMap := map[string]string{
 		configKey: value,
 	}
-	config.UpdateConfigFromMap(cfg, configMap)
+	if err := config.GlobalConfig.Update(configName, configMap); err != nil {
+		return true, err
+	}
 
 	// 特定配置的后处理
 	if configName == "performance_setting" {
