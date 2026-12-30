@@ -17,10 +17,19 @@ type ModelManagementPage struct {
 // Resolve the small inventory before filtering and pagination. Full model metadata
 // (FAQ, source snapshots, descriptions) is loaded only for the selected page.
 func GetModelManagementPage(ctx context.Context, keyword, vendor string, offset, limit int) (ModelManagementPage, error) {
+	return GetModelManagementPageForNames(ctx, keyword, vendor, offset, limit, nil)
+}
+
+// nil is the unrestricted list. An empty, non-nil set must return no results.
+func GetModelManagementPageForNames(ctx context.Context, keyword, vendor string, offset, limit int, names map[string]bool) (ModelManagementPage, error) {
 	result := ModelManagementPage{Items: []*Model{}, Vendors: []*Vendor{}, VendorCounts: map[int]int{}}
 	db := DB.WithContext(ctx)
 	var inventory []Model
-	if err := db.Select("id", "model_name", "vendor_id").Order("id DESC").Find(&inventory).Error; err != nil {
+	fields := []string{"id", "model_name", "vendor_id"}
+	if names != nil {
+		fields = append(fields, "name_rule")
+	}
+	if err := db.Select(fields).Order("id DESC").Find(&inventory).Error; err != nil {
 		return result, err
 	}
 	var vendors []*Vendor
@@ -33,6 +42,9 @@ func GetModelManagementPage(ctx context.Context, keyword, vendor string, offset,
 	}
 	displayIDs := make(map[int]int, len(inventory))
 	for _, row := range inventory {
+		if names != nil && (row.NameRule != NameRuleExact || !names[row.ModelName]) {
+			continue
+		}
 		id := modelDisplayVendorID(row.ModelName, row.VendorID, vendorMap)
 		if id == 0 && getDefaultVendorName(row.ModelName) != "" {
 			return result, errors.New("获取模型供应商失败")
@@ -75,6 +87,9 @@ func GetModelManagementPage(ctx context.Context, keyword, vendor string, offset,
 	}
 	pageIDs := []int{}
 	for _, row := range inventory {
+		if _, ok := displayIDs[row.Id]; !ok {
+			continue
+		}
 		if keyword != "" && !keywordIDs[row.Id] {
 			continue
 		}

@@ -576,6 +576,12 @@ func fetchPublicModelDocuments(ctx context.Context, names map[string]bool) (map[
 			continue
 		}
 		switch {
+		case id == "deepseek-web-search" || id == "deepseek-web-fetch":
+			jobs = append(jobs, job{deepSeekToolPricingURL, id, "deepseek", parseDeepSeekToolPricing})
+		case id == "doubao-seed-2.1-pro":
+			jobs = append(jobs, job{seedancePricingURL, id, "bytedance", parseSeedProPricing})
+		case id == seedance25FlashID:
+			jobs = append(jobs, job{seedancePricingURL, id, "bytedance", parseSeedancePricing})
 		case seedanceModels[id] != "":
 			jobs = append(jobs, job{seedanceFamilyURL, id, "bytedance", parseSeedanceAttributes}, job{seedancePricingURL, id, "bytedance", parseSeedancePricing})
 		case strings.HasPrefix(id, "gpt-image-"):

@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 )
 
+const seedance25FlashID = "doubao-seedance-2-5-flash-261115"
 const seedance25ID = "doubao-seedance-2-5-260628"
 const seedance25URL = "https://docs.volcengine.com/docs/ark/seedance-2-5?lang=zh"
 const seedancePricingURL = "https://docs.volcengine.com/docs/ark/model-pricing?lang=zh"
@@ -94,10 +95,15 @@ func parseSeedanceAttributes(data []byte, id, address string) (model.ModelCapabi
 }
 
 func parseSeedancePricing(data []byte, id, address string) (model.ModelCapabilityMetadata, error) {
+	// The new Flash SKU has a verified price row but no verified capability matrix.
+	if id == seedance25FlashID {
+		return seedanceVideoRates(documentTables(data), id, address)
+	}
 	if seedanceModels[id] == "" {
 		return model.ModelCapabilityMetadata{}, errors.New("unknown Seedance version")
 	}
-	for _, table := range documentTables(data) {
+	tables := documentTables(data)
+	for _, table := range tables {
 		if len(table) < 2 || len(table[0]) != 3 || table[0][0] != "模型" || table[0][1] != "在线推理 元/M token" || table[0][2] != "离线推理 元/M token" {
 			continue
 		}
@@ -148,6 +154,9 @@ func parseSeedancePricing(data []byte, id, address string) (model.ModelCapabilit
 			}
 			return officialPriceEntry("bytedance", p.SourceURL, p), nil
 		}
+	}
+	if strings.HasPrefix(seedanceModels[id], "doubao-seedance-2.") {
+		return seedanceVideoRates(tables, id, address)
 	}
 	return model.ModelCapabilityMetadata{}, errors.New("Seedance CNY price table missing or changed")
 }

@@ -18,6 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React, { useState } from 'react';
+import {
+  ADMIN_PERMISSIONS,
+  hasAdminPerm,
+} from '../../../helpers/adminPermissions';
 import RetirementManagement from './modals/RetirementManagement';
 import MissingModelsModal from './modals/MissingModelsModal';
 import PrefillGroupManagement from './modals/PrefillGroupManagement';
@@ -39,6 +43,7 @@ const ModelsActions = ({
   previewing,
   syncingCapabilities,
   syncCapabilities,
+  fillPrices,
   syncUpstream,
   previewUpstreamDiff,
   applyUpstreamOverwrite,
@@ -69,6 +74,20 @@ const ModelsActions = ({
     }
     // 无冲突，直接同步缺失
     await syncUpstream?.({ locale });
+  };
+
+  const handleFillPrices = () => {
+    const rows = selectedKeys.slice();
+    Modal.confirm({
+      title: t('补齐所选模型的官方参考价？'),
+      content: t(
+        '仅补齐所选 {{count}} 个模型中缺失的广场官价，不覆盖已有价格或更改扣费。',
+        { count: rows.length },
+      ),
+      okText: t('补齐官价'),
+      cancelText: t('取消'),
+      onOk: () => fillPrices(rows),
+    });
   };
 
   // Handle delete selected models with confirmation
@@ -212,6 +231,12 @@ const ModelsActions = ({
       <SelectionNotification
         selectedKeys={selectedKeys}
         t={t}
+        onFillPrices={
+          hasAdminPerm(ADMIN_PERMISSIONS.MODEL_MANAGE)
+            ? handleFillPrices
+            : undefined
+        }
+        fillDisabled={syncing || syncingCapabilities || previewing}
         onDelete={handleDeleteSelectedModels}
         onAddPrefill={handleAddToPrefill}
         onClear={handleClearSelected}

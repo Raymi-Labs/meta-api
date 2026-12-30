@@ -1,5 +1,12 @@
 {
   "translation": {
+    "广场缺少官价": "Thiếu giá chính thức",
+    "补齐官价": "Bổ sung giá",
+    "补齐所选模型的官方参考价？": "Bổ sung giá chính thức còn thiếu?",
+    "仅补齐所选 {{count}} 个模型中缺失的广场官价，不覆盖已有价格或更改扣费。": "Chỉ bổ sung giá chính thức còn thiếu trên danh mục cho {{count}} mô hình đã chọn. Giá hiện có và cách tính phí không đổi.",
+    "已补齐 {{updated}} 个，待核实 {{pending}} 个，跳过 {{skipped}} 个": "Đã thêm: {{updated}} · Chờ xác minh: {{pending}} · Bỏ qua: {{skipped}}",
+    "模型能力同步正在进行，请稍后重试": "Đang đồng bộ mô hình. Vui lòng thử lại sau.",
+    "官方参考价同步未完成，请刷新后重试": "Chưa đồng bộ xong giá chính thức. Hãy tải lại và thử lại.",
     "站点别名": "Bí danh trang web",
     "别名仅用于识别已配置的站点，不改变渠道请求或监控地址。": "Bí danh giúp nhận biết trang web đã được giám sát mà không thay đổi yêu cầu của kênh hay địa chỉ giám sát.",
     "别名地址": "Địa chỉ bí danh",

@@ -314,11 +314,15 @@ func applyModelCapabilitySnapshot(ctx context.Context, snapshot modelCapabilityS
 	if err != nil || len(changes) == 0 {
 		return false, false, err
 	}
+	return writeModelCapabilitySnapshot(ctx, snapshot, changes)
+}
+
+func writeModelCapabilitySnapshot(ctx context.Context, snapshot modelCapabilitySnapshot, changes map[string]interface{}) (bool, bool, error) {
 	// Compare every capability field plus its ownership snapshot in the same UPDATE.
 	// A concurrent administrator save wins; the next run reads a fresh snapshot.
 	query := DB.WithContext(ctx).Model(&Model{}).Where(map[string]interface{}{
 		"id": snapshot.Id, "model_name": snapshot.ModelName,
-		"sync_official": snapshot.SyncOfficial, "name_rule": NameRuleExact,
+		"sync_official": snapshot.SyncOfficial, "name_rule": NameRuleExact, "status": snapshot.Status,
 		"description":                 snapshot.DescriptionSnapshot,
 		"tags":                        snapshot.TagsSnapshot,
 		"vendor_id":                   snapshot.VendorSnapshot,

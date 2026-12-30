@@ -21,7 +21,11 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { API, showError, showSuccess, showWarning } from '../../helpers';
 import { ITEMS_PER_PAGE } from '../../constants';
-import { requestModelCapabilitySync } from '../../helpers/modelCapabilitySync';
+import {
+  fillMissingPrices,
+  modelManagementURL,
+  requestModelCapabilitySync,
+} from '../../helpers/modelCapabilitySync';
 import { useTableCompactMode } from '../common/useTableCompactMode';
 
 export const useModelsData = () => {
@@ -58,6 +62,7 @@ export const useModelsData = () => {
   const formInitValues = {
     searchKeyword: '',
     searchVendor: '',
+    missingPrice: false,
   };
 
   // ---------- helpers ----------
@@ -119,24 +124,33 @@ export const useModelsData = () => {
     }
   };
 
+  const appliedFilters = useRef(formInitValues);
+  const listGeneration = useRef(0);
   // Load models data
   const loadModels = async (
     page = 1,
     size = pageSize,
     vendorKey = activeVendorKey,
   ) => {
+    const version = ++listGeneration.current;
     setLoading(true);
+    setSelectedKeys([]);
     try {
-      let url = `/api/models/?p=${page}&page_size=${size}`;
-      if (vendorKey && vendorKey !== 'all') {
-        // Filter by vendor ID
-        url = `/api/models/search?vendor=${vendorKey}&p=${page}&page_size=${size}`;
-      }
-
-      const res = await API.get(url);
+      const url = modelManagementURL(
+        page,
+        size,
+        vendorKey,
+        appliedFilters.current,
+      );
+      const res = await API.get(url, { disableDuplicate: true });
+      if (version !== listGeneration.current) return;
       const { success, message, data } = res.data;
       if (success) {
         const newPageData = extractItems(data);
+        if (page > 1 && !newPageData.length && Number.isInteger(data.total)) {
+          const lastPage = Math.max(1, Math.ceil(data.total / size));
+          if (lastPage < page) return loadModels(lastPage, size, vendorKey);
+        }
         setActivePage(data.page || page);
         setModelCount(data.total || newPageData.length);
         setModelFormat(newPageData);
@@ -154,11 +168,12 @@ export const useModelsData = () => {
         setModels([]);
       }
     } catch (error) {
-      console.error(error);
+      if (version !== listGeneration.current) return;
       showError(t('获取模型列表失败'));
       setModels([]);
+    } finally {
+      if (version === listGeneration.current) setLoading(false);
     }
-    setLoading(false);
   };
 
   // 刷新数据
@@ -288,45 +303,42 @@ export const useModelsData = () => {
     }
   };
 
-  // Search models with keyword and vendor
-  const searchModels = async () => {
-    const { searchKeyword = '', searchVendor = '' } = getFormValues();
-
-    if (searchKeyword === '' && searchVendor === '') {
-      // If keyword is blank, load models instead
-      await loadModels(1, pageSize);
-      return;
-    }
-
+  const searchModels = async (values = getFormValues()) => {
+    appliedFilters.current = { ...values };
     setSearching(true);
     try {
-      const res = await API.get(
-        `/api/models/search?keyword=${searchKeyword}&vendor=${searchVendor}&p=1&page_size=${pageSize}`,
-      );
-      const { success, message, data } = res.data;
-      if (success) {
-        const newPageData = extractItems(data);
-        setActivePage(data.page || 1);
-        setModelCount(data.total || newPageData.length);
-        setModelFormat(newPageData);
-        if (Array.isArray(data.vendors)) setVendors(data.vendors);
-        if (data.vendor_counts) {
-          const sumAll = Object.values(data.vendor_counts).reduce(
-            (acc, v) => acc + v,
-            0,
-          );
-          setVendorCounts({ ...data.vendor_counts, all: sumAll });
-        }
-      } else {
-        showError(message);
-        setModels([]);
-      }
-    } catch (error) {
-      console.error(error);
-      showError(t('搜索模型失败'));
-      setModels([]);
+      await loadModels(1, pageSize);
+    } finally {
+      setSearching(false);
     }
-    setSearching(false);
+  };
+
+  const fillPrices = async (rows) => {
+    if (syncInFlight.current || !rows.length) return;
+    syncInFlight.current = true;
+    const version = listGeneration.current;
+    setSyncingCapabilities(true);
+    try {
+      const result = await fillMissingPrices(API, rows);
+      const notify =
+        result.pending || result.skipped ? showWarning : showSuccess;
+      notify(
+        t(
+          '已补齐 {{updated}} 个，待核实 {{pending}} 个，跳过 {{skipped}} 个',
+          result,
+        ),
+      );
+      if (version === listGeneration.current) await refresh();
+    } catch (error) {
+      showError(
+        error.response?.status === 409
+          ? t('模型能力同步正在进行，请稍后重试')
+          : t('官方参考价同步未完成，请刷新后重试'),
+      );
+    } finally {
+      syncInFlight.current = false;
+      setSyncingCapabilities(false);
+    }
   };
 
   // Manage model (enable/disable/delete)
@@ -375,6 +387,9 @@ export const useModelsData = () => {
   // Reload models when activeVendorKey changes
   useEffect(() => {
     loadModels(1, pageSize, activeVendorKey);
+    return () => {
+      listGeneration.current++;
+    };
   }, [activeVendorKey]);
 
   // 处理每页条数变更
@@ -523,6 +538,7 @@ export const useModelsData = () => {
     previewing,
     syncingCapabilities,
     syncCapabilities,
+    fillPrices,
     syncUpstream,
     previewUpstreamDiff,
     applyUpstreamOverwrite,

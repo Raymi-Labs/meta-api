@@ -161,7 +161,7 @@ const ModelsPage = () => {
         type='type3'
         tabsArea={<ModelsTabs {...modelsData} />}
         actionsArea={
-          <div className='flex flex-col md:flex-row justify-between items-center gap-2 w-full'>
+          <div className='flex flex-col xl:flex-row flex-wrap justify-between items-center gap-2 w-full'>
             <ModelsActions
               selectedKeys={selectedKeys}
               setSelectedKeys={setSelectedKeys}
@@ -171,6 +171,7 @@ const ModelsPage = () => {
               syncing={modelsData.syncing}
               syncingCapabilities={modelsData.syncingCapabilities}
               syncCapabilities={modelsData.syncCapabilities}
+              fillPrices={modelsData.fillPrices}
               syncUpstream={modelsData.syncUpstream}
               previewing={modelsData.previewing}
               previewUpstreamDiff={modelsData.previewUpstreamDiff}

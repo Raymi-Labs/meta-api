@@ -317,6 +317,7 @@ func parseGeminiPricingAt(data []byte, names map[string]bool, address string, no
 				}
 				var input, output, cache map[string]*float64
 				var inputText, outputText, cacheText string
+				var duplicate bool
 				notes := []string{}
 				for _, aside := range documentNodes(section, "aside") {
 					notes = append(notes, strings.Join(documentLines(aside), " "))
@@ -327,12 +328,15 @@ func parseGeminiPricingAt(data []byte, names map[string]bool, address string, no
 					}
 					switch r[0] {
 					case "Input price":
+						duplicate = duplicate || inputText != ""
 						inputText = r[2]
 						input, _ = geminiPriceParts(r[2], now)
 					case "Output price (including thinking tokens)", "Output price":
+						duplicate = duplicate || outputText != ""
 						outputText = r[2]
 						output, _ = geminiPriceParts(r[2], now)
 					case "Context caching price":
+						duplicate = duplicate || cacheText != ""
 						cacheText = r[2]
 						cache, _ = geminiPriceParts(strings.TrimSpace(strings.ReplaceAll(r[2], "Implicit caching only (explicit caching is not supported).", "")), now)
 						if strings.Contains(r[2], "Implicit caching only") {
@@ -341,6 +345,15 @@ func parseGeminiPricingAt(data []byte, names map[string]bool, address string, no
 							notes = append(notes, r[0]+": "+r[2])
 						}
 					}
+				}
+				if duplicate {
+					continue
+				}
+				if len(ids) == 1 && ids[0] == "gemini-nano-banana-3" {
+					if entry := bananaStandardPricing(inputText, outputText, address); cacheText == "" && len(entry.OfficialPricing.Tiers) > 0 {
+						out[ids[0]] = entry
+					}
+					continue
 				}
 				if tiers := geminiModalityTiers(inputText, outputText, cacheText); len(tiers) > 0 {
 					p := model.OfficialPricing{Currency: "USD", SourceURL: address, Notes: strings.Join(notes, " "), Tiers: tiers}

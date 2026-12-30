@@ -1,5 +1,12 @@
 {
   "translation": {
+    "广场缺少官价": "Officiële prijzen ontbreken",
+    "补齐官价": "Prijzen aanvullen",
+    "补齐所选模型的官方参考价？": "Ontbrekende officiële prijzen aanvullen?",
+    "仅补齐所选 {{count}} 个模型中缺失的广场官价，不覆盖已有价格或更改扣费。": "Alleen ontbrekende officiële catalogusprijzen van de {{count}} geselecteerde modellen worden toegevoegd. Bestaande prijzen en facturering blijven ongewijzigd.",
+    "已补齐 {{updated}} 个，待核实 {{pending}} 个，跳过 {{skipped}} 个": "Toegevoegd: {{updated}} · Te controleren: {{pending}} · Overgeslagen: {{skipped}}",
+    "模型能力同步正在进行，请稍后重试": "Modelsynchronisatie is bezig. Probeer het later opnieuw.",
+    "官方参考价同步未完成，请刷新后重试": "Prijssynchronisatie onvolledig. Vernieuw en probeer het opnieuw.",
     "站点别名": "Websitealiassen",
     "别名仅用于识别已配置的站点，不改变渠道请求或监控地址。": "Aliassen herkennen bewaakte websites zonder kanaalverzoeken of bewakingsadressen te wijzigen.",
     "别名地址": "Aliasadres",

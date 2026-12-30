@@ -1,5 +1,12 @@
 {
   "translation": {
+    "广场缺少官价": "Resmî fiyatı eksik",
+    "补齐官价": "Fiyatları tamamla",
+    "补齐所选模型的官方参考价？": "Eksik resmî fiyatlar tamamlansın mı?",
+    "仅补齐所选 {{count}} 个模型中缺失的广场官价，不覆盖已有价格或更改扣费。": "Yalnızca seçilen {{count}} modelin katalogda eksik olan resmî fiyatları eklenir. Mevcut fiyatlar ve ücretlendirme değişmez.",
+    "已补齐 {{updated}} 个，待核实 {{pending}} 个，跳过 {{skipped}} 个": "Eklenen: {{updated}} · Kontrol bekleyen: {{pending}} · Atlanan: {{skipped}}",
+    "模型能力同步正在进行，请稍后重试": "Model eşitlemesi sürüyor. Daha sonra tekrar deneyin.",
+    "官方参考价同步未完成，请刷新后重试": "Fiyat eşitlemesi tamamlanmadı. Yenileyip tekrar deneyin.",
     "站点别名": "Site takma adları",
     "别名仅用于识别已配置的站点，不改变渠道请求或监控地址。": "Takma adlar, kanal isteklerini ve izleme adreslerini değiştirmeden izlenen siteleri tanımlar.",
     "别名地址": "Takma ad adresi",

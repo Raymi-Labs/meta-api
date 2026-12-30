@@ -10,6 +10,8 @@ Status: implemented
 
 复用官方文档抓取、来源和人工覆盖保护，精确读取官方能力表型号列及价格表人民币四档，不改变本站计费。未公开的 token 限制和文本工具能力保持未知。
 
+[定向补价](../feature/2026-12-30-official-price-backfill.md)扩展官方四列表：2.0 与 2.5 常规型号按 480p/720p、1080p、4K 各自区分输入是否含视频，2.5 Flash 的精确版本单独取价，不据价格表推导能力。原三列表仍按对应时代的完整档位校验。
+
 ## Existing notes audit
 
 official-pricing-coverage、manufacturer-official-pricing 与本篇部分重叠，继续负责通用同步与来源保护；video-price-display 负责本站按秒价格，public-model-provenance 负责公开资料边界，均不被替换。
