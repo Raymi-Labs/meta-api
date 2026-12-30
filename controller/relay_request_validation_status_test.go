@@ -64,8 +64,9 @@ func TestRelayRequestValidationKeepsTypedClientErrors(t *testing.T) {
 
 			if tc.format == types.RelayFormatClaude {
 				require.Equal(t, "error", gjson.Get(body, "type").Str)
-				require.Equal(t, "new_api_error", gjson.Get(body, "error.type").Str)
+				require.Equal(t, "invalid_request_error", gjson.Get(body, "error.type").Str)
 				require.Contains(t, gjson.Get(body, "error.message").Str, "messages")
+				require.Equal(t, types.ErrorTypeNewAPIError, final.GetErrorType())
 				return
 			}
 			require.Equal(t, string(tc.code), gjson.Get(body, "error.code").Str)
@@ -83,5 +84,32 @@ func TestRelayRequestValidationKeepsTypedClientErrors(t *testing.T) {
 				require.Contains(t, gjson.Get(body, "error.message").Str, overGateway)
 			}
 		})
+	}
+}
+
+func TestRelayNotFoundUsesAnthropicEnvelopeOnClaudeMessages(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		path   string
+		claude bool
+	}{
+		{"/v1/messages", true},
+		{"/v1/messages/unknown", true},
+		{"/v1/unknown", false},
+	} {
+		r := gin.New()
+		r.GET(tc.path, RelayNotFound)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		require.Equal(t, http.StatusNotFound, w.Code)
+		body := w.Body.String()
+		if tc.claude {
+			require.Equal(t, "error", gjson.Get(body, "type").Str, tc.path)
+			require.Equal(t, "not_found_error", gjson.Get(body, "error.type").Str, tc.path)
+			require.Contains(t, gjson.Get(body, "error.message").Str, tc.path)
+		} else {
+			require.False(t, gjson.Get(body, "type").Exists(), tc.path)
+			require.Equal(t, "invalid_request_error", gjson.Get(body, "error.type").Str, tc.path)
+		}
 	}
 }

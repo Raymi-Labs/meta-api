@@ -3,6 +3,7 @@ package middleware
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -10,6 +11,27 @@ import (
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 )
+
+// IsClaudeMessagesRequest reports whether the request targets Anthropic's
+// Messages API surface (/v1/messages or /v1/messages/*).
+func IsClaudeMessagesRequest(c *gin.Context) bool {
+	if c == nil || c.Request == nil || c.Request.URL == nil {
+		return false
+	}
+	p := c.Request.URL.Path
+	return p == "/v1/messages" || strings.HasPrefix(p, "/v1/messages/")
+}
+
+func writeRelayMiddlewareError(c *gin.Context, statusCode int, apiErr *types.NewAPIError) {
+	if IsClaudeMessagesRequest(c) {
+		c.JSON(statusCode, gin.H{
+			"type":  "error",
+			"error": apiErr.ToClaudeError(),
+		})
+		return
+	}
+	c.JSON(statusCode, gin.H{"error": apiErr.ToOpenAIError()})
+}
 
 func abortWithOpenAiMessage(c *gin.Context, statusCode int, message string, code ...types.ErrorCode) {
 	codeStr := ""
@@ -21,7 +43,14 @@ func abortWithOpenAiMessage(c *gin.Context, statusCode int, message string, code
 	userId := c.GetInt("id")
 	id := c.GetString(common.RequestIdKey)
 	if public := original.ForClient(id); public != original {
-		c.JSON(statusCode, gin.H{"error": public.ToOpenAIError()})
+		writeRelayMiddlewareError(c, statusCode, public)
+	} else if IsClaudeMessagesRequest(c) {
+		clientErr := types.NewErrorWithStatusCode(
+			fmt.Errorf("%s", common.MessageWithRequestId(message, id)),
+			types.ErrorCode(codeStr),
+			statusCode,
+		)
+		writeRelayMiddlewareError(c, statusCode, clientErr)
 	} else {
 		c.JSON(statusCode, gin.H{"error": gin.H{"message": common.MessageWithRequestId(message, id), "type": "new_api_error", "code": codeStr}})
 	}
@@ -37,13 +66,19 @@ func abortWithRequestBodyTooLarge(c *gin.Context) {
 	}
 	message := common.FormatRequestBodyTooLargeMessage(actualBytes, limitBytes)
 	service.MarkRequestFailure(c, types.NewErrorWithStatusCode(fmt.Errorf("%s", message), types.ErrorCode("request_body_too_large"), http.StatusRequestEntityTooLarge))
-	c.JSON(http.StatusRequestEntityTooLarge, gin.H{
-		"error": gin.H{
-			"message": common.MessageWithRequestId(message, c.GetString(common.RequestIdKey)),
-			"type":    "invalid_request_error",
-			"code":    "request_body_too_large",
-		},
-	})
+	decorated := common.MessageWithRequestId(message, c.GetString(common.RequestIdKey))
+	if IsClaudeMessagesRequest(c) {
+		clientErr := types.NewErrorWithStatusCode(fmt.Errorf("%s", decorated), types.ErrorCode("request_body_too_large"), http.StatusRequestEntityTooLarge)
+		writeRelayMiddlewareError(c, http.StatusRequestEntityTooLarge, clientErr)
+	} else {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{
+			"error": gin.H{
+				"message": decorated,
+				"type":    "invalid_request_error",
+				"code":    "request_body_too_large",
+			},
+		})
+	}
 	c.Abort()
 	logger.LogError(c.Request.Context(), fmt.Sprintf("user %d | %s", c.GetInt("id"), message))
 }

@@ -2,6 +2,8 @@
 
 Status: implemented
 
+[系统前缀缓存亲和、Claude 思考签名自愈开关与 Messages 错误契约](2026-12-31-gateway-cache-affinity-signature-switch-and-claude-errors.md)在此基础上扩展 `prompt_prefix` 指纹：在显式会话标识与 Gemini `cachedContent` 之后，优先对 ≥ 2048 字节的共享系统前缀（`syspfx:`，按 `cache_control` 排除尾块）及显式前置用户缓存块（`upfx:`）生成亲和键，其余仍回落至首条用户消息。
+
 ## Problem
 
 用户反馈续聊仍会换渠道。分发按令牌的原始分组查找绑定，计费却可能在并发准入前将分组解析为备用组。两次查找用的键不同。首轮长请求结束前没有正式绑定，即使临时记录渠道号，同渠道的其他请求成功后也可能被先发请求的迟到失败误删。

@@ -334,6 +334,13 @@ func standardClaudeErrorType(value string) (string, bool) {
 	return normalized, ok
 }
 
+// ClaudeErrorTypeForStatus derives one of the 8 standard Anthropic error types
+// from an HTTP status code. Unlisted 4xx stay client errors; anything else is a
+// server error, so a real upstream 5xx is never reported as a 4xx.
+func ClaudeErrorTypeForStatus(statusCode int) string {
+	return claudeErrorTypeForStatus(statusCode)
+}
+
 // claudeErrorTypeForStatus derives a standard type from the status this error is
 // (or would be) returned with. Unlisted 4xx stay client errors; anything else
 // is a server error, so a real upstream 5xx is never reported as a 4xx.
@@ -406,11 +413,11 @@ func (e *NewAPIError) ToClaudeError() ClaudeError {
 			result.Type = upstreamClaudeErrorType(e.StatusCode, claudeError.Type)
 		}
 	default:
-		// Local errors keep their established non-empty "new_api_error" type;
-		// the HTTP status remains authoritative for non-stream responses.
+		// Normalize local gateway errors to Anthropic's 8 standard error types
+		// while preserving internal errorType/errorCode and ToOpenAIError().
 		result = ClaudeError{
 			Message: e.Error(),
-			Type:    string(e.errorType),
+			Type:    upstreamClaudeErrorType(e.StatusCode, string(e.errorCode), string(e.errorType)),
 		}
 	}
 	if trimmed := strings.TrimSpace(result.Type); trimmed == "" || strings.EqualFold(trimmed, "<nil>") {
@@ -421,6 +428,9 @@ func (e *NewAPIError) ToClaudeError() ClaudeError {
 	}
 	if result.Message == "" {
 		result.Message = string(e.errorType)
+	}
+	if result.Message == "" {
+		result.Message = result.Type
 	}
 	return result
 }

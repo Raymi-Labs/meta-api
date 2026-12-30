@@ -1213,8 +1213,19 @@ func RelayNotImplemented(c *gin.Context) {
 }
 
 func RelayNotFound(c *gin.Context) {
+	message := fmt.Sprintf("Invalid URL (%s %s)", c.Request.Method, c.Request.URL.Path)
+	if middleware.IsClaudeMessagesRequest(c) {
+		c.JSON(http.StatusNotFound, gin.H{
+			"type": "error",
+			"error": types.ClaudeError{
+				Type:    types.ClaudeErrorTypeForStatus(http.StatusNotFound),
+				Message: message,
+			},
+		})
+		return
+	}
 	err := types.OpenAIError{
-		Message: fmt.Sprintf("Invalid URL (%s %s)", c.Request.Method, c.Request.URL.Path),
+		Message: message,
 		Type:    "invalid_request_error",
 		Param:   "",
 		Code:    "",

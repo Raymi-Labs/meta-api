@@ -109,6 +109,8 @@ export const loadChannelDetails = async ({
           parsedSettings.chat_completions_to_responses_mode || 'inherit';
         data.claude_incremental_cache_enabled =
           parsedSettings.claude_incremental_cache_enabled ?? true;
+        data.claude_thinking_signature_heal_mode =
+          parsedSettings.claude_thinking_signature_heal_mode || 'inherit';
         data.system_prompt = parsedSettings.system_prompt || '';
         data.system_prompt_override =
           parsedSettings.system_prompt_override || false;
@@ -141,6 +143,7 @@ export const loadChannelDetails = async ({
         data.pass_through_body_enabled = false;
         data.chat_completions_to_responses_mode = 'inherit';
         data.claude_incremental_cache_enabled = true;
+        data.claude_thinking_signature_heal_mode = 'inherit';
         data.system_prompt = '';
         data.system_prompt_override = false;
         data.max_concurrency = 0;
@@ -161,6 +164,7 @@ export const loadChannelDetails = async ({
       data.cpa_instance_id = '';
       data.thinking_to_content = false;
       data.claude_incremental_cache_enabled = true;
+      data.claude_thinking_signature_heal_mode = 'inherit';
       data.proxy = '';
       data.nonstream_response_header_timeout_sec = 0;
       data.stream_response_header_timeout_sec = 0;
@@ -318,6 +322,8 @@ export const loadChannelDetails = async ({
         data.chat_completions_to_responses_mode || 'inherit',
       claude_incremental_cache_enabled:
         data.claude_incremental_cache_enabled ?? true,
+      claude_thinking_signature_heal_mode:
+        data.claude_thinking_signature_heal_mode || 'inherit',
       system_prompt: data.system_prompt,
       system_prompt_override: data.system_prompt_override || false,
       max_concurrency: data.max_concurrency || 0,

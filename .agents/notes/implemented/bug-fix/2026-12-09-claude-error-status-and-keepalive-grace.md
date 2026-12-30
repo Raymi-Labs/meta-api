@@ -4,6 +4,8 @@ Status: implemented
 
 部分替代[流式等待保活与下游交付诊断](2026-11-18-stream-wait-continuity.md)中“首次心跳约1秒”的取值；该篇的5秒持续间隔、诊断、协议与重放门槛保持。
 
+[系统前缀缓存亲和、Claude 思考签名自愈开关与 Messages 错误契约](../feature/2026-12-31-gateway-cache-affinity-signature-switch-and-claude-errors.md)部分替代本篇中“本地 `ErrorTypeNewAPIError` 保留 `new_api_error`”的子决定，将本地 Claude 错误统一映射至 8 种标准类型并补齐 `/v1/messages` 中间件错误信封；本篇的 3 秒流式宽限、上游 5xx 不降级规则、校验 400 与无渠道 503 保持。
+
 ## Problem
 
 Anthropic 的 400 错误体只有 `type: "invalid_request_error"`，没有 `code`。通用错误解析把它保存为 OpenAI 形态后，`ToClaudeError()` 用 `fmt.Sprintf("%v", Code)` 生成 Claude `type`，结果是 `"<nil>"`。流式请求的首次心跳在1秒后提交 HTTP 200，之后的失败只能写成 SSE `error` 事件；下游中转和客户端无法识别 `"<nil>"`，按500处理。

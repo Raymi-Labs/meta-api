@@ -8543,6 +8543,10 @@
     "工单 #{{id}}": "Ticket #{{id}}",
     "前往工单 #{{id}}": "Open ticket #{{id}}",
     "关联工单": "Linked ticket",
-    "关联客户端反馈": "Linked client feedback"
+    "关联客户端反馈": "Linked client feedback",
+    "启用 Claude 思考签名自愈": "Enable Claude Thinking Signature Auto-Heal",
+    "开启后，非透传 Anthropic 渠道遇到无效 thinking signature 拒绝时，会剥离历史 thinking 块并同渠道重试一次；关闭后将直接透传上游错误。单个渠道可在渠道额外设置中覆盖此开关。": "When enabled, non-passthrough Anthropic channels strip historical thinking blocks and retry once on the same channel when upstream rejects an invalid thinking signature. When disabled, upstream errors are returned directly. Individual channels can override this in Channel Extra Settings.",
+    "Claude 思考签名自愈": "Claude Thinking Signature Auto-Heal",
+    "覆盖全局 Claude 思考签名自愈开关。强制关闭时遇到无效签名拒绝将直接返回上游错误，不剥离历史思考块重试；透传请求体模式下始终不生效。": "Overrides the global Claude thinking signature auto-heal toggle. When forced off, invalid signature rejections return the upstream error directly without stripping thinking blocks. Always inactive when request body passthrough is enabled."
   }
 }

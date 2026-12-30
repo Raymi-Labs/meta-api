@@ -13,6 +13,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/setting/model_setting"
@@ -182,6 +183,10 @@ func TestTryHealClaudeInvalidThinkingSignatureBoundaries(t *testing.T) {
 	model_setting.GetGlobalSettings().PassThroughRequestEnabled = false
 	t.Cleanup(func() { model_setting.GetGlobalSettings().PassThroughRequestEnabled = oldPass })
 
+	oldGlobalHeal := model_setting.GetClaudeSettings().ThinkingSignatureHealEnabled
+	require.True(t, oldGlobalHeal, "claude.thinking_signature_heal_enabled must default to true")
+	t.Cleanup(func() { model_setting.GetClaudeSettings().ThinkingSignatureHealEnabled = oldGlobalHeal })
+
 	oldLog := constant.ErrorLogEnabled
 	constant.ErrorLogEnabled = true
 	t.Cleanup(func() { constant.ErrorLogEnabled = oldLog })
@@ -198,6 +203,8 @@ func TestTryHealClaudeInvalidThinkingSignatureBoundaries(t *testing.T) {
 		status, channelType                                     int
 		keepalivePing, written, canceled, twice, transportError bool
 		pass, globalPass                                        bool
+		globalHealOff                                           bool
+		channelHealMode                                         dto.CapabilityMode
 		want, wantAfterKeepalive                                bool
 	}{
 		{
@@ -358,6 +365,39 @@ func TestTryHealClaudeInvalidThinkingSignatureBoundaries(t *testing.T) {
 			want:       false,
 		},
 		{
+			name:          "rejects_when_global_heal_disabled_and_channel_inherits",
+			globalHealOff: true,
+			body:          `{"error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid ` + "`signature`" + ` in ` + "`thinking`" + ` block"}}`,
+			want:          false,
+		},
+		{
+			name:            "heals_when_global_disabled_but_channel_forces_enabled",
+			globalHealOff:   true,
+			channelHealMode: dto.CapabilityModeEnabled,
+			body:            `{"error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid ` + "`signature`" + ` in ` + "`thinking`" + ` block"}}`,
+			want:            true,
+		},
+		{
+			name:            "rejects_when_global_enabled_but_channel_forces_disabled",
+			channelHealMode: dto.CapabilityModeDisabled,
+			body:            `{"error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid ` + "`signature`" + ` in ` + "`thinking`" + ` block"}}`,
+			want:            false,
+		},
+		{
+			name:            "passthrough_beats_channel_force_enabled",
+			pass:            true,
+			channelHealMode: dto.CapabilityModeEnabled,
+			body:            `{"error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid ` + "`signature`" + ` in ` + "`thinking`" + ` block"}}`,
+			want:            false,
+		},
+		{
+			name:            "global_passthrough_beats_channel_force_enabled",
+			globalPass:      true,
+			channelHealMode: dto.CapabilityModeEnabled,
+			body:            `{"error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid ` + "`signature`" + ` in ` + "`thinking`" + ` block"}}`,
+			want:            false,
+		},
+		{
 			name:     "rejects_canceled_context",
 			canceled: true,
 			body:     `{"error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid ` + "`signature`" + ` in ` + "`thinking`" + ` block"}}`,
@@ -426,8 +466,13 @@ func TestTryHealClaudeInvalidThinkingSignatureBoundaries(t *testing.T) {
 				},
 			}
 			info.ChannelSetting.PassThroughBodyEnabled = tc.pass
+			info.ChannelSetting.ClaudeThinkingSignatureHealMode = tc.channelHealMode
 			model_setting.GetGlobalSettings().PassThroughRequestEnabled = tc.globalPass
-			t.Cleanup(func() { model_setting.GetGlobalSettings().PassThroughRequestEnabled = false })
+			model_setting.GetClaudeSettings().ThinkingSignatureHealEnabled = !tc.globalHealOff
+			t.Cleanup(func() {
+				model_setting.GetGlobalSettings().PassThroughRequestEnabled = false
+				model_setting.GetClaudeSettings().ThinkingSignatureHealEnabled = true
+			})
 
 			got, healed := tryHealClaudeInvalidThinkingSignature(c, info, adaptor, reqJSON, original)
 			require.Equal(t, tc.want, healed)

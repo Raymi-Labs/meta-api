@@ -137,6 +137,7 @@ export function getChannelEditorDisclosureState(inputs = {}, t) {
     'thinking_to_content',
     'pass_through_body_enabled',
     'claude_beta_query',
+    'claude_thinking_signature_heal_mode',
     'max_concurrency',
     'rpm_limit',
     'nonstream_response_header_timeout_sec',

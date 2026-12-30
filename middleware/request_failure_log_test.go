@@ -121,18 +121,20 @@ func TestRequestFailureMiddlewareRecordsAuthenticatedEarlyRejections(t *testing.
 func TestRequestFailureMiddlewareRelayPanic(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
+		path      string
 		userID    int
 		committed bool
 	}{
-		{"before_distribution", 42, false},
-		{"committed", 42, true},
-		{"anonymous", 0, false},
+		{"claude_before_distribution", "/v1/messages", 42, false},
+		{"claude_committed", "/v1/messages", 42, true},
+		{"claude_anonymous", "/v1/messages", 0, false},
+		{"openai_before_distribution", "/v1/chat/completions", 42, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := setupRequestFailureLogDB(t)
 			r := gin.New()
 			r.Use(RequestFailureLog(), RouteTag("relay"))
-			r.POST("/v1/messages", func(c *gin.Context) {
+			r.POST(tc.path, func(c *gin.Context) {
 				c.Set("id", tc.userID)
 				c.Set("channel_id", 930001)
 				c.Set(common.RequestIdKey, "test-early-recovery")
@@ -142,14 +144,22 @@ func TestRequestFailureMiddlewareRelayPanic(t *testing.T) {
 				panic("private panic details")
 			})
 			w := httptest.NewRecorder()
-			r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/messages", nil))
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, tc.path, nil))
 			if tc.committed {
 				require.Equal(t, 200, w.Code)
 				require.Equal(t, "committed", w.Body.String())
 			} else {
 				require.Equal(t, 500, w.Code)
 				require.Contains(t, w.Body.String(), "test-early-recovery")
-				require.Contains(t, w.Body.String(), "new_api_panic")
+				if tc.path == "/v1/messages" {
+					var payload map[string]any
+					require.NoError(t, common.Unmarshal(w.Body.Bytes(), &payload))
+					require.Equal(t, "error", payload["type"])
+					errObj, _ := payload["error"].(map[string]any)
+					require.Equal(t, "api_error", errObj["type"])
+				} else {
+					require.Contains(t, w.Body.String(), "new_api_panic")
+				}
 			}
 			require.NotContains(t, w.Body.String(), "private panic details")
 			var rows []model.Log

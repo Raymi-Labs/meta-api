@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
@@ -72,7 +73,16 @@ func TestRetirementDistributeAndRetry(t *testing.T) {
 			if tc.status == 410 {
 				require.True(t, c.IsAborted())
 				require.Equal(t, 410, w.Code, w.Body.String())
-				require.Contains(t, w.Body.String(), `"model_retired"`)
+				if tc.path == "/v1/messages" {
+					require.Contains(t, w.Body.String(), `"type":"error"`)
+					require.Contains(t, w.Body.String(), `"type":"invalid_request_error"`)
+					val, _ := c.Get("final_request_failure")
+					apiErr, _ := val.(*types.NewAPIError)
+					require.NotNil(t, apiErr)
+					require.Equal(t, types.ErrorCodeModelRetired, apiErr.GetErrorCode())
+				} else {
+					require.Contains(t, w.Body.String(), `"model_retired"`)
+				}
 				for _, marker := range []string{"secret", "private-", "fixture"} {
 					require.NotContains(t, w.Body.String(), marker)
 				}

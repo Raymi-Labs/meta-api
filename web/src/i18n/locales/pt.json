@@ -8331,6 +8331,10 @@
     "工单 #{{id}}": "Ticket #{{id}}",
     "前往工单 #{{id}}": "Abrir ticket #{{id}}",
     "关联工单": "Ticket vinculado",
-    "关联客户端反馈": "Feedback do cliente vinculado"
+    "关联客户端反馈": "Feedback do cliente vinculado",
+    "启用 Claude 思考签名自愈": "Ativar autorreparo de assinatura thinking do Claude",
+    "开启后，非透传 Anthropic 渠道遇到无效 thinking signature 拒绝时，会剥离历史 thinking 块并同渠道重试一次；关闭后将直接透传上游错误。单个渠道可在渠道额外设置中覆盖此开关。": "Quando ativado, canais Anthropic sem passthrough removem blocos thinking históricos e tentam novamente uma vez no mesmo canal quando o upstream rejeita uma assinatura inválida. Quando desativado, o erro do upstream é retornado diretamente. Canais individuais podem substituir esta opção nas Configurações extras do canal.",
+    "Claude 思考签名自愈": "Autorreparo de assinatura thinking do Claude",
+    "覆盖全局 Claude 思考签名自愈开关。强制关闭时遇到无效签名拒绝将直接返回上游错误，不剥离历史思考块重试；透传请求体模式下始终不生效。": "Substitui a chave global de autorreparo de assinatura thinking do Claude. Quando forçado a desativar, rejeições de assinatura inválida retornam diretamente o erro do upstream sem remover blocos thinking. Sempre inativo no modo passthrough."
   }
 }

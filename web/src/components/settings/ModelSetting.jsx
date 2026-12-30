@@ -37,6 +37,7 @@ const defaultModelSettingInputs = {
   'gemini.remove_function_response_id_enabled': true,
   'claude.model_headers_settings': '',
   'claude.thinking_adapter_enabled': true,
+  'claude.thinking_signature_heal_enabled': true,
   'claude.default_max_tokens': '',
   'claude.thinking_adapter_budget_tokens_percentage': 0.8,
   ClaudeToOpenAIReasoningMap: '',

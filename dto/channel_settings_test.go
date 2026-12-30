@@ -71,6 +71,40 @@ func TestChannelSettingsValidateClaudeImageTransportMode(t *testing.T) {
 	}
 }
 
+func TestChannelSettingsValidateClaudeThinkingSignatureHealMode(t *testing.T) {
+	tests := []struct {
+		name    string
+		mode    CapabilityMode
+		wantErr bool
+		want    CapabilityMode
+	}{
+		{name: "empty defaults to inherit", mode: "", want: CapabilityModeInherit},
+		{name: "inherit", mode: CapabilityModeInherit, want: CapabilityModeInherit},
+		{name: "enabled", mode: CapabilityModeEnabled, want: CapabilityModeEnabled},
+		{name: "disabled", mode: CapabilityModeDisabled, want: CapabilityModeDisabled},
+		{name: "invalid", mode: "bad", wantErr: true, want: CapabilityModeInherit},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			setting := ChannelSettings{ClaudeThinkingSignatureHealMode: tc.mode}
+			err := setting.Validate()
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error for mode %q", tc.mode)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error for mode %q: %v", tc.mode, err)
+			}
+			if got := setting.GetClaudeThinkingSignatureHealMode(); got != tc.want {
+				t.Fatalf("mode=%q got=%q want=%q", tc.mode, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestChannelSettingsValidateClientRestriction(t *testing.T) {
 	tests := []struct {
 		name     string

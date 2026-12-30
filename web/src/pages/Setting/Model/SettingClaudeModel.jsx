@@ -70,6 +70,7 @@ const ALLOWED_OPENAI_REASONING_EFFORTS = new Set(
 const defaultClaudeSettingInputs = {
   'claude.model_headers_settings': '',
   'claude.thinking_adapter_enabled': true,
+  'claude.thinking_signature_heal_enabled': true,
   'claude.default_max_tokens': '',
   'claude.thinking_adapter_budget_tokens_percentage': 0.8,
   ClaudeToOpenAIReasoningMap: JSON.stringify(
@@ -278,6 +279,23 @@ export default function SettingClaudeModel(props) {
                     setInputs({
                       ...inputs,
                       'claude.thinking_adapter_enabled': value,
+                    })
+                  }
+                />
+              </Col>
+            </Row>
+            <Row>
+              <Col span={16}>
+                <Form.Switch
+                  label={t('启用 Claude 思考签名自愈')}
+                  field={'claude.thinking_signature_heal_enabled'}
+                  extraText={t(
+                    '开启后，非透传 Anthropic 渠道遇到无效 thinking signature 拒绝时，会剥离历史 thinking 块并同渠道重试一次；关闭后将直接透传上游错误。单个渠道可在渠道额外设置中覆盖此开关。',
+                  )}
+                  onChange={(value) =>
+                    setInputs({
+                      ...inputs,
+                      'claude.thinking_signature_heal_enabled': value,
                     })
                   }
                 />

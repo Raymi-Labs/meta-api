@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -175,6 +176,23 @@ func canAdjustClaudeThinkingSignature(c *gin.Context, info *relaycommon.RelayInf
 	return !c.Writer.Written()
 }
 
+func isClaudeThinkingSignatureHealEnabled(info *relaycommon.RelayInfo) bool {
+	if info == nil || info.ChannelMeta == nil {
+		return false
+	}
+	if model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled {
+		return false
+	}
+	switch info.ChannelSetting.GetClaudeThinkingSignatureHealMode() {
+	case dto.CapabilityModeEnabled:
+		return true
+	case dto.CapabilityModeDisabled:
+		return false
+	default:
+		return model_setting.GetClaudeSettings().ThinkingSignatureHealEnabled
+	}
+}
+
 // A native Messages relay can report the same rejection as HTTP 400, an
 // invalid_request_error wrapped in HTTP 500, or the first event of a 200
 // stream. All three share the same history checks and one adjustment budget.
@@ -210,7 +228,7 @@ func tryHealClaudeInvalidThinkingSignature(
 			return resp, false
 		}
 	}
-	if model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled {
+	if !isClaudeThinkingSignatureHealEnabled(info) {
 		return resp, false
 	}
 	if c.GetBool(claudeThinkingSignatureHealDoneKey) {

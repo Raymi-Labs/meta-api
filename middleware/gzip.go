@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/types"
 	"github.com/andybalholm/brotli"
 	"github.com/gin-gonic/gin"
 )
@@ -44,6 +45,16 @@ func DecompressRequestMiddleware() gin.HandlerFunc {
 			gzipReader, err := gzip.NewReader(origBody)
 			if err != nil {
 				_ = origBody.Close()
+				if IsClaudeMessagesRequest(c) {
+					c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
+						"type": "error",
+						"error": types.ClaudeError{
+							Type:    types.ClaudeErrorTypeForStatus(http.StatusBadRequest),
+							Message: "invalid gzip request body",
+						},
+					})
+					return
+				}
 				c.AbortWithStatus(http.StatusBadRequest)
 				return
 			}

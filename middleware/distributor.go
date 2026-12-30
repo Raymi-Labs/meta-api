@@ -154,7 +154,8 @@ func Distribute() func(c *gin.Context) {
 			if budgetErr := outputbudget.ValidateRequest(c, modelRequest.Model); budgetErr != nil {
 				service.MarkRequestFailure(c, budgetErr)
 				budgetErr.SetMessage(common.MessageWithRequestId(budgetErr.Error(), c.GetString(common.RequestIdKey)))
-				c.AbortWithStatusJSON(budgetErr.StatusCode, gin.H{"error": budgetErr.ToOpenAIError()})
+				writeRelayMiddlewareError(c, budgetErr.StatusCode, budgetErr)
+				c.Abort()
 				return
 			}
 			service.PrepareSlowTTFTRequest(

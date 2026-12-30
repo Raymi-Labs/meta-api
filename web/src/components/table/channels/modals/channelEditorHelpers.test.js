@@ -42,6 +42,7 @@ describe('channel editor disclosure state', () => {
         groups: [],
         nonstream_response_header_timeout_sec: 0,
         stream_response_header_timeout_sec: 0,
+        claude_thinking_signature_heal_mode: 'inherit',
         proxy: '',
       }),
     ).toMatchObject({
@@ -108,6 +109,14 @@ describe('channel editor disclosure state', () => {
     [
       'disabled Claude incremental cache',
       { claude_incremental_cache_enabled: false },
+    ],
+    [
+      'disabled Claude thinking signature heal mode',
+      { claude_thinking_signature_heal_mode: 'disabled' },
+    ],
+    [
+      'enabled Claude thinking signature heal mode',
+      { claude_thinking_signature_heal_mode: 'enabled' },
     ],
   ])('assigns %s only to extra settings', (_label, configured) => {
     const state = getChannelEditorDisclosureState({

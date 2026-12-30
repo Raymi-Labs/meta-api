@@ -8932,6 +8932,10 @@
     "工单 #{{id}}": "Phiếu #{{id}}",
     "前往工单 #{{id}}": "Mở phiếu #{{id}}",
     "关联工单": "Phiếu hỗ trợ liên kết",
-    "关联客户端反馈": "Phản hồi ứng dụng liên kết"
+    "关联客户端反馈": "Phản hồi ứng dụng liên kết",
+    "启用 Claude 思考签名自愈": "Bật tự phục hồi chữ ký thinking của Claude",
+    "开启后，非透传 Anthropic 渠道遇到无效 thinking signature 拒绝时，会剥离历史 thinking 块并同渠道重试一次；关闭后将直接透传上游错误。单个渠道可在渠道额外设置中覆盖此开关。": "Khi bật, các kênh Anthropic không passthrough sẽ xóa các khối thinking lịch sử và thử lại một lần trên cùng kênh khi upstream từ chối chữ ký không hợp lệ. Khi tắt, lỗi upstream sẽ được trả về trực tiếp. Từng kênh có thể ghi đè trong Cài đặt bổ sung của kênh.",
+    "Claude 思考签名自愈": "Tự phục hồi chữ ký thinking của Claude",
+    "覆盖全局 Claude 思考签名自愈开关。强制关闭时遇到无效签名拒绝将直接返回上游错误，不剥离历史思考块重试；透传请求体模式下始终不生效。": "Ghi đè công tắc tự phục hồi chữ ký thinking Claude toàn cục. Khi buộc tắt, lỗi từ chối chữ ký không hợp lệ sẽ trả trực tiếp lỗi upstream mà không xóa khối thinking. Luôn không hoạt động khi bật passthrough nội dung yêu cầu."
   }
 }

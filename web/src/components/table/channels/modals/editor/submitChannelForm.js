@@ -344,6 +344,8 @@ export const submitChannelForm = async ({
       localInputs.chat_completions_to_responses_mode || 'inherit',
     claude_incremental_cache_enabled:
       localInputs.claude_incremental_cache_enabled ?? true,
+    claude_thinking_signature_heal_mode:
+      localInputs.claude_thinking_signature_heal_mode || 'inherit',
     system_prompt: localInputs.system_prompt || '',
     system_prompt_override: localInputs.system_prompt_override || false,
     max_concurrency: Math.max(0, Number(localInputs.max_concurrency) || 0),
@@ -492,6 +494,7 @@ export const submitChannelForm = async ({
   delete localInputs.nonstream_response_header_timeout_sec;
   delete localInputs.stream_response_header_timeout_sec;
   delete localInputs.pass_through_body_enabled;
+  delete localInputs.claude_thinking_signature_heal_mode;
   delete localInputs.system_prompt;
   delete localInputs.system_prompt_override;
   delete localInputs.is_enterprise_account;

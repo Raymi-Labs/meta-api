@@ -18,6 +18,7 @@ import (
 const (
 	maxAffinityPrefixHashBytes = 8192
 	minSingleTurnPrefixBytes   = 64
+	minCachedSystemPrefixBytes = 2048
 )
 
 var (
@@ -171,6 +172,61 @@ func hashCanonicalContent(h *boundedPrefixHasher, content gjson.Result) {
 	hashContentAtDepth(h, content, 0)
 }
 
+func hashContentPart(h *boundedPrefixHasher, part gjson.Result, depth int) {
+	if h.remaining <= 0 || !part.Exists() || part.Type == gjson.Null {
+		return
+	}
+	if part.Type == gjson.String {
+		h.writeField("text", canonicalizePromptText(part.String()))
+		return
+	}
+	partType := strings.ToLower(strings.TrimSpace(part.Get("type").String()))
+	switch partType {
+	case "", "text", "input_text", "output_text":
+		h.writeField("text", canonicalizePromptText(part.Get("text").String()))
+	case "image_url":
+		url := strings.TrimSpace(part.Get("image_url.url").String())
+		if url == "" {
+			url = strings.TrimSpace(part.Get("image_url").String())
+		}
+		h.writeField("img", truncatePrefixSample(url, 256))
+	case "input_image":
+		url := strings.TrimSpace(part.Get("image_url").String())
+		if url == "" {
+			url = strings.TrimSpace(part.Get("file_id").String())
+		}
+		h.writeField("img", truncatePrefixSample(url, 256))
+	case "image":
+		mediaType := strings.TrimSpace(part.Get("source.media_type").String())
+		data := strings.TrimSpace(part.Get("source.data").String())
+		if data == "" {
+			data = strings.TrimSpace(part.Get("source.url").String())
+		}
+		h.writeField("img", mediaType+"|"+truncatePrefixSample(data, 256))
+	case "document", "file", "input_file":
+		id := strings.TrimSpace(part.Get("file_id").String())
+		if id == "" {
+			id = strings.TrimSpace(part.Get("filename").String())
+		}
+		if id == "" {
+			id = strings.TrimSpace(part.Get("source.data").String())
+		}
+		if id == "" {
+			id = strings.TrimSpace(part.Get("file_data").String())
+		}
+		h.writeField("file", truncatePrefixSample(id, 256))
+	case "tool_result":
+		h.writeField("tool_result", strings.TrimSpace(part.Get("tool_use_id").String()))
+		hashContentAtDepth(h, part.Get("content"), depth+1)
+	default:
+		if text := part.Get("text").String(); strings.TrimSpace(text) != "" {
+			h.writeField(partType, canonicalizePromptText(text))
+		} else if contentField := part.Get("content"); contentField.Exists() {
+			hashContentAtDepth(h, contentField, depth+1)
+		}
+	}
+}
+
 func hashContentAtDepth(h *boundedPrefixHasher, content gjson.Result, depth int) {
 	// Avoid repeatedly scanning unbounded nested tool results on the routing path.
 	if depth >= 8 || !content.Exists() || content.Type == gjson.Null {
@@ -187,57 +243,198 @@ func hashContentAtDepth(h *boundedPrefixHasher, content gjson.Result, depth int)
 		if h.remaining <= 0 {
 			return false
 		}
-		if part.Type == gjson.String {
-			h.writeField("text", canonicalizePromptText(part.String()))
-			return true
+		hashContentPart(h, part, depth)
+		return true
+	})
+}
+
+func hasCacheControl(res gjson.Result) bool {
+	cc := res.Get("cache_control")
+	return cc.Exists() && cc.IsObject() && strings.TrimSpace(cc.Get("type").String()) != ""
+}
+
+func lastCacheControlIndex(arr gjson.Result) (lastIdx int, total int) {
+	lastIdx = -1
+	if !arr.Exists() || !arr.IsArray() {
+		return -1, 0
+	}
+	arr.ForEach(func(_, item gjson.Result) bool {
+		if hasCacheControl(item) {
+			lastIdx = total
 		}
-		partType := strings.ToLower(strings.TrimSpace(part.Get("type").String()))
-		switch partType {
-		case "", "text", "input_text", "output_text":
-			h.writeField("text", canonicalizePromptText(part.Get("text").String()))
-		case "image_url":
-			url := strings.TrimSpace(part.Get("image_url.url").String())
-			if url == "" {
-				url = strings.TrimSpace(part.Get("image_url").String())
-			}
-			h.writeField("img", truncatePrefixSample(url, 256))
-		case "input_image":
-			url := strings.TrimSpace(part.Get("image_url").String())
-			if url == "" {
-				url = strings.TrimSpace(part.Get("file_id").String())
-			}
-			h.writeField("img", truncatePrefixSample(url, 256))
-		case "image":
-			mediaType := strings.TrimSpace(part.Get("source.media_type").String())
-			data := strings.TrimSpace(part.Get("source.data").String())
-			if data == "" {
-				data = strings.TrimSpace(part.Get("source.url").String())
-			}
-			h.writeField("img", mediaType+"|"+truncatePrefixSample(data, 256))
-		case "document", "file", "input_file":
-			id := strings.TrimSpace(part.Get("file_id").String())
-			if id == "" {
-				id = strings.TrimSpace(part.Get("filename").String())
-			}
-			if id == "" {
-				id = strings.TrimSpace(part.Get("source.data").String())
-			}
-			if id == "" {
-				id = strings.TrimSpace(part.Get("file_data").String())
-			}
-			h.writeField("file", truncatePrefixSample(id, 256))
-		case "tool_result":
-			h.writeField("tool_result", strings.TrimSpace(part.Get("tool_use_id").String()))
-			hashContentAtDepth(h, part.Get("content"), depth+1)
-		default:
-			if text := part.Get("text").String(); strings.TrimSpace(text) != "" {
-				h.writeField(partType, canonicalizePromptText(text))
-			} else if contentField := part.Get("content"); contentField.Exists() {
-				hashContentAtDepth(h, contentField, depth+1)
-			}
+		total++
+		return true
+	})
+	return lastIdx, total
+}
+
+func hashContentUpToIndex(h *boundedPrefixHasher, content gjson.Result, limitIdx int) {
+	if !content.Exists() || !content.IsArray() || limitIdx < 0 {
+		return
+	}
+	idx := 0
+	content.ForEach(func(_, part gjson.Result) bool {
+		if h.remaining <= 0 || idx > limitIdx {
+			return false
+		}
+		hashContentPart(h, part, 0)
+		idx++
+		return true
+	})
+}
+
+func hashSystemContent(h *boundedPrefixHasher, content gjson.Result) {
+	if !content.Exists() || content.Type == gjson.Null {
+		return
+	}
+	if content.Type == gjson.String {
+		h.writeField("text", canonicalizePromptText(content.String()))
+		return
+	}
+	if !content.IsArray() {
+		return
+	}
+	lastCachedIdx, _ := lastCacheControlIndex(content)
+	if lastCachedIdx >= 0 {
+		hashContentUpToIndex(h, content, lastCachedIdx)
+		return
+	}
+	hashCanonicalContent(h, content)
+}
+
+func hashLeadingSystemItems(h *boundedPrefixHasher, items gjson.Result) {
+	if !items.Exists() || !items.IsArray() {
+		return
+	}
+	var leading []gjson.Result
+	lastCachedItemIdx := -1
+	items.ForEach(func(_, item gjson.Result) bool {
+		role := strings.ToLower(strings.TrimSpace(item.Get("role").String()))
+		if role != "system" && role != "developer" {
+			return false
+		}
+		idx := len(leading)
+		leading = append(leading, item)
+		if hasCacheControl(item) {
+			lastCachedItemIdx = idx
+		} else if partIdx, _ := lastCacheControlIndex(item.Get("content")); partIdx >= 0 {
+			lastCachedItemIdx = idx
 		}
 		return true
 	})
+	if len(leading) == 0 {
+		return
+	}
+	if lastCachedItemIdx >= 0 {
+		leading = leading[:lastCachedItemIdx+1]
+	}
+	for i, item := range leading {
+		if h.remaining <= 0 {
+			break
+		}
+		content := item.Get("content")
+		if content.Exists() && content.Type != gjson.Null {
+			if i == lastCachedItemIdx && !hasCacheControl(item) {
+				hashSystemContent(h, content)
+			} else {
+				hashCanonicalContent(h, content)
+			}
+			continue
+		}
+		if text := item.Get("text"); text.Exists() && text.Type == gjson.String {
+			h.writeField("text", canonicalizePromptText(text.String()))
+		}
+	}
+}
+
+// extractSystemPrefixFingerprint pins tail-variation requests that share a
+// substantial static system prefix (>= minCachedSystemPrefixBytes) to one
+// channel so upstream prompt caches are not rebuilt on every channel. Short
+// dynamic system prompts fall back to first-user-turn hashing.
+func extractSystemPrefixFingerprint(scope string, body []byte) string {
+	h := newBoundedPrefixHasher()
+
+	// 1. Anthropic / top-level `system`
+	if sys := gjson.GetBytes(body, "system"); sys.Exists() && sys.Type != gjson.Null {
+		hashSystemContent(h, sys)
+	}
+
+	// 2. OpenAI Chat leading `system` / `developer` messages
+	if !h.hasContent() {
+		if messages := gjson.GetBytes(body, "messages"); messages.Exists() && messages.IsArray() {
+			hashLeadingSystemItems(h, messages)
+		}
+	}
+
+	// 3. OpenAI Responses `instructions` + leading `system` / `developer` input items
+	if !h.hasContent() {
+		if inst := gjson.GetBytes(body, "instructions"); inst.Exists() && inst.Type == gjson.String {
+			h.writeField("text", canonicalizePromptText(inst.String()))
+		}
+		if input := gjson.GetBytes(body, "input"); input.Exists() && input.IsArray() {
+			hashLeadingSystemItems(h, input)
+		}
+	}
+
+	// 4. Gemini `systemInstruction` / `system_instruction`
+	if !h.hasContent() {
+		sysInst := gjson.GetBytes(body, "systemInstruction")
+		if !sysInst.Exists() || sysInst.Type == gjson.Null {
+			sysInst = gjson.GetBytes(body, "system_instruction")
+		}
+		if sysInst.Exists() && sysInst.Type != gjson.Null {
+			if parts := sysInst.Get("parts"); parts.Exists() && parts.IsArray() {
+				hashGeminiParts(h, parts)
+			} else if sysInst.Type == gjson.String {
+				h.writeField("text", canonicalizePromptText(sysInst.String()))
+			}
+		}
+	}
+
+	if h.written < minCachedSystemPrefixBytes {
+		return ""
+	}
+	return "syspfx:" + scope + ":" + h.hex24()
+}
+
+// extractCachedUserPrefixFingerprint handles tail-variation payloads that place
+// a large shared prefix block with an explicit cache_control breakpoint before
+// a varying tail block inside the opening user message.
+func extractCachedUserPrefixFingerprint(scope string, body []byte) string {
+	var firstUserContent gjson.Result
+	findFirstUser := func(arr gjson.Result) {
+		arr.ForEach(func(_, item gjson.Result) bool {
+			if strings.ToLower(strings.TrimSpace(item.Get("role").String())) == "user" {
+				firstUserContent = item.Get("content")
+				return false
+			}
+			return true
+		})
+	}
+	if messages := gjson.GetBytes(body, "messages"); messages.Exists() && messages.IsArray() {
+		findFirstUser(messages)
+	}
+	if !firstUserContent.Exists() {
+		if input := gjson.GetBytes(body, "input"); input.Exists() && input.IsArray() {
+			findFirstUser(input)
+		}
+	}
+	if !firstUserContent.Exists() || !firstUserContent.IsArray() {
+		return ""
+	}
+	lastCachedIdx, total := lastCacheControlIndex(firstUserContent)
+	// Only activate when an explicit breakpoint splits a static prefix from
+	// trailing uncached tail blocks; rolling single/last-block breakpoints
+	// stay on the standard first-user fingerprint for multi-turn stability.
+	if lastCachedIdx < 0 || lastCachedIdx >= total-1 {
+		return ""
+	}
+	h := newBoundedPrefixHasher()
+	hashContentUpToIndex(h, firstUserContent, lastCachedIdx)
+	if h.written < minCachedSystemPrefixBytes {
+		return ""
+	}
+	return "upfx:" + scope + ":" + h.hex24()
 }
 
 func hashGeminiParts(h *boundedPrefixHasher, parts gjson.Result) {
@@ -324,6 +521,15 @@ func promptPrefixFingerprint(scope string, body []byte) string {
 			sum := sha256.Sum256([]byte(val))
 			return "gcache:" + scope + ":" + hex.EncodeToString(sum[:])[:24]
 		}
+	}
+
+	// Prioritize substantial shared system/cached prefixes so tail-variation
+	// requests stay pinned to one channel and reuse prompt cache writes.
+	if sysFP := extractSystemPrefixFingerprint(scope, body); sysFP != "" {
+		return sysFP
+	}
+	if userCachedFP := extractCachedUserPrefixFingerprint(scope, body); userCachedFP != "" {
+		return userCachedFP
 	}
 
 	h := newBoundedPrefixHasher()

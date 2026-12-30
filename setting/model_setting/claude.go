@@ -19,6 +19,7 @@ type ClaudeSettings struct {
 	DefaultMaxTokens                      map[string]int                 `json:"default_max_tokens"`
 	ThinkingAdapterEnabled                bool                           `json:"thinking_adapter_enabled"`
 	ThinkingAdapterBudgetTokensPercentage float64                        `json:"thinking_adapter_budget_tokens_percentage"`
+	ThinkingSignatureHealEnabled          bool                           `json:"thinking_signature_heal_enabled"`
 }
 
 // 默认配置
@@ -29,6 +30,7 @@ var defaultClaudeSettings = ClaudeSettings{
 		"default": 8192,
 	},
 	ThinkingAdapterBudgetTokensPercentage: 0.8,
+	ThinkingSignatureHealEnabled:          true,
 }
 
 // 全局实例

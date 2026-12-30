@@ -132,9 +132,10 @@ type ChannelSettings struct {
 	PassThroughBodyEnabled         bool                           `json:"pass_through_body_enabled,omitempty"`
 	SystemPrompt                   string                         `json:"system_prompt,omitempty"`
 	SystemPromptOverride           bool                           `json:"system_prompt_override,omitempty"`
-	ChatCompletionsToResponsesMode ChatCompletionsToResponsesMode `json:"chat_completions_to_responses_mode,omitempty"`
-	ClaudeImageTransportMode       ClaudeImageTransportMode       `json:"claude_image_transport_mode,omitempty"`
-	ClaudeIncrementalCacheEnabled  *bool                          `json:"claude_incremental_cache_enabled,omitempty"`
+	ChatCompletionsToResponsesMode  ChatCompletionsToResponsesMode `json:"chat_completions_to_responses_mode,omitempty"`
+	ClaudeImageTransportMode        ClaudeImageTransportMode       `json:"claude_image_transport_mode,omitempty"`
+	ClaudeIncrementalCacheEnabled   *bool                          `json:"claude_incremental_cache_enabled,omitempty"`
+	ClaudeThinkingSignatureHealMode CapabilityMode                 `json:"claude_thinking_signature_heal_mode,omitempty"`
 	ClientRestrictionMode          ClientRestrictionMode          `json:"client_restriction_mode,omitempty"`
 	ClientRestrictionClients       []string                       `json:"client_restriction_clients,omitempty"`
 	QuotaPolicy                    QuotaPolicy                    `json:"quota_policy,omitempty"`
@@ -189,6 +190,9 @@ func (s ChannelSettings) Validate() error {
 		return err
 	}
 	if err := s.ValidateClaudeImageTransportMode(); err != nil {
+		return err
+	}
+	if err := s.ValidateClaudeThinkingSignatureHealMode(); err != nil {
 		return err
 	}
 	if err := s.ValidateClientRestriction(); err != nil {
@@ -276,6 +280,19 @@ func (s ChannelSettings) ValidateClaudeImageTransportMode() error {
 
 func (s ChannelSettings) GetClaudeImageTransportMode() ClaudeImageTransportMode {
 	return NormalizeClaudeImageTransportMode(s.ClaudeImageTransportMode)
+}
+
+func (s ChannelSettings) ValidateClaudeThinkingSignatureHealMode() error {
+	switch s.ClaudeThinkingSignatureHealMode {
+	case "", CapabilityModeInherit, CapabilityModeEnabled, CapabilityModeDisabled:
+		return nil
+	default:
+		return fmt.Errorf("invalid claude_thinking_signature_heal_mode: %s", s.ClaudeThinkingSignatureHealMode)
+	}
+}
+
+func (s ChannelSettings) GetClaudeThinkingSignatureHealMode() CapabilityMode {
+	return NormalizeCapabilityMode(s.ClaudeThinkingSignatureHealMode)
 }
 
 type VertexKeyType string

@@ -21,6 +21,7 @@ import React from 'react';
 import { Button, Card, Form, Tooltip } from '@douyinfe/semi-ui';
 import { IconBolt, IconInfoCircle } from '@douyinfe/semi-icons';
 import VMCapacityFields from '.././VMCapacityFields';
+import { CAPABILITY_MODE_OPTIONS } from './channelEditorHelpers.js';
 
 export default function ChannelExtraSection({
   setChannelExtraSettingsOpen,
@@ -113,6 +114,26 @@ export default function ChannelExtraSection({
               }
               extraText={t(
                 '仅对 OpenAI Chat Completions 转 Claude 的请求生效；每轮在最后一个用户内容块追加缓存断点，使历史缓存随对话增长。首次请求可能产生缓存创建费用',
+              )}
+            />
+          )}
+
+          {inputs.type === 14 && (
+            <Form.Select
+              field='claude_thinking_signature_heal_mode'
+              label={t('Claude 思考签名自愈')}
+              optionList={CAPABILITY_MODE_OPTIONS.map((option) => ({
+                label: t(option.label),
+                value: option.value,
+              }))}
+              onChange={(value) =>
+                handleChannelSettingsChange(
+                  'claude_thinking_signature_heal_mode',
+                  value || 'inherit',
+                )
+              }
+              extraText={t(
+                '覆盖全局 Claude 思考签名自愈开关。强制关闭时遇到无效签名拒绝将直接返回上游错误，不剥离历史思考块重试；透传请求体模式下始终不生效。',
               )}
             />
           )}

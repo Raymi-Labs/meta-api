@@ -40,8 +40,19 @@ func TestToClaudeErrorNeverEmitsNilOrPlaceholderType(t *testing.T) {
 		{"missing status", WithOpenAIError(OpenAIError{Message: "x", Type: "upstream_error"}, 0), "api_error"},
 		{"openai type without relay error", &NewAPIError{Err: errors.New("x"), errorType: ErrorTypeOpenAIError, StatusCode: 400}, "invalid_request_error"},
 		{"claude upstream type preserved", WithClaudeError(ClaudeError{Type: "overloaded_error", Message: "x"}, 529), "overloaded_error"},
-		{"local new api error keeps established type", NewErrorWithStatusCode(errors.New("sensitive_words_detected"), ErrorCodeSensitiveWordsDetected, http.StatusBadRequest), "new_api_error"},
+		{"local new api error 400 maps to standard type", NewErrorWithStatusCode(errors.New("sensitive_words_detected"), ErrorCodeSensitiveWordsDetected, http.StatusBadRequest), "invalid_request_error"},
+		{"local new api error 401 maps to authentication_error", NewErrorWithStatusCode(errors.New("invalid token"), ErrorCodeAccessDenied, http.StatusUnauthorized), "authentication_error"},
+		{"local new api error 403 maps to permission_error", NewErrorWithStatusCode(errors.New("forbidden"), ErrorCodeAccessDenied, http.StatusForbidden), "permission_error"},
+		{"local new api error 404 maps to not_found_error", NewErrorWithStatusCode(errors.New("model not found"), ErrorCodeModelNotFound, http.StatusNotFound), "not_found_error"},
+		{"local new api error 413 maps to request_too_large", NewErrorWithStatusCode(errors.New("too large"), ErrorCode("request_body_too_large"), http.StatusRequestEntityTooLarge), "request_too_large"},
+		{"local new api error 429 maps to rate_limit_error", NewErrorWithStatusCode(errors.New("rate limited"), ErrorCode("rate_limited"), http.StatusTooManyRequests), "rate_limit_error"},
+		{"local new api error 500 maps to api_error", NewError(errors.New("panic"), ErrorCodeRelayPanic), "api_error"},
+		{"local new api error 503 maps to api_error", NewErrorWithStatusCode(errors.New("no channel"), ErrorCodeNoAvailableChannel, http.StatusServiceUnavailable), "api_error"},
+		{"local new api error 529 maps to overloaded_error", NewErrorWithStatusCode(errors.New("busy"), ErrorCode("overloaded"), 529), "overloaded_error"},
+		{"local new api error 503 with standard overloaded_error code", NewErrorWithStatusCode(errors.New("busy"), ErrorCode("overloaded_error"), http.StatusServiceUnavailable), "overloaded_error"},
+		{"local new api error 500 never downgraded to 4xx code", NewErrorWithStatusCode(errors.New("internal"), ErrorCode("invalid_request_error"), http.StatusInternalServerError), "api_error"},
 		{"untyped local error falls back to status", &NewAPIError{Err: errors.New("x"), StatusCode: http.StatusServiceUnavailable}, "api_error"},
+		{"empty local error fills non-empty message", &NewAPIError{StatusCode: http.StatusBadRequest}, "invalid_request_error"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := tc.err.ToClaudeError()

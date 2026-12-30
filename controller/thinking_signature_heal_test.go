@@ -48,6 +48,8 @@ func TestRelayClaudeThinkingSignatureHeal(t *testing.T) {
 		alwaysFail       bool
 		passthrough      bool
 		thinkingOnly     bool
+		globalHealOff    bool
+		channelHealMode  dto.CapabilityMode
 		waitPingOnCall   int32
 		wantCalls        int
 		wantHealed       bool
@@ -205,6 +207,39 @@ func TestRelayClaudeThinkingSignatureHeal(t *testing.T) {
 			wantSuccess:      false,
 			wantFailCategory: "thinking_signature",
 		},
+		{
+			name:             "non_stream/channel_disabled_returns_400",
+			stream:           false,
+			errorType:        "invalid_request_error",
+			errorMessage:     relaySigMsg,
+			channelHealMode:  dto.CapabilityModeDisabled,
+			wantCalls:        1,
+			wantHealed:       false,
+			wantSuccess:      false,
+			wantFailCategory: "thinking_signature",
+		},
+		{
+			name:             "non_stream/global_disabled_inherit_returns_400",
+			stream:           false,
+			errorType:        "invalid_request_error",
+			errorMessage:     relaySigMsg,
+			globalHealOff:    true,
+			wantCalls:        1,
+			wantHealed:       false,
+			wantSuccess:      false,
+			wantFailCategory: "thinking_signature",
+		},
+		{
+			name:            "non_stream/global_disabled_channel_enabled_heals",
+			stream:          false,
+			errorType:       "invalid_request_error",
+			errorMessage:    relaySigMsg,
+			globalHealOff:   true,
+			channelHealMode: dto.CapabilityModeEnabled,
+			wantCalls:       2,
+			wantHealed:      true,
+			wantSuccess:     true,
+		},
 	}
 
 	for _, tc := range cases {
@@ -226,6 +261,11 @@ func TestRelayClaudeThinkingSignatureHeal(t *testing.T) {
 			oldPass := global.PassThroughRequestEnabled
 			global.PassThroughRequestEnabled = false
 			t.Cleanup(func() { global.PassThroughRequestEnabled = oldPass })
+
+			claudeSetting := model_setting.GetClaudeSettings()
+			oldGlobalHeal := claudeSetting.ThinkingSignatureHealEnabled
+			claudeSetting.ThinkingSignatureHealEnabled = !tc.globalHealOff
+			t.Cleanup(func() { claudeSetting.ThinkingSignatureHealEnabled = oldGlobalHeal })
 
 			oldRatio, oldCompletion := ratio_setting.ModelRatio2JSONString(), ratio_setting.CompletionRatio2JSONString()
 			require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"claude-opus-5-5":1}`))
@@ -322,8 +362,14 @@ func TestRelayClaudeThinkingSignatureHeal(t *testing.T) {
 				Models:  "claude-opus-5-5",
 				AutoBan: common.GetPointer(0),
 			}
-			if tc.passthrough {
-				ch.Setting = common.GetPointer(`{"pass_through_body_enabled":true}`)
+			settingObj := dto.ChannelSettings{
+				PassThroughBodyEnabled:          tc.passthrough,
+				ClaudeThinkingSignatureHealMode: tc.channelHealMode,
+			}
+			if tc.passthrough || tc.channelHealMode != "" {
+				rawSetting, marshalErr := common.Marshal(settingObj)
+				require.NoError(t, marshalErr)
+				ch.Setting = common.GetPointer(string(rawSetting))
 			}
 			for _, row := range []any{&user, &token, &ch} {
 				require.NoError(t, db.Create(row).Error)
@@ -405,6 +451,8 @@ func TestRelayClaudeThinkingSignatureHeal(t *testing.T) {
 				require.NotContains(t, w.Body.String(), "message_stop")
 			} else {
 				require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+				require.Equal(t, "error", gjson.Get(w.Body.String(), "type").Str)
+				require.Equal(t, "invalid_request_error", gjson.Get(w.Body.String(), "error.type").Str)
 			}
 
 			require.Eventually(t, func() bool {

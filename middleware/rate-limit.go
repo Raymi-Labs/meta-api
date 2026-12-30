@@ -57,10 +57,21 @@ func abortWithRateLimit(c *gin.Context, maxRequestNum int, duration int64, mark 
 	c.Header("X-RateLimit-Limit", strconv.Itoa(maxRequestNum))
 	c.Header("X-RateLimit-Window", retryAfter)
 	c.Header("X-RateLimit-Scope", mark)
+	message := fmt.Sprintf("Rate limit exceeded (%s). Retry after %ss.", mark, retryAfter)
+	if IsClaudeMessagesRequest(c) {
+		c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
+			"type": "error",
+			"error": types.ClaudeError{
+				Type:    types.ClaudeErrorTypeForStatus(http.StatusTooManyRequests),
+				Message: message,
+			},
+		})
+		return
+	}
 	c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
 		"error": gin.H{
 			"code":        "rate_limited",
-			"message":     fmt.Sprintf("Rate limit exceeded (%s). Retry after %ss.", mark, retryAfter),
+			"message":     message,
 			"scope":       mark,
 			"retry_after": duration,
 		},

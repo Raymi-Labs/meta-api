@@ -8,6 +8,8 @@ Status: implemented
 
 [回答前的中转和流内拒绝](2026-12-23-claude-initial-signature-rejection.md)扩展第 3 项的入口条件。原有出站历史核验、非空助手内容检查、同请求一次补救和亲和规则继续生效。
 
+[系统前缀缓存亲和、Claude 思考签名自愈开关与 Messages 错误契约](../feature/2026-12-31-gateway-cache-affinity-signature-switch-and-claude-errors.md)在第 3 项入口增加全局 `claude.thinking_signature_heal_enabled`（默认开启）与单渠道三态 `claude_thinking_signature_heal_mode` 覆盖，并保留透传模式下始终禁用的边界。
+
 ## Problem
 
 同一 Claude 分组里的渠道可能无法验证彼此签发的思考块。一次切换就可能导致后续多轮对话重复收到签名无效错误。排查发现三个相关问题。

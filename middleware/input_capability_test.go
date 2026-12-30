@@ -150,11 +150,14 @@ func TestDistributeInputCapabilityPreservesScopeAndBody(t *testing.T) {
 				} else {
 					require.False(t, called)
 					require.Equal(t, 400, recorder.Code, recorder.Body.String())
-					require.Contains(t, recorder.Body.String(), `"code":"`+tc.code+`"`)
 					require.NotContains(t, recorder.Body.String(), "secret.mp4")
 					if tc.path == "/v1/messages" {
+						require.Contains(t, recorder.Body.String(), `"type":"error"`)
+						require.Contains(t, recorder.Body.String(), `"type":"invalid_request_error"`)
 						require.Contains(t, recorder.Body.String(), "Claude Messages")
 						require.NotContains(t, recorder.Body.String(), "Responses")
+					} else {
+						require.Contains(t, recorder.Body.String(), `"code":"`+tc.code+`"`)
 					}
 				}
 			})

@@ -282,6 +282,7 @@ export const resetChannelEditorState = ({
     pass_through_body_enabled: false,
     chat_completions_to_responses_mode: 'inherit',
     claude_incremental_cache_enabled: true,
+    claude_thinking_signature_heal_mode: 'inherit',
     system_prompt: '',
     system_prompt_override: false,
     client_restriction_mode: '',

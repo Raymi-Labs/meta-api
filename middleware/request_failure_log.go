@@ -28,7 +28,7 @@ func RequestFailureLog() gin.HandlerFunc {
 				c.Abort()
 				if !c.Writer.Written() && c.Request.Context().Err() == nil {
 					apiErr.SetMessage(common.MessageWithRequestId(apiErr.Error(), c.GetString(common.RequestIdKey)))
-					c.JSON(apiErr.StatusCode, gin.H{"error": apiErr.ToOpenAIError()})
+					writeRelayMiddlewareError(c, apiErr.StatusCode, apiErr)
 				}
 			}
 			service.RecordFinalRequestFailure(c, time.Since(start))
