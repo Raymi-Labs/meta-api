@@ -883,9 +883,9 @@ func updateOptionMapUnlocked(key string, value string) (err error) {
 	case "TelegramBotName":
 		common.TelegramBotName = value
 	case "TurnstileSiteKey":
-		common.TurnstileSiteKey = value
+		common.TurnstileSiteKey = strings.TrimSpace(value)
 	case "TurnstileSecretKey":
-		common.TurnstileSecretKey = value
+		common.TurnstileSecretKey = strings.TrimSpace(value)
 	case "QuotaForNewUser":
 		common.QuotaForNewUser, _ = strconv.Atoi(value)
 	case "QuotaForInviter":

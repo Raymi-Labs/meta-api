@@ -464,6 +464,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "turnstile",
+            "in": "query",
+            "description": "启用 Turnstile 时必填",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -535,7 +543,16 @@
         "tags": [
           "用户登陆注册"
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "turnstile",
+            "in": "query",
+            "description": "启用 Turnstile 时必填",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -883,11 +900,28 @@
       "get": {
         "summary": "生成OAuth State",
         "deprecated": false,
-        "description": "🔓 无需鉴权",
+        "description": "🔓 匿名发起登录/注册时若启用 Turnstile 需携带 turnstile 凭据；已登录活跃会话发起账号绑定豁免 Turnstile",
         "tags": [
           "OAuth"
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "aff",
+            "in": "query",
+            "description": "可选邀请码（绑定模式忽略）",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "turnstile",
+            "in": "query",
+            "description": "匿名发起 OAuth 且启用 Turnstile 时必填",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -912,7 +946,25 @@
         "tags": [
           "OAuth"
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "description": "微信验证码",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "turnstile",
+            "in": "query",
+            "description": "启用 Turnstile 时必填",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",

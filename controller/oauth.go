@@ -1,12 +1,16 @@
 package controller
 
 import (
+	"crypto/subtle"
+	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
 	"github.com/gin-contrib/sessions"
@@ -22,13 +26,28 @@ func providerParams(name string) map[string]any {
 // GenerateOAuthCode generates a state code for OAuth CSRF protection
 func GenerateOAuthCode(c *gin.Context) {
 	session := sessions.Default(c)
-	state := common.GetRandomString(12)
-	affCode := strings.TrimSpace(c.Query("aff"))
-	if affCode != "" {
-		session.Set("aff", affCode)
-	} else {
-		session.Delete("aff")
+	bindUserID := c.GetInt(middleware.ContextKeyOAuthStateBindUserID)
+	bind := c.GetString(middleware.ContextKeyOAuthStateMode) == middleware.OAuthStateModeBind
+	state := issueOAuthState(c.Request.Context(), !bind && c.GetBool(middleware.ContextKeyTurnstileVerified))
+	if state == "" {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "message": "Turnstile 校验服务暂时不可用，请稍后重试！"})
+		return
 	}
+	if bind {
+		session.Delete("aff")
+		session.Set("oauth_state_mode", middleware.OAuthStateModeBind)
+		session.Set("oauth_state_bind_user_id", bindUserID)
+	} else {
+		affCode := strings.TrimSpace(c.Query("aff"))
+		if affCode != "" {
+			session.Set("aff", affCode)
+		} else {
+			session.Delete("aff")
+		}
+		session.Set("oauth_state_mode", middleware.OAuthStateModeAuth)
+		session.Delete("oauth_state_bind_user_id")
+	}
+
 	session.Set("oauth_state", state)
 	err := session.Save()
 	if err != nil {
@@ -58,7 +77,8 @@ func HandleOAuth(c *gin.Context) {
 
 	// 1. Validate state (CSRF protection)
 	state := c.Query("state")
-	if state == "" || session.Get("oauth_state") == nil || state != session.Get("oauth_state").(string) {
+	savedState, hasSavedState := session.Get("oauth_state").(string)
+	if state == "" || !hasSavedState || savedState == "" || subtle.ConstantTimeCompare([]byte(state), []byte(savedState)) != 1 {
 		c.JSON(http.StatusForbidden, gin.H{
 			"success": false,
 			"message": i18n.T(c, i18n.MsgOAuthStateInvalid),
@@ -66,11 +86,53 @@ func HandleOAuth(c *gin.Context) {
 		return
 	}
 
-	// 2. Check if user is already logged in (bind flow)
-	username := session.Get("username")
-	if username != nil {
+	// A login started in another tab must never turn an anonymous state
+	// into permission to bind the provider to the newly logged-in account.
+	mode, _ := session.Get("oauth_state_mode").(string)
+	if session.Get("username") != nil {
+		bindUserID, _ := session.Get("oauth_state_bind_user_id").(int)
+		currentID, _ := session.Get("id").(int)
+		status, _ := session.Get("status").(int)
+		if mode != middleware.OAuthStateModeBind || bindUserID <= 0 || currentID != bindUserID || status != common.UserStatusEnabled {
+			c.JSON(http.StatusForbidden, gin.H{
+				"success": false,
+				"message": i18n.T(c, i18n.MsgOAuthStateInvalid),
+			})
+			return
+		}
+		session.Delete("oauth_state")
+		session.Delete("oauth_state_mode")
+		session.Delete("oauth_state_bind_user_id")
+		_ = session.Save()
 		handleOAuthBind(c, provider)
 		return
+	}
+
+	// 2b. Anonymous OAuth login/registration must never reuse a bind-only state
+	// and must atomically consume a single-use Turnstile proof when Turnstile is enabled.
+	if mode == middleware.OAuthStateModeBind {
+		c.JSON(http.StatusForbidden, gin.H{
+			"success": false,
+			"message": i18n.T(c, i18n.MsgOAuthStateInvalid),
+		})
+		return
+	}
+
+	common.OptionMapRWMutex.RLock()
+	turnstileEnabled := common.TurnstileCheckEnabled
+	common.OptionMapRWMutex.RUnlock()
+	if turnstileEnabled {
+		if !consumeOAuthTurnstileState(c.Request.Context(), state) {
+			session.Delete("oauth_state")
+			session.Delete("oauth_state_mode")
+			session.Delete("oauth_state_bind_user_id")
+			_ = session.Save()
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": "Turnstile 校验失败，请刷新重试！",
+			})
+			return
+		}
 	}
 
 	// 3. Check if provider is enabled
@@ -132,6 +194,8 @@ func HandleOAuth(c *gin.Context) {
 	// 9. Setup login
 	session.Delete("aff")
 	session.Delete("oauth_state")
+	session.Delete("oauth_state_mode")
+	session.Delete("oauth_state_bind_user_id")
 	setupLogin(user, c)
 }
 
@@ -248,6 +312,14 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 		if taken {
 			return nil, oauth.NewOAuthError(i18n.MsgOAuthEmailConflict, nil)
 		}
+	}
+
+	if err := enforceUserRegisterRisk(c, &model.User{Email: email}); err != nil {
+		if errors.Is(err, errRegisterRiskBlocked) {
+			return nil, err
+		}
+		common.SysLog(fmt.Sprintf("OAuth enforceUserRegisterRisk error: %v", err))
+		return nil, oauth.NewOAuthError(i18n.MsgDatabaseError, nil)
 	}
 
 	// Set up new user

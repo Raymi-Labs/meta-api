@@ -17,7 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, { useEffect, useState } from 'react';
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { StatusContext } from '../../context/Status';
 import { API } from '../../helpers/apiCore';
 import { getLogo, getSystemName } from '../../helpers/storage';
 import { showError, showInfo, showSuccess } from '../../helpers/toast';
@@ -36,26 +37,44 @@ const PasswordResetForm = () => {
   });
   const { email } = inputs;
 
+  const [statusState] = useContext(StatusContext);
   const [loading, setLoading] = useState(false);
   const [turnstileEnabled, setTurnstileEnabled] = useState(false);
   const [turnstileSiteKey, setTurnstileSiteKey] = useState('');
   const [turnstileToken, setTurnstileToken] = useState('');
   const [disableButton, setDisableButton] = useState(false);
   const [countdown, setCountdown] = useState(30);
+  const turnstileWidgetRef = useRef(null);
 
   const logo = getLogo();
   const systemName = getSystemName();
 
-  useEffect(() => {
-    let status = localStorage.getItem('status');
-    if (status) {
-      status = JSON.parse(status);
-      if (status.turnstile_check) {
-        setTurnstileEnabled(true);
-        setTurnstileSiteKey(status.turnstile_site_key);
-      }
+  const status = useMemo(() => {
+    if (statusState?.status) return statusState.status;
+    const savedStatus = localStorage.getItem('status');
+    if (!savedStatus) return {};
+    try {
+      return JSON.parse(savedStatus) || {};
+    } catch (err) {
+      return {};
     }
-  }, []);
+  }, [statusState?.status]);
+
+  useEffect(() => {
+    if (status?.turnstile_check) {
+      setTurnstileEnabled(true);
+      setTurnstileSiteKey(status.turnstile_site_key || '');
+    } else {
+      setTurnstileEnabled(false);
+      setTurnstileSiteKey('');
+      setTurnstileToken('');
+    }
+  }, [status]);
+
+  const resetTurnstileToken = () => {
+    setTurnstileToken('');
+    turnstileWidgetRef.current?.reset?.();
+  };
 
   useEffect(() => {
     let countdownInterval = null;
@@ -75,7 +94,9 @@ const PasswordResetForm = () => {
   }
 
   async function handleSubmit(e) {
-    if (!email) {
+    if (loading || disableButton) return;
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
       showError(t('请输入邮箱地址'));
       return;
     }
@@ -83,21 +104,31 @@ const PasswordResetForm = () => {
       showInfo(t('请稍后几秒重试，Turnstile 正在检查用户环境！'));
       return;
     }
-    setDisableButton(true);
     setLoading(true);
-    const res = await API.get(
-      `/api/reset_password?email=${email}&turnstile=${turnstileToken}`,
-    );
-    const { success, message } = res.data;
-    if (success) {
-      showSuccess(
-        t('重置邮件发送成功，请检查邮箱（未收到请翻垃圾箱或广告邮件）'),
-      );
-      setInputs({ ...inputs, email: '' });
-    } else {
-      showError(message);
+    try {
+      const params = { email: trimmedEmail };
+      if (turnstileEnabled) {
+        params.turnstile = turnstileToken;
+      }
+      const res = await API.get('/api/reset_password', { params });
+      const { success, message } = res.data;
+      if (success) {
+        showSuccess(
+          t('重置邮件发送成功，请检查邮箱（未收到请翻垃圾箱或广告邮件）'),
+        );
+        setInputs({ ...inputs, email: '' });
+        setDisableButton(true);
+      } else {
+        showError(message);
+      }
+    } catch (error) {
+      showError(error?.response?.data?.message || t('操作失败，请重试'));
+    } finally {
+      if (turnstileEnabled) {
+        resetTurnstileToken();
+      }
+      setLoading(false);
     }
-    setLoading(false);
   }
 
   return (
@@ -143,9 +174,16 @@ const PasswordResetForm = () => {
                     <div className='flex justify-center pt-2'>
                       <Turnstile
                         sitekey={turnstileSiteKey}
-                        onVerify={(token) => {
+                        onLoad={(_, boundTurnstile) => {
+                          turnstileWidgetRef.current = boundTurnstile;
+                        }}
+                        onVerify={(token, boundTurnstile) => {
+                          turnstileWidgetRef.current = boundTurnstile;
                           setTurnstileToken(token);
                         }}
+                        onExpire={() => setTurnstileToken('')}
+                        onError={() => setTurnstileToken('')}
+                        onTimeout={() => setTurnstileToken('')}
                       />
                     </div>
                   )}

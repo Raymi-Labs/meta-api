@@ -158,7 +158,11 @@ const RegisterForm = () => {
     setShowEmailVerification(!!status?.email_verification);
     if (status?.turnstile_check) {
       setTurnstileEnabled(true);
-      setTurnstileSiteKey(status.turnstile_site_key);
+      setTurnstileSiteKey(status.turnstile_site_key || '');
+    } else {
+      setTurnstileEnabled(false);
+      setTurnstileSiteKey('');
+      setTurnstileToken('');
     }
   }, [status]);
 
@@ -188,6 +192,14 @@ const RegisterForm = () => {
     turnstileWidgetRef.current?.reset?.();
   };
 
+  const requireTurnstileForOAuth = () => {
+    if (turnstileEnabled && turnstileToken === '') {
+      showInfo(t('请稍后几秒重试，Turnstile 正在检查用户环境！'));
+      return false;
+    }
+    return true;
+  };
+
   const onWeChatLoginClicked = () => {
     if (!requireConsent()) return;
     setWechatLoading(true);
@@ -197,10 +209,7 @@ const RegisterForm = () => {
 
   const onSubmitWeChatVerificationCode = async () => {
     if (!requireConsent()) return;
-    if (turnstileEnabled && turnstileToken === '') {
-      showInfo(t('请稍后几秒重试，Turnstile 正在检查用户环境！'));
-      return;
-    }
+    if (!requireTurnstileForOAuth()) return;
     setWechatCodeSubmitLoading(true);
     try {
       const params = new URLSearchParams({
@@ -209,6 +218,9 @@ const RegisterForm = () => {
       const savedAffCode = localStorage.getItem('aff');
       if (savedAffCode) {
         params.set('aff', savedAffCode);
+      }
+      if (turnstileEnabled) {
+        params.set('turnstile', turnstileToken);
       }
       const res = await API.get(`/api/oauth/wechat?${params.toString()}`);
       const { success, message, data } = res.data;
@@ -227,6 +239,9 @@ const RegisterForm = () => {
     } catch (error) {
       showError(t('登录失败，请重试'));
     } finally {
+      if (turnstileEnabled) {
+        resetTurnstileToken();
+      }
       setWechatCodeSubmitLoading(false);
     }
   };
@@ -315,8 +330,9 @@ const RegisterForm = () => {
     }
   };
 
-  const handleGitHubClick = () => {
+  const handleGitHubClick = async () => {
     if (!requireConsent()) return;
+    if (!requireTurnstileForOAuth()) return;
     if (githubButtonDisabled) {
       return;
     }
@@ -331,57 +347,114 @@ const RegisterForm = () => {
       setGithubButtonState('timeout');
       setGithubButtonDisabled(true);
     }, 20000);
+    let started = false;
     try {
-      onGitHubOAuthClicked(status.github_client_id, oauthLoginOptions);
+      started = await onGitHubOAuthClicked(status.github_client_id, {
+        ...oauthLoginOptions,
+        turnstileToken: turnstileEnabled ? turnstileToken : '',
+      });
     } finally {
-      setTimeout(() => setGithubLoading(false), 3000);
+      if (!started) {
+        if (githubTimeoutRef.current) {
+          clearTimeout(githubTimeoutRef.current);
+        }
+        setGithubLoading(false);
+        setGithubButtonDisabled(false);
+        setGithubButtonState('idle');
+        if (turnstileEnabled) {
+          resetTurnstileToken();
+        }
+      } else {
+        setTimeout(() => setGithubLoading(false), 3000);
+      }
     }
   };
 
-  const handleDiscordClick = () => {
+  const handleDiscordClick = async () => {
     if (!requireConsent()) return;
+    if (!requireTurnstileForOAuth()) return;
     setDiscordLoading(true);
     try {
-      onDiscordOAuthClicked(status.discord_client_id, oauthLoginOptions);
+      await onDiscordOAuthClicked(status.discord_client_id, {
+        ...oauthLoginOptions,
+        turnstileToken: turnstileEnabled ? turnstileToken : '',
+      });
     } finally {
-      setTimeout(() => setDiscordLoading(false), 3000);
+      if (turnstileEnabled) {
+        resetTurnstileToken();
+      }
+      setDiscordLoading(false);
     }
   };
 
-  const handleOIDCClick = () => {
+  const handleOIDCClick = async () => {
     if (!requireConsent()) return;
+    if (!requireTurnstileForOAuth()) return;
     setOidcLoading(true);
+    let started = false;
     try {
-      onOIDCClicked(
+      started = await onOIDCClicked(
         status.oidc_authorization_endpoint,
         status.oidc_client_id,
         false,
-        oauthLoginOptions,
+        {
+          ...oauthLoginOptions,
+          turnstileToken: turnstileEnabled ? turnstileToken : '',
+        },
       );
     } finally {
-      setTimeout(() => setOidcLoading(false), 3000);
+      if (!started) {
+        setOidcLoading(false);
+        if (turnstileEnabled) {
+          resetTurnstileToken();
+        }
+      } else {
+        setTimeout(() => setOidcLoading(false), 3000);
+      }
     }
   };
 
-  const handleLinuxDOClick = () => {
+  const handleLinuxDOClick = async () => {
     if (!requireConsent()) return;
+    if (!requireTurnstileForOAuth()) return;
     setLinuxdoLoading(true);
     try {
-      onLinuxDOOAuthClicked(status.linuxdo_client_id, oauthLoginOptions);
+      await onLinuxDOOAuthClicked(status.linuxdo_client_id, {
+        ...oauthLoginOptions,
+        turnstileToken: turnstileEnabled ? turnstileToken : '',
+      });
     } finally {
-      setTimeout(() => setLinuxdoLoading(false), 3000);
+      if (turnstileEnabled) {
+        resetTurnstileToken();
+      }
+      setLinuxdoLoading(false);
     }
   };
 
-  const handleCustomOAuthClick = (provider) => {
+  const handleCustomOAuthClick = async (provider) => {
     if (!requireConsent()) return;
+    if (!requireTurnstileForOAuth()) return;
     setCustomOAuthLoading((prev) => ({ ...prev, [provider.slug]: true }));
+    let started = false;
     try {
-      onCustomOAuthClicked(provider, oauthLoginOptions);
+      started = await onCustomOAuthClicked(provider, {
+        ...oauthLoginOptions,
+        turnstileToken: turnstileEnabled ? turnstileToken : '',
+      });
     } finally {
-      setTimeout(() => {
+      if (!started) {
         setCustomOAuthLoading((prev) => ({ ...prev, [provider.slug]: false }));
-      }, 3000);
+        if (turnstileEnabled) {
+          resetTurnstileToken();
+        }
+      } else {
+        setTimeout(() => {
+          setCustomOAuthLoading((prev) => ({
+            ...prev,
+            [provider.slug]: false,
+          }));
+        }, 3000);
+      }
     }
   };
 

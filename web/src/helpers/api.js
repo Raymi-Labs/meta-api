@@ -27,6 +27,8 @@ import {
   loginOrigin,
   META_LOGIN_ORIGIN,
 } from './canonicalLogin';
+import { buildOAuthStatePath } from './oauthTurnstile';
+export { buildOAuthStatePath };
 
 // playground
 
@@ -104,18 +106,21 @@ export const processGroupsData = (data, userGroup) => {
 
 // 原来components中的utils.js
 
-export async function getOAuthState() {
-  let path = '/api/oauth/state';
-  let affCode = localStorage.getItem('aff');
-  if (affCode && affCode.length > 0) {
-    path += `?aff=${encodeURIComponent(affCode)}`;
-  }
-  const res = await API.get(path);
-  const { success, message, data } = res.data;
-  if (success) {
-    return data;
-  } else {
+export async function getOAuthState(turnstileToken = '') {
+  const path = buildOAuthStatePath(
+    localStorage.getItem('aff') || '',
+    turnstileToken,
+  );
+  try {
+    const res = await API.get(path);
+    const { success, message, data } = res.data;
+    if (success) {
+      return data;
+    }
     showError(message);
+    return '';
+  } catch (error) {
+    showError(error?.response?.data?.message || error?.message || '请求失败');
     return '';
   }
 }
@@ -126,7 +131,11 @@ async function prepareOAuthState(options = {}) {
     window.location.assign(primary);
     return '';
   }
-  const { shouldLogout = false, postLoginPath = '' } = options;
+  const {
+    shouldLogout = false,
+    postLoginPath = '',
+    turnstileToken = '',
+  } = options;
   if (shouldLogout) {
     try {
       await API.get('/api/user/logout', { skipErrorHandler: true });
@@ -134,7 +143,7 @@ async function prepareOAuthState(options = {}) {
     clearStoredUser();
     updateAPI();
   }
-  const state = await getOAuthState();
+  const state = await getOAuthState(turnstileToken);
   if (state && postLoginPath) {
     rememberOAuthLoginRedirect(state, postLoginPath);
   }
@@ -143,13 +152,14 @@ async function prepareOAuthState(options = {}) {
 
 export async function onDiscordOAuthClicked(client_id, options = {}) {
   const state = await prepareOAuthState(options);
-  if (!state) return;
+  if (!state) return false;
   const redirect_uri = `${window.location.origin}/oauth/discord`;
   const response_type = 'code';
   const scope = 'identify+openid';
   window.open(
     `https://discord.com/oauth2/authorize?client_id=${client_id}&redirect_uri=${redirect_uri}&response_type=${response_type}&scope=${scope}&state=${state}`,
   );
+  return true;
 }
 
 export async function onOIDCClicked(
@@ -159,7 +169,7 @@ export async function onOIDCClicked(
   options = {},
 ) {
   const state = await prepareOAuthState(options);
-  if (!state) return;
+  if (!state) return false;
   const url = new URL(auth_url);
   url.searchParams.set('client_id', client_id);
   url.searchParams.set('redirect_uri', `${window.location.origin}/oauth/oidc`);
@@ -171,11 +181,12 @@ export async function onOIDCClicked(
   } else {
     window.location.href = url.toString();
   }
+  return true;
 }
 
 export async function onGitHubOAuthClicked(github_client_id, options = {}) {
   const state = await prepareOAuthState(options);
-  if (!state) return;
+  if (!state) return false;
   const url = new URL('https://github.com/login/oauth/authorize');
   url.searchParams.set('client_id', github_client_id);
   url.searchParams.set('state', state);
@@ -184,6 +195,7 @@ export async function onGitHubOAuthClicked(github_client_id, options = {}) {
     url.searchParams.set('redirect_uri', `${META_LOGIN_ORIGIN}/oauth/github`);
   }
   window.location.assign(url.toString());
+  return true;
 }
 
 export async function onLinuxDOOAuthClicked(
@@ -191,10 +203,11 @@ export async function onLinuxDOOAuthClicked(
   options = { shouldLogout: false },
 ) {
   const state = await prepareOAuthState(options);
-  if (!state) return;
+  if (!state) return false;
   window.open(
     `https://connect.linux.do/oauth2/authorize?response_type=code&client_id=${linuxdo_client_id}&state=${state}`,
   );
+  return true;
 }
 
 /**
@@ -209,7 +222,7 @@ export async function onLinuxDOOAuthClicked(
  */
 export async function onCustomOAuthClicked(provider, options = {}) {
   const state = await prepareOAuthState(options);
-  if (!state) return;
+  if (!state) return false;
 
   try {
     const redirect_uri = `${loginOrigin(window.location.origin)}/oauth/${provider.slug}`;
@@ -230,7 +243,7 @@ export async function onCustomOAuthClicked(provider, options = {}) {
       showError(
         'OAuth 配置错误：授权端点必须是完整的 URL（以 http:// 或 https:// 开头）',
       );
-      return;
+      return false;
     }
 
     authUrl.searchParams.set('client_id', provider.client_id);
@@ -243,9 +256,11 @@ export async function onCustomOAuthClicked(provider, options = {}) {
     authUrl.searchParams.set('state', state);
 
     window.location.assign(authUrl.toString());
+    return true;
   } catch (error) {
     console.error('Failed to initiate custom OAuth:', error);
     showError('OAuth 登录失败：' + (error.message || '未知错误'));
+    return false;
   }
 }
 

@@ -556,17 +556,20 @@ const SystemSetting = () => {
 
   const submitTurnstile = async () => {
     const options = [];
+    const nextSiteKey = String(inputs.TurnstileSiteKey || '').trim();
+    const nextSecretKey = String(inputs.TurnstileSecretKey || '').trim();
 
-    if (originInputs['TurnstileSiteKey'] !== inputs.TurnstileSiteKey) {
-      options.push({ key: 'TurnstileSiteKey', value: inputs.TurnstileSiteKey });
+    if (String(originInputs['TurnstileSiteKey'] || '').trim() !== nextSiteKey) {
+      options.push({ key: 'TurnstileSiteKey', value: nextSiteKey });
     }
     if (
-      originInputs['TurnstileSecretKey'] !== inputs.TurnstileSecretKey &&
-      inputs.TurnstileSecretKey !== ''
+      String(originInputs['TurnstileSecretKey'] || '').trim() !==
+        nextSecretKey &&
+      nextSecretKey !== ''
     ) {
       options.push({
         key: 'TurnstileSecretKey',
-        value: inputs.TurnstileSecretKey,
+        value: nextSecretKey,
       });
     }
 

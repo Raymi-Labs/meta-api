@@ -42,6 +42,7 @@ import {
   onLinuxDOOAuthClicked,
   onCustomOAuthClicked,
 } from '../../helpers/api';
+import { hasTurnstileOAuthProviders } from '../../helpers/oauthTurnstile';
 import {
   buildAuthPathWithNext,
   getSafeLoginRedirectPath,
@@ -108,6 +109,7 @@ const LoginForm = () => {
   const [githubButtonState, setGithubButtonState] = useState('idle');
   const [githubButtonDisabled, setGithubButtonDisabled] = useState(false);
   const githubTimeoutRef = useRef(null);
+  const turnstileWidgetRef = useRef(null);
   const githubButtonText = t(githubButtonTextKeyByState[githubButtonState]);
   const [customOAuthLoading, setCustomOAuthLoading] = useState({});
 
@@ -147,20 +149,19 @@ const LoginForm = () => {
   );
   const hasCustomOAuthProviders =
     (status.custom_oauth_providers || []).length > 0;
+  const hasTurnstileOAuthOptions = hasTurnstileOAuthProviders(status);
   const hasOAuthLoginOptions = Boolean(
-    status.github_oauth ||
-      status.discord_oauth ||
-      status.oidc_enabled ||
-      status.wechat_login ||
-      status.linuxdo_oauth ||
-      status.telegram_oauth ||
-      hasCustomOAuthProviders,
+    hasTurnstileOAuthOptions || status.telegram_oauth,
   );
 
   useEffect(() => {
     if (status?.turnstile_check) {
       setTurnstileEnabled(true);
-      setTurnstileSiteKey(status.turnstile_site_key);
+      setTurnstileSiteKey(status.turnstile_site_key || '');
+    } else {
+      setTurnstileEnabled(false);
+      setTurnstileSiteKey('');
+      setTurnstileToken('');
     }
   }, [status]);
 
@@ -182,6 +183,19 @@ const LoginForm = () => {
     }
   }, []);
 
+  const resetTurnstileToken = () => {
+    setTurnstileToken('');
+    turnstileWidgetRef.current?.reset?.();
+  };
+
+  const requireTurnstileForOAuth = () => {
+    if (turnstileEnabled && turnstileToken === '') {
+      showInfo(t('请稍后几秒重试，Turnstile 正在检查用户环境！'));
+      return false;
+    }
+    return true;
+  };
+
   const onWeChatLoginClicked = () => {
     if (!requireConsent()) return;
     setWechatLoading(true);
@@ -191,15 +205,16 @@ const LoginForm = () => {
 
   const onSubmitWeChatVerificationCode = async () => {
     if (!requireConsent()) return;
-    if (turnstileEnabled && turnstileToken === '') {
-      showInfo(t('请稍后几秒重试，Turnstile 正在检查用户环境！'));
-      return;
-    }
+    if (!requireTurnstileForOAuth()) return;
     setWechatCodeSubmitLoading(true);
     try {
-      const res = await API.get(
-        `/api/oauth/wechat?code=${inputs.wechat_verification_code}`,
-      );
+      const params = new URLSearchParams({
+        code: inputs.wechat_verification_code,
+      });
+      if (turnstileEnabled) {
+        params.set('turnstile', turnstileToken);
+      }
+      const res = await API.get(`/api/oauth/wechat?${params.toString()}`);
       const { success, message, data } = res.data;
       if (success) {
         userDispatch({ type: 'login', payload: data });
@@ -215,6 +230,9 @@ const LoginForm = () => {
     } catch (error) {
       showError(t('登录失败，请重试'));
     } finally {
+      if (turnstileEnabled) {
+        resetTurnstileToken();
+      }
       setWechatCodeSubmitLoading(false);
     }
   };
@@ -226,21 +244,14 @@ const LoginForm = () => {
   async function handleSubmit(e) {
     if (loginLoading) return;
     if (!requireConsent()) return;
-    if (turnstileEnabled && turnstileToken === '') {
-      showInfo(t('请稍后几秒重试，Turnstile 正在检查用户环境！'));
-      return;
-    }
     setSubmitted(true);
     setLoginLoading(true);
     try {
       if (username && password) {
-        const res = await API.post(
-          `/api/user/login?turnstile=${turnstileToken}`,
-          {
-            username,
-            password,
-          },
-        );
+        const res = await API.post('/api/user/login', {
+          username,
+          password,
+        });
         const { success, message, data } = res.data;
         if (success) {
           // 检查是否需要2FA验证
@@ -313,8 +324,9 @@ const LoginForm = () => {
   };
 
   // 包装的GitHub登录点击处理
-  const handleGitHubClick = () => {
+  const handleGitHubClick = async () => {
     if (!requireConsent()) return;
+    if (!requireTurnstileForOAuth()) return;
     if (githubButtonDisabled) {
       return;
     }
@@ -329,66 +341,119 @@ const LoginForm = () => {
       setGithubButtonState('timeout');
       setGithubButtonDisabled(true);
     }, 20000);
+    let started = false;
     try {
-      onGitHubOAuthClicked(status.github_client_id, oauthLoginOptions);
+      started = await onGitHubOAuthClicked(status.github_client_id, {
+        ...oauthLoginOptions,
+        turnstileToken: turnstileEnabled ? turnstileToken : '',
+      });
     } finally {
-      // 由于重定向，这里不会执行到，但为了完整性添加
-      setTimeout(() => setGithubLoading(false), 3000);
+      if (!started) {
+        if (githubTimeoutRef.current) {
+          clearTimeout(githubTimeoutRef.current);
+        }
+        setGithubLoading(false);
+        setGithubButtonDisabled(false);
+        setGithubButtonState('idle');
+        if (turnstileEnabled) {
+          resetTurnstileToken();
+        }
+      } else {
+        // 由于重定向，这里通常不会执行到，但为了完整性添加
+        setTimeout(() => setGithubLoading(false), 3000);
+      }
     }
   };
 
   // 包装的Discord登录点击处理
-  const handleDiscordClick = () => {
+  const handleDiscordClick = async () => {
     if (!requireConsent()) return;
+    if (!requireTurnstileForOAuth()) return;
     setDiscordLoading(true);
     try {
-      onDiscordOAuthClicked(status.discord_client_id, oauthLoginOptions);
+      await onDiscordOAuthClicked(status.discord_client_id, {
+        ...oauthLoginOptions,
+        turnstileToken: turnstileEnabled ? turnstileToken : '',
+      });
     } finally {
-      // 由于重定向，这里不会执行到，但为了完整性添加
-      setTimeout(() => setDiscordLoading(false), 3000);
+      if (turnstileEnabled) {
+        resetTurnstileToken();
+      }
+      setDiscordLoading(false);
     }
   };
 
   // 包装的OIDC登录点击处理
-  const handleOIDCClick = () => {
+  const handleOIDCClick = async () => {
     if (!requireConsent()) return;
+    if (!requireTurnstileForOAuth()) return;
     setOidcLoading(true);
+    let started = false;
     try {
-      onOIDCClicked(
+      started = await onOIDCClicked(
         status.oidc_authorization_endpoint,
         status.oidc_client_id,
         false,
-        oauthLoginOptions,
+        {
+          ...oauthLoginOptions,
+          turnstileToken: turnstileEnabled ? turnstileToken : '',
+        },
       );
     } finally {
-      // 由于重定向，这里不会执行到，但为了完整性添加
-      setTimeout(() => setOidcLoading(false), 3000);
+      if (!started) {
+        setOidcLoading(false);
+        if (turnstileEnabled) {
+          resetTurnstileToken();
+        }
+      } else {
+        setTimeout(() => setOidcLoading(false), 3000);
+      }
     }
   };
 
   // 包装的LinuxDO登录点击处理
-  const handleLinuxDOClick = () => {
+  const handleLinuxDOClick = async () => {
     if (!requireConsent()) return;
+    if (!requireTurnstileForOAuth()) return;
     setLinuxdoLoading(true);
     try {
-      onLinuxDOOAuthClicked(status.linuxdo_client_id, oauthLoginOptions);
+      await onLinuxDOOAuthClicked(status.linuxdo_client_id, {
+        ...oauthLoginOptions,
+        turnstileToken: turnstileEnabled ? turnstileToken : '',
+      });
     } finally {
-      // 由于重定向，这里不会执行到，但为了完整性添加
-      setTimeout(() => setLinuxdoLoading(false), 3000);
+      if (turnstileEnabled) {
+        resetTurnstileToken();
+      }
+      setLinuxdoLoading(false);
     }
   };
 
   // 包装的自定义OAuth登录点击处理
-  const handleCustomOAuthClick = (provider) => {
+  const handleCustomOAuthClick = async (provider) => {
     if (!requireConsent()) return;
+    if (!requireTurnstileForOAuth()) return;
     setCustomOAuthLoading((prev) => ({ ...prev, [provider.slug]: true }));
+    let started = false;
     try {
-      onCustomOAuthClicked(provider, oauthLoginOptions);
+      started = await onCustomOAuthClicked(provider, {
+        ...oauthLoginOptions,
+        turnstileToken: turnstileEnabled ? turnstileToken : '',
+      });
     } finally {
-      // 由于重定向，这里不会执行到，但为了完整性添加
-      setTimeout(() => {
+      if (!started) {
         setCustomOAuthLoading((prev) => ({ ...prev, [provider.slug]: false }));
-      }, 3000);
+        if (turnstileEnabled) {
+          resetTurnstileToken();
+        }
+      } else {
+        setTimeout(() => {
+          setCustomOAuthLoading((prev) => ({
+            ...prev,
+            [provider.slug]: false,
+          }));
+        }, 3000);
+      }
     }
   };
 
@@ -627,6 +692,23 @@ const LoginForm = () => {
               </Button>
             )}
           </div>
+          {turnstileEnabled && hasTurnstileOAuthOptions && (
+            <div className='auth-captcha mt-3'>
+              <Turnstile
+                sitekey={turnstileSiteKey}
+                onLoad={(_, boundTurnstile) => {
+                  turnstileWidgetRef.current = boundTurnstile;
+                }}
+                onVerify={(token, boundTurnstile) => {
+                  turnstileWidgetRef.current = boundTurnstile;
+                  setTurnstileToken(token);
+                }}
+                onExpire={() => setTurnstileToken('')}
+                onError={() => setTurnstileToken('')}
+                onTimeout={() => setTurnstileToken('')}
+              />
+            </div>
+          )}
           <Divider margin='22px' align='center'>
             {t('或')}
           </Divider>
@@ -651,17 +733,6 @@ const LoginForm = () => {
           onChange={(value) => handleChange('password', value)}
         />
         <AuthConsent status={status} value={consent} onChange={setConsent} />
-        {turnstileEnabled && (
-          <div className='auth-captcha'>
-            <Turnstile
-              sitekey={turnstileSiteKey}
-              onVerify={setTurnstileToken}
-              onExpire={() => setTurnstileToken('')}
-              onError={() => setTurnstileToken('')}
-              onTimeout={() => setTurnstileToken('')}
-            />
-          </div>
-        )}
         <Button
           theme='solid'
           type='primary'

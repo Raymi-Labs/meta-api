@@ -70,7 +70,7 @@ func buildCompletionRatioMetaValue(optionValues map[string]string) string {
 
 func isVisiblePublicKeyOption(key string) bool {
 	switch key {
-	case "WaffoPancakeWebhookPublicKey", "WaffoPancakeWebhookTestKey":
+	case "WaffoPancakeWebhookPublicKey", "WaffoPancakeWebhookTestKey", "TurnstileSiteKey":
 		return true
 	default:
 		return false
@@ -299,11 +299,28 @@ func UpdateOption(c *gin.Context) {
 			})
 			return
 		}
-	case "TurnstileCheckEnabled":
-		if option.Value == "true" && common.TurnstileSiteKey == "" {
+	case "TurnstileSiteKey", "TurnstileSecretKey":
+		trimmed := strings.TrimSpace(option.Value.(string))
+		common.OptionMapRWMutex.RLock()
+		turnstileEnabled := common.TurnstileCheckEnabled
+		common.OptionMapRWMutex.RUnlock()
+		if turnstileEnabled && trimmed == "" {
 			c.JSON(http.StatusOK, gin.H{
 				"success": false,
-				"message": "无法启用 Turnstile 校验，请先填入 Turnstile 校验相关配置信息！",
+				"message": "已启用 Turnstile 校验，请先关闭 Turnstile 校验后再清空密钥配置！",
+			})
+			return
+		}
+		option.Value = trimmed
+	case "TurnstileCheckEnabled":
+		common.OptionMapRWMutex.RLock()
+		siteKey := strings.TrimSpace(common.TurnstileSiteKey)
+		secretKey := strings.TrimSpace(common.TurnstileSecretKey)
+		common.OptionMapRWMutex.RUnlock()
+		if option.Value == "true" && (siteKey == "" || secretKey == "") {
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": "无法启用 Turnstile 校验，请先填入 Turnstile Site Key 和 Secret Key！",
 			})
 
 			return

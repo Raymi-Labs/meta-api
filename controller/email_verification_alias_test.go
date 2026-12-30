@@ -452,7 +452,10 @@ func TestOAuthGmailCreationHonorsAliasPolicyAndExistingProviderID(t *testing.T) 
 	c.Request = httptest.NewRequest(http.MethodGet, "/api/oauth/github", nil)
 	sessions.Sessions("fixture", cookie.NewStore([]byte("oauth-test-key")))(c)
 	provider := &oauth.GitHubProvider{}
+	ipSeq := 1
 	create := func(id, email string) (*model.User, error) {
+		ipSeq++
+		c.Request.RemoteAddr = "198.51.100." + strconv.Itoa(ipSeq) + ":1234"
 		return findOrCreateOAuthUser(c, provider, &oauth.OAuthUser{
 			ProviderUserID: id, Username: "gh_" + id, Email: email,
 		}, sessions.Default(c))
