@@ -21,6 +21,7 @@ import React, { useState } from 'react';
 import { Button, Card, Form, Select, Tag } from '@douyinfe/semi-ui';
 import { IconUser } from '@douyinfe/semi-icons';
 import { selectFilter } from '../../../../../helpers';
+import { filterChannelGroup } from '../../channelModelGroups';
 import { normalizeChannelGroups } from '../channelFormUtils';
 
 export function ChannelGroupPicker({
@@ -31,8 +32,15 @@ export function ChannelGroupPicker({
   t,
 }) {
   const [vendor, setVendor] = useState('');
-  const { options, vendorOptions, byVendor, loading, error, reload } = catalog;
-  const filter = byVendor.get(vendor);
+  const {
+    options,
+    pickerVendorOptions,
+    pickerByVendor,
+    loading,
+    error,
+    reload,
+  } = catalog;
+  const filter = pickerByVendor.get(vendor);
   const values = normalizeChannelGroups(selected);
   const visible = new Set((filter || options).map((option) => option.value));
   // A vendor is just a view. Keep selections outside it, including old
@@ -50,9 +58,10 @@ export function ChannelGroupPicker({
         <Select
           value={filter ? vendor : undefined}
           placeholder={t('全部厂商')}
-          optionList={vendorOptions}
+          optionList={pickerVendorOptions}
           filter={selectFilter}
-          onChange={setVendor}
+          onSelect={setVendor}
+          onClear={() => setVendor('')}
           showClear
           style={{ width: '100%' }}
         />
@@ -64,7 +73,7 @@ export function ChannelGroupPicker({
           allowAdditions={!filter}
           additionLabel={t('请在系统设置页面编辑分组倍率以添加新的分组：')}
           optionList={filter || options}
-          filter={selectFilter}
+          filter={filterChannelGroup}
           onChange={(next) => {
             const keep = values.filter(
               (name) => !visible.has(name) || next.includes(name),

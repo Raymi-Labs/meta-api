@@ -22,6 +22,7 @@ import { Button, Form, Select } from '@douyinfe/semi-ui';
 import { IconSearch } from '@douyinfe/semi-icons';
 import { selectFilter } from '../../../helpers';
 import { resolveChannelCategoryGroupVendor } from '../../../helpers/channelCategory';
+import { filterChannelGroup } from './channelModelGroups';
 import ChannelModelGroupsModal from './modals/ChannelModelGroupsModal';
 
 const ChannelsFilters = ({
@@ -62,7 +63,11 @@ const ChannelsFilters = ({
   );
   const [groupVendor, setGroupVendor] = React.useState('');
   const [showModelGroups, setShowModelGroups] = React.useState(false);
-  const { vendorOptions: groupVendorOptions, options, byVendor } = groupCatalog;
+  const {
+    pickerVendorOptions: groupVendorOptions,
+    options,
+    pickerByVendor,
+  } = groupCatalog;
   const categoryGroupVendor = React.useMemo(
     () =>
       resolveChannelCategoryGroupVendor(
@@ -72,7 +77,7 @@ const ChannelsFilters = ({
       ),
     [activeCategoryKey, enableTagMode, groupVendorOptions],
   );
-  const visibleGroupOptions = byVendor.get(groupVendor) || options;
+  const visibleGroupOptions = pickerByVendor.get(groupVendor) || options;
   const pickGroup = (vendor, group) => {
     setGroupVendor(vendor);
     formApi.setValue('searchGroup', group);
@@ -85,7 +90,29 @@ const ChannelsFilters = ({
     setGroupVendor(categoryGroupVendor || '');
   }, [activeCategoryKey, categoryGroupVendor, enableTagMode]);
 
+  // A newly bound group may have moved from its prefix to a real vendor.
+  // Preserve the submitted group and follow only an unambiguous new owner.
+  React.useEffect(() => {
+    const group = formApi?.getValue('searchGroup');
+    if (!group || !groupVendor || groupCatalog.loading || groupCatalog.error)
+      return;
+    const containsGroup = (items) =>
+      items?.some(({ value }) => value === group);
+    if (containsGroup(pickerByVendor.get(groupVendor))) return;
+    const matches = [...pickerByVendor].filter(([, items]) =>
+      containsGroup(items),
+    );
+    setGroupVendor(matches.length === 1 ? matches[0][0] : '');
+  }, [
+    formApi,
+    groupVendor,
+    pickerByVendor,
+    groupCatalog.loading,
+    groupCatalog.error,
+  ]);
+
   const handleGroupVendorChange = (vendor) => {
+    if (vendor === groupVendor) return;
     const hadSelectedGroup = Boolean(formApi?.getValue('searchGroup'));
     setGroupVendor(vendor || '');
     if (!hadSelectedGroup) return;
@@ -188,14 +215,17 @@ const ChannelsFilters = ({
           <div className='w-full md:w-32'>
             <Select
               size='small'
-              value={groupVendor || undefined}
+              value={pickerByVendor.has(groupVendor) ? groupVendor : undefined}
               placeholder={t('全部厂商')}
               optionList={groupVendorOptions}
               className='w-full'
               showClear
               filter={selectFilter}
               pure
-              onChange={handleGroupVendorChange}
+              // Semi delays onChange until the dropdown closes, which can
+              // overwrite search results already typed into the next field.
+              onSelect={handleGroupVendorChange}
+              onClear={() => handleGroupVendorChange('')}
             />
           </div>
           <div className='w-full md:w-40'>
@@ -210,7 +240,7 @@ const ChannelsFilters = ({
               className='w-full'
               showClear
               loading={groupCatalog.loading}
-              filter={selectFilter}
+              filter={filterChannelGroup}
               pure
               onChange={() => {
                 // 延迟执行搜索，让表单值先更新

@@ -71,10 +71,21 @@ type PricingCatalog struct {
 	Vendors   []PricingVendor
 	Endpoints map[string]common.EndpointInfo
 	refreshed time.Time
+	// Includes models omitted from pricing by disabled metadata. Their
+	// presence must not force a new catalog build on every editor open.
+	sourceModels map[string]struct{}
 }
 
-func (c *PricingCatalog) fresh() bool {
-	return c != nil && len(c.Models) != 0 && time.Since(c.refreshed) <= time.Minute
+func (c *PricingCatalog) fresh(required map[string][]string) bool {
+	if c == nil || (required == nil && len(c.Models) == 0) || time.Since(c.refreshed) > time.Minute {
+		return false
+	}
+	for name := range required {
+		if _, ok := c.sourceModels[name]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 var (
@@ -96,22 +107,45 @@ var (
 // GetPricingCatalog binds model vendor IDs and endpoint types to the
 // metadata from the same refresh. Concurrent readers can use a warm snapshot.
 func GetPricingCatalog() PricingCatalog {
-	if cached := currentPricing.Load(); cached.fresh() {
-		return *cached
+	catalog, _ := getPricingCatalog(nil)
+	return catalog
+}
+
+// ChannelGroupCatalog reads live bindings, including those hidden from the
+// viewer. Only use the shared snapshot for model metadata and vendor identity.
+func ChannelGroupCatalog() (PricingCatalog, map[string][]string, error) {
+	pairs, err := enabledChannelModelGroups(nil)
+	if err != nil {
+		return PricingCatalog{}, nil, err
+	}
+	groups := make(map[string][]string)
+	for pair := range pairs {
+		groups[pair.Model] = append(groups[pair.Model], pair.Group)
+	}
+	if len(groups) == 0 {
+		return PricingCatalog{}, groups, nil
+	}
+	catalog, err := getPricingCatalog(groups)
+	return catalog, groups, err
+}
+
+func getPricingCatalog(required map[string][]string) (PricingCatalog, error) {
+	if cached := currentPricing.Load(); cached.fresh(required) {
+		return *cached, nil
 	}
 
 	updatePricingLock.Lock()
 	defer updatePricingLock.Unlock()
-	if cached := currentPricing.Load(); cached.fresh() {
-		return *cached
+	if cached := currentPricing.Load(); cached.fresh(required) {
+		return *cached, nil
 	}
 	modelSupportEndpointsLock.Lock()
 	defer modelSupportEndpointsLock.Unlock()
-	updatePricing()
+	err := updatePricing()
 	if cached := currentPricing.Load(); cached != nil {
-		return *cached
+		return *cached, err
 	}
-	return PricingCatalog{}
+	return PricingCatalog{}, err
 }
 
 func GetPricing() []Pricing {
@@ -167,12 +201,12 @@ func applyPricingCacheSupport(pricing *Pricing, modelName string) {
 	}
 }
 
-func updatePricing() {
+func updatePricing() error {
 	//modelRatios := common.GetModelRatios()
 	enableAbilities, err := GetAllEnableAbilityWithChannels()
 	if err != nil {
 		common.SysLog(fmt.Sprintf("GetAllEnableAbilityWithChannels error: %v", err))
-		return
+		return err
 	}
 	// 预加载模型元数据与供应商一次，避免循环查询
 	var allMeta []Model
@@ -353,7 +387,9 @@ func updatePricing() {
 	}
 
 	pricingMap := make([]Pricing, 0, len(modelGroupsMap))
+	sourceModels := make(map[string]struct{}, len(modelGroupsMap))
 	for model, groups := range modelGroupsMap {
+		sourceModels[model] = struct{}{}
 		pricing := Pricing{
 			H3InputPrices:          ratio_setting.GetH3VideoInputPrices(model),
 			ModelName:              model,
@@ -433,11 +469,13 @@ func updatePricing() {
 	modelEnableGroupsLock.Unlock()
 
 	currentPricing.Store(&PricingCatalog{
-		Models:    pricingMap,
-		Vendors:   vendorsList,
-		Endpoints: supportedEndpointMap,
-		refreshed: time.Now(),
+		sourceModels: sourceModels,
+		Models:       pricingMap,
+		Vendors:      vendorsList,
+		Endpoints:    supportedEndpointMap,
+		refreshed:    time.Now(),
 	})
+	return nil
 }
 
 // GetSupportedEndpointMap 返回全局端点到路径的映射

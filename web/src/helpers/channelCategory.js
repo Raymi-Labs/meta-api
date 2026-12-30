@@ -52,6 +52,64 @@ export const CHANNEL_DISPLAY_VENDORS = [
   },
 ];
 
+// Picker hints and category tabs recognize the same names. Only actual
+// model metadata determines the vendor of a populated group.
+const groupVendorNames = [
+  ['OpenAI'],
+  ['Anthropic', 'Claude'],
+  ['Google', 'Gemini'],
+  ['DeepSeek'],
+  ['Moonshot AI', 'Kimi', 'Moonshot', 'MoonshotAI'],
+  ['xAI', 'Grok'],
+  ['智谱', 'GLM', 'ChatGLM', 'Zhipu', 'Zhipu AI', 'Z.AI'],
+  ['阿里巴巴', 'Qwen', 'Alibaba', '阿里通义千问', '通义千问'],
+  ['小米 MiMo', 'MiMo'],
+  ['Inception', 'Inception Labs', 'InceptionLabs'],
+  ['MiniMax'],
+  ['Mistral'],
+  ['Cohere'],
+  ['Jina'],
+  ['Perplexity'],
+  ['百度', 'Baidu', 'Ernie'],
+  ['讯飞', 'Spark', 'Xunfei'],
+  ['腾讯', 'Hunyuan', 'Tencent'],
+  ['零一万物', 'Yi', 'LingYiWanWu'],
+  ['字节跳动', 'Doubao'],
+  ['快手', 'Kling', '可灵'],
+  ['即梦', 'Jimeng'],
+  ['Vidu'],
+  ['Suno'],
+  ['Coze'],
+  ['360'],
+  ['Meta', 'Llama'],
+  ['Cloudflare'],
+];
+const canonicalVendors = new Map(
+  groupVendorNames.flatMap((names) =>
+    names.map((name) => [name.toLowerCase(), names[0]]),
+  ),
+);
+
+export function createGroupVendorResolver(availableVendors) {
+  const exact = new Map();
+  const aliases = new Map();
+  for (const vendor of availableVendors) {
+    const key = vendor.trim().toLowerCase();
+    const canonical = canonicalVendors.get(key);
+    if (!exact.has(key)) exact.set(key, vendor);
+    if (canonical && (!aliases.has(canonical) || vendor === canonical)) {
+      aliases.set(canonical, vendor);
+    }
+  }
+  return (name, allowNew = false) => {
+    const key = name.trim().toLowerCase();
+    const canonical = canonicalVendors.get(key);
+    return (
+      exact.get(key) || aliases.get(canonical) || (allowNew && canonical) || ''
+    );
+  };
+}
+
 const CATEGORY_GROUP_VENDOR_CANDIDATES = new Map([
   ...CHANNEL_DISPLAY_VENDORS.map((vendor) => [
     `vendor:${vendor.value}`,
@@ -96,9 +154,13 @@ export const resolveChannelCategoryGroupVendor = (
   if (enableTagMode || !categoryKey || categoryKey === CHANNEL_CATEGORY_ALL) {
     return '';
   }
-  const availableVendorSet = new Set(availableVendors);
-  const candidates = CATEGORY_GROUP_VENDOR_CANDIDATES.get(categoryKey) || [];
-  return candidates.find((vendor) => availableVendorSet.has(vendor)) || '';
+  const candidates = CATEGORY_GROUP_VENDOR_CANDIDATES.get(categoryKey);
+  if (!candidates) return '';
+  const resolve = createGroupVendorResolver(availableVendors);
+  return (
+    candidates.find((name) => availableVendors.includes(name)) ||
+    resolve(candidates[0])
+  );
 };
 
 export const buildChannelCategoryQuery = (categoryKey, enableTagMode) => {

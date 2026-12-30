@@ -63,6 +63,12 @@ func TestChannelModelGroups(t *testing.T) {
 		require.True(t, resp.Success, resp.Message)
 		data := resp.Data.(map[string]any)
 		require.ElementsMatch(t, []string{"default", "普通", "内部", "空组", "all"}, data["groups"])
+		if u.Id == root.Id {
+			require.Equal(t, []any{"空组"}, data["empty_groups"])
+		} else {
+			// Neither unused nor occupied internal groups disclose their status.
+			require.Equal(t, []any{}, data["empty_groups"])
+		}
 		items := map[string]map[string]any{}
 		for _, raw := range data["models"].([]any) {
 			item := raw.(map[string]any)
@@ -94,4 +100,82 @@ func TestChannelModelGroups(t *testing.T) {
 	_, _, err = model.SetUserAdminRoles(ops.Id, []int{}, root.Id, root.Username)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusForbidden, h.doJSON(ops, http.MethodGet, path, nil).Code)
+}
+
+func TestChannelModelGroupsLiveBindings(t *testing.T) {
+	oldRatios, oldUsable := ratio_setting.GroupRatio2JSONString(), setting.UserUsableGroups2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(oldRatios))
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(oldUsable))
+	})
+	h := setupChannelOwnerScopeTest(t)
+	t.Cleanup(func() {
+		require.NoError(t, h.db.Where("channel_id > 0").Delete(&model.Ability{}).Error)
+		model.RefreshPricing()
+	})
+	const group = "Claude · awsb"
+	const other = "Gemini · 测试"
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"Claude · awsb":1,"Gemini · 测试":1,"auto":1}`))
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"默认","Claude · awsb":"公开"}`))
+	root := h.createUser("root", common.RoleRootUser)
+	ops := h.createUser("ops", common.RoleCommonUser)
+	_, _, err := model.SetUserAdminRoles(ops.Id, []int{h.roleByCode(constant.AdminRoleCodeChannelOps).Id}, root.Id, root.Username)
+	require.NoError(t, err)
+	ops.Role = common.RoleAdminUser
+	h.seedDirectChannel("base", root.Id, "", common.ChannelStatusEnabled, "claude-3")
+	model.RefreshPricing()
+	const path = "/api/group/?with_models=true"
+	check := func(user *model.User, empty []string, expectedGroup string) {
+		t.Helper()
+		resp := h.doJSON(user, http.MethodGet, path, nil)
+		require.True(t, resp.Success, resp.Message)
+		data := resp.Data.(map[string]any)
+		require.ElementsMatch(t, empty, data["empty_groups"])
+		items := data["models"].([]any)
+		if expectedGroup == "" {
+			require.Len(t, items, 1)
+		} else {
+			require.Len(t, items, 2)
+			require.Contains(t, items, map[string]any{"name": "gpt-4o", "vendor": "OpenAI", "groups": []any{expectedGroup}})
+		}
+	}
+	check(root, []string{group, other}, "")
+	check(ops, []string{group}, "")
+	// No manual pricing refresh after this point. The first binding introduces
+	// a new model and the tag edit moves that same model between two groups.
+	resp := h.doJSON(root, http.MethodPost, "/api/channel/", map[string]any{
+		"mode": "single", "channel": map[string]any{
+			"type": constant.ChannelTypeOpenAI, "key": "fixture", "name": "new", "tag": "move",
+			"group": group, "models": "gpt-4o", "status": common.ChannelStatusEnabled,
+		},
+	})
+	require.True(t, resp.Success, resp.Message)
+	check(root, []string{other}, group)
+	check(ops, []string{}, group)
+	permission := &model.ModelPermission{ModelName: "gpt-4o", VisibilityScope: model.ModelPermissionScopeNone}
+	require.NoError(t, permission.Insert())
+	check(root, []string{other}, "")
+	check(ops, []string{}, "")
+	require.NoError(t, model.DeleteModelPermission(permission.Id))
+	resp = h.doJSON(root, http.MethodPut, "/api/channel/tag", map[string]any{"tag": "move", "groups": other})
+	require.True(t, resp.Success, resp.Message)
+	check(root, []string{group}, other)
+	check(ops, []string{group}, "")
+	require.NoError(t, model.DisableChannelByTag("move"))
+	check(root, []string{group, other}, "")
+	require.NoError(t, model.EnableChannelByTag("move"))
+	check(root, []string{group}, other)
+	// Disabled metadata conceals the model, but the active channel still
+	// occupies the group. Reopening the editor should reuse this snapshot.
+	require.NoError(t, h.db.Create(&model.Model{ModelName: "gpt-4o", Status: 2}).Error)
+	model.RefreshPricing()
+	before := model.GetPricingCatalog()
+	require.Len(t, before.Models, 1)
+	check(root, []string{group}, "")
+	after := model.GetPricingCatalog()
+	require.Len(t, after.Models, 1)
+	require.Same(t, &before.Models[0], &after.Models[0])
+	require.NoError(t, h.db.Migrator().DropTable(&model.Ability{}))
+	require.False(t, h.doJSON(root, http.MethodGet, path, nil).Success, "a failed read must not turn every group into an empty group")
+	require.NoError(t, h.db.AutoMigrate(&model.Ability{}))
 }

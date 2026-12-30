@@ -81,18 +81,33 @@ func getChannelModelGroups(c *gin.Context, groups []string) {
 		return
 	}
 	usable := service.GetUserUsableGroups(userGroup)
+	catalog, enabled, err := model.ChannelGroupCatalog()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	var own map[model.ChannelModelGroup]bool
 	if !all {
-		var err error
 		own, err = model.EnabledChannelModelGroupsForOwner(c.GetInt("id"))
 		if err != nil {
 			common.ApiError(c, err)
 			return
 		}
 	}
-	// Reuse the model square's visibility rules and vendor metadata without
-	// returning prices, descriptions, endpoints or the channels themselves.
-	catalog := model.GetPricingCatalog()
+	// A hidden model still occupies its group. Never reveal whether an
+	// internal group outside the caller's scope is occupied or empty.
+	occupied := make(map[string]bool)
+	for _, bindings := range enabled {
+		for _, group := range bindings {
+			occupied[group] = true
+		}
+	}
+	empty := make([]string, 0)
+	for _, group := range groups {
+		if group != "" && group != "auto" && !occupied[group] && (all || pricingGroupVisible(usable, group)) {
+			empty = append(empty, group)
+		}
+	}
 	pricing := model.FilterPricingByVisibility(catalog.Models, role)
 	_, vendors := model.PublicPricingMetadata(nil, catalog.Vendors)
 	names := make(map[int]string, len(vendors))
@@ -102,10 +117,7 @@ func getChannelModelGroups(c *gin.Context, groups []string) {
 	items := make([]channelGroupModel, 0, len(pricing))
 	for _, p := range pricing {
 		item := channelGroupModel{Name: p.ModelName, Vendor: names[p.VendorID]}
-		for _, group := range p.EnableGroup {
-			if group == "" || group == "auto" {
-				continue
-			}
+		for _, group := range enabled[p.ModelName] {
 			if _, known := slices.BinarySearch(groups, group); !known {
 				continue
 			}
@@ -119,7 +131,7 @@ func getChannelModelGroups(c *gin.Context, groups []string) {
 		}
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
-	common.ApiSuccess(c, gin.H{"groups": groups, "models": items})
+	common.ApiSuccess(c, gin.H{"groups": groups, "models": items, "empty_groups": empty})
 }
 
 func GetUserGroups(c *gin.Context) {

@@ -95,6 +95,10 @@ window.saved = [];
 let attempts = 0;
 API.post = async (url, data) => {
   window.posted.push({ url, data });
+  if (url === '/api/channel/') {
+    window.boundGroups = data.channel.groups;
+    return { data: { success: true } };
+  }
   if (role === 'root' && window.posted.length === 1)
     return { data: { success: false, message: '指派失败，请重试' } };
   return { data: { success: true, data: { affected: data.ids.length } } };
@@ -185,16 +189,30 @@ API.get = async (url, config) => {
   if (url === '/api/channel/models') return reply([{ id: 'gpt-4o' }]);
   if (url === '/api/group/') {
     if (!config?.params?.with_models) throw new Error('missing catalog flag');
-    if (role === 'read' && attempts++ === 0) return { data: { success: false } };
+    if (window.failNextCatalog || (role === 'read' && attempts++ === 0)) {
+      window.failNextCatalog = false;
+      return { data: { success: false } };
+    }
+    if (window.holdCatalog) {
+      window.holdCatalog = false;
+      await new Promise((resolve) => (window.releaseCatalog = resolve));
+      return reply({groups:['Claude · 过期'],empty_groups:['Claude · 过期'],models:[]});
+    }
     if (window.restricted)
       return reply({
         groups: ['default'],
         models: [{ vendor: 'OpenAI', name: 'gpt-4o', groups: ['default'] }],
       });
     return reply({
-      groups: ['default', '两家共用', '无模型组'],
+      groups: [
+        'default',
+        '两家共用',
+        '无模型组',
+        ...(window.extraGroups || []),
+      ],
+      empty_groups: ['无模型组', ...(window.extraGroups || [])].filter(g=>!window.boundGroups?.includes(g)),
       models: [
-        { vendor: 'OpenAI', name: 'gpt-4o', groups: ['default', '两家共用'] },
+        { vendor: 'OpenAI', name: 'gpt-4o', groups: ['default', '两家共用', ...(window.boundGroups || [])] },
         { vendor: 'Anthropic', name: 'claude-sonnet', groups: ['两家共用'] },
       ],
     });
@@ -320,6 +338,81 @@ window.restrict = () => {
     const cancel = async (label = '取消') => {
       await click(label, '.semi-modal-footer');
       await page.waitForSelector('.semi-modal', { hidden: true });
+    };
+    const picker = '.channel-editor-group-picker';
+    // The create and edit sheets slide in from opposite edges. Wait until
+    // the select can actually receive the click on either side.
+    const openPicker = async (select = '.semi-select') => {
+      const target = picker + ' ' + select;
+      await page.waitForSelector(target, { visible: true });
+      await page.$eval(target, (el) =>
+        el.scrollIntoView({ block: 'center', behavior: 'instant' }),
+      );
+      await settle();
+      await page.waitForFunction(
+        (selector) => {
+          const el = document.querySelector(selector);
+          const sheet = el?.closest('.semi-sidesheet-inner');
+          if (
+            !sheet ||
+            sheet.getAnimations().some((a) => a.playState === 'running')
+          )
+            return false;
+          const { left, right, top, bottom } = el.getBoundingClientRect();
+          return (
+            left >= 0 &&
+            right <= innerWidth &&
+            el.contains(
+              document.elementFromPoint((left + right) / 2, (top + bottom) / 2),
+            )
+          );
+        },
+        {},
+        target,
+      );
+      await page.click(target);
+    };
+    const searchGroup = async (query, name) => {
+      await page.waitForFunction(
+        (name) =>
+          document.activeElement?.matches('.semi-select input') &&
+          [...document.querySelectorAll('.semi-select-option')].some(
+            (el) => el.offsetWidth && el.textContent.trim() === name,
+          ),
+        {},
+        name,
+      );
+      await settle();
+      await page.keyboard.type(query);
+      const match = await page.waitForFunction(
+        (query, name) => {
+          if (document.activeElement.value !== query) return false;
+          const choices = [
+            ...document.querySelectorAll('.semi-select-option'),
+          ].filter((el) => el.offsetWidth);
+          return (
+            choices.length === 1 &&
+            choices[0].textContent.trim() === name &&
+            choices[0]
+          );
+        },
+        {},
+        query,
+        name,
+      );
+      await match.evaluate((el) => el.click());
+    };
+    const selectAwsb = async () => {
+      await openPicker();
+      await click('Anthropic · 2', 'body', '.semi-select-option');
+      await openPicker('.semi-select-multiple');
+      await searchGroup('claude·awsb', 'Claude · awsb');
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() =>
+        document
+          .querySelector('.channel-editor-group-picker')
+          .innerText.includes('Claude · awsb'),
+      );
     };
     // Return A's channels after B has opened, even though A was cancelled.
     await navigate('tags');
@@ -473,22 +566,14 @@ window.restrict = () => {
 
     await navigate('own');
     await click('编辑', 'tbody tr:first-child');
-    const picker = '.channel-editor-group-section';
-    await page.waitForSelector(picker + ' .semi-select');
-    await page.$eval(picker, (el) =>
-      el.scrollIntoView({ block: 'center', behavior: 'instant' }),
-    );
-    await page.click(picker + ' .semi-select');
+    await openPicker();
     await click('Anthropic · 1', 'body', '.semi-select-option');
     await page.waitForFunction(() =>
       document
         .querySelector('.channel-editor-group-section')
         .innerText.includes('legacy'),
     );
-    await page.$eval(picker, (el) =>
-      el.scrollIntoView({ block: 'center', behavior: 'instant' }),
-    );
-    await page.click(picker + ' .semi-select-multiple');
+    await openPicker('.semi-select-multiple');
     await click('两家共用', 'body', '.semi-select-option');
     await page.keyboard.press('Escape');
     await page.evaluate(() => {
@@ -513,6 +598,154 @@ window.restrict = () => {
     assert.deepEqual(saved.groups, ['default', 'legacy', '两家共用']);
     assert.equal(saved.group, 'default,legacy,两家共用');
     assert.equal(saved.group_touched, true);
+
+    // Adding an empty group in another session: opening the add-channel editor
+    // refreshes the shared catalog automatically and categorizes empty groups
+    // by vendor alias while Model Groups stays strictly model-backed.
+    await navigate('own');
+    await page.evaluate(() => {
+      window.holdCatalog = true;
+    });
+    await click('添加渠道');
+    await page.waitForFunction(() => window.releaseCatalog);
+    await click('取消', '.channel-editor-footer');
+    await page.waitForSelector('.channel-editor-footer', { hidden: true });
+    await page.evaluate(() => {
+      window.extraGroups = ['Claude · awsb', 'Gemini · 测试1'];
+    });
+    await click('添加渠道');
+    await page.waitForFunction(
+      () => window.calls.filter((u) => u === '/api/group/').length === 3,
+    );
+    await page.evaluate(() => window.releaseCatalog());
+    await settle();
+    await selectAwsb();
+    await openPicker();
+    await click('Google · 1', 'body', '.semi-select-option');
+    await openPicker('.semi-select-multiple');
+    await click('Gemini · 测试1', 'body', '.semi-select-option');
+    await page.keyboard.press('Escape');
+    await click('取消', '.channel-editor-footer');
+    await page.waitForSelector('.channel-editor-footer', { hidden: true });
+    // Model Groups modal must remain strictly model-backed (no empty groups).
+    await click('模型分组');
+    await visible('claude-sonnet');
+    const modelGroupsModalText = await page.$eval(
+      '.semi-modal',
+      (el) => el.innerText,
+    );
+    assert.doesNotMatch(modelGroupsModalText, /Claude · awsb|Gemini · 测试1/);
+    await page.click('.semi-modal .semi-select');
+    await click('Anthropic · 1', 'body', '.semi-select-option');
+    await page.click('.semi-modal-close');
+    await page.waitForSelector('.semi-modal', { hidden: true });
+
+    // Search in the list must preserve the exact server-side group key.
+    const openFilter = (text) =>
+      page.evaluate(
+        (text) =>
+          [...document.querySelectorAll('.semi-select')]
+            .find((el) => el.innerText.includes(text))
+            .click(),
+        text,
+      );
+    await openFilter('全部厂商');
+    await click('Anthropic · 2', 'body', '.semi-select-option');
+    await openFilter('全部分组');
+    await searchGroup('CLAUDE・awsb', 'Claude · awsb');
+    await page.waitForFunction(() =>
+      window.calls.some(
+        (u) =>
+          u.startsWith('/api/channel/search?') &&
+          new URL(u, location.href).searchParams.get('group') ===
+            'Claude · awsb',
+      ),
+    );
+
+    // A real submit remaps this misleading prefix to the first model's vendor.
+    await click('添加渠道');
+    await page.waitForSelector('#name');
+    await page.type('#name', 'New channel');
+    await page.type('#key', 'fixture');
+    await click('填入相关模型');
+    await selectAwsb();
+    await click('提交', '.channel-editor-footer');
+    await page.waitForSelector('.channel-editor-footer', { hidden: true });
+    const channel = await page.evaluate(() => window.posted[0].data.channel);
+    assert.equal(channel.group, 'Claude · awsb');
+    assert.deepEqual(channel.groups, ['Claude · awsb']);
+    assert.equal(channel.models, 'gpt-4o');
+    await page.waitForFunction(() => {
+      const selections = [
+        ...document.querySelectorAll('.semi-select-single'),
+      ].map((el) => el.innerText);
+      return (
+        selections.some((s) => s.includes('OpenAI · 3')) &&
+        selections.some((s) => s.includes('Claude · awsb'))
+      );
+    });
+    await click('模型分组');
+    await visible('claude-sonnet');
+    await page.type(
+      '.semi-modal input[placeholder="搜索厂商、模型或分组"]',
+      'claude·awsb',
+    );
+    await page.waitForFunction(() => {
+      const text = document.querySelector('.semi-modal').innerText;
+      return (
+        text.includes('OpenAI') &&
+        text.includes('gpt-4o') &&
+        text.includes('Claude · awsb') &&
+        !text.includes('claude-sonnet')
+      );
+    });
+    await page.click('.semi-modal-close');
+    await page.waitForSelector('.semi-modal', { hidden: true });
+
+    // A failed refresh keeps saved and legacy groups through retry.
+    await page.evaluate(() => {
+      window.failNextCatalog = true;
+    });
+    await click('编辑', 'tbody tr:first-child');
+    await visible('加载失败，请重试');
+    await visible('legacy');
+    const onError = await page.$eval(picker, (el) => el.innerText);
+    assert.match(onError, /default/);
+    assert.match(onError, /legacy/);
+    await click('加载失败，请重试', picker);
+    await openPicker();
+    await click('OpenAI · 3', 'body', '.semi-select-option');
+    await openPicker('.semi-select-multiple');
+    await searchGroup('claude·awsb', 'Claude · awsb');
+    await page.keyboard.press('Escape');
+    await click('提交', '.channel-editor-footer');
+    await page.waitForSelector('.channel-editor-footer', { hidden: true });
+    assert.deepEqual(await page.evaluate(() => window.saved[0].data.groups), [
+      'default',
+      'legacy',
+      'Claude · awsb',
+    ]);
+
+    // Tag editor also reloads the shared catalog when opened.
+    await navigate('tags');
+    await page.evaluate(() => {
+      window.extraGroups = ['Claude · awsb'];
+    });
+    await click('编辑', 'tbody tr:first-child');
+    await page.waitForFunction(
+      () => window.calls.filter((u) => u === '/api/group/').length === 2,
+    );
+    await page.evaluate(() =>
+      [...document.querySelectorAll('summary')]
+        .find((el) => el.innerText.includes('分组设置'))
+        .click(),
+    );
+    await selectAwsb();
+    await click('保存', '.channel-editor-footer');
+    await page.waitForSelector('.channel-editor-footer', { hidden: true });
+    const tagEdit = await page.evaluate(() => window.saved[0].data);
+    assert.equal(tagEdit.groups, 'Claude · awsb');
+    assert.ok(!('models' in tagEdit));
 
     await navigate('tag');
     await click('保存', '.channel-editor-footer');
@@ -581,17 +814,12 @@ window.restrict = () => {
     );
 
     await navigate('tag');
-    const tagPicker = '.channel-editor-group-picker .semi-select-multiple';
     await page.evaluate(() =>
       [...document.querySelectorAll('summary')]
         .find((el) => el.innerText.includes('分组设置'))
         .click(),
     );
-    await page.waitForSelector(tagPicker, { visible: true });
-    await page.$eval(tagPicker, (el) =>
-      el.scrollIntoView({ block: 'center', behavior: 'instant' }),
-    );
-    await page.click(tagPicker);
+    await openPicker('.semi-select-multiple');
     await click('无模型组', 'body', '.semi-select-option');
     await page.keyboard.press('Escape');
     await click('保存', '.channel-editor-footer');

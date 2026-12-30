@@ -6,13 +6,16 @@ import { channelGroupCatalog } from '../../components/table/channels/channelMode
 
 const empty = channelGroupCatalog([]);
 
-// The page and its editors share one snapshot. Standalone editors fetch
-// their own when opened. Never reuse a previous account's response.
+// The page and its editors share one snapshot. Opening an editor refreshes
+// the shared snapshot so newly created groups appear without reloading the
+// page. Standalone editors fetch their own when opened. Never reuse a
+// previous account's response.
 export function useChannelGroupCatalog({ shared, enabled = true } = {}) {
   const { t } = useTranslation();
   const userId = useContext(UserContext)?.[0]?.user?.id;
   const [state, setState] = useState(null);
   const sequence = useRef(0);
+  const wasSharedEnabled = useRef(false);
   const other = t('其他');
   const reload = useCallback(async () => {
     const request = ++sequence.current;
@@ -35,6 +38,7 @@ export function useChannelGroupCatalog({ shared, enabled = true } = {}) {
         setState({ userId, data: empty, error: true });
     }
   }, [userId, other]);
+  const sharedReload = shared?.reload;
   const local = enabled && !shared;
   useEffect(() => {
     if (local) reload();
@@ -42,6 +46,13 @@ export function useChannelGroupCatalog({ shared, enabled = true } = {}) {
       sequence.current++;
     };
   }, [local, reload]);
+  useEffect(() => {
+    const active = Boolean(enabled && sharedReload);
+    if (active && !wasSharedEnabled.current) {
+      sharedReload();
+    }
+    wasSharedEnabled.current = active;
+  }, [enabled, sharedReload]);
   if (shared) return shared;
   const current = state?.userId === userId ? state : null;
   return {

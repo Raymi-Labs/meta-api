@@ -258,16 +258,26 @@ func EnabledChannelModelGroupsForOwner(ownerID int) (map[ChannelModelGroup]bool,
 	if ownerID <= 0 {
 		return nil, ErrChannelScope
 	}
-	owned := DB.Model(&Channel{}).Select("id").Where("created_by = ?", ownerID)
+	return enabledChannelModelGroups(&ownerID)
+}
+
+func enabledChannelModelGroups(ownerID *int) (map[ChannelModelGroup]bool, error) {
+	channels := DB.Model(&Channel{}).Select("id").Where("status = ?", common.ChannelStatusEnabled)
+	if ownerID != nil {
+		channels = channels.Where("created_by = ?", *ownerID)
+	}
 	var pairs []ChannelModelGroup
-	err := DB.Model(&Ability{}).Distinct("model", "group").
-		Where("enabled = ? AND channel_id IN (?)", true, owned).Find(&pairs).Error
+	// Preserve the exact configured spelling even on case-insensitive databases.
+	err := DB.Model(&Ability{}).Select("model", "group").
+		Where("enabled = ? AND channel_id IN (?)", true, channels).Find(&pairs).Error
 	if err != nil {
 		return nil, err
 	}
 	set := make(map[ChannelModelGroup]bool, len(pairs))
 	for _, pair := range pairs {
-		set[pair] = true
+		if pair.Model != "" && pair.Group != "" && pair.Group != "auto" {
+			set[pair] = true
+		}
 	}
 	return set, nil
 }
