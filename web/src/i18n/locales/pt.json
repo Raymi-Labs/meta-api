@@ -8252,7 +8252,7 @@
     "已写": "gravados",
     "丢弃": "descartados",
     "最近错误": "Último erro",
-    "设置 CONTENT_LOG_SQL_DSN 可将对话正文存入独立数据库，节省业务服务器磁盘空间。网页后台不提供对话正文查看或导出入口，正文仅用于后台记录与离线处理。": "Defina CONTENT_LOG_SQL_DSN para armazenar as conversas em um banco de dados separado e economizar espaço em disco no servidor de aplicações. O console web não oferece visualização nem exportação do conteúdo das conversas; o conteúdo capturado destina-se apenas ao registro em segundo plano e ao processamento offline.",
+    "设置 CONTENT_LOG_SQL_DSN 可将对话正文存入独立数据库，节省业务服务器磁盘空间。网页后台不提供正文查看或导出入口。通过 API 读取或导出正文仍需 log.content_read 权限。": "Defina CONTENT_LOG_SQL_DSN para armazenar as conversas em um banco de dados separado e economizar espaço em disco no servidor de aplicações. O console web não oferece visualização nem exportação do conteúdo das conversas. A leitura ou exportação pela API continua exigindo a permissão log.content_read.",
     "启用请求/返回内容记录": "Ativar registro de conteúdo de solicitação/resposta",
     "覆盖 Chat / Messages / Responses / Gemini，自动剥离 base64 并拼接流式回复。": "Cobre Chat / Messages / Responses / Gemini, removendo base64 automaticamente e montando respostas em streaming.",
     "仅记录成功请求": "Registrar apenas solicitações bem-sucedidas",

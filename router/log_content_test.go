@@ -60,7 +60,9 @@ func TestRequestContentLogRBACAndEndpoints(t *testing.T) {
 	require.NoError(t, err)
 
 	now := time.Now().Unix()
-	longReply := strings.Repeat("测试", 140000) + "end"
+	const billingNote = "时间倍率 1.5"
+	const replyMarker = "private-response-body"
+	longReply := replyMarker + strings.Repeat("测试", 140000) + "end"
 	replyJSON, err := common.Marshal(service.ExtractedResponseContent{Text: longReply, FinishReason: "end_turn"})
 	require.NoError(t, err)
 	require.NoError(t, h.db.Create(&model.Log{
@@ -71,7 +73,7 @@ func TestRequestContentLogRBACAndEndpoints(t *testing.T) {
 		ModelName: "claude-sonnet-4-6",
 		Group:     "default",
 		RequestId: "req-content-001",
-		Content:   "billing note",
+		Content:   billingNote,
 	}).Error)
 	require.NoError(t, model.CreateRequestContentLog(context.Background(), &model.RequestContentLog{
 		RequestId:        "req-content-001",
@@ -129,6 +131,23 @@ func TestRequestContentLogRBACAndEndpoints(t *testing.T) {
 	authList := doRaw(authorizedStaff.Id, common.RoleAdminUser, http.MethodGet, "/api/log/")
 	require.Equal(t, http.StatusOK, authList.Code)
 	require.Contains(t, authList.Body.String(), `"has_content":true`)
+
+	// Even a content reader only gets billing details through the usage log UI.
+	rootList := doRaw(root.Id, common.RoleRootUser, http.MethodGet, "/api/log/")
+	window := fmt.Sprintf("?start_timestamp=%d&end_timestamp=%d", now-3600, now+60)
+	rootCSV := doRaw(root.Id, common.RoleRootUser, http.MethodGet, "/api/log/export"+window)
+	selfCSV := doRaw(customer.Id, common.RoleCommonUser, http.MethodGet, "/api/log/self/export"+window)
+	require.Contains(t, rootCSV.Header().Get("Content-Type"), "text/csv")
+	require.Contains(t, selfCSV.Header().Get("Content-Type"), "text/csv")
+	for _, rec := range []*httptest.ResponseRecorder{selfLogs, legacyList, authList, rootList, rootCSV, selfCSV} {
+		require.Equal(t, http.StatusOK, rec.Code)
+		body := rec.Body.String()
+		require.Contains(t, body, "req-content-001")
+		require.Contains(t, body, billingNote)
+		require.NotContains(t, body, "Write a Go parser")
+		require.NotContains(t, body, "Here is a Go parser")
+		require.NotContains(t, body, replyMarker)
+	}
 
 	authDetail := h.call(authorizedStaff.Id, common.RoleAdminUser, http.MethodGet, "/api/log/content/req-content-001", nil)
 	require.True(t, authDetail.Success, authDetail.Message)

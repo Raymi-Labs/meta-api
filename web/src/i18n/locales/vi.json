@@ -8853,7 +8853,7 @@
     "已写": "đã ghi",
     "丢弃": "đã bỏ qua",
     "最近错误": "Lỗi gần nhất",
-    "设置 CONTENT_LOG_SQL_DSN 可将对话正文存入独立数据库，节省业务服务器磁盘空间。网页后台不提供对话正文查看或导出入口，正文仅用于后台记录与离线处理。": "Đặt CONTENT_LOG_SQL_DSN để lưu nội dung hội thoại trong cơ sở dữ liệu riêng và tiết kiệm dung lượng đĩa trên máy chủ ứng dụng. Trang quản trị web không cung cấp tính năng xem hay xuất nội dung hội thoại; nội dung thu thập chỉ dùng cho lưu trữ nền và xử lý ngoại tuyến.",
+    "设置 CONTENT_LOG_SQL_DSN 可将对话正文存入独立数据库，节省业务服务器磁盘空间。网页后台不提供正文查看或导出入口。通过 API 读取或导出正文仍需 log.content_read 权限。": "Đặt CONTENT_LOG_SQL_DSN để lưu nội dung hội thoại trong cơ sở dữ liệu riêng và tiết kiệm dung lượng đĩa trên máy chủ ứng dụng. Trang quản trị web không cung cấp tính năng xem hay xuất nội dung hội thoại. Việc đọc hoặc xuất nội dung qua API vẫn yêu cầu quyền log.content_read.",
     "启用请求/返回内容记录": "Bật ghi nội dung yêu cầu/phản hồi",
     "覆盖 Chat / Messages / Responses / Gemini，自动剥离 base64 并拼接流式回复。": "Hỗ trợ Chat / Messages / Responses / Gemini, tự động lược bỏ base64 và ghép phản hồi stream.",
     "仅记录成功请求": "Chỉ ghi các yêu cầu thành công",

@@ -10,10 +10,10 @@ Status: implemented
 
 彻底移除网页后台的对话正文查看入口与详情弹窗，同时保留后台采集及独立日志机写入链路：
 
-- 删除单条正文详情弹窗组件（原 `web/src/components/table/usage-logs/modals/RequestContentLogModal.jsx`），并在[使用日志入口](../../../../web/src/components/table/usage-logs/index.jsx)移除弹窗挂载。
+- 删除[单条正文详情弹窗](../../../../web/src/components/table/usage-logs/modals/RequestContentLogModal.jsx)的全部可执行代码，原文件仅保留上游许可声明，并在[使用日志入口](../../../../web/src/components/table/usage-logs/index.jsx)移除弹窗挂载。
 - 在[使用日志列定义](../../../../web/src/components/table/usage-logs/UsageLogsColumnDefs.jsx)与[使用日志表格](../../../../web/src/components/table/usage-logs/UsageLogsTable.jsx)移除详情列和展开行的「查看对话内容」入口，对包括 Root 和获授 `log.content_read` 权限的管理员在内的所有角色均不显示。
 - 在[使用日志 Hook](../../../../web/src/hooks/usage-logs/useUsageLogsData.jsx)移除弹窗状态、`canReadLogContent` 判定及 `/api/log/content/:request_id` 请求逻辑。
-- 在[运营设置页](../../../../web/src/pages/Setting/Operation/SettingsContentLog.jsx)保留采集开关、范围上限、独立库状态（`/api/log/content/status`）与历史清理（`DELETE /api/log/content/`），并同步全部 17 种站点语言资源，说明网页后台不再提供对话正文查看或导出入口，同时清理仅被已删查看入口和弹窗使用的翻译键。
+- 在[运营设置页](../../../../web/src/pages/Setting/Operation/SettingsContentLog.jsx)保留采集开关、范围上限、独立库状态（`/api/log/content/status`）与历史清理（`DELETE /api/log/content/`），并同步全部 17 种站点语言资源，说明网页后台不再提供对话正文查看或导出入口，直接调用 API 仍需 `log.content_read` 权限。移除查看入口和弹窗专用的翻译键。
 
 ## Alternatives considered
 
@@ -28,5 +28,6 @@ Status: implemented
 
 ## Verification
 
-- [本地浏览器测试](../../../../web/scripts/model-detail-log-view.browser.mjs)在服务端返回 `has_content: true` 时覆盖桌面 Root、移动端获授 `log.content_read` 管理员、未授权管理员及普通用户，确认所有角色均不渲染「查看对话内容」「请求与模型返回内容」「导出内容」「JSONL」，不发起任何 `GET /api/log/content/` 请求，且 Root 的普通用量 CSV 导出（`GET /api/log/export`）正常。
-- `bun run check:language-resources`（36/36 全语言覆盖校验）、`node --test scripts/usage-log-settings.test.mjs`、`bun run build`、`go test ./router -run 'TestRequestContentLogRBACAndEndpoints|TestContentLog'` 与 `make verify-notes` 均通过，并核查生产构建产物中不再包含查看弹窗组件或 `/api/log/content/` 查看/导出调用。
+- [本地浏览器测试](../../../../web/scripts/model-detail-log-view.browser.mjs)在服务端返回 `has_content: true` 时覆盖桌面和移动端的 Root 与获授 `log.content_read` 的管理员，也覆盖未授权管理员及普通用户，确认所有角色均不渲染「查看对话内容」「请求与模型返回内容」「导出内容」「JSONL」，不发起任何 `GET /api/log/content/` 请求。展开行仍可核对请求 ID 并创建工单，Root 的普通用量 CSV 导出（`GET /api/log/export`）正常。
+- [路由回归](../../../../router/log_content_test.go)为同一请求分别写入计费说明和对话记录。个人、普通管理员、授权管理员和 Root 的用量列表以及个人和全站用量 CSV 均保留请求 ID 和计费说明，不返回请求正文、回复或预览。另行验证正文接口的授权和拒绝路径。
+- `node --test scripts/usage-log-*.test.mjs scripts/log-scope-contract.test.mjs`、`bun run build`（含语言校验和预渲染）、`go test ./router ./controller ./service ./model -run 'ContentLog|LogContent|UsageLog|LogExport|WalkExportLogs'` 与 `make verify-notes` 均通过。生产构建产物中仅保留采集设置需要的状态、重连及清理路径。

@@ -174,7 +174,9 @@ const LogsTable = (logsData) => {
             size='small'
             type='tertiary'
             onClick={() => {
-              navigate(`/console/tickets?create=1&request_id=${record.request_id || record.key}`);
+              navigate(
+                `/console/tickets?create=1&request_id=${record.request_id || record.key}`,
+              );
             }}
           >
             {t('创建工单')}

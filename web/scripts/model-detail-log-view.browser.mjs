@@ -425,6 +425,8 @@ try {
   };
   for (const [role, mobile, permissions, canExportCsv] of [
     [100, false, undefined, true],
+    [100, true, undefined, true],
+    [10, false, ['log.read', 'log.content_read'], false],
     [10, true, ['log.read', 'log.content_read'], false],
     [10, false, undefined, true],
     [1, false, undefined, true],
@@ -438,9 +440,18 @@ try {
     await page.goto(`${baseURL}/console/log`, { waitUntil: 'networkidle0' });
     if (mobile) await clickButton(page, '详情');
     else await page.click('.usage-logs-table .semi-table-expand-icon');
-    await page.waitForSelector('.usage-logs-detail');
+    await page.waitForSelector('.usage-logs-detail', { visible: true });
+    const details = await page.$eval(
+      '.usage-logs-detail',
+      (el) => el.innerText,
+    );
+    assert.ok(details.includes(contentLog.request_id));
+    assert.match(details, /创建工单/);
     const text = await page.$eval('body', (el) => el.textContent);
-    assert.doesNotMatch(text, /查看对话内容|请求与模型返回内容|导出内容|JSONL/);
+    assert.doesNotMatch(
+      text,
+      /查看对话内容|请求与模型返回内容|导出内容|复制完整 JSON|JSONL/,
+    );
     assert.equal(text.includes('导出日志'), canExportCsv);
     if (role === 100) {
       await page.evaluate(() => {

@@ -43,7 +43,7 @@ Writing full payloads directly into `logs` or synchronously into the primary bus
      - `GET /api/log/content/:request_id` (`PermLogContentRead`): structured conversation detail.
      - `GET /api/log/content/export` (`PermLogContentRead`): filtered NDJSON (`application/x-ndjson`) export (31-day window, default 5000 / max 50000 rows, 128 MB cap, temp-file atomic delivery).
    - Admin `GET /api/log/` ([controller/log.go](../../../../controller/log.go)) attaches transient `has_content: true` via a 1-second-bounded indexed `request_id IN` lookup only when the caller holds `log.content_read` (degrading silently if `CONTENT_LOG_DB` is offline).
-   - UI adds [SettingsContentLog.jsx](../../../../web/src/pages/Setting/Operation/SettingsContentLog.jsx) under Operation Settings, translated across all 17 site languages. The [frontend export decision](../simplification/2026-12-31-remove-content-log-export-ui.md) superseded the original JSONL download and full JSON copy actions, and the [frontend view removal decision](../simplification/2026-12-31-remove-content-log-view-ui.md) subsequently removed the usage-log viewing triggers and `RequestContentLogModal.jsx` for all roles.
+   - UI adds [SettingsContentLog.jsx](../../../../web/src/pages/Setting/Operation/SettingsContentLog.jsx) under Operation Settings, translated across all 17 site languages. The [frontend export decision](../simplification/2026-12-31-remove-content-log-export-ui.md) superseded the original JSONL download and full JSON copy actions, and the [frontend view removal decision](../simplification/2026-12-31-remove-content-log-view-ui.md) subsequently removed the usage-log viewing triggers and the dialog implementation for all roles.
 
 ## Alternatives considered
 
