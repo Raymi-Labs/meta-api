@@ -2229,5 +2229,8 @@
   "在终端设置 {{CONTENT_0}}。生成请求的 {{CONTENT_1}} 必须为正整数，缺失时返回 HTTP 400 和 {{CONTENT_2}}。": "在終端機設定 {{CONTENT_0}}。生成請求的 {{CONTENT_1}} 必須是正整數。若未提供，會傳回 HTTP 400 和 {{CONTENT_2}}。",
   "向 {{CONTENT_0}} 发送与生成时相同的模型、系统提示、工具和消息。计数无需 {{CONTENT_1}}，不支持流式响应。": "將與生成時相同的模型、系統提示、工具和訊息傳送至 {{CONTENT_0}}。計數無需 {{CONTENT_1}}，也不支援串流回應。",
   "响应示例为 {{CONTENT_0}}。上游估计值与实际用量可能不同。本站计数不扣费，权限、频率和并发限制仍然生效。": "回應範例為 {{CONTENT_0}}。上游估計值可能與實際用量不同。本站不收取計數費用，權限、頻率與並行限制仍然適用。",
-  "需要支持计数的 Anthropic 或 New API 渠道。没有可用计数接口时返回错误，不会调用生成接口。详见 {{CONTENT_0}}Anthropic 计数说明{{CONTENT_1}}。": "需要支援計數的 Anthropic 或 New API 渠道。若無可用的計數端點，會傳回錯誤，不會呼叫生成端點。詳見{{CONTENT_0}}Anthropic 計數說明{{CONTENT_1}}。"
+  "需要支持计数的 Anthropic 或 New API 渠道。没有可用计数接口时返回错误，不会调用生成接口。详见 {{CONTENT_0}}Anthropic 计数说明{{CONTENT_1}}。": "需要支援計數的 Anthropic 或 New API 渠道。若無可用的計數端點，會傳回錯誤，不會呼叫生成端點。詳見{{CONTENT_0}}Anthropic 計數說明{{CONTENT_1}}。",
+  "3.6 多张参考图编辑": "3.6 使用多張參考圖編輯",
+  "在支持图片编辑的分组中，向 {{CONTENT_0}} 提交两张参考图时，重复使用 {{CONTENT_1}} 文件字段。{{CONTENT_2}} 是输出张数，不是参考图数量。按尺寸计价的型号请显式传一个有效的 {{CONTENT_3}}，例如 {{CONTENT_4}} 的 {{CONTENT_5}}（1K）。": "在支援圖片編輯的群組中，向 {{CONTENT_0}} 提交兩張參考圖時，請重複使用 {{CONTENT_1}} 檔案欄位。{{CONTENT_2}} 是輸出張數，不是參考圖數量。按尺寸計費的模型請明確指定有效的 {{CONTENT_3}}，例如 {{CONTENT_4}} 的 {{CONTENT_5}}（1K）。",
+  "由客户端生成 multipart 的 {{CONTENT_0}} 和 boundary。若渠道支持 JSON 图片编辑，改用 {{CONTENT_1}}，字段名为 {{CONTENT_2}}，值为按顺序排列的图片 Data URL 数组，例如 {{CONTENT_3}}。": "由用戶端產生 multipart 的 {{CONTENT_0}} 和 boundary。若通道支援 JSON 圖片編輯，請改用 {{CONTENT_1}}，將依序排列的圖片 Data URL 陣列放入 {{CONTENT_2}} 欄位，例如 {{CONTENT_3}}。"
 }
