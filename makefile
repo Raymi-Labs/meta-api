@@ -25,3 +25,7 @@ verify-notes:
 verify-video-skill:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/meta-api-video/tests -v
 	python3 scripts/build-video-skill.py --check
+
+.PHONY: verify-claude-channel-check
+verify-claude-channel-check:
+	python3 -B -m unittest discover -s scripts -p 'test_claude_channel_check.py' -v

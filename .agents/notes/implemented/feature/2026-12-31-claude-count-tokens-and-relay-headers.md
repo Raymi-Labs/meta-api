@@ -26,6 +26,8 @@ Status: implemented
 
 ## Verification
 
+生成与计数用量对照、错误格式和响应头观测见[Claude 渠道准入复测](../testing/2026-12-31-claude-channel-acceptance.md)。
+
 [路由测试](../../../../router/claude_count_tokens_test.go)使用 SQLite 和本地模拟上游，覆盖缺失预算零调用、个人和企业令牌、模型及渠道权限、容量不足与释放、可选回退、整包透传、工具与图片、零消费和零企业预留。错误覆盖 400、429、异常 200、响应超限与重定向。[响应头测试](../../../../middleware/relay_response_headers_test.go)覆盖混合大小写、多值、请求 ID 和版本开关。全量 Go 测试、定向竞态检查、go vet、程序构建、前端和文档站构建与文档测试通过，OpenAPI 引用和必填字段已校验。
 
 ## Consequences

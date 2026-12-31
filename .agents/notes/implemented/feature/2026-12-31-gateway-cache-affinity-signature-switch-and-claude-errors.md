@@ -52,6 +52,8 @@ Status: implemented
 
 ## Verification
 
+签名回传、递增对话及缓存空闲复测见[Claude 渠道准入复测](../testing/2026-12-31-claude-channel-acceptance.md)。
+
 本地 SQLite、内存缓存与模拟上游验证（不含生产真实流量）：
 
 - `GOMAXPROCS=2 go test -race -p 2 -count=1 ./types ./dto ./setting/... ./middleware` 全包通过；定向 `-race` 回归 `./relay`（`TestStripThinking|TestTryHealClaude|TestClaude`）、`./service`（`TestPromptPrefix|TestAffinity|TestHeaderAffinity|TestAutoSession|TestResponsesPrevious|TestChannelAffinity`）与 `./controller`（`TestRelayClaudeThinkingSignatureHeal|TestRelayRequestValidationKeepsTypedClientErrors|TestRelayNotFoundUsesAnthropicEnvelopeOnClaudeMessages|TestUpdateOptionClaudeThinkingSignatureHealEnabled`）全部通过（注：全量 `go test -race ./relay` 仍存在既有 `relay/channel_capacity_test.go` 与异步额度通知读取 `common.RedisEnabled` 的无关竞态，堆栈不经过本批改动）。
