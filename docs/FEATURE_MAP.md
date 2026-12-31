@@ -1,5 +1,7 @@
 # 功能地图
 
+[模型渠道检测索引](channel/model-checks.md)按模型和问题选择快测、完整验收及分项复测，区分专用脚本、协议清单和本地回归。新增检测方法在该索引登记。
+
 Claude 渠道准入复测（2026-12-31）。[命令与判定口径](channel/claude-channel-check.md)对应[独立脚本](../scripts/claude-channel-check.py)和[离线回归](../scripts/test_claude_channel_check.py)。复用 Messages 生成、计数、令牌指定渠道与消费日志。默认预览，显式执行后支持快速筛查、完整验收和分项复测。渠道归属和实扣另按请求 ID 离线核对。控制台的单次渠道测试保持原有行为。
 
 Claude 输入计数与响应头（2026-12-31）。[端点列表](../web/src/constants/common.constant.js)和 [Messages 文档](handbook/api/messages.md)收录 `POST /v1/messages/count_tokens`。[中继路由](../router/relay-router.go)沿用令牌鉴权、限流和模型权限，[请求校验](../relay/helper/valid_request.go)只对原生生成要求显式正整数 `max_tokens`。[能力筛选](../service/input_capability.go)限定 Anthropic 和 New API 渠道，[控制器](../controller/claude_count_tokens.go)复用并发准入，[原生计数](../relay/claude_count_tokens.go)只返回上游 `input_tokens`，不生成、不扣费。[公共响应头](../service/http.go)按允许列表复制，本站请求 ID 保留。[版本中间件](../middleware/cors.go)默认返回 `X-New-Api-Version`，可设置 `HIDE_VERSION_HEADER=true` 后重启关闭。详见[范围和迁移说明](../.agents/notes/implemented/feature/2026-12-31-claude-count-tokens-and-relay-headers.md)。

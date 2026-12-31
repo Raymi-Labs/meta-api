@@ -4,6 +4,10 @@
 
 This is an AI API gateway/proxy built with Go. It aggregates 40+ upstream AI providers (OpenAI, Claude, Gemini, Azure, AWS Bedrock, etc.) behind a unified API, with user management, billing, rate limiting, and an admin dashboard.
 
+## 模型渠道检测
+
+收到渠道快测、准入验收、故障复测或登记检测方法的请求时，先查[模型渠道检测索引](docs/channel/model-checks.md)，按实际模型、入口和用户指定的范围选工具。新增模型检测方法或变更脚本时同步更新该索引。
+
 ## Tech Stack
 
 - **Backend**: Go 1.22+, Gin web framework, GORM v2 ORM

@@ -27,4 +27,6 @@ Status: implemented
 
 ## Verification
 
+跨模型选择检测范围见[按模型查找渠道检测方法](../process/2026-12-31-model-channel-checks.md)。
+
 `make verify-claude-channel-check` 在环回 HTTP 服务上运行[回归测试](../../../../scripts/test_claude_channel_check.py)。模拟时钟下完整模式 231 次请求，另为 4 次可能的计数重试预留预算。覆盖预览、CLI 子进程、错误签名被接受、流式截断、缓存未命中、计数偏差、限流、输出脱敏和离线日志核对。Python 3.10、3.11、3.12、3.14、3.15 的编译及测试均通过。没有调用真实付费入口。

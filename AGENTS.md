@@ -2,6 +2,10 @@
 
 本仓库以 **Meta API** 名称由 **Raymi Labs** 维护，主仓库为 `Raymi-Labs/meta-api`。常规提交和新版本发布以该公司仓库为目标；`nanashiwang/new-api` 保留为历史仓库，`QuantumNous/new-api` 继续作为上游。已有上游标识保护规则继续适用。仓库、镜像与本地路径约定见 [Meta API 说明](docs/META_API.md)。
 
+## 模型渠道检测
+
+收到渠道快测、准入验收、故障复测或登记检测方法的请求时，先查[模型渠道检测索引](docs/channel/model-checks.md)，按实际模型、入口和用户指定的范围选工具。新增模型检测方法或变更脚本时同步更新该索引。
+
 ## 应用版本号
 
 - 后续常规应用发布采用正式三段式版本 `vX.Y.Z`，不再新增 `v1.0.0-compat.N`。
