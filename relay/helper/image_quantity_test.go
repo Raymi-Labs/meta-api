@@ -81,3 +81,21 @@ func TestMultipartImageQuantity(t *testing.T) {
 		})
 	}
 }
+
+func TestMultipartImageRejectsDuplicatePricingFields(t *testing.T) {
+	for _, key := range []string{"size", "quality", "output_format", "n", "parameters"} {
+		t.Run(key, func(t *testing.T) {
+			var body bytes.Buffer
+			m := multipart.NewWriter(&body)
+			require.NoError(t, m.WriteField(key, "1"))
+			require.NoError(t, m.WriteField(key, "2"))
+			require.NoError(t, m.Close())
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest("POST", "/v1/images/edits", &body)
+			c.Request.Header.Set("Content-Type", m.FormDataContentType())
+			t.Cleanup(func() { common.CleanupBodyStorage(c) })
+			_, err := GetAndValidOpenAIImageRequest(c, relayconstant.RelayModeImagesEdits)
+			require.EqualError(t, err, key+" must occur only once")
+		})
+	}
+}
