@@ -486,13 +486,14 @@ export const shouldShowUpstreamAccountSubscription = (account) => {
 
 export const buildAccountResourceMetrics = (
   account,
-  status,
+  siteStatus,
   t,
   options = {},
 ) => {
   const { defaultAlertThresholdUSD = DEFAULT_BALANCE_ALERT_THRESHOLD_USD } =
     options;
 
+  const status = getUpstreamAccountDisplay(account, siteStatus);
   const accountStatus = account?.status || '';
   // 停用优先于同步失败：停用账户无论最近一次同步结果如何都统一中性展示并沉底。
   const isDisabled =
@@ -507,13 +508,16 @@ export const buildAccountResourceMetrics = (
   const showWallet =
     resourceDisplayMode === 'both' || resourceDisplayMode === 'wallet';
   const showSubscription = shouldShowUpstreamAccountSubscription(account);
+  const hasWallet = hasAccountWalletSnapshot(account);
 
   const buildWalletMetric = (risk, overrides = {}) => {
     const tone = getResourceRiskTone(risk?.level);
     const metaItems = [
       {
         label: t('累计已用'),
-        value: formatMoney(account?.wallet_used_total_usd, status),
+        value: hasWallet
+          ? formatMoney(account?.wallet_used_total_usd, status)
+          : '--',
       },
     ];
 
@@ -540,7 +544,8 @@ export const buildAccountResourceMetrics = (
       risk,
       title: t('钱包余额'),
       value:
-        overrides.value ?? formatMoney(account?.wallet_balance_usd, status),
+        overrides.value ??
+        (hasWallet ? formatMoney(account?.wallet_balance_usd, status) : '--'),
       valueTone: overrides.valueTone || tone.amountTone,
       badgeTone: overrides.badgeTone || tone.badgeTone,
       statusLabel: overrides.statusLabel || t(risk?.statusLabel || '正常'),
@@ -678,7 +683,7 @@ export const buildAccountResourceMetrics = (
   const metrics = [];
   if (showWallet) {
     // 从未成功同步过余额：显示 -- 且中性状态，不参与低余额判断
-    if (!hasAccountWalletSnapshot(account)) {
+    if (!hasWallet) {
       // 未同步：显示 -- 且中性状态
       const neutralTone = getResourceRiskTone('neutral');
       metrics.push(
@@ -818,8 +823,40 @@ const toPositiveRate = (value) => {
   return Number.isFinite(rate) && rate > 0 ? rate : 1;
 };
 
+const baseUSD = { quota_display_type: 'USD' };
+
+// Keep the upstream snapshot separate from the global threshold's site currency.
+// Old snapshots and incomplete rates can only establish the base USD amount.
+export const getUpstreamAccountDisplay = (account, siteStatus) => {
+  if (account?.account_type === 'sub2api') return baseUSD;
+  if (account?.account_type !== 'newapi') return siteStatus;
+  const display = account.remote_display;
+  switch (display?.quota_display_type) {
+    case 'CNY':
+      return Number.isFinite(display.usd_exchange_rate) &&
+        display.usd_exchange_rate > 0
+        ? display
+        : baseUSD;
+    case 'CUSTOM':
+      return Number.isFinite(display.custom_currency_exchange_rate) &&
+        display.custom_currency_exchange_rate > 0
+        ? display
+        : baseUSD;
+    case 'TOKENS':
+      return Number.isFinite(account.remote_quota_per_unit) &&
+        account.remote_quota_per_unit > 0
+        ? { ...display, quota_per_unit: account.remote_quota_per_unit }
+        : baseUSD;
+    default:
+      return baseUSD;
+  }
+};
+
 export const getDisplayCurrency = (status) => {
   const displayType = status?.quota_display_type || 'USD';
+  if (displayType === 'TOKENS' && status.quota_per_unit > 0) {
+    return { symbol: 'Tokens ', rate: status.quota_per_unit };
+  }
   if (displayType === 'CNY') {
     return { symbol: '¥', rate: toPositiveRate(status?.usd_exchange_rate) };
   }
@@ -832,10 +869,24 @@ export const getDisplayCurrency = (status) => {
   return { symbol: '$', rate: 1 };
 };
 
-export const formatMoney = (value, status, digits = 3) => {
-  const amount = Number(value || 0);
+export const formatMoney = (value, status, digits) => {
   const { symbol, rate } = getDisplayCurrency(status);
-  return `${symbol}${(amount * rate).toFixed(digits)}`;
+  const amount = Number(value ?? 0) * rate;
+  if (!Number.isFinite(amount)) return '--';
+  const type = status?.quota_display_type;
+  const precision =
+    type === 'TOKENS' ? 0 : (digits ?? (type === 'CNY' ? 2 : 3));
+  // Tiny balances must not look like an empty wallet.
+  if (amount !== 0 && Math.abs(amount) < 0.5 * 10 ** -precision) {
+    return symbol + Number(amount.toPrecision(3));
+  }
+  return (
+    symbol +
+    amount.toLocaleString('en-US', {
+      minimumFractionDigits: precision,
+      maximumFractionDigits: precision,
+    })
+  );
 };
 
 /**

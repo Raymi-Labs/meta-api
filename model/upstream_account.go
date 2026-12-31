@@ -100,6 +100,8 @@ type UpstreamAccountOption struct {
 	QuotaPerUnitMismatch         bool     `json:"quota_per_unit_mismatch"`
 	BaselineReady                bool     `json:"baseline_ready"`
 	SnapshotCount                int      `json:"snapshot_count"`
+
+	RemoteDisplay *UpstreamAccountDisplay `json:"remote_display,omitempty"`
 }
 
 type upstreamAccountSubscriptionSummary struct {
@@ -113,7 +115,7 @@ type upstreamAccountSubscriptionSummary struct {
 	Details          []UpstreamAccountSubscription
 }
 
-func summarizeUpstreamAccountSubscriptions(subscriptions []UpstreamAccountSubscriptionSnapshot) upstreamAccountSubscriptionSummary {
+func summarizeUpstreamAccountSubscriptions(subscriptions []UpstreamAccountSubscriptionSnapshot, unit float64) upstreamAccountSubscriptionSummary {
 	summary := upstreamAccountSubscriptionSummary{
 		Details: make([]UpstreamAccountSubscription, 0, len(subscriptions)),
 	}
@@ -123,19 +125,19 @@ func summarizeUpstreamAccountSubscriptions(subscriptions []UpstreamAccountSubscr
 	summary.HasData = true
 	summary.Count = len(subscriptions)
 	for _, item := range subscriptions {
-		usedUSD := upstreamAccountQuotaToUSD(item.AmountUsed)
+		usedUSD := upstreamAccountQuotaToUSD(item.AmountUsed, unit)
 		totalUSD := 0.0
 		remainingUSD := 0.0
 		hasUnlimited := item.AmountTotal <= 0
 		if hasUnlimited {
 			summary.HasUnlimited = true
 		} else {
-			totalUSD = upstreamAccountQuotaToUSD(item.AmountTotal)
+			totalUSD = upstreamAccountQuotaToUSD(item.AmountTotal, unit)
 			remainingQuota := item.AmountTotal - item.AmountUsed
 			if remainingQuota < 0 {
 				remainingQuota = 0
 			}
-			remainingUSD = upstreamAccountQuotaToUSD(remainingQuota)
+			remainingUSD = upstreamAccountQuotaToUSD(remainingQuota, unit)
 			summary.TotalUSD += totalUSD
 			summary.RemainingUSD += remainingUSD
 		}
@@ -354,6 +356,7 @@ func buildUpstreamAccountOption(
 		SubscriptionHasUnlimited:     state.SubscriptionHasUnlimited,
 		ObservedCostUSD:              state.PeriodUsedUSD,
 		RemoteQuotaPerUnit:           state.RemoteQuotaPerUnit,
+		RemoteDisplay:                state.RemoteDisplay,
 		QuotaPerUnitMismatch:         state.QuotaPerUnitMismatch,
 		BaselineReady:                state.BaselineReady,
 		SnapshotCount:                state.SnapshotCount,
@@ -685,17 +688,17 @@ func calculateUpstreamAccountPeriodUsedUSD(
 	if err != nil {
 		return 0, err
 	}
-	if len(snapshots) < 2 || common.QuotaPerUnit <= 0 {
+	if len(snapshots) < 2 {
 		return 0, nil
 	}
-	totalUsedQuota := int64(0)
+	totalUsedUSD := 0.0
 	for index := 1; index < len(snapshots); index++ {
 		deltaQuota, _ := upstreamAccountRemoteSnapshotDeltaForConfig(config, snapshots[index-1], snapshots[index])
 		if deltaQuota > 0 {
-			totalUsedQuota += deltaQuota
+			totalUsedUSD += upstreamAccountQuotaToUSD(deltaQuota, snapshots[index].quotaPerUnit())
 		}
 	}
-	return roundUpstreamAccountAmount(float64(totalUsedQuota) / common.QuotaPerUnit), nil
+	return roundUpstreamAccountAmount(totalUsedUSD), nil
 }
 
 func GetUpstreamAccountTrend(id int, startTimestamp int64, endTimestamp int64, granularity string, customIntervalMinutes int) (*UpstreamAccountTrend, error) {
@@ -751,7 +754,7 @@ func GetUpstreamAccountTrend(id int, startTimestamp int64, endTimestamp int64, g
 			if deltaQuota <= 0 {
 				continue
 			}
-			periodUsedUSD := float64(deltaQuota) / common.QuotaPerUnit
+			periodUsedUSD := upstreamAccountQuotaToUSD(deltaQuota, snapshots[index].quotaPerUnit())
 			totalUsedUSD += periodUsedUSD
 			bucketTimestamp, bucketLabel := buildUpstreamAccountBucket(snapshots[index].SyncedAt, granularity, customIntervalMinutes)
 			bucketUsedUSD[bucketTimestamp] += periodUsedUSD
@@ -763,11 +766,11 @@ func GetUpstreamAccountTrend(id int, startTimestamp int64, endTimestamp int64, g
 		return nil, err
 	}
 	option := buildUpstreamAccountOption(*account, state)
-	subscriptionSummary := summarizeUpstreamAccountSubscriptions(nil)
+	var subscriptionSummary upstreamAccountSubscriptionSummary
 	if latestSuccess, latestErr := getLatestUpstreamAccountRemoteSuccessSnapshot(signature, upstreamAccountSnapshotComboID, configHash); latestErr != nil {
 		return nil, latestErr
 	} else if latestSuccess != nil {
-		subscriptionSummary = summarizeUpstreamAccountSubscriptions(parseUpstreamAccountRemoteSubscriptions(latestSuccess.SubscriptionStates))
+		subscriptionSummary = summarizeUpstreamAccountSubscriptions(parseUpstreamAccountRemoteSubscriptions(latestSuccess.SubscriptionStates), latestSuccess.quotaPerUnit())
 	}
 	points := make([]UpstreamAccountTrendPoint, 0, len(bucketUsedUSD))
 	for bucketTimestamp, periodUsedUSD := range bucketUsedUSD {

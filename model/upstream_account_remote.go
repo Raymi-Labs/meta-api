@@ -60,6 +60,7 @@ type UpstreamAccountSnapshot struct {
 	Status             string  `json:"status" gorm:"type:varchar(16);index"`
 	ErrorMessage       string  `json:"error_message,omitempty" gorm:"type:text"`
 	RemoteQuotaPerUnit float64 `json:"remote_quota_per_unit" gorm:"type:decimal(18,6);default:0"`
+	RemoteDisplay      string  `json:"-" gorm:"type:text"`
 	WalletQuota        int64   `json:"wallet_quota" gorm:"type:bigint;default:0"`
 	WalletUsedQuota    int64   `json:"wallet_used_quota" gorm:"type:bigint;default:0"`
 	SubscriptionStates string  `json:"subscription_states,omitempty" gorm:"type:text"`
@@ -85,12 +86,19 @@ func (s *UpstreamAccountSnapshot) BeforeCreate(tx *gorm.DB) error {
 type upstreamAccountRemoteStatusData struct {
 	QN           string  `json:"_qn"`
 	QuotaPerUnit float64 `json:"quota_per_unit"`
+	// Display fields are optional. A fork returning an unexpected type should
+	// not invalidate a usable wallet snapshot.
+	QuotaDisplayType           any             `json:"quota_display_type"`
+	DisplayInCurrency          any             `json:"display_in_currency"`
+	USDExchangeRate            json.RawMessage `json:"usd_exchange_rate"`
+	CustomCurrencySymbol       any             `json:"custom_currency_symbol"`
+	CustomCurrencyExchangeRate json.RawMessage `json:"custom_currency_exchange_rate"`
 }
 
 type upstreamAccountRemoteUserSelfData struct {
 	Username    string `json:"username"`
 	DisplayName string `json:"display_name"`
-	Quota       int64  `json:"quota"`
+	Quota       *int64 `json:"quota"`
 	UsedQuota   int64  `json:"used_quota"`
 }
 
@@ -123,6 +131,7 @@ type upstreamAccountSub2APIProfileData struct {
 }
 
 type upstreamAccountRemoteFetchResult struct {
+	RemoteDisplay      *UpstreamAccountDisplay
 	RemoteQuotaPerUnit float64
 	WalletQuota        int64
 	WalletUsedQuota    int64
@@ -323,11 +332,11 @@ func upstreamAccountRemoteObserverConfigHash(config UpstreamAccountRemoteConfig)
 	return common.GenerateHMAC(strings.ToLower(config.BaseURL) + "|" + fmt.Sprintf("%d", config.UserID) + "|" + token)
 }
 
-func upstreamAccountQuotaToUSD(quota int64) float64 {
-	if quota <= 0 || common.QuotaPerUnit <= 0 {
+func upstreamAccountQuotaToUSD(quota int64, unit float64) float64 {
+	if unit <= 0 {
 		return 0
 	}
-	return roundUpstreamAccountAmount(float64(quota) / common.QuotaPerUnit)
+	return float64(quota) / unit
 }
 
 func upstreamAccountUSDToQuota(usd float64) int64 {
@@ -510,7 +519,7 @@ func decryptUpstreamAccountRemotePassword(config UpstreamAccountRemoteConfig) (s
 	return password, nil
 }
 
-func parseUpstreamAccountSub2APIBalance(raw json.RawMessage) (float64, error) {
+func parseUpstreamAccountAmount(raw json.RawMessage) (float64, error) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || string(raw) == "null" {
 		return 0, ErrUpstreamAccountRemoteBalanceInvalid
@@ -573,7 +582,7 @@ func fetchUpstreamAccountSub2APIObserver(client *http.Client, remoteConfig Upstr
 	); err != nil {
 		return nil, err
 	}
-	balanceUSD, err := parseUpstreamAccountSub2APIBalance(profileData.Balance)
+	balanceUSD, err := parseUpstreamAccountAmount(profileData.Balance)
 	if err != nil {
 		return nil, err
 	}
@@ -612,6 +621,10 @@ func fetchUpstreamAccountRemoteObserver(remoteConfig UpstreamAccountRemoteConfig
 		return nil, err
 	}
 
+	if selfData.Quota == nil {
+		return nil, ErrUpstreamAccountRemoteBalanceInvalid
+	}
+
 	subData := upstreamAccountRemoteSubscriptionSelfData{}
 	// subscription 端点在部分 new-api 改编版中不存在，失败时降级为空
 	_ = upstreamAccountRemoteRequest(client, remoteConfig, "/api/subscription/self", &subData)
@@ -633,7 +646,8 @@ func fetchUpstreamAccountRemoteObserver(remoteConfig UpstreamAccountRemoteConfig
 
 	return &upstreamAccountRemoteFetchResult{
 		RemoteQuotaPerUnit: statusData.QuotaPerUnit,
-		WalletQuota:        selfData.Quota,
+		RemoteDisplay:      statusData.display(),
+		WalletQuota:        *selfData.Quota,
 		WalletUsedQuota:    selfData.UsedQuota,
 		Subscriptions:      subscriptions,
 	}, nil
@@ -656,6 +670,11 @@ func buildUpstreamAccountSnapshot(selectionSignature string, comboID string, con
 		return snapshot
 	}
 	snapshot.RemoteQuotaPerUnit = fetchResult.RemoteQuotaPerUnit
+	if fetchResult.RemoteDisplay != nil {
+		if payload, marshalErr := common.Marshal(fetchResult.RemoteDisplay); marshalErr == nil {
+			snapshot.RemoteDisplay = string(payload)
+		}
+	}
 	snapshot.WalletQuota = fetchResult.WalletQuota
 	snapshot.WalletUsedQuota = fetchResult.WalletUsedQuota
 	if payload, marshalErr := common.Marshal(fetchResult.Subscriptions); marshalErr == nil {
@@ -854,14 +873,13 @@ func buildUpstreamAccountSnapshotState(selectionSignature string, batch Upstream
 		state.LastSuccessAt = latestSuccess.SyncedAt
 		state.RemoteQuotaPerUnit = latestSuccess.RemoteQuotaPerUnit
 		state.QuotaPerUnitMismatch = latestSuccess.RemoteQuotaPerUnit > 0 && latestSuccess.RemoteQuotaPerUnit != common.QuotaPerUnit
-		state.WalletBalanceUSD = upstreamAccountQuotaToUSD(latestSuccess.WalletQuota)
-		if config.AccountType == UpstreamAccountTypeOpenRouter && common.QuotaPerUnit > 0 {
-			state.WalletBalanceUSD = roundUpstreamAccountAmount(float64(latestSuccess.WalletQuota) / common.QuotaPerUnit)
-		}
+		state.RemoteDisplay = latestSuccess.display()
+		unit := latestSuccess.quotaPerUnit()
+		state.WalletBalanceUSD = upstreamAccountQuotaToUSD(latestSuccess.WalletQuota, unit)
 		state.WalletQuotaUSD = state.WalletBalanceUSD
-		state.WalletUsedTotalUSD = upstreamAccountQuotaToUSD(latestSuccess.WalletUsedQuota)
+		state.WalletUsedTotalUSD = upstreamAccountQuotaToUSD(latestSuccess.WalletUsedQuota, unit)
 		state.WalletUsedQuotaUSD = state.WalletUsedTotalUSD
-		subSummary := summarizeUpstreamAccountSubscriptions(parseUpstreamAccountRemoteSubscriptions(latestSuccess.SubscriptionStates))
+		subSummary := summarizeUpstreamAccountSubscriptions(parseUpstreamAccountRemoteSubscriptions(latestSuccess.SubscriptionStates), unit)
 		state.SubscriptionRemainingUSD = subSummary.RemainingUSD
 		state.SubscriptionTotalQuotaUSD = subSummary.TotalUSD
 		state.SubscriptionUsedQuotaUSD = subSummary.UsedUSD
@@ -914,6 +932,9 @@ func upstreamAccountRemoteSnapshotDelta(prev UpstreamAccountSnapshot, curr Upstr
 
 func upstreamAccountRemoteSnapshotDeltaForConfig(config UpstreamAccountRemoteConfig, prev UpstreamAccountSnapshot, curr UpstreamAccountSnapshot) (int64, []string) {
 	config = normalizeUpstreamAccountRemoteConfig(config)
+	if prev.quotaPerUnit() != curr.quotaPerUnit() {
+		return 0, []string{"远端额度单位发生变化，已跳过跨单位的用量差值"}
+	}
 	if config.AccountType != UpstreamAccountTypeSub2API {
 		return upstreamAccountRemoteSnapshotDelta(prev, curr)
 	}

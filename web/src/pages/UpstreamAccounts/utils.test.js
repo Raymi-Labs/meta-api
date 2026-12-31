@@ -33,6 +33,7 @@ import {
   filterUpstreamAccountsByScope,
   getAccountResourceSummaryTones,
   getDisplayCurrency,
+  getUpstreamAccountDisplay,
   getUpstreamAccountWebsiteUrl,
   isAccountBelowBalanceAlert,
   normalizeBalanceAlertThresholdUSD,
@@ -143,6 +144,96 @@ const fixtureAccounts = () => [
 ];
 
 const names = (list) => list.map((item) => item.name);
+
+describe('upstream wallet display', () => {
+  const site = {
+    quota_display_type: 'CUSTOM',
+    custom_currency_symbol: '⚡',
+    custom_currency_exchange_rate: 9,
+  };
+  const account = {
+    ...synced,
+    remote_display: CNY,
+    remote_quota_per_unit: 1000,
+    wallet_balance_usd: 3208,
+    wallet_used_total_usd: 12.5,
+  };
+  const render = (overrides) =>
+    buildAccountResourceMetrics({ ...account, ...overrides }, site, identityT);
+  const balance = (overrides) => render(overrides).metrics[0].value;
+
+  it('uses the snapshot currency for wallet, usage, threshold and subscriptions', () => {
+    const { metrics } = render({
+      has_subscription_data: true,
+      subscription_remaining_quota_usd: 8,
+      subscription_used_quota_usd: 2,
+    });
+    expect(metrics[0].value).toBe('¥23,418.40');
+    expect(metrics[0].metaItems.map((item) => item.value)).toEqual([
+      '¥91.25',
+      '¥365.00',
+    ]);
+    expect(metrics[1].value).toBe('¥58.40');
+    expect(metrics[1].metaItems[0].value).toBe('¥14.60');
+    expect(
+      displayThresholdToUSD(365, getUpstreamAccountDisplay(account, site)),
+    ).toBe(50);
+    expect(site.custom_currency_exchange_rate).toBe(9);
+  });
+
+  it('compares normalized balances even when their labels use different currencies', () => {
+    const cny = { ...account, id: 1, wallet_balance_usd: 12.5 };
+    const usd = {
+      ...account,
+      id: 2,
+      wallet_balance_usd: 35,
+      remote_display: USD,
+    };
+    expect(render(cny).statusBar.text).toContain('¥365.00，当前 ¥91.25');
+    expect(
+      filterAndSortUpstreamAccounts([usd, cny], { onlyAlerts: true }).map(
+        (a) => a.id,
+      ),
+    ).toEqual([1, 2]);
+    expect(render({ wallet_balance_usd: 50 }).statusBar).toBeNull();
+  });
+
+  it('handles custom units, raw tokens, USD, negative and very small balances', () => {
+    expect(
+      balance({
+        remote_display: {
+          quota_display_type: 'CUSTOM',
+          custom_currency_symbol: '★',
+          custom_currency_exchange_rate: 2,
+        },
+      }),
+    ).toBe('★6,416.000');
+    expect(balance({ remote_display: { quota_display_type: 'TOKENS' } })).toBe(
+      'Tokens 3,208,000',
+    );
+    expect(balance({ remote_display: USD })).toBe('$3,208.000');
+    expect(balance({ account_type: 'sub2api' })).toBe('$3,208.000');
+    expect(balance({ wallet_balance_usd: -2 })).toBe('¥-14.60');
+    expect(balance({ wallet_balance_usd: 0.0001 })).toBe('¥0.00073');
+    expect(balance({ wallet_balance_usd: 0 })).toBe('¥0.00');
+  });
+
+  it('does not assume a local rate when a snapshot is old or invalid', () => {
+    for (const remote_display of [
+      undefined,
+      {},
+      { ...CNY, usd_exchange_rate: 0 },
+      { ...CNY, usd_exchange_rate: Infinity },
+    ]) {
+      expect(balance({ remote_display })).toBe('$3,208.000');
+    }
+    expect(balance({ status: 'failed' })).toBe('--');
+    expect(balance({ last_success_at: 0, snapshot_count: 0 })).toBe('--');
+    expect(
+      balance({ enabled: false, last_success_at: 0, snapshot_count: 0 }),
+    ).toBe('--');
+  });
+});
 
 describe('resolveAccountBalanceAlertThreshold', () => {
   it('returns custom threshold when valid positive number', () => {

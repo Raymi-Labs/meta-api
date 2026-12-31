@@ -26,7 +26,9 @@ import {
   DEFAULT_BALANCE_ALERT_THRESHOLD_USD,
   formatMoney as defaultFormatMoney,
   formatUpstreamExpiryDate,
+  getUpstreamAccountDisplay,
   getUpstreamAccountSuggestedName,
+  hasAccountWalletSnapshot,
   resolveAccountBalanceAlertThreshold,
 } from '../utils';
 
@@ -37,7 +39,9 @@ const SummaryItem = ({ label, value, tone = 'text-semi-color-text-0' }) => (
     <Text type='tertiary' size='small'>
       {label}
     </Text>
-    <div className={`mt-2 text-lg font-semibold tabular-nums ${tone}`}>
+    <div
+      className={`mt-2 break-all text-lg font-semibold tabular-nums ${tone}`}
+    >
       {value}
     </div>
   </div>
@@ -118,10 +122,11 @@ const AccountDetailSideSheet = ({
   accountTrend,
   accountTrendLoading,
   formatMoney: formatMoneyProp,
-  status,
+  status: siteStatus,
   defaultAlertThresholdUSD = DEFAULT_BALANCE_ALERT_THRESHOLD_USD,
   t,
 }) => {
+  const status = getUpstreamAccountDisplay(account, siteStatus);
   const formatMoney =
     typeof formatMoneyProp === 'function'
       ? formatMoneyProp
@@ -134,7 +139,7 @@ const AccountDetailSideSheet = ({
   const domainLabel = getUpstreamAccountSuggestedName(account?.base_url);
   // 与卡片共用同一套展示结论：失败 / 停用 / 待同步时钱包显示 -- 或中性色
   const { metrics } = account
-    ? buildAccountResourceMetrics(account, status, t, {
+    ? buildAccountResourceMetrics(account, siteStatus, t, {
         defaultAlertThresholdUSD,
       })
     : { metrics: [] };
@@ -222,7 +227,11 @@ const AccountDetailSideSheet = ({
                 {showWallet ? (
                   <SummaryItem
                     label={t('累计已用')}
-                    value={formatMoney(account.wallet_used_total_usd, status)}
+                    value={
+                      hasAccountWalletSnapshot(account)
+                        ? formatMoney(account.wallet_used_total_usd, status)
+                        : '--'
+                    }
                   />
                 ) : null}
                 {showSubscription ? (

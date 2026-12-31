@@ -84,6 +84,7 @@ let accounts = [
     base_url: 'https://relay-low.example.com',
     group_name: '备用中转',
     wallet_balance_usd: 12.5,
+    remote_display: { quota_display_type: 'CNY', usd_exchange_rate: 7.3 },
     resource_display_mode: 'both',
     has_subscription_data: false,
     last_synced_at: now + 200,
@@ -731,6 +732,14 @@ try {
     );
     assert.ok(!text.includes('未获取'), `card ${id} hides unfetched badge`);
   }
+  const cnyCard = await desktop.$eval(
+    '[data-upstream-account-card="2"]',
+    (el) => el.innerText,
+  );
+  for (const value of ['¥91.25', '¥87.60', '¥365.00']) {
+    assert.ok(cnyCard.includes(value), cnyCard);
+  }
+  assert.ok(!cnyCard.includes('$12.500'), cnyCard);
   const bothWithSubText = await desktop.$eval(
     '[data-upstream-account-card="5"]',
     (el) => el.innerText,
@@ -757,7 +766,7 @@ try {
   // 风险色调使用主题内可用的 Semi 令牌：告急为危险色、低于警戒线为警告色、正常为成功色
   for (const [id, tone, value] of [
     [3, 'danger', '$4.200'],
-    [2, 'warning', '$12.500'],
+    [2, 'warning', '¥91.25'],
     [1, 'warning', '$80.000'],
     [4, 'success', '$18.000'],
   ]) {
@@ -907,7 +916,9 @@ try {
     '[data-testid="upstream-account-detail"]',
     (el) => el.innerText,
   );
-  assert.ok(detailBothNoSub.includes('$12.500'), detailBothNoSub);
+  for (const value of ['¥91.25', '¥87.60', '继承全局 ¥365.00']) {
+    assert.ok(detailBothNoSub.includes(value), detailBothNoSub);
+  }
   assert.ok(
     !detailBothNoSub.includes('订阅明细') &&
       !detailBothNoSub.includes('未获取到订阅数据') &&
@@ -1100,11 +1111,13 @@ try {
     '[data-testid="upstream-account-group-field"] .semi-select-clear',
   );
   await settle(desktop);
-  await setThreshold(desktop, '5');
+  await setThreshold(desktop, '36.5'); // ¥36.50 at 7.3 per USD
+
   put = await saveEdit(desktop, 3);
   assert.equal(put.id, 2);
   assert.equal(put.body.group_name, '');
   assert.equal(put.body.balance_alert_threshold_usd, 5);
+  assert.ok(!('remote_display' in put.body));
   await desktop.waitForSelector(
     '[data-upstream-section="ungrouped"] [data-upstream-account-card="2"]',
   );
@@ -1193,6 +1206,10 @@ try {
 
   // 同步后按最新快照增减订阅，零余额仍是有效订阅。关闭详情时无需请求明细。
   const lowBalanceAccount = accounts.find((item) => item.id === 2);
+  lowBalanceAccount.remote_display = {
+    quota_display_type: 'CNY',
+    usd_exchange_rate: 7,
+  };
   lowBalanceAccount.has_subscription_data = true;
   lowBalanceAccount.subscription_used_quota_usd = 30;
   await desktop.click(
@@ -1203,12 +1220,22 @@ try {
       .querySelector('[data-upstream-account-card="2"]')
       ?.innerText.includes('订阅剩余'),
   );
+  assert.ok(
+    await desktop.$eval('[data-upstream-account-card="2"]', (el) =>
+      el.innerText.includes('¥87.50'),
+    ),
+  );
+  lowBalanceAccount.remote_display = { quota_display_type: 'USD' };
   lowBalanceAccount.has_subscription_data = false;
   lowBalanceAccount.subscription_used_quota_usd = 0;
   await clickButton(desktop, '全部同步');
   await desktop.waitForFunction(() => {
     const card = document.querySelector('[data-upstream-account-card="2"]');
-    return card && !card.innerText.includes('订阅剩余');
+    return (
+      card &&
+      !card.innerText.includes('订阅剩余') &&
+      card.innerText.includes('$12.500')
+    );
   });
   await settle(desktop);
   assert.deepEqual(trendRequests, [6, 5], 'save and sync skip detail requests');

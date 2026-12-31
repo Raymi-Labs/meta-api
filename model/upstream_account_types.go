@@ -68,6 +68,8 @@ type UpstreamAccountState struct {
 	QuotaPerUnitMismatch         bool    `json:"quota_per_unit_mismatch"`
 	BaselineReady                bool    `json:"baseline_ready"`
 	SnapshotCount                int     `json:"snapshot_count"`
+
+	RemoteDisplay *UpstreamAccountDisplay `json:"remote_display,omitempty"`
 }
 
 type UpstreamAccountSubscription struct {

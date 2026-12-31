@@ -53,6 +53,7 @@ import {
   filterUpstreamAccountsByScope,
   formatMoney,
   getDisplayCurrency,
+  getUpstreamAccountDisplay,
   getUpstreamAccountSuggestedName,
   getWalletStatusMeta,
   isAccountBelowBalanceAlert,
@@ -99,7 +100,7 @@ const ResourceMetric = ({ metric }) => (
         </Text>
         <div className='mt-2 flex flex-wrap items-baseline gap-2'>
           <span
-            className={`text-2xl font-bold tabular-nums ${metric.valueTone}`}
+            className={`break-all text-2xl font-bold tabular-nums ${metric.valueTone}`}
           >
             {metric.value}
           </span>
@@ -1084,7 +1085,15 @@ const UpstreamWalletCard = ({
         deletingAccountId={deletingAccountId}
         availableGroups={availableGroups}
         defaultAlertThresholdUSD={defaultAlertThresholdUSD}
-        status={status}
+        status={getUpstreamAccountDisplay(
+          accounts.find(
+            (item) =>
+              item.id === accountDraft.id &&
+              item.account_type === accountDraft.account_type &&
+              item.base_url === accountDraft.base_url,
+          ) ?? accountDraft,
+          status,
+        )}
         t={t}
       />
 
