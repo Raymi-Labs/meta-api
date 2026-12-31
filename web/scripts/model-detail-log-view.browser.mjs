@@ -135,18 +135,6 @@ const makePage = async (
     if (url.pathname === '/api/status') body = { success: true, data: status };
     if (url.pathname === '/api/pricing') body = pricing;
     if (url.pathname === '/api/user/self') body = { success: true, data: user };
-    if (url.pathname === '/api/log/content/fixture-content') {
-      body = {
-        success: true,
-        data: {
-          request_id: 'fixture-content',
-          request: {
-            messages: [{ role: 'user', content: 'fixture question' }],
-          },
-          response: { text: 'fixture answer' },
-        },
-      };
-    }
     if (url.pathname === '/api/log/export') {
       return request.respond({ contentType: 'text/csv', body: 'quota\n100\n' });
     }
@@ -435,11 +423,11 @@ try {
     request_id: 'fixture-content',
     has_content: true,
   };
-  for (const [role, mobile, permissions, canView, canExportCsv] of [
-    [100, false, undefined, true, true],
-    [10, true, ['log.read', 'log.content_read'], true, false],
-    [10, false, undefined, false, true],
-    [1, false, undefined, false, true],
+  for (const [role, mobile, permissions, canExportCsv] of [
+    [100, false, undefined, true],
+    [10, true, ['log.read', 'log.content_read'], false],
+    [10, false, undefined, true],
+    [1, false, undefined, true],
   ]) {
     const { page, errors, apiRequests } = await makePage(
       role,
@@ -452,22 +440,8 @@ try {
     else await page.click('.usage-logs-table .semi-table-expand-icon');
     await page.waitForSelector('.usage-logs-detail');
     const text = await page.$eval('body', (el) => el.textContent);
-    assert.doesNotMatch(text, /导出内容|JSONL/);
-    assert.equal(text.includes('查看对话内容'), canView);
+    assert.doesNotMatch(text, /查看对话内容|请求与模型返回内容|导出内容|JSONL/);
     assert.equal(text.includes('导出日志'), canExportCsv);
-    if (canView) {
-      await clickButton(page, '查看对话内容');
-      await page.waitForFunction(() =>
-        document
-          .querySelector('.semi-modal')
-          ?.innerText.includes('fixture answer'),
-      );
-      const modal = await page.$eval('.semi-modal', (el) => el.innerText);
-      assert.match(modal, /fixture question/);
-      assert.doesNotMatch(modal, /复制完整 JSON|导出/);
-      await clickButton(page, '关闭');
-      await page.waitForSelector('.semi-modal', { hidden: true });
-    }
     if (role === 100) {
       await page.evaluate(() => {
         HTMLAnchorElement.prototype.click = function () {
@@ -487,13 +461,13 @@ try {
     }
     assert.deepEqual(
       apiRequests.filter((url) => url.startsWith('GET /api/log/content/')),
-      canView ? ['GET /api/log/content/fixture-content'] : [],
+      [],
     );
     assert.deepEqual(errors, []);
     await page.close();
   }
   console.log(
-    'Individual conversation access and separate usage CSV export passed',
+    'Conversation view removal across all roles and separate usage CSV export passed',
   );
 
   const failureLogs = [1, 2].map((id) => ({

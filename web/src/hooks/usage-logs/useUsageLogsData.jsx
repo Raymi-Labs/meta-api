@@ -75,7 +75,6 @@ export const useLogsData = (
   admin = hasAdminPerm(ADMIN_PERMISSIONS.LOG_READ),
 ) => {
   const canExportAllLogs = hasAdminPerm(ADMIN_PERMISSIONS.LOG_EXPORT);
-  const canReadLogContent = hasAdminPerm(ADMIN_PERMISSIONS.LOG_CONTENT_READ);
   const { t } = useTranslation();
 
   // Define column keys for selection
@@ -103,12 +102,6 @@ export const useLogsData = (
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const exportInFlight = useRef(false);
-  const [contentLogModalVisible, setContentLogModalVisible] = useState(false);
-  const [contentLogLoading, setContentLogLoading] = useState(false);
-  const [contentLogError, setContentLogError] = useState('');
-  const [contentLogData, setContentLogData] = useState(null);
-  const [contentLogRequestId, setContentLogRequestId] = useState('');
-  const contentLogRequestCounter = useRef(0);
   const [loadingStat, setLoadingStat] = useState(false);
   const [activePage, setActivePage] = useState(1);
   const [logCount, setLogCount] = useState(0);
@@ -1057,45 +1050,6 @@ export const useLogsData = (
     });
   };
 
-  const openContentLogModal = async (requestId) => {
-    if (!requestId || !isAdminUser || !canReadLogContent) return;
-    const reqSeq = ++contentLogRequestCounter.current;
-    setContentLogRequestId(requestId);
-    setContentLogData(null);
-    setContentLogError('');
-    setContentLogModalVisible(true);
-    setContentLogLoading(true);
-    try {
-      const res = await API.get(
-        `/api/log/content/${encodeURIComponent(requestId)}`,
-        { disableDuplicate: true },
-      );
-      if (!aliveRef.current || reqSeq !== contentLogRequestCounter.current) {
-        return;
-      }
-      const { success, message, data } = res.data;
-      if (success && data) {
-        setContentLogData(data);
-      } else {
-        setContentLogError(t(message || '未找到该请求的内容记录'));
-      }
-    } catch (error) {
-      if (aliveRef.current && reqSeq === contentLogRequestCounter.current) {
-        setContentLogError(t(error?.message || '加载请求内容失败'));
-      }
-    } finally {
-      if (aliveRef.current && reqSeq === contentLogRequestCounter.current) {
-        setContentLogLoading(false);
-      }
-    }
-  };
-
-  const closeContentLogModal = () => {
-    contentLogRequestCounter.current++;
-    setContentLogModalVisible(false);
-    setContentLogLoading(false);
-  };
-
   // Page handlers
   const handlePageChange = (page) => {
     setActivePage(page);
@@ -1177,7 +1131,6 @@ export const useLogsData = (
       statRequestCounter.current++;
       topUsersRequestCounter.current++;
       groupSummaryRequest.current++;
-      contentLogRequestCounter.current++;
     };
   }, []);
 
@@ -1232,14 +1185,6 @@ export const useLogsData = (
     setGroupPrivacy,
     exporting,
     exportLogs,
-    canReadLogContent,
-    contentLogModalVisible,
-    contentLogLoading,
-    contentLogError,
-    contentLogData,
-    contentLogRequestId,
-    openContentLogModal,
-    closeContentLogModal,
     fromChannelUsage: Boolean(usageLink),
     groupSummaryVisible,
     setGroupSummaryVisible,

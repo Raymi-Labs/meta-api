@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-[使用日志工具栏](../../../../web/src/components/table/usage-logs/UsageLogsActions.jsx)对所有角色移除正文 JSONL 入口。[日志 Hook](../../../../web/src/hooks/usage-logs/useUsageLogsData.jsx)删除对应的确认、请求和下载逻辑。[单条详情](../../../../web/src/components/table/usage-logs/modals/RequestContentLogModal.jsx)移除一键复制完整 JSON 的操作。[采集设置](../../../../web/src/pages/Setting/Operation/SettingsContentLog.jsx)在全部站点语言中说明逐条查看的权限。
+[使用日志工具栏](../../../../web/src/components/table/usage-logs/UsageLogsActions.jsx)对所有角色移除正文 JSONL 入口。[日志 Hook](../../../../web/src/hooks/usage-logs/useUsageLogsData.jsx)删除对应的确认、请求和下载逻辑。单条详情弹窗（原 `RequestContentLogModal.jsx`）移除一键复制完整 JSON 的操作。[采集设置](../../../../web/src/pages/Setting/Operation/SettingsContentLog.jsx)同步调整全部站点语言的说明文案。
 
 ## Alternatives considered
 
@@ -17,7 +17,7 @@ Status: implemented
 
 ## Consequences
 
-普通用量 CSV 继续使用原有接口和权限，不包含对话正文。Root 和获授 `log.content_read` 的管理员仍可逐条查看、手动复制可见文字，也可通过[服务端接口](../../../../controller/log_content.go)导出 JSONL。已经打开的旧页面需刷新。采集、保留期和已有数据均不变。
+普通用量 CSV 继续使用原有接口和权限，不包含对话正文。随后 [移除使用日志前端对话查看入口与弹窗](2026-12-31-remove-content-log-view-ui.md) 进一步移除了所有角色的前端单条查看入口与详情弹窗；授权账号仍可通过[服务端接口](../../../../controller/log_content.go)读取或导出 JSONL。已经打开的旧页面需刷新。采集、保留期和已有数据均不变。
 
 ## Verification
 

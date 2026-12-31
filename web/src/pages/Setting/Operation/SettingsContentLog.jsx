@@ -379,7 +379,7 @@ export default function SettingsContentLog(props) {
                   )}
                   <Text size='small' type='tertiary'>
                     {t(
-                      '设置 CONTENT_LOG_SQL_DSN 可将对话正文存入独立数据库，节省业务服务器磁盘空间。仅 Root 或获授 log.content_read 权限的角色可在使用日志中逐条查看正文。',
+                      '设置 CONTENT_LOG_SQL_DSN 可将对话正文存入独立数据库，节省业务服务器磁盘空间。网页后台不提供对话正文查看或导出入口，正文仅用于后台记录与离线处理。',
                     )}
                   </Text>
                 </div>
