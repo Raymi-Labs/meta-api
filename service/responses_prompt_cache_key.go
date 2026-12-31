@@ -30,43 +30,59 @@ func ApplyResponsesPromptCacheKey(c *gin.Context, info *relaycommon.RelayInfo, o
 	if !ok || original == nil || len(original.PromptCacheKey) != 0 {
 		return
 	}
-	group := info.UsingGroup
-	if selected := common.GetContextKeyString(c, constant.ContextKeyAutoGroup); selected != "" {
-		group = selected
-	}
+	group := promptCacheGroup(c, info)
 	if !model.ResponsesPromptCacheKeyEnabled(info.TokenId, info.ChannelId, group, info.OriginModelName) {
 		return
 	}
 	source, seed := responsesCacheSeed(c, original)
+	out.PromptCacheKey = generatePromptCacheKey(info, "responses-cache-v1", group, source, seed)
+	if len(out.PromptCacheKey) > 0 {
+		info.ResponsesPromptCacheKeySource = source
+	}
+}
+
+func promptCacheGroup(c *gin.Context, info *relaycommon.RelayInfo) string {
+	group := info.UsingGroup
+	if selected := common.GetContextKeyString(c, constant.ContextKeyAutoGroup); selected != "" {
+		group = selected
+	}
+	return group
+}
+
+func generatePromptCacheKey(info *relaycommon.RelayInfo, domain, group, source, seed string) []byte {
 	if seed == "" {
-		return
+		return nil
 	}
 	// The selected channel is an eligibility check, not part of the session:
 	// a retry between approved siblings should send the same opaque key.
-	scope := strings.Join([]string{"responses-cache-v1", strconv.Itoa(info.TokenId), group, info.OriginModelName, source, seed}, "\x00")
-	key := common.GenerateHMAC(scope)
-	encoded, err := common.Marshal(key)
+	scope := strings.Join([]string{domain, strconv.Itoa(info.TokenId), group, info.OriginModelName, source, seed}, "\x00")
+	encoded, err := common.Marshal(common.GenerateHMAC(scope))
 	if err != nil {
-		return
+		return nil
 	}
-	out.PromptCacheKey = encoded
-	info.ResponsesPromptCacheKeySource = source
+	return encoded
 }
 
-func responsesCacheSeed(c *gin.Context, req *dto.OpenAIResponsesRequest) (string, string) {
+func promptCacheSession(c *gin.Context, conversation gjson.Result, metadata []byte) string {
 	for _, name := range autoFallbackSessionHeaders {
 		if id := extractHeaderAffinityValue(c, name); id != "" {
-			return "session", id
+			return id
 		}
 	}
-	conversation := gjson.ParseBytes(req.Conversation)
 	if conversation.IsObject() {
 		conversation = conversation.Get("id")
 	}
-	for _, value := range []gjson.Result{conversation, gjson.GetBytes(req.Metadata, "session_id"), gjson.GetBytes(req.Metadata, "conversation_id")} {
+	for _, value := range []gjson.Result{conversation, gjson.GetBytes(metadata, "session_id"), gjson.GetBytes(metadata, "conversation_id")} {
 		if value.Type == gjson.String && strings.TrimSpace(value.Str) != "" {
-			return "session", strings.TrimSpace(value.Str)
+			return strings.TrimSpace(value.Str)
 		}
+	}
+	return ""
+}
+
+func responsesCacheSeed(c *gin.Context, req *dto.OpenAIResponsesRequest) (string, string) {
+	if id := promptCacheSession(c, gjson.ParseBytes(req.Conversation), req.Metadata); id != "" {
+		return "session", id
 	}
 	// A linked turn may only carry a delta. Never derive a fresh key from
 	// that delta, a tool result, the shared system prompt or a user ID.

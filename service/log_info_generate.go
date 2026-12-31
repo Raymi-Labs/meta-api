@@ -171,6 +171,9 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 	}
 
 	AppendChannelAffinityAdminInfo(ctx, adminInfo)
+	if relayInfo.ChannelMeta != nil && relayInfo.ChatPromptCacheKeySource != "" {
+		adminInfo["chat_prompt_cache_key_source"] = relayInfo.ChatPromptCacheKeySource
+	}
 	if relayInfo.ChannelMeta != nil && relayInfo.ResponsesPromptCacheKeySource != "" {
 		adminInfo["responses_prompt_cache_key_source"] = relayInfo.ResponsesPromptCacheKeySource
 	}

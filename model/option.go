@@ -275,12 +275,14 @@ func loadOptionsFromDatabase() {
 	defer pulseConfigOptionMutex.Unlock()
 	tieredBillingOptionMutex.Lock()
 	contentLogOptionMutex.Lock()
-	responsesCacheRulesMu.Lock()
+	promptCacheRulesMu.Lock()
 	options, err := AllOption()
 	if err == nil {
-		loadResponsesCacheScopes(options)
+		for _, key := range promptCacheOptions {
+			loadPromptCacheScopes(key, options)
+		}
 	}
-	responsesCacheRulesMu.Unlock()
+	promptCacheRulesMu.Unlock()
 	if err != nil {
 		contentLogOptionMutex.Unlock()
 		tieredBillingOptionMutex.Unlock()
@@ -293,7 +295,7 @@ func loadOptionsFromDatabase() {
 	loadTieredBillingOptions(options)
 	tieredBillingOptionMutex.Unlock()
 	for _, option := range options {
-		if option.Key == ResponsesPromptCacheKeyOption || isContentLogOption(option.Key) || common.IsRetiredPulseConfigKey(option.Key) || common.IsPulseConfigKey(option.Key) || option.Key == "billing_setting.billing_mode" || option.Key == "billing_setting.billing_expr" {
+		if isPromptCacheOption(option.Key) || isContentLogOption(option.Key) || common.IsRetiredPulseConfigKey(option.Key) || common.IsPulseConfigKey(option.Key) || option.Key == "billing_setting.billing_mode" || option.Key == "billing_setting.billing_expr" {
 			continue
 		}
 		err := updateOptionMap(option.Key, option.Value)
@@ -358,11 +360,13 @@ func isGroupGroupRatioOption(key string) bool {
 }
 
 func UpdateOption(key string, value string) error {
-	if strings.EqualFold(strings.TrimSpace(key), ResponsesPromptCacheKeyOption) {
-		if key != ResponsesPromptCacheKeyOption {
-			return errors.New("Responses 缓存键规则配置名无效")
+	for _, name := range promptCacheOptions {
+		if strings.EqualFold(strings.TrimSpace(key), name) {
+			if key != name {
+				return errors.New("缓存键规则配置名无效")
+			}
+			return updatePromptCacheScopes(key, value)
 		}
-		return updateResponsesCacheScopes(value)
 	}
 	if strings.EqualFold(strings.TrimSpace(key), claudeHealOptionKey) {
 		enabled, err := strconv.ParseBool(strings.TrimSpace(value))
@@ -509,8 +513,8 @@ func UpdateOption(key string, value string) error {
 		if isContentLogOption(option.Key) {
 			return errContentLogOptionKey
 		}
-		if option.Key == ResponsesPromptCacheKeyOption {
-			return errors.New("Responses 缓存键规则配置名无效")
+		if isPromptCacheOption(option.Key) {
+			return errors.New("缓存键规则配置名无效")
 		}
 		if option.Key == claudeHealOptionKey {
 			return errors.New("invalid Claude signature heal option key")

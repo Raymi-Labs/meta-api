@@ -8,6 +8,8 @@ Claude 渠道将 Chat 转为 Messages 后，上游明确返回 `does not support
 
 ## Decision
 
+[采样参数范围校验](2026-12-31-claude-sampling-bounds.md)在该兼容流程前拒绝越界值，合法参数仍按本决定处理。
+
 复用 `relay/claude_param_heal.go` 与现有 Chat、Messages 入口，在当前请求的真实 HTTP 400、结构化 invalid_request_error 中识别明确的采样参数拒绝；只删除 temperature/top_p/top_k 中明确指认且实际存在的一项，并在原渠道最多重发一次。不缓存或传播供应商能力，不新增模型前缀名单、渠道 ID 特判或配置表。
 
 错误体有界读取且完整恢复，取消、已输出响应、透传、错误类型不符、歧义或其他语义参数拒绝均不由采样识别器新增重放。使用已有管理员 attempts 记录原始拒绝与调整参数，成功只结算最终响应，失败保留退款链。模型不可用给出模型名/令牌分组的具体提示，不静默替换模型。

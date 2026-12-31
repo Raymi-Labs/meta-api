@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/types"
 
@@ -98,6 +99,16 @@ func tryHealClaudeParamError(
 	}
 	message := claudeHealErrorMessage(body)
 	if message == "" {
+		return httpResp, false
+	}
+	// Channel overrides can change the validated client values. Never hide an
+	// invalid outbound parameter by stripping it or retrying a different one.
+	var sampling struct {
+		Temperature *float64 `json:"temperature"`
+		TopP        *float64 `json:"top_p"`
+		TopK        int      `json:"top_k"`
+	}
+	if common.Unmarshal(requestJSON, &sampling) != nil || helper.ValidateClaudeSampling(sampling.Temperature, sampling.TopP, sampling.TopK) != nil {
 		return httpResp, false
 	}
 	if adjusted, effort, ok := adaptRejectedClaudeThinking(info, requestJSON, message); ok {

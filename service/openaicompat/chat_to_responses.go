@@ -460,11 +460,6 @@ func ChatCompletionsRequestToResponsesRequest(req *dto.GeneralOpenAIRequest) (*d
 		parallelToolCallsRaw, _ = common.Marshal(*req.ParallelTooCalls)
 	}
 
-	var promptCacheKeyRaw json.RawMessage
-	if strings.TrimSpace(req.PromptCacheKey) != "" {
-		promptCacheKeyRaw, _ = common.Marshal(req.PromptCacheKey)
-	}
-
 	textRaw := convertChatResponseFormatToResponsesText(req.ResponseFormat)
 
 	maxOutputTokens := req.GetMaxTokens()
@@ -502,7 +497,7 @@ func ChatCompletionsRequestToResponsesRequest(req *dto.GeneralOpenAIRequest) (*d
 		ServiceTier:          req.ServiceTier,
 		SafetyIdentifier:     req.SafetyIdentifier,
 		Store:                req.Store,
-		PromptCacheKey:       promptCacheKeyRaw,
+		PromptCacheKey:       req.PromptCacheKey,
 		PromptCacheRetention: req.PromptCacheRetention,
 		PromptCacheOptions:   req.PromptCacheOptions,
 		Metadata:             req.Metadata,

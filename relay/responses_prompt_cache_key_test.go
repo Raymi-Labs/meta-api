@@ -23,7 +23,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func installResponsesCacheTestRules(t *testing.T) {
+func installPromptCacheTestRules(t *testing.T, option string) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
@@ -34,22 +34,22 @@ func installResponsesCacheTestRules(t *testing.T) {
 	oldDB, oldMap := model.DB, common.OptionMap
 	model.DB, common.OptionMap = db, map[string]string{}
 	t.Cleanup(func() {
-		raw := oldMap[model.ResponsesPromptCacheKeyOption]
+		raw := oldMap[option]
 		if raw == "" {
 			raw = "[]"
 		}
-		require.NoError(t, model.UpdateOption(model.ResponsesPromptCacheKeyOption, raw))
+		require.NoError(t, model.UpdateOption(option, raw))
 		model.DB, common.OptionMap = oldDB, oldMap
 		_ = sqlDB.Close()
 	})
-	require.NoError(t, model.UpdateOption(model.ResponsesPromptCacheKeyOption, `[
+	require.NoError(t, model.UpdateOption(option, `[
         {"token_id":7,"channel_ids":[41,42],"group":"group A","model":"gpt-5"},
         {"token_id":8,"channel_ids":[41],"group":"group A","model":"gpt-5"}
     ]`))
 }
 
 func TestResponsesPromptCacheKeyOutboundOnly(t *testing.T) {
-	installResponsesCacheTestRules(t)
+	installPromptCacheTestRules(t, model.ResponsesPromptCacheKeyOption)
 	service.InitHttpClient()
 	bodies := make(chan string, 8)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -112,7 +112,7 @@ func TestResponsesPromptCacheKeyOutboundOnly(t *testing.T) {
 }
 
 func TestResponsesPromptCacheKeyScopeAndSeeds(t *testing.T) {
-	installResponsesCacheTestRules(t)
+	installPromptCacheTestRules(t, model.ResponsesPromptCacheKeyOption)
 	c := newResponsesRecoveryContext(t)
 	req := &dto.OpenAIResponsesRequest{Model: "gpt-5", Input: []byte(`"ok"`)}
 	info := &relaycommon.RelayInfo{

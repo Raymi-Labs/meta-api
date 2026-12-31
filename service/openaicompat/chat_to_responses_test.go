@@ -22,7 +22,7 @@ func TestChatCompletionsRequestToResponsesRequest_MapsAssistantContentAndFields(
 		StreamOptions:        &dto.StreamOptions{IncludeUsage: true, IncludeObfuscation: true},
 		ServiceTier:          "flex",
 		SafetyIdentifier:     "user-1",
-		PromptCacheKey:       "cache-key",
+		PromptCacheKey:       []byte(`"cache-key"`),
 		PromptCacheRetention: []byte(`{"type":"ephemeral"}`),
 		PromptCacheOptions:   []byte(`{"mode":"implicit","ttl":"30m"}`),
 		TopLogProbs:          5,

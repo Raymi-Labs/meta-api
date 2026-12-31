@@ -340,7 +340,32 @@ func GetAndValidateClaudeRequest(c *gin.Context) (textRequest *dto.ClaudeRequest
 		return nil, errors.New("max_tokens: Input should be greater than or equal to 1")
 	}
 
+	if err := ValidateClaudeSampling(textRequest.Temperature, textRequest.TopP, textRequest.TopK); err != nil {
+		return nil, err
+	}
 	return textRequest, nil
+}
+
+// ValidateClaudeSampling checks the numeric domain only. Model-specific support
+// still depends on the upstream response, including for valid non-defaults.
+func ValidateClaudeSampling(temperature, topP *float64, topK int) error {
+	if temperature != nil && (*temperature < 0 || *temperature > 1) {
+		return errors.New("temperature: must be between 0 and 1")
+	}
+	if topP != nil && (*topP < 0 || *topP > 1) {
+		return errors.New("top_p: must be between 0 and 1")
+	}
+	if topK < 0 {
+		return errors.New("top_k: must be a non-negative integer")
+	}
+	return nil
+}
+
+func ValidateChatSampling(mode, channelType int, req *dto.GeneralOpenAIRequest) error {
+	if mode != relayconstant.RelayModeChatCompletions || channelType != constant.ChannelTypeAnthropic {
+		return nil
+	}
+	return ValidateClaudeSampling(req.Temperature, &req.TopP, req.TopK)
 }
 
 func GetAndValidateTextRequest(c *gin.Context, relayMode int) (*dto.GeneralOpenAIRequest, error) {
@@ -352,6 +377,17 @@ func GetAndValidateTextRequest(c *gin.Context, relayMode int) (*dto.GeneralOpenA
 	textRequest := &dto.GeneralOpenAIRequest{}
 	err := common.UnmarshalBodyReusable(c, textRequest)
 	if err != nil {
+		return nil, err
+	}
+
+	// RawMessage distinguishes an omitted key from explicit "" and null.
+	if len(textRequest.PromptCacheKey) > 0 {
+		var key string
+		if err := common.Unmarshal(textRequest.PromptCacheKey, &key); err != nil {
+			return nil, errors.New("prompt_cache_key: must be a string")
+		}
+	}
+	if err := ValidateChatSampling(relayMode, common.GetContextKeyInt(c, constant.ContextKeyChannelType), textRequest); err != nil {
 		return nil, err
 	}
 

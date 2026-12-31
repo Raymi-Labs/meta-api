@@ -8,6 +8,8 @@ Status: implemented
 
 ## Decision
 
+[Chat 的独立补键规则](2026-12-31-chat-prompt-cache-key.md)复用精确匹配和会话处理，不扩大本选项的授权范围。
+
 [Root 配置接口](../../../../router/api-router.go)的 `PUT /api/option/` 接收 `ResponsesPromptCacheKeyRules`。`value` 为 JSON 数组的字符串形式，每条规则同时指定 `token_id`、`channel_ids`、`group` 和 `model`。下列是虚构示例，部署值仅存在受管环境。
 
 ```json

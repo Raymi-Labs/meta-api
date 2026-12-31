@@ -61,7 +61,7 @@ func TestRelayClaudeSamplingCompatibility(t *testing.T) {
 	}
 	for _, format := range []types.RelayFormat{types.RelayFormatOpenAI, types.RelayFormatClaude} {
 		for _, stream := range []bool{false, true} {
-			for _, scenario := range []string{"healed", "final_failure", "passthrough", "accepted", "default_accepted"} {
+			for _, scenario := range []string{"healed", "final_failure", "passthrough", "accepted", "default_accepted", "temperature", "top_p", "top_k"} {
 				t.Run(fmt.Sprintf("%s/stream=%t/%s", format, stream, scenario), func(t *testing.T) {
 					db := useControllerCapacityTestDB(t)
 					sqlDB, err := db.DB()
@@ -126,6 +126,10 @@ func TestRelayClaudeSamplingCompatibility(t *testing.T) {
 						temperature = 1
 						request = strings.Replace(request, `"temperature":0.2`, `"temperature":1`, 1)
 					}
+					invalid := map[string]string{"temperature": "5", "top_p": "1.01", "top_k": "-1"}[scenario]
+					if invalid != "" {
+						request = strings.Replace(request, `"temperature":0.2`, fmt.Sprintf(`"%s":%s`, scenario, invalid), 1)
+					}
 					w := httptest.NewRecorder()
 					r := gin.New()
 					r.Use(middleware.RequestId(), middleware.RequestFailureLog(), middleware.RouteTag("relay"))
@@ -149,6 +153,23 @@ func TestRelayClaudeSamplingCompatibility(t *testing.T) {
 					r.ServeHTTP(w, req)
 					require.NotEmpty(t, requestID)
 					require.Equal(t, []string{requestID}, w.Result().Header.Values(common.RequestIdKey))
+					if invalid != "" {
+						require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+						require.Contains(t, w.Body.String(), scenario)
+						require.Empty(t, w.Header().Get("X-Param-Adjusted"))
+						require.Empty(t, transport.requests)
+						var u model.User
+						var tok model.Token
+						require.NoError(t, db.First(&u, user.Id).Error)
+						require.NoError(t, db.First(&tok, token.Id).Error)
+						require.Equal(t, initial, u.Quota)
+						require.Zero(t, u.UsedQuota)
+						require.Equal(t, initial, tok.RemainQuota)
+						var charges int64
+						require.NoError(t, db.Model(&model.Log{}).Where("request_id = ? AND type = ?", requestID, model.LogTypeConsume).Count(&charges).Error)
+						require.Zero(t, charges)
+						return
+					}
 					adjusted := scenario == "healed" || scenario == "final_failure"
 					calls := 1
 					if adjusted {

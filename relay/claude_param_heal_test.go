@@ -154,6 +154,9 @@ func TestClaudeSamplingHealBoundaries(t *testing.T) {
 		want                                     bool
 	}{
 		{name: "explicit_refusal", body: rejection, want: true, twice: true},
+		{name: "out_of_range_after_override", body: rejection, request: `{"temperature":5}`},
+		{name: "invalid_other_parameter", body: rejection, request: `{"temperature":0.5,"top_p":-1}`},
+		{name: "fractional_top_k", body: rejection, request: `{"temperature":0.5,"top_k":1.5}`},
 		{name: "wrong_type", body: strings.ReplaceAll(rejection, "invalid_request_error", "authentication_error")},
 		{name: "incidental_text", body: `{"error":{"type":"invalid_request_error","message":"bad request"},"detail":"claude-haiku-5-5 does not support non-default temperature"}`},
 		{name: "invalid_json", body: rejection + "junk"},
@@ -266,4 +269,22 @@ func TestExtractHealableParamRequiresStructuredError(t *testing.T) {
 	payload, err := common.Marshal(map[string]any{"error": map[string]string{"type": "invalid_request_error", "message": "claude-haiku-5-5 does not support non-default temperature"}})
 	require.NoError(t, err)
 	require.Equal(t, "temperature", extractHealableParam(string(payload)))
+}
+
+func TestValidClaudeSamplingCompatibility(t *testing.T) {
+	for _, param := range []string{"top_p", "top_k"} {
+		t.Run(param, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+			info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeAnthropic}}
+			errBody := `{"error":{"type":"invalid_request_error","message":"Unsupported parameter: ` + param + `"}}`
+			resp := &http.Response{StatusCode: 400, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(errBody))}
+			adaptor := &claudeThinkingHealTestAdaptor{response: &http.Response{StatusCode: 200, Body: http.NoBody}}
+			_, ok := tryHealClaudeParamError(c, info, adaptor, []byte(`{"temperature":1,"`+param+`":1}`), resp)
+			require.True(t, ok)
+			require.Len(t, adaptor.requests, 1)
+			require.JSONEq(t, `{"temperature":1}`, adaptor.requests[0])
+			require.Equal(t, param, c.Writer.Header().Get("X-Param-Adjusted"))
+		})
+	}
 }

@@ -17,17 +17,17 @@ func TestResponsesPromptCacheKeyRules(t *testing.T) {
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
-	oldDB, oldMap, oldRules := DB, common.OptionMap, responsesCacheRules
+	oldDB, oldMap, oldRules := DB, common.OptionMap, promptCacheRules
 	t.Cleanup(func() {
-		DB, common.OptionMap, responsesCacheRules = oldDB, oldMap, oldRules
+		DB, common.OptionMap, promptCacheRules = oldDB, oldMap, oldRules
 		_ = sqlDB.Close()
 	})
-	DB, common.OptionMap = db, make(map[string]string)
+	DB, common.OptionMap, promptCacheRules = db, make(map[string]string), make(map[string]promptCacheScopes)
 	require.NoError(t, db.AutoMigrate(&Option{}))
 	const key = ResponsesPromptCacheKeyOption
 	const valid = `[{"token_id":7,"channel_ids":[41,42],"group":"group A","model":"gpt-5"}]`
 	allowed := func() bool { return ResponsesPromptCacheKeyEnabled(7, 42, "group A", "gpt-5") }
-	loadResponsesCacheScopes(nil)
+	loadPromptCacheScopes(key, nil)
 	require.False(t, allowed())
 	require.NoError(t, UpdateOption(key, valid))
 	require.True(t, allowed())
@@ -44,9 +44,9 @@ func TestResponsesPromptCacheKeyRules(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, valid, rows[0].Value)
-	loadResponsesCacheScopes([]*Option{{Key: key, Value: "invalid"}})
+	loadPromptCacheScopes(key, []*Option{{Key: key, Value: "invalid"}})
 	require.False(t, allowed())
-	loadResponsesCacheScopes(rows)
+	loadPromptCacheScopes(key, rows)
 	require.True(t, allowed())
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -57,10 +57,30 @@ func TestResponsesPromptCacheKeyRules(t *testing.T) {
 		}
 	}()
 	for i := 0; i < 20; i++ {
-		loadResponsesCacheScopes(nil)
-		loadResponsesCacheScopes(rows)
+		loadPromptCacheScopes(key, nil)
+		loadPromptCacheScopes(key, rows)
 	}
 	wg.Wait()
+	const chat = ChatPromptCacheKeyOption
+	chatAllowed := func() bool { return ChatPromptCacheKeyEnabled(7, 42, "group A", "gpt-5") }
+	require.False(t, chatAllowed())
+	require.Error(t, UpdateOption(strings.ToLower(chat), valid))
+	require.Error(t, UpdateOption(" "+chat, valid))
+	require.NoError(t, UpdateOption(chat, valid))
+	require.True(t, chatAllowed())
+	require.Error(t, UpdateOption(chat, "null"))
+	require.True(t, chatAllowed())
+	rows, err = AllOption()
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	loadPromptCacheScopes(chat, []*Option{{Key: chat, Value: "invalid"}})
+	require.False(t, chatAllowed())
+	require.True(t, allowed())
+	loadPromptCacheScopes(chat, rows)
+	require.True(t, chatAllowed())
+	require.NoError(t, UpdateOption(chat, "[]"))
+	require.False(t, chatAllowed())
+	require.True(t, allowed())
 	require.NoError(t, UpdateOption(key, "[]"))
 	require.False(t, allowed())
 	require.NoError(t, db.Migrator().DropTable(&Option{}))

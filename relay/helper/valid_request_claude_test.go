@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -104,4 +106,60 @@ func TestGetAndValidateClaudeRequestMaxTokens(t *testing.T) {
 			require.Equal(t, tc.body, string(raw))
 		})
 	}
+}
+
+func TestClaudeSamplingBounds(t *testing.T) {
+	for _, tc := range []struct{ parameters, field string }{
+		{`"temperature":0,"top_p":1,"top_k":0`, ""},
+		{`"temperature":1,"top_p":0,"top_k":100`, ""},
+		{`"temperature":-0.001`, "temperature"},
+		{`"temperature":1.001`, "temperature"},
+		{`"temperature":5`, "temperature"},
+		{`"top_p":-0.001`, "top_p"},
+		{`"top_p":1.001`, "top_p"},
+		{`"top_k":-1`, "top_k"},
+		{`"top_k":1.2`, "top_k"},
+	} {
+		t.Run(tc.parameters, func(t *testing.T) {
+			for _, name := range []string{"claude-fable-5-2", "claude-haiku-5-5", "claude-sonnet-5-5"} {
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				body := `{"model":"` + name + `","max_tokens":32,"messages":[{"role":"user","content":"OK"}],` + tc.parameters + `}`
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
+				c.Request.Header.Set("Content-Type", "application/json")
+				_, err := GetAndValidateClaudeRequest(c)
+				common.CleanupBodyStorage(c)
+				if tc.field == "" {
+					require.NoError(t, err)
+				} else {
+					require.ErrorContains(t, err, tc.field)
+				}
+			}
+		})
+	}
+}
+
+func TestChatSamplingFollowsSelectedChannel(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	defer common.CleanupBodyStorage(c)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-5","temperature":1.5,"messages":[{"role":"user","content":"hello"}]}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeOpenAI)
+	req, err := GetAndValidateTextRequest(c, relayconstant.RelayModeChatCompletions)
+	require.NoError(t, err)
+	require.ErrorContains(t, ValidateChatSampling(relayconstant.RelayModeChatCompletions, constant.ChannelTypeAnthropic, req), "temperature")
+}
+
+func TestSamplingValidationBoundaries(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	defer common.CleanupBodyStorage(c)
+	c.Request = httptest.NewRequest(http.MethodPost, relayconstant.ClaudeCountTokensPath, strings.NewReader(`{"model":"claude-haiku-5-5","messages":[{"role":"user","content":"hi"}],"temperature":5}`))
+	_, err := GetAndValidateClaudeRequest(c)
+	require.NoError(t, err)
+
+	chat, _ := gin.CreateTestContext(httptest.NewRecorder())
+	defer common.CleanupBodyStorage(chat)
+	chat.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-5","messages":[{"role":"user","content":"hi"}],"prompt_cache_key":123}`))
+	chat.Request.Header.Set("Content-Type", "application/json")
+	_, err = GetAndValidateTextRequest(chat, relayconstant.RelayModeChatCompletions)
+	require.ErrorContains(t, err, "prompt_cache_key")
 }
