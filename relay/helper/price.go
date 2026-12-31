@@ -584,6 +584,11 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, exprStr
 		Len: float64(estimatedPromptTokens),
 	}, requestInput)
 	if err != nil {
+		// An explicit size rejection now happens before outbound reservation.
+		// Keep it a client error without turning unrelated pricing failures into 400s.
+		if info.RelayMode == relayconstant.RelayModeImagesEdits && trace.MatchedTier == "unsupported_size" && trace.Cost < 0 {
+			return types.PriceData{}, types.NewErrorWithStatusCode(fmt.Errorf("size is missing or unsupported for this image model"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		}
 		return types.PriceData{}, fmt.Errorf("model %s tiered expr run failed: %w", info.OriginModelName, err)
 	}
 

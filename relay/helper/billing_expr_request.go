@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/gin-gonic/gin"
 )
 
@@ -37,7 +38,7 @@ func ResolveIncomingBillingExprRequestInput(c *gin.Context, info *relaycommon.Re
 		input.EvaluationAt = time.Now()
 	}
 
-	bodyBytes, err := readIncomingBillingExprBody(c)
+	bodyBytes, err := readIncomingBillingExprBody(c, info)
 	if err != nil {
 		return billingexpr.RequestInput{}, err
 	}
@@ -62,8 +63,23 @@ func BuildBillingExprRequestInputFromRequest(request dto.Request, headers map[st
 	return input, nil
 }
 
-func readIncomingBillingExprBody(c *gin.Context) ([]byte, error) {
-	if c == nil || c.Request == nil || c.Request.Body == nil || !isJSONContentType(c.Request.Header.Get("Content-Type")) {
+func readIncomingBillingExprBody(c *gin.Context, info *relaycommon.RelayInfo) ([]byte, error) {
+	if c == nil || c.Request == nil || c.Request.Body == nil {
+		return nil, nil
+	}
+	if info != nil && info.RelayMode == relayconstant.RelayModeImagesEdits && c.Request.MultipartForm != nil {
+		// The edit validator already parsed the files and normalized n. Freeze only
+		// pricing fields: never re-read uploads or merge arbitrary form parameters.
+		if req, ok := info.Request.(*dto.ImageRequest); ok && req != nil {
+			return common.Marshal(struct {
+				Size         string `json:"size,omitempty"`
+				Quality      string `json:"quality,omitempty"`
+				N            *uint  `json:"n,omitempty"`
+				OutputFormat string `json:"output_format,omitempty"`
+			}{req.Size, req.Quality, req.N, c.Request.PostForm.Get("output_format")})
+		}
+	}
+	if !isJSONContentType(c.Request.Header.Get("Content-Type")) {
 		return nil, nil
 	}
 	storage, err := common.GetBodyStorage(c)

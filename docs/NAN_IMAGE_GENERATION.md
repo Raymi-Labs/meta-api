@@ -287,6 +287,22 @@ curl -sS "$NAN_BASE_URL/v1/images/generations" \
 
 模型与协议可能随渠道调整。正式接入前，请先查看 [模型请求样例](./NAN_API_EXAMPLES.md)，或通过 `/api/pricing` 检查模型的 `supported_endpoint_types`。
 
+### 3.6 多张参考图编辑
+
+在支持图片编辑的分组中，向 `/v1/images/edits` 提交两张参考图时，重复使用 `image[]` 文件字段。`n` 是输出张数，不是参考图数量。按尺寸计价的型号请显式传一个有效的 `size`，例如 `nano-banana-3` 的 `1376x768`（1K）。
+
+```bash
+curl -sS "$NAN_BASE_URL/v1/images/edits" \
+  -H "Authorization: Bearer $NAN_API_KEY" \
+  -F 'model=nano-banana-3' \
+  -F 'prompt=保留第一张的场景和光线，把第二张的花瓶摆在桌上' \
+  -F 'image[]=@scene.png' \
+  -F 'image[]=@vase.png' \
+  -F 'size=1376x768' -F 'n=1'
+```
+
+由客户端生成 multipart 的 `Content-Type` 和 boundary。若渠道支持 JSON 图片编辑，改用 `Content-Type: application/json`，字段名为 `image`，值为按顺序排列的图片 Data URL 数组，例如 `"image": ["data:image/png;base64,<第一张的Base64>", "data:image/png;base64,<第二张的Base64>"]`。
+
 ## 4. 常见问题
 
 | 现象                     | 优先检查                                        |

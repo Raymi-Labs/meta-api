@@ -173,8 +173,11 @@ func GetAndValidOpenAIImageRequest(c *gin.Context, relayMode int) (*dto.ImageReq
 			c.Request.PostForm = formData
 			imageRequest.Prompt = formData.Get("prompt")
 			imageRequest.Model = formData.Get("model")
-			if values := formData["n"]; len(values) > 1 {
-				return nil, errors.New("n must occur only once")
+			// Billing and upstream parsers must agree on each scalar field.
+			for _, key := range []string{"n", "parameters", "size", "quality", "output_format"} {
+				if len(formData[key]) > 1 {
+					return nil, fmt.Errorf("%s must occur only once", key)
+				}
 			}
 			if value := formData.Get("n"); value != "" {
 				n, err := strconv.Atoi(value)
@@ -182,9 +185,6 @@ func GetAndValidOpenAIImageRequest(c *gin.Context, relayMode int) (*dto.ImageReq
 					return nil, fmt.Errorf("n must be an integer between 1 and %d", dto.MaxImageN)
 				}
 				imageRequest.N = common.GetPointer(uint(n))
-			}
-			if values := formData["parameters"]; len(values) > 1 {
-				return nil, errors.New("parameters must occur only once")
 			}
 			if parameters := formData.Get("parameters"); parameters != "" {
 				imageRequest.Extra = map[string]json.RawMessage{"parameters": json.RawMessage(parameters)}
