@@ -166,6 +166,7 @@ func isActionableResponsesOutputType(outputType string) bool {
 }
 
 type ChannelMeta struct {
+	ResponsesPromptCacheKeySource  string // Generated on this upstream attempt only.
 	ChannelVendor                  string
 	ChannelType                    int
 	ChannelId                      int

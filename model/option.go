@@ -275,7 +275,12 @@ func loadOptionsFromDatabase() {
 	defer pulseConfigOptionMutex.Unlock()
 	tieredBillingOptionMutex.Lock()
 	contentLogOptionMutex.Lock()
+	responsesCacheRulesMu.Lock()
 	options, err := AllOption()
+	if err == nil {
+		loadResponsesCacheScopes(options)
+	}
+	responsesCacheRulesMu.Unlock()
 	if err != nil {
 		contentLogOptionMutex.Unlock()
 		tieredBillingOptionMutex.Unlock()
@@ -288,7 +293,7 @@ func loadOptionsFromDatabase() {
 	loadTieredBillingOptions(options)
 	tieredBillingOptionMutex.Unlock()
 	for _, option := range options {
-		if isContentLogOption(option.Key) || common.IsRetiredPulseConfigKey(option.Key) || common.IsPulseConfigKey(option.Key) || option.Key == "billing_setting.billing_mode" || option.Key == "billing_setting.billing_expr" {
+		if option.Key == ResponsesPromptCacheKeyOption || isContentLogOption(option.Key) || common.IsRetiredPulseConfigKey(option.Key) || common.IsPulseConfigKey(option.Key) || option.Key == "billing_setting.billing_mode" || option.Key == "billing_setting.billing_expr" {
 			continue
 		}
 		err := updateOptionMap(option.Key, option.Value)
@@ -353,6 +358,12 @@ func isGroupGroupRatioOption(key string) bool {
 }
 
 func UpdateOption(key string, value string) error {
+	if strings.EqualFold(strings.TrimSpace(key), ResponsesPromptCacheKeyOption) {
+		if key != ResponsesPromptCacheKeyOption {
+			return errors.New("Responses 缓存键规则配置名无效")
+		}
+		return updateResponsesCacheScopes(value)
+	}
 	if strings.EqualFold(strings.TrimSpace(key), claudeHealOptionKey) {
 		enabled, err := strconv.ParseBool(strings.TrimSpace(value))
 		if key != claudeHealOptionKey || err != nil {
@@ -497,6 +508,9 @@ func UpdateOption(key string, value string) error {
 		// SQL collations may match aliases that Go does not (case, accents, padding).
 		if isContentLogOption(option.Key) {
 			return errContentLogOptionKey
+		}
+		if option.Key == ResponsesPromptCacheKeyOption {
+			return errors.New("Responses 缓存键规则配置名无效")
 		}
 		if option.Key == claudeHealOptionKey {
 			return errors.New("invalid Claude signature heal option key")

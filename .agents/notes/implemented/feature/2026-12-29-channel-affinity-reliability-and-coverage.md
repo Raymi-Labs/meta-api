@@ -2,6 +2,8 @@
 
 Status: implemented
 
+[Responses 出站缓存键补全](../bug-fix/2026-12-31-responses-prompt-cache-key.md)复用会话识别工具，按独立的精确范围开关生效。此处的亲和规则仅决定网关内部选路。
+
 [系统前缀缓存亲和、Claude 思考签名自愈开关与 Messages 错误契约](2026-12-31-gateway-cache-affinity-signature-switch-and-claude-errors.md)在此基础上扩展 `prompt_prefix` 指纹：在显式会话标识与 Gemini `cachedContent` 之后，优先对 ≥ 2048 字节的共享系统前缀（`syspfx:`，按 `cache_control` 排除尾块）及显式前置用户缓存块（`upfx:`）生成亲和键，其余仍回落至首条用户消息。
 
 ## Problem

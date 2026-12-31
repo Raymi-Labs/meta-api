@@ -1,5 +1,7 @@
 # 功能地图
 
+Responses 工具续接的缓存键补全（2026-12-31）。Root 经 [选项接口](../controller/option.go)维护 [ResponsesPromptCacheKeyRules](../model/responses_prompt_cache_key.go)，默认关闭。[OpenAI 适配器](../relay/channel/openai/adaptor.go)在令牌、实际分组、模型和本次渠道全部匹配时，使用[会话标识或首轮用户文本](../service/responses_prompt_cache_key.go)为普通 `/v1/responses` 补充缺失的 `prompt_cache_key`。客户端值、透传请求和其他入口保持不变。管理员可查[补全来源](../service/log_info_generate.go)。见[配置示例、限制与回退](../.agents/notes/implemented/bug-fix/2026-12-31-responses-prompt-cache-key.md)。
+
 [模型渠道检测索引](channel/model-checks.md)按模型和问题选择快测、完整验收及分项复测，区分专用脚本、协议清单和本地回归。新增检测方法在该索引登记。
 
 Claude 渠道准入复测（2026-12-31）。[命令与判定口径](channel/claude-channel-check.md)对应[独立脚本](../scripts/claude-channel-check.py)和[离线回归](../scripts/test_claude_channel_check.py)。复用 Messages 生成、计数、令牌指定渠道与消费日志。默认预览，显式执行后支持快速筛查、完整验收和分项复测。渠道归属和实扣另按请求 ID 离线核对。控制台的单次渠道测试保持原有行为。

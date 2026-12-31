@@ -2,6 +2,8 @@
 
 Status: implemented
 
+[Responses 出站缓存键补全](../bug-fix/2026-12-31-responses-prompt-cache-key.md)复用会话识别工具，按独立的精确范围开关生效。此处的亲和规则仅决定网关内部选路。
+
 部分替代[Claude 错误类型、本地错误状态与流式首包宽限](../bug-fix/2026-12-09-claude-error-status-and-keepalive-grace.md)中“本地 `ErrorTypeNewAPIError` 保留 `new_api_error`”的子决定；该篇的 3 秒流式首包宽限、上游 5xx 不降级规则、请求校验 400 与无渠道 503 保持。
 
 ## Problem
