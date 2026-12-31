@@ -1,5 +1,11 @@
 # 本地兼容更新
 
+## v1.73.1 — 2026-12-31
+
+- **Anthropic `/v1/messages` 必填参数校验**　原生 `/v1/messages` 不再在缺失 `max_tokens` 时静默回填 `claude.default_max_tokens`（8192）。客户端省略 `max_tokens`、传 `null` 或传 `0`/负数时，网关直接按 Anthropic 官方规范返回 HTTP 400（`{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: ..."}}`），不消耗上游调用或预扣额度。
+- **OpenAI 转 Claude 保持兼容**　`/v1/chat/completions` 转 Claude 渠道仍继续按 `claude.default_max_tokens` 为未传 `max_tokens` 的 OpenAI 请求补齐默认值。
+- **兼容与迁移**　无需数据库迁移。所有符合 Anthropic 官方规范的客户端（如官方 SDK、Claude Code、Cline、Cursor 等）均已必填 `max_tokens`，不受影响；若存在依赖网关代填 `max_tokens` 的非标 `/v1/messages` 脚本，需显式传入正整数 `max_tokens`。
+
 ## v1.73.0 — 2026-12-31
 
 - **缓存前缀亲和**　在未携带显式会话头/字段的对话请求中，网关在 Gemini `cachedContent` 之后、首条用户消息之前优先识别 ≥ 2048 字节的共享系统前缀（`syspfx:`，覆盖 Anthropic `system`、OpenAI Chat 开头 `system`/`developer`、Responses `instructions` 与 Gemini `systemInstruction`/`system_instruction`，带 `cache_control` 断点时自动截断尾部动态块）及首条用户消息显式前置缓存块（`upfx:`），减少尾部变化请求在多渠道间轮询导致的重复缓存写入。短动态系统提示词与普通多轮对话继续沿用原有首条用户消息指纹，显式会话标识优先级不变。

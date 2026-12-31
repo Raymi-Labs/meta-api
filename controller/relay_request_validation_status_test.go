@@ -35,6 +35,8 @@ func TestRelayRequestValidationKeepsTypedClientErrors(t *testing.T) {
 		{"duplicate budget param", "/v1/chat/completions", `{"model":"` + modelID + `","messages":[{"role":"user","content":"x"}],"max_tokens":1,"max_tokens":2}`, types.RelayFormatOpenAI, types.ErrorCodeBadRequestBody, "max_tokens", types.FailureUserRequest},
 		{"chat missing model", "/v1/chat/completions", `{"messages":[{"role":"user","content":"x"}]}`, types.RelayFormatOpenAI, types.ErrorCodeInvalidRequest, "", types.FailureUnknown},
 		{"claude missing messages", "/v1/messages", `{"model":"` + modelID + `","max_tokens":16,"stream":true}`, types.RelayFormatClaude, types.ErrorCodeInvalidRequest, "", types.FailureUnknown},
+		{"claude missing max_tokens", "/v1/messages", `{"model":"` + modelID + `","messages":[{"role":"user","content":"x"}],"stream":true}`, types.RelayFormatClaude, types.ErrorCodeInvalidRequest, "", types.FailureUnknown},
+		{"claude zero max_tokens", "/v1/messages", `{"model":"` + modelID + `","max_tokens":0,"messages":[{"role":"user","content":"x"}]}`, types.RelayFormatClaude, types.ErrorCodeInvalidRequest, "", types.FailureUnknown},
 		// Rerank still builds types.NewError, whose default status is 500.
 		{"rerank legacy local 500", "/v1/rerank", `{"model":"` + modelID + `","documents":["a"]}`, types.RelayFormatRerank, types.ErrorCodeInvalidRequest, "", types.FailureUnknown},
 	} {
@@ -65,7 +67,11 @@ func TestRelayRequestValidationKeepsTypedClientErrors(t *testing.T) {
 			if tc.format == types.RelayFormatClaude {
 				require.Equal(t, "error", gjson.Get(body, "type").Str)
 				require.Equal(t, "invalid_request_error", gjson.Get(body, "error.type").Str)
-				require.Contains(t, gjson.Get(body, "error.message").Str, "messages")
+				if strings.Contains(tc.name, "max_tokens") {
+					require.Contains(t, gjson.Get(body, "error.message").Str, "max_tokens")
+				} else {
+					require.Contains(t, gjson.Get(body, "error.message").Str, "messages")
+				}
 				require.Equal(t, types.ErrorTypeNewAPIError, final.GetErrorType())
 				return
 			}

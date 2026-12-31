@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 func GetAndValidateRequest(c *gin.Context, format types.RelayFormat) (request dto.Request, err error) {
@@ -276,21 +278,43 @@ func GetAndValidOpenAIImageRequest(c *gin.Context, relayMode int) (*dto.ImageReq
 }
 
 func GetAndValidateClaudeRequest(c *gin.Context) (textRequest *dto.ClaudeRequest, err error) {
-	textRequest = &dto.ClaudeRequest{}
-	err = c.ShouldBindJSON(textRequest)
+	if c == nil || c.Request == nil {
+		return nil, errors.New("request body is empty")
+	}
+	storageVal, _ := c.Get(common.KeyBodyStorage)
+	cachedVal, _ := c.Get(common.KeyRequestBody)
+	if storageVal == nil && cachedVal == nil && c.Request.Body == nil {
+		return nil, errors.New("request body is empty")
+	}
+	storage, err := common.GetBodyStorage(c)
 	if err != nil {
 		return nil, err
 	}
-	if textRequest.Messages == nil || len(textRequest.Messages) == 0 {
+	requestBody, err := storage.Bytes()
+	if err != nil {
+		return nil, err
+	}
+	textRequest = &dto.ClaudeRequest{}
+	if err = common.Unmarshal(requestBody, textRequest); err != nil {
+		return nil, err
+	}
+	if _, seekErr := storage.Seek(0, io.SeekStart); seekErr != nil {
+		return nil, seekErr
+	}
+	c.Request.Body = io.NopCloser(storage)
+	if len(textRequest.Messages) == 0 {
 		return nil, errors.New("field messages is required")
 	}
 	if textRequest.Model == "" {
 		return nil, errors.New("field model is required")
 	}
-
-	//if textRequest.Stream {
-	//	relayInfo.IsStream = true
-	//}
+	if textRequest.MaxTokens == 0 {
+		maxTokensField := gjson.GetBytes(requestBody, "max_tokens")
+		if !maxTokensField.Exists() || maxTokensField.Type == gjson.Null {
+			return nil, errors.New("max_tokens: Field required")
+		}
+		return nil, errors.New("max_tokens: Input should be greater than or equal to 1")
+	}
 
 	return textRequest, nil
 }

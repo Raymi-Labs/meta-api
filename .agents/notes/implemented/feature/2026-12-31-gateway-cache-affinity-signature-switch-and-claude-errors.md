@@ -39,6 +39,7 @@ Status: implemented
    - [types/error.go](../../../../types/error.go) 导出 `ClaudeErrorTypeForStatus(statusCode int) string`，并将 `ToClaudeError()` 的 `default`（含本地 `ErrorTypeNewAPIError`）分支统一为 `upstreamClaudeErrorType(e.StatusCode, string(e.errorCode), string(e.errorType))`，确保所有面向 Claude 的 wire 错误仅输出 8 种官方标准类型（且 5xx 永不降级为 4xx 类型），空消息兜底为标准类型名；`ToOpenAIError()`、内部 `errorType`/`errorCode` 与失败日志字段保持不变。
    - [middleware/utils.go](../../../../middleware/utils.go) 导出 `IsClaudeMessagesRequest(c)`（精确匹配 `/v1/messages` 与 `/v1/messages/` 前缀）及 `writeRelayMiddlewareError`，覆盖 [middleware/utils.go](../../../../middleware/utils.go)（`abortWithOpenAiMessage` 与 `abortWithRequestBodyTooLarge` 413→`request_too_large`）、[middleware/distributor.go](../../../../middleware/distributor.go)（输出预算预检）、[middleware/performance.go](../../../../middleware/performance.go)（系统过载补齐顶层 `"type":"error"`）、[middleware/request_failure_log.go](../../../../middleware/request_failure_log.go)（中继 panic 恢复）、[middleware/recover.go](../../../../middleware/recover.go)（通用/中继 panic 恢复）、[middleware/rate-limit.go](../../../../middleware/rate-limit.go)（`abortWithRateLimit` 429→`rate_limit_error`）、[middleware/gzip.go](../../../../middleware/gzip.go)（非法 gzip 400→`invalid_request_error`）与 [controller/relay.go](../../../../controller/relay.go)（`RelayNotFound` 404→`not_found_error`）。非 `/v1/messages` 路径继续输出既有 OpenAI 格式。
    - [原生 Claude 响应解析](../../../../relay/channel/claude/relay-claude.go)在 HTTP 200 和 SSE 中识别缺少嵌套类型的错误，避免将原始错误当作成功响应发送。两处本地请求体超限均映射为 `request_too_large`。[前端分离部署](../../../../router/main.go)的未知 Messages 路径也返回 404，避免将查询参数重定向到前端。中间件的内部故障在客户端隐藏数据库、Redis 与 panic 细节。已开 SSE 的 panic 通过原有事件写入器返回，已完成的响应不追加 JSON。
+   - 原生 `/v1/messages` 严格对齐 Anthropic 必填参数规范：[请求校验](../../../../relay/helper/valid_request.go)使用可复用请求体存储解码 `ClaudeRequest`，缺失/`null` 的 `max_tokens` 返回 400 `max_tokens: Field required`，`max_tokens: 0` 返回 400 `max_tokens: Input should be greater than or equal to 1`；[ClaudeHelper](../../../../relay/claude_handler.go) 移除原生 `/v1/messages` 上 `request.MaxTokens == 0` 时静默回填 `claude.default_max_tokens` 的逻辑并作为纵深校验返回 400 `invalid_request`（`skipRetry`）。OpenAI `/v1/chat/completions` 转 Claude（[relay-claude.go](../../../../relay/channel/claude/relay-claude.go)）继续保留 `claude.default_max_tokens` 缺省回填。
 
 ## Alternatives considered
 
@@ -47,6 +48,7 @@ Status: implemented
 - **将所有 `system`（不论长度）直接纳入首轮指纹**：实现最简单，但会把携带短动态 `system`（如含时间戳的几十字节提示词）的同会话多轮拆成不同键，破坏既有会话粘性与 `TestPromptPrefixFingerprintStabilityAndIsolation`。2048 字节门槛叠加 `cache_control` 截断尾部动态块可兼顾尾部变化缓存复用与短动态系统提示词稳定。
 - **默认全局关闭 Claude 思考签名自愈**：可直接消除静默剥块行为，但会冲击当前强依赖该兜底的多中转号池线上可用性。保留默认开启并提供全局 + 单渠道三态覆盖，既向后兼容又能对直连/严审渠道精确关闭。
 - **仅改 `ToClaudeError()`，不动中间件**：改动面最小，但鉴权 401/403、限流 429、分发 400/404/410/503、请求体超限 413、系统过载 503、非法 gzip 400、panic 500 及未匹配路由 404 均在进入 `controller.Relay` 之前中止响应，仍会返回非 Anthropic 信封。
+- **仅删 `ClaudeHelper` 自动补 `max_tokens`，不在网关预检**：若后端接的是会自动补 `max_tokens` 的中转或非 Anthropic 渠道，缺失 `max_tokens` 的请求仍会返回 HTTP 200，且白白消耗一次上游请求与预扣；在 `GetAndValidateClaudeRequest` 直接按 Anthropic 规范返回 400 `invalid_request_error` 并保留 OpenAI Chat→Claude 的缺省回填，可保证全渠道一致且零上游开销。
 
 ## Verification
 
@@ -62,6 +64,8 @@ Status: implemented
 
 审查回归覆盖 `TestClaudeHealConcurrentConfigReload`（修复前用 `-race` 复现）、选项持久化回调与无效存量值、关闭后包装 500 和首帧拒绝、UTF-8 字节边界与无效断点、未标类型的上游失败、panic 后的 SSE、两种前端部署下的鉴权与未匹配路由。补充运行 `go test -race ./relay/channel/claude` 以及路由和模型的定向竞态测试。
 
+原生 `/v1/messages` `max_tokens` 必填回归见 [valid_request_claude_test.go](../../../../relay/helper/valid_request_claude_test.go)、[claude_handler_max_tokens_test.go](../../../../relay/claude_handler_max_tokens_test.go) 与 [relay_request_validation_status_test.go](../../../../controller/relay_request_validation_status_test.go)，覆盖缺失、`null`、`0`、负数/字符串/浮点、空体、无 `Content-Type` 与可复用请求体校验。
+
 ## Consequences
 
 - **收益**：
@@ -71,4 +75,5 @@ Status: implemented
 - **代价与已知上限**：
   - 同一令牌下大量无会话标识且共享同一份 ≥ 2048 字节静态 `system` 的高并发请求会优先命中同一亲和渠道，需依赖渠道并发上限在满载时向组内其他渠道分流。
   - 若已有客户端在 `/v1/messages` 上字符串匹配旧的 `"new_api_error"`、`"new_api_panic"` 或 `error.code` 字段，需切换为按 Anthropic 标准 8 类 `error.type` 识别（服务端日志与 OpenAI 端点维持原字段不变）。
+  - 原生 `/v1/messages` 请求不再静默代填 `max_tokens`，任何省略或传入 `<= 0` `max_tokens` 的非标客户端会立即收到 HTTP 400 `invalid_request_error`（与官方 Anthropic API 一致）；OpenAI `/v1/chat/completions` 转 Claude 不受影响。
   - 无需数据库迁移。
