@@ -68,6 +68,8 @@ Status: implemented
 
 ## Consequences
 
+[输入计数](./2026-12-31-claude-count-tokens-and-relay-headers.md)复用 Messages 鉴权和错误格式。原生生成必须提供小写 `max_tokens`，计数端点不要求该字段，也不绑定生成会话或触发签名自愈。
+
 - **收益**：
   - 共享大段系统提示词或用户前置 `cache_control` 块的尾部变化请求稳定收敛至同一渠道，避免多渠道轮询放大缓存写入成本。
   - 运维可按全局或单渠道粒度控制 Claude 思考签名自愈：多中转号池继续默认受保护，官方直连/严审渠道可强制关闭并如实返回上游 400。

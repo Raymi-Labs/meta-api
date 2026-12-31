@@ -83,6 +83,9 @@ func TestDistributeInputCapabilityPreservesScopeAndBody(t *testing.T) {
 			{"messages skips all legacy adapters", "/v1/messages", messagesBody, "", "", nil, 1},
 			{"messages respects whitelist", "/v1/messages", messagesBody, "unsupported_endpoint", "", legacyIDs, 0},
 			{"messages pinned rejects", "/v1/messages", messagesBody, "unsupported_endpoint", "10", nil, 0},
+			{"count skips generation-only adapters", "/v1/messages/count_tokens", messagesBody, "", "", nil, 1},
+			{"count honors whitelist", "/v1/messages/count_tokens", messagesBody, "unsupported_endpoint", "", legacyIDs, 0},
+			{"count rejects pinned Chat adapter", "/v1/messages/count_tokens", `{"model":"alias"}`, "unsupported_endpoint", "2", nil, 0},
 			{"lower priority compatible", "/v1/chat/completions", videoBody, "", "", nil, 2},
 			{"text highest priority", "/v1/chat/completions", `{"model":"alias","messages":[{"role":"user","content":"video_url"}]}`, "", "", nil, 1},
 			{"whitelist rejects without expanding", "/v1/chat/completions", videoBody, "unsupported_video_input", "", []int{1}, 0},
@@ -129,7 +132,7 @@ func TestDistributeInputCapabilityPreservesScopeAndBody(t *testing.T) {
 					for _, ch := range candidates {
 						require.Equal(t, tc.selected, ch.Id)
 					}
-					if tc.path == "/v1/messages" {
+					if IsClaudeMessagesRequest(c) {
 						// A later search restricted to an out-of-group ID must
 						// not inherit the first search's legacy adapter rejection.
 						probe := &service.RetryParam{Ctx: c, ModelName: "messages-alias", TokenGroup: "public", AllowedChannels: []int{3}}
@@ -151,7 +154,7 @@ func TestDistributeInputCapabilityPreservesScopeAndBody(t *testing.T) {
 					require.False(t, called)
 					require.Equal(t, 400, recorder.Code, recorder.Body.String())
 					require.NotContains(t, recorder.Body.String(), "secret.mp4")
-					if tc.path == "/v1/messages" {
+					if strings.HasPrefix(tc.path, "/v1/messages") {
 						require.Contains(t, recorder.Body.String(), `"type":"error"`)
 						require.Contains(t, recorder.Body.String(), `"type":"invalid_request_error"`)
 						require.Contains(t, recorder.Body.String(), "Claude Messages")

@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
@@ -69,6 +70,10 @@ func ChannelInputCapabilityError(c *gin.Context, ch *model.Channel, requestedMod
 		return inputCapabilityError("deepseek_tool_channel_required")
 	}
 	path := c.Request.URL.Path
+	if path == relayconstant.ClaudeCountTokensPath && !SupportsClaudeTokenCounting(ch.Type) {
+		return types.NewErrorWithStatusCode(errors.New("当前模型的可用渠道不支持 Claude Messages 输入计数。"),
+			"unsupported_endpoint", http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+	}
 	switch ch.Type {
 	case constant.ChannelTypeXai:
 		if !isChatInputPath(path) {
@@ -125,6 +130,11 @@ func ChannelInputCapabilityError(c *gin.Context, ch *model.Channel, requestedMod
 		return inputCapabilityError("unsupported_video_input")
 	}
 	return nil
+}
+
+// Do not let a generation-only adaptor turn a free count into a paid message.
+func SupportsClaudeTokenCounting(channelType int) bool {
+	return channelType == constant.ChannelTypeAnthropic || channelType == constant.ChannelTypeNewAPI
 }
 
 func sendsGrokImageToChat(ch *model.Channel, requestedModel string, setting dto.ChannelSettings) bool {

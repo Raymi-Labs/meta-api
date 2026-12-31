@@ -87,6 +87,7 @@ curl --fail-with-body -sS 'https://meta-api.com/api/user/payment-records/self?p=
 | Chat            | `POST /v1/chat/completions`                                                             | [Chat Completions](/docs/reference/chat-completions)                       |
 | Responses       | `POST /v1/responses`                                                                    | [Responses API](/docs/reference/responses)                                 |
 | Claude Messages | `POST /v1/messages`                                                                     | [Claude Messages](/docs/reference/messages)                                |
+| Claude 输入计数 | `POST /v1/messages/count_tokens`                                                        | [Claude Messages](/docs/reference/messages)                                |
 | Gemini          | `POST /v1beta/models/MODEL_ID:generateContent`                                          | [Gemini](/docs/reference/gemini)                                           |
 | 图片生成、编辑  | `POST /v1/images/generations`、`POST /v1/images/edits`                                  | [Images](/docs/reference/images)                                           |
 | 音频            | `POST /v1/audio/speech`、`POST /v1/audio/transcriptions`、`POST /v1/audio/translations` | [Audio](/docs/reference/audio)                                             |

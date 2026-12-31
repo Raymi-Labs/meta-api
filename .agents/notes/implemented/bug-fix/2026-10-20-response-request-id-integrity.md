@@ -36,6 +36,8 @@ RequestId 中间件已生成本站 ID，消费/失败日志从 context 取值；
 
 ## Consequences
 
+[中继响应头过滤](../feature/2026-12-31-claude-count-tokens-and-relay-headers.md)将上游请求 ID 留给内部诊断，本站 ID 的生成和最终写入继续由本篇的中间件负责。
+
 ResponseWriter 包装必须覆盖 Gin 的所有提交入口，含无 body 时 engine 直接提交的路径；不提前写头破坏失败状态码和 WebSocket hijack。SDK 不经过共用 HTTP 出站入口时不保证采集上游 ID，但 HTTP 输出保护仍由全局中间件承担。不能恢复历史缺失的上游 ID，且生产生效需另行部署。
 
 上游 ID 诊断最多保留五条，每条 ID 最多 256 字节且排除控制字符；响应列表比单值多占少量日志空间，但避免无响应重试造成归属错误。无数据库迁移、不新增重试或费用；管理员通过现有日志 API 读取，普通用户仍仅使用本站 ID。

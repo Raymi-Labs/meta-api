@@ -40,4 +40,6 @@ Status: implemented
 
 ## Consequences
 
+[中继响应头与计数错误](../feature/2026-12-31-claude-count-tokens-and-relay-headers.md)扩展了公共复制函数的响应头过滤，含 GPT、Codex 和 Claude。原有生成正文的适用范围不变。新增的计数接口单独按 HTTP 状态投影公开错误。
+
 依赖厂商错误码或原文的调用方需按公开错误码、HTTP 状态和等待时间处理。普通用户的旧错误在读取时重新展示，无需修改历史数据。验证仅限所列入口，独立适配器、透传模式及所有响应头尚未逐一完成端到端核验。

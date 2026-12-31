@@ -206,6 +206,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 
 	c.Set(service.RequestLogStreamKey, relayInfo.IsStream)
+	countOnly := relayInfo.RelayMode == relayconstant.RelayModeClaudeCountTokens
 	contentCapture = service.MaybeStartContentLogCapture(
 		c,
 		relayFormat,
@@ -245,7 +246,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 		// Record synchronously so a retry/continuation cannot mutate the sampled
 		// relay state and partial billing cannot create a second success sample.
-		perfmetrics.RecordRelaySample(relayInfo, success, relayInfo.PerformanceOutputTokens)
+		if !countOnly {
+			perfmetrics.RecordRelaySample(relayInfo, success, relayInfo.PerformanceOutputTokens)
+		}
 	}()
 
 	// Recover before outcome/health sampling and the final response. An
@@ -326,7 +329,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	needAudioDuration := ratio_setting.ContainsAudioDurationPrice(relayInfo.OriginModelName)
 	// Avoid building huge CombineText (strings.Join) when token counting and sensitive check are both disabled.
 	var meta *types.TokenCountMeta
-	if needSensitiveCheck || needCountToken || needAudioDuration {
+	if needSensitiveCheck || (!countOnly && (needCountToken || needAudioDuration)) {
 		meta = request.GetTokenCountMeta()
 	} else {
 		meta = fastTokenCountMetaForPricing(request)
@@ -340,6 +343,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			healthRequest.ExcludeUserError(relayInfo.UsingGroup)
 			return
 		}
+	}
+
+	// Counting shares admission and safety checks, never generation or billing.
+	if countOnly {
+		newAPIError = relayClaudeCountTokens(c, relayInfo)
+		return
 	}
 
 	tokens, err := service.EstimateRequestToken(c, meta, relayInfo)

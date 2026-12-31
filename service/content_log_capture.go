@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/bytedance/gopkg/util/gopool"
@@ -74,6 +75,9 @@ var (
 func ContentLogProtocolForRelay(relayFormat types.RelayFormat, path string) (string, bool) {
 	switch relayFormat {
 	case types.RelayFormatClaude:
+		if path == relayconstant.ClaudeCountTokensPath {
+			return "", false
+		}
 		return ContentLogProtocolClaudeMessages, true
 	case types.RelayFormatOpenAIResponses, types.RelayFormatOpenAIResponsesCompaction:
 		return ContentLogProtocolOpenAIResponses, true

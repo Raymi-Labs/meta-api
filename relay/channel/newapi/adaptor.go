@@ -28,6 +28,8 @@ func (a *Adaptor) GetRequestURL(info *relaycommon.RelayInfo) (string, error) {
 		return "", errors.New("New API channel requires a base URL")
 	}
 	switch {
+	case info.RelayFormat == types.RelayFormatClaude && info.RelayMode == relayconstant.RelayModeClaudeCountTokens:
+		return a.Adaptor.GetRequestURL(info)
 	case info.RelayFormat == types.RelayFormatClaude:
 		path := "/v1/messages"
 		if info.IsClaudeBetaQuery || info.ChannelOtherSettings.ClaudeBetaQuery {

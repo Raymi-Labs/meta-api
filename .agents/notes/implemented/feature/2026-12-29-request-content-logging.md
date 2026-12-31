@@ -55,6 +55,8 @@ Writing full payloads directly into `logs` or synchronously into the primary bus
 
 ## Consequences
 
+[Messages 输入计数](./2026-12-31-claude-count-tokens-and-relay-headers.md)仅查询输入规模，排除在对话内容采集范围外。
+
 The [capture and export safeguards](../bug-fix/2026-12-30-content-log-isolation.md) supersede the initial plan to switch to memory counters during a Redis outage. A fresh counter cannot enforce a quota already consumed by another worker or node. Export requires an associated usage record and deduplicates retries.
 
 - **Benefits**:

@@ -685,14 +685,23 @@ func compareNumeric(jsonValue, targetValue gjson.Result, operator string) (bool,
 
 // applyOperationsLegacy 原参数覆盖方法
 func applyOperationsLegacy(jsonData []byte, paramOverride map[string]interface{}, auditRecorder *paramOverrideAuditRecorder) ([]byte, error) {
-	reqMap := make(map[string]interface{})
+	// Legacy overrides replace top-level fields. Decoding the untouched values
+	// as interface{} would reorder tool schemas and round integer arguments.
+	reqMap := make(map[string]json.RawMessage)
 	err := common.Unmarshal(jsonData, &reqMap)
 	if err != nil {
 		return nil, err
 	}
+	if reqMap == nil {
+		return nil, errors.New("parameter override requires a JSON object")
+	}
 
 	for key, value := range paramOverride {
-		reqMap[key] = value
+		raw, err := common.Marshal(value)
+		if err != nil {
+			return nil, err
+		}
+		reqMap[key] = raw
 		auditRecorder.recordOperation("set", key, "", "", value)
 	}
 

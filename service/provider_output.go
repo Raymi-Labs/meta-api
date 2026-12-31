@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -100,6 +101,14 @@ func CopyProviderJSON(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 }
 
 func ClientRelayError(info *relaycommon.RelayInfo, e *types.NewAPIError, requestID string) *types.NewAPIError {
+	if info != nil && info.RelayMode == relayconstant.RelayModeClaudeCountTokens {
+		// Keep the native status contract, but never disclose provider error text.
+		if public := e.ForProviderClient(requestID); public != e {
+			return types.WithClaudeError(types.ClaudeError{
+				Type: types.ClaudeErrorTypeForStatus(e.StatusCode), Message: public.Error(),
+			}, e.StatusCode)
+		}
+	}
 	if UseProviderOutputPolicy(info) || (info != nil && info.RelayFormat == types.RelayFormatAliTTS) {
 		return e.ForProviderClient(requestID)
 	}

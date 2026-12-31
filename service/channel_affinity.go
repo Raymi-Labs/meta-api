@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/cachex"
 	routeinsight "github.com/QuantumNous/new-api/pkg/route_insight"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
@@ -635,6 +636,10 @@ func GetPreferredChannelByAffinity(c *gin.Context, modelName string, usingGroup 
 	path := ""
 	if c != nil && c.Request != nil && c.Request.URL != nil {
 		path = c.Request.URL.Path
+	}
+	// Counting does not populate a prompt cache or own a generation session.
+	if path == relayconstant.ClaudeCountTokensPath {
+		return 0, false
 	}
 	userAgent := ""
 	if c != nil && c.Request != nil {

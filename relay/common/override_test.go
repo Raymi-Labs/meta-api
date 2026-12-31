@@ -10,6 +10,24 @@ import (
 	"github.com/QuantumNous/new-api/setting/model_setting"
 )
 
+func TestApplyParamOverrideLegacyPreservesUntouchedFields(t *testing.T) {
+	input := []byte(`{"tools":[{"z":9007199254740993,"a":false}],"temperature":1}`)
+	override := map[string]any{"temperature": 0.5, "other": nil}
+	expected := `{"other":null,"temperature":0.5,"tools":[{"z":9007199254740993,"a":false}]}`
+	for _, mixed := range []bool{false, true} {
+		if mixed {
+			override["operations"] = []any{map[string]any{"mode": "set", "path": "temperature", "value": 0.5}}
+		}
+		out, err := ApplyParamOverride(input, override, nil)
+		if err != nil || string(out) != expected {
+			t.Fatalf("mixed=%v: got %s, err %v", mixed, out, err)
+		}
+	}
+	if _, err := ApplyParamOverride([]byte("null"), override, nil); err == nil {
+		t.Fatal("expected an error applying an override to null")
+	}
+}
+
 func TestApplyParamOverrideTrimPrefix(t *testing.T) {
 	// trim_prefix example:
 	// {"operations":[{"path":"model","mode":"trim_prefix","value":"openai/"}]}

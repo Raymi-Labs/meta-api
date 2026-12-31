@@ -92,15 +92,17 @@ func TestProviderOutputPrivacy(t *testing.T) {
 				_, e = openai.OpenaiHandler(c, info, resp)
 			}
 			require.Nil(t, e)
+			// Header filtering applies to every relay, even when its response
+			// body is outside the provider-specific output policy.
+			require.Empty(t, w.Result().Header.Get("Server"))
+			require.Empty(t, w.Result().Header.Get("Set-Cookie"))
 			if strings.HasSuffix(tc.name, "-control") {
 				require.Contains(t, w.Body.String(), "preserved")
-				require.Equal(t, "AUDIT_HEADER", w.Result().Header.Get("Server"))
+				require.Equal(t, "application/json", w.Result().Header.Get("Content-Type"))
 				return
 			}
 			require.NotContains(t, w.Body.String(), "AUDIT_PRIVATE")
 			require.NotContains(t, w.Body.String(), "Gemini API")
-			require.Empty(t, w.Result().Header.Get("Server"))
-			require.Empty(t, w.Result().Header.Get("Set-Cookie"))
 			if tc.name == "chat-stream" {
 				require.NotContains(t, w.Body.String(), "[DONE]")
 			}

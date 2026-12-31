@@ -43,4 +43,6 @@ Status: proposed
 
 ## 局部落地
 
+[中继响应头和 Messages 计数](../../implemented/feature/2026-12-31-claude-count-tokens-and-relay-headers.md)覆盖共用复制函数、两处音频独立复制以及计数接口的错误投影。其他独立响应路径与外层反向代理仍需单独核对。
+
 [公开错误与用户日志](../../implemented/bug-fix/2026-12-21-public-relay-failures.md)记录已验证的中继、媒体、网页工具和历史错误出口。新增验证覆盖 Grok 图片、Gemini、阿里语音、DeepSeek 网页工具、Suno、Midjourney 和部分兼容响应。失败扣费规则沿用原行为。GPT、Codex、Claude 不在此次扩展范围。其余适配器、透传模式和全链路响应头仍需逐项验证，本提案继续保留。

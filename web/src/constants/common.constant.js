@@ -28,6 +28,7 @@ export const API_ENDPOINTS = [
   '/v1/responses',
   '/v1/responses/compact',
   '/v1/messages',
+  '/v1/messages/count_tokens',
   '/v1beta/models',
   '/v1/embeddings',
   '/v1/rerank',

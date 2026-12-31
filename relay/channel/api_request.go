@@ -548,7 +548,7 @@ func channelNonStreamHeaderTimeout(info *common.RelayInfo) time.Duration {
 		return 0
 	}
 	switch info.RelayMode {
-	case constant.RelayModeChatCompletions, constant.RelayModeCompletions, constant.RelayModeResponses, constant.RelayModeVideoSubmit:
+	case constant.RelayModeChatCompletions, constant.RelayModeCompletions, constant.RelayModeResponses, constant.RelayModeVideoSubmit, constant.RelayModeClaudeCountTokens:
 		return configuredNonStreamHeaderTimeout(info)
 	}
 	return 0

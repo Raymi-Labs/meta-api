@@ -214,7 +214,7 @@ func aggregateResponsesStream(c *gin.Context, info *relaycommon.RelayInfo, resp 
 }
 
 // sanitizeAggregatedResponseHeaders 把上游 SSE 响应的头改写为适合单个 JSON body 的形态。
-// IOCopyBytesGracefully 会把上游 resp.Header 原样拷给客户端,而上游此时是 text/event-stream,
+// IOCopyBytesGracefully 保留上游 Content-Type，而上游此时是 text/event-stream，
 // 必须覆盖为 application/json,并清掉分块传输头,避免客户端把非流式 JSON 误当作 SSE。
 func sanitizeAggregatedResponseHeaders(resp *http.Response) {
 	if resp == nil || resp.Header == nil {

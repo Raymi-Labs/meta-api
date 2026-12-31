@@ -20,12 +20,15 @@ func TestClaudeMissingRouteNeverRedirectsToFrontend(t *testing.T) {
 		t.Setenv("FRONTEND_BASE_URL", base)
 		r := gin.New()
 		SetRouter(r, embed.FS{}, []byte("web"))
-		auth := httptest.NewRecorder()
-		r.ServeHTTP(auth, httptest.NewRequest(http.MethodPost, "/v1/messages", nil))
-		require.Equal(t, http.StatusUnauthorized, auth.Code)
-		require.Equal(t, "error", gjson.Get(auth.Body.String(), "type").Str)
-		require.Equal(t, "authentication_error", gjson.Get(auth.Body.String(), "error.type").Str)
-		for _, path := range []string{"/v1/messages/count_tokens?key=private", "/v1/messages/batches", "/v1/messages/%EF%BC%9Ftest"} {
+		for _, path := range []string{"/v1/messages", "/v1/messages/count_tokens?key=private"} {
+			auth := httptest.NewRecorder()
+			r.ServeHTTP(auth, httptest.NewRequest(http.MethodPost, path, nil))
+			require.Equal(t, http.StatusUnauthorized, auth.Code)
+			require.Equal(t, "error", gjson.Get(auth.Body.String(), "type").Str)
+			require.Equal(t, "authentication_error", gjson.Get(auth.Body.String(), "error.type").Str)
+			require.NotContains(t, auth.Body.String(), "private")
+		}
+		for _, path := range []string{"/v1/messages/count_tokens/unknown?key=private", "/v1/messages/batches", "/v1/messages/%EF%BC%9Ftest"} {
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, nil))
 			require.Equal(t, http.StatusNotFound, w.Code)

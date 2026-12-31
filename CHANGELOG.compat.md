@@ -1,5 +1,12 @@
 # 本地兼容更新
 
+## v1.74.0 — 2026-12-31
+
+- **Claude 输入计数**　新增 `POST /v1/messages/count_tokens`，通过支持计数的 Anthropic 和 New API 渠道返回 `input_tokens`。沿用令牌、模型、渠道权限和限流，不发起生成、不预扣额度。上游返回 404、405 或 501 时，按重试设置尝试其他已授权渠道。
+- **Messages 必填字段**　沿用 v1.73.1 的严格校验，生成请求必须显式传入小写的正整数 `max_tokens`，缺失时返回 400 和 `invalid_request_error`。计数请求无需输出预算，OpenAI Chat 转 Claude 仍可使用默认输出预算。
+- **中继响应头**　按允许列表透传内容、缓存、限流与重试字段，过滤上游代理标识、Cookie、路由信息和上游版本头，保留本站请求 ID。旧式渠道参数覆盖会保留未修改的工具定义顺序和大整数。
+- **兼容与迁移**　无需数据库迁移。请将使用大写字段的生成客户端改为 `max_tokens`，依赖上游私有响应头的调用方需改用公开字段或本站请求 ID 排查。本站默认继续返回 `X-New-Api-Version`，如需关闭，设置 `HIDE_VERSION_HEADER=true` 后重启服务。外层代理自行添加的头需在对应代理配置。
+
 ## v1.73.1 — 2026-12-31
 
 - **Anthropic `/v1/messages` 必填参数校验**　原生 `/v1/messages` 不再在缺失 `max_tokens` 时静默回填 `claude.default_max_tokens`（8192）。客户端省略 `max_tokens`、传 `null` 或传 `0`/负数时，网关直接按 Anthropic 官方规范返回 HTTP 400（`{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: ..."}}`），不消耗上游调用或预扣额度。

@@ -16,6 +16,9 @@ func CORS() gin.HandlerFunc {
 }
 
 func PoweredBy() gin.HandlerFunc {
+	if common.GetEnvOrDefaultBool("HIDE_VERSION_HEADER", false) {
+		return func(c *gin.Context) { c.Next() }
+	}
 	return func(c *gin.Context) {
 		c.Header("X-New-Api-Version", common.Version)
 		c.Next()

@@ -4,7 +4,7 @@
 
 ## 最小请求
 
-在终端环境中设置 `API_KEY`。下面的 max_tokens 是示例输出预算，可按任务与模型限制调整；不是本站规定的统一额度。
+在终端设置 `API_KEY`。生成请求的 `max_tokens` 必须为正整数，缺失时返回 HTTP 400 和 `invalid_request_error`。
 
 ```bash
 curl --fail-with-body -sS 'https://meta-api.com/v1/messages' \
@@ -20,6 +20,26 @@ curl --fail-with-body -sS 'https://meta-api.com/v1/messages' \
 ```
 
 响应的 `content` 是内容块数组，文本块通常使用 `type: "text"` 与 `text`。不要只读取 Chat 格式的 `choices`。`stop_reason` 表示完成、达到输出限制或工具调用等情况；`usage` 可能包括输入、输出及缓存相关字段。
+
+## Claude 输入计数
+
+向 `POST /v1/messages/count_tokens` 发送与生成时相同的模型、系统提示、工具和消息。计数无需 `max_tokens`，不支持流式响应。
+
+```bash
+curl --fail-with-body -sS 'https://meta-api.com/v1/messages/count_tokens' \
+  -H "x-api-key: $API_KEY" \
+  -H 'anthropic-version: 2023-06-01' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "MODEL_ID",
+    "system": "请用简洁中文回答。",
+    "messages": [{"role": "user", "content": "解释流式输出。"}]
+  }'
+```
+
+响应示例为 `{"input_tokens":28}`。上游估计值与实际用量可能不同。本站计数不扣费，权限、频率和并发限制仍然生效。
+
+需要支持计数的 Anthropic 或 New API 渠道。没有可用计数接口时返回错误，不会调用生成接口。详见 [Anthropic 计数说明](https://platform.claude.com/docs/en/build-with-claude/token-counting)。
 
 ## 参数与内容块
 

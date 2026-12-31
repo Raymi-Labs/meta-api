@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/constant"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/types"
 )
 
@@ -14,6 +15,12 @@ import (
 // that could disclose forwarded identity or session headers elsewhere, without
 // mutating the shared transport or replacing an existing redirect policy.
 func claudeClientContextHTTPClient(client *http.Client, info *relaycommon.RelayInfo) *http.Client {
+	// Even a same-origin 307 could replay the body against a generation endpoint.
+	if client != nil && info != nil && info.RelayMode == relayconstant.RelayModeClaudeCountTokens {
+		cloned := *client
+		cloned.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		return &cloned
+	}
 	if client == nil || info == nil || info.RelayFormat != types.RelayFormatClaude || info.ChannelMeta == nil || info.ApiType != constant.APITypeAnthropic {
 		return client
 	}

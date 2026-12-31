@@ -308,11 +308,35 @@ func GetAndValidateClaudeRequest(c *gin.Context) (textRequest *dto.ClaudeRequest
 	if textRequest.Model == "" {
 		return nil, errors.New("field model is required")
 	}
-	if textRequest.MaxTokens == 0 {
-		maxTokensField := gjson.GetBytes(requestBody, "max_tokens")
-		if !maxTokensField.Exists() || maxTokensField.Type == gjson.Null {
-			return nil, errors.New("max_tokens: Field required")
+	if c.Request.URL != nil && c.Request.URL.Path == relayconstant.ClaudeCountTokensPath {
+		// Different JSON decoders can select different models on duplicate keys.
+		// Reject ambiguous routing fields even on raw pass-through channels.
+		seen := make(map[string]bool, 3)
+		gjson.ParseBytes(requestBody).ForEach(func(k, _ gjson.Result) bool {
+			key := strings.ToLower(k.Str)
+			switch key {
+			case "model", "messages", "stream":
+				if seen[key] || k.Str != key {
+					err = fmt.Errorf("%s: field must appear once with its canonical spelling", key)
+					return false
+				}
+				seen[key] = true
+			}
+			return true
+		})
+		if err != nil {
+			return nil, err
 		}
+		if textRequest.Stream {
+			return nil, errors.New("stream: token counting does not support streaming")
+		}
+		return textRequest, nil
+	}
+	maxTokensField := gjson.GetBytes(requestBody, "max_tokens")
+	if !maxTokensField.Exists() || maxTokensField.Type == gjson.Null {
+		return nil, errors.New("max_tokens: Field required")
+	}
+	if textRequest.MaxTokens == 0 || maxTokensField.Uint() == 0 {
 		return nil, errors.New("max_tokens: Input should be greater than or equal to 1")
 	}
 

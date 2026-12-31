@@ -43,9 +43,7 @@ func OpenaiTTSHandler(c *gin.Context, resp *http.Response, info *relaycommon.Rel
 		}
 		c.Header("Content-Type", ct)
 	} else {
-		for k, v := range resp.Header {
-			c.Writer.Header().Set(k, v[0])
-		}
+		service.CopyRelayResponseHeaders(c.Writer.Header(), resp.Header)
 	}
 	c.Writer.WriteHeader(resp.StatusCode)
 

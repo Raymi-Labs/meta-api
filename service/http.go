@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -22,6 +24,38 @@ func CloseResponseBodyGracefully(httpResponse *http.Response) {
 	}
 }
 
+// CopyRelayResponseHeaders leaves identity, routing, cookies, CORS and framing
+// to this gateway. Keep the original response intact for internal diagnostics.
+func CopyRelayResponseHeaders(dst, src http.Header) {
+	connectionFields := make(map[string]bool)
+	for name, values := range src {
+		if strings.EqualFold(name, "Connection") {
+			for _, value := range values {
+				for _, field := range strings.Split(value, ",") {
+					connectionFields[strings.ToLower(strings.TrimSpace(field))] = true
+				}
+			}
+		}
+	}
+	for name, values := range src {
+		key := strings.ToLower(name)
+		if len(values) == 0 || connectionFields[key] || !allowRelayResponseHeader(key) {
+			continue
+		}
+		dst[http.CanonicalHeaderKey(name)] = slices.Clone(values)
+	}
+}
+
+func allowRelayResponseHeader(key string) bool {
+	switch key {
+	case "content-type", "content-encoding", "content-language", "content-disposition",
+		"accept-ranges", "content-range", "cache-control", "expires", "retry-after",
+		"ratelimit", "ratelimit-policy", "ratelimit-limit", "ratelimit-remaining", "ratelimit-reset":
+		return true
+	}
+	return strings.HasPrefix(key, "anthropic-ratelimit-") || strings.HasPrefix(key, "x-ratelimit-")
+}
+
 func IOCopyBytesGracefully(c *gin.Context, src *http.Response, data []byte) {
 	if c.Writer == nil {
 		return
@@ -34,13 +68,7 @@ func IOCopyBytesGracefully(c *gin.Context, src *http.Response, data []byte) {
 	// So the httpClient will be confused by the response.
 	// For example, Postman will report error, and we cannot check the response at all.
 	if src != nil {
-		for k, v := range src.Header {
-			// avoid setting Content-Length
-			if k == "Content-Length" {
-				continue
-			}
-			c.Writer.Header().Set(k, v[0])
-		}
+		CopyRelayResponseHeaders(c.Writer.Header(), src.Header)
 	}
 
 	// set Content-Length header manually BEFORE calling WriteHeader

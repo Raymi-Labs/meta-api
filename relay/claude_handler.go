@@ -117,30 +117,7 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 
 	request.Thinking.PreserveBlockBinding(claudeReq.Thinking)
 
-	if info.ChannelSetting.SystemPrompt != "" {
-		if request.System == nil {
-			request.SetStringSystem(info.ChannelSetting.SystemPrompt)
-		} else if info.ChannelSetting.SystemPromptOverride {
-			common.SetContextKey(c, constant.ContextKeySystemPromptOverride, true)
-			if request.IsStringSystem() {
-				existing := strings.TrimSpace(request.GetStringSystem())
-				if existing == "" {
-					request.SetStringSystem(info.ChannelSetting.SystemPrompt)
-				} else {
-					request.SetStringSystem(info.ChannelSetting.SystemPrompt + "\n" + existing)
-				}
-			} else {
-				systemContents := request.ParseSystem()
-				newSystem := dto.ClaudeMediaMessage{Type: dto.ContentTypeText}
-				newSystem.SetText(info.ChannelSetting.SystemPrompt)
-				if len(systemContents) == 0 {
-					request.System = []dto.ClaudeMediaMessage{newSystem}
-				} else {
-					request.System = append([]dto.ClaudeMediaMessage{newSystem}, systemContents...)
-				}
-			}
-		}
-	}
+	applyClaudeSystemPrompt(c, info, request)
 
 	if !model_setting.GetGlobalSettings().PassThroughRequestEnabled &&
 		!info.ChannelSetting.PassThroughBodyEnabled &&
@@ -268,4 +245,30 @@ func claudeRequestUsesWebSearch(request *dto.ClaudeRequest) bool {
 	}
 	_, webSearchTools := dto.ProcessTools(request.GetTools())
 	return len(webSearchTools) > 0
+}
+
+func applyClaudeSystemPrompt(c *gin.Context, info *relaycommon.RelayInfo, request *dto.ClaudeRequest) bool {
+	prompt := info.ChannelSetting.SystemPrompt
+	if prompt == "" {
+		return false
+	}
+	if request.System == nil {
+		request.SetStringSystem(prompt)
+		return true
+	}
+	if !info.ChannelSetting.SystemPromptOverride {
+		return false
+	}
+	common.SetContextKey(c, constant.ContextKeySystemPromptOverride, true)
+	if request.IsStringSystem() {
+		if existing := strings.TrimSpace(request.GetStringSystem()); existing != "" {
+			prompt += "\n" + existing
+		}
+		request.SetStringSystem(prompt)
+	} else {
+		block := dto.ClaudeMediaMessage{Type: dto.ContentTypeText}
+		block.SetText(prompt)
+		request.System = append([]dto.ClaudeMediaMessage{block}, request.ParseSystem()...)
+	}
+	return true
 }

@@ -120,7 +120,7 @@ func (a *enterpriseAPI) personalQuota(user *model.User) int {
 // 第一批对企业令牌开放的调用入口。新增或删除必须同时改这里，避免入口被无意放开。
 var enterpriseOpenRoutes = []string{
 	"GET /v1/models", "GET /v1/models/:model", "GET /v1beta/models", "GET /v1beta/openai/models",
-	"POST /v1/messages", "POST /v1/completions", "POST /v1/chat/completions", "POST /v1/responses", "POST /v1/responses/compact",
+	"POST /v1/messages", "POST /v1/messages/count_tokens", "POST /v1/completions", "POST /v1/chat/completions", "POST /v1/responses", "POST /v1/responses/compact",
 	"POST /v1/edits", "POST /v1/images/generations", "POST /v1/images/edits",
 	"POST /v1/embeddings", "POST /v1/audio/transcriptions", "POST /v1/audio/translations", "POST /v1/audio/speech", "POST /v1/rerank",
 	"POST /v1/engines/:model/embeddings", "POST /v1/models/*path", "POST /v1/moderations", "POST /v1beta/models/*path",

@@ -13,7 +13,8 @@ API 服务根地址为 `https://meta-api.com`。OpenAI SDK 通常填写 `https:/
 | 模型列表 | `GET /v1/models` | API Key |
 | Chat | `POST /v1/chat/completions` | model、messages |
 | Responses | `POST /v1/responses` | model、input |
-| Claude Messages | `POST /v1/messages` | model、messages |
+| Claude Messages | `POST /v1/messages` | model、messages、max_tokens |
+| Claude 输入计数 | `POST /v1/messages/count_tokens` | model、messages |
 | Gemini | `POST /v1beta/models/MODEL_ID:generateContent` | contents |
 | 图片生成、编辑 | `POST /v1/images/generations`、`/v1/images/edits` | model、提示词或图片 |
 | 音频 | `POST /v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/audio/translations` | 文本或音频 |

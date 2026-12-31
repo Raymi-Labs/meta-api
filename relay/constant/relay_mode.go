@@ -5,6 +5,8 @@ import (
 	"strings"
 )
 
+const ClaudeCountTokensPath = "/v1/messages/count_tokens"
+
 const (
 	RelayModeUnknown = iota
 	RelayModeChatCompletions
@@ -53,9 +55,13 @@ const (
 
 	RelayModeResponsesCompact
 	RelayModeDecisions
+	RelayModeClaudeCountTokens
 )
 
 func Path2RelayMode(path string) int {
+	if path == ClaudeCountTokensPath {
+		return RelayModeClaudeCountTokens
+	}
 	if path == "/v1/decisions" {
 		return RelayModeDecisions
 	}

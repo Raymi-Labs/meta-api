@@ -47,6 +47,8 @@ Anthropic 明确拒绝工具 `input_schema` 顶层的 `oneOf`、`anyOf` 和 `all
 
 ## Consequences
 
+[输入计数回归](../feature/2026-12-31-claude-count-tokens-and-relay-headers.md)暴露了旧式顶层覆盖仍会重排工具字段并舍入大整数。旧式及混合规则只编码被覆盖的值，其他字段以 RawMessage 传递。
+
 [Claude 工具参数数字保真](2026-10-31-claude-tool-number-preservation.md)补充运行时 arguments 的请求、响应和清洗边界；本篇的 Schema 顺序约束继续独立生效。
 
 Schema 的属性顺序和数字不再因 DTO/已覆盖转换链的无关读写丢失，代价是部分 any 字段可能持有 map 或 RawMessage，新增读取方必须兼容两种表示；Gemini 维护 raw 与 map 清洗路径的行为一致性。未来需要统一有序对象模型时再评估替换，而不是在局部适配器随意解码整个 Schema。
