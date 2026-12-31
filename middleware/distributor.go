@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	grouphealth "github.com/QuantumNous/new-api/pkg/group_health"
 	"github.com/QuantumNous/new-api/pkg/outputbudget"
@@ -171,20 +172,17 @@ func Distribute() func(c *gin.Context) {
 				return
 			}
 			channel, selectGroup, selectErr := selectChannelForRequest(c, modelRequest.Model, usingGroup, clientID, specificChannelID)
+			if selectErr == nil && channel == nil && !hasConfiguredRequestModel(c, modelRequest.Model, usingGroup) {
+				selectErr = requestModelNotFoundError(c, modelRequest.Model)
+			}
 			if selectErr != nil {
-				if selectErr.GetErrorCode() == types.ErrorCodeModelRetired {
-					abortWithOpenAiMessage(c, selectErr.StatusCode, selectErr.Error(), selectErr.GetErrorCode())
-					return
+				if selectErr.GetErrorCode() != types.ErrorCodeModelRetired && selectErr.GetErrorCode() != types.ErrorCodeModelNotFound {
+					recordUnavailableGroupHealth(c, modelRequest.Model, usingGroup, selectGroup, grouphealth.OutcomeForError(selectErr))
 				}
-				recordUnavailableGroupHealth(c, modelRequest.Model, usingGroup, selectGroup, grouphealth.OutcomeForError(selectErr))
 				abortWithOpenAiMessage(c, selectErr.StatusCode, selectErr.Error(), selectErr.GetErrorCode())
 				return
 			}
 			if channel == nil {
-				if !hasConfiguredRequestModel(c, modelRequest.Model, usingGroup) {
-					abortWithOpenAiMessage(c, http.StatusNotFound, i18n.T(c, i18n.MsgDistributorModelNotFound, map[string]any{"Model": modelRequest.Model}), types.ErrorCodeModelNotFound)
-					return
-				}
 				recordUnavailableGroupHealth(c, modelRequest.Model, usingGroup, selectGroup, grouphealth.OutcomeServiceFailure)
 				if c.GetBool(service.ManagedServiceTierKey) && c.GetString(service.RequestedServiceTierKey) != "default" {
 					abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "当前速度档位暂无可用渠道", types.ErrorCode("service_tier_unavailable"))
@@ -353,7 +351,8 @@ func selectChannelForRequest(c *gin.Context, modelName string, usingGroup string
 		if err != nil {
 			return nil, usingGroup, types.NewErrorWithStatusCode(errors.New(i18n.T(c, i18n.MsgDistributorInvalidChannelId)), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 		}
-		if service.HasTokenRoutingConfig(c) {
+		hasRoutingConfig := service.HasTokenRoutingConfig(c)
+		if hasRoutingConfig {
 			matched := ""
 			for _, group := range service.RequestModelRoutingGroups(c, usingGroup, modelName) {
 				if model.IsChannelEnabledForGroupModel(group, modelName, channel.Id) {
@@ -381,6 +380,19 @@ func selectChannelForRequest(c *gin.Context, modelName string, usingGroup string
 			excludeChannels = appendUniqueChannelID(excludeChannels, channel.Id)
 			common.DeleteContextKey(c, constant.ContextKeyTokenSpecificChannelId)
 		} else {
+			// A direct ID bypasses model-based selection. Routed tokens already
+			// matched a permitted group and this channel above.
+			if !hasRoutingConfig {
+				groups := service.RequestRoutingGroups(c, usingGroup)
+				configured, err := model.HasConfiguredModelInGroups(groups, modelName, []int{channel.Id})
+				if err != nil {
+					logger.LogError(c.Request.Context(), fmt.Sprintf("check model on specified channel %d: %v", channel.Id, err))
+					return nil, usingGroup, types.NewErrorWithStatusCode(errors.New(types.ModelUnavailableMessage), types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+				}
+				if !configured {
+					return nil, usingGroup, requestModelNotFoundError(c, modelName)
+				}
+			}
 			setupErr := SetupContextForSelectedChannel(c, channel, modelName)
 			if setupErr == nil {
 				return channel, usingGroup, nil
@@ -784,6 +796,11 @@ func extractModelNameFromGeminiPath(path string) string {
 
 	// 返回模型名部分
 	return path[startIndex : startIndex+colonIndex]
+}
+
+func requestModelNotFoundError(c *gin.Context, modelName string) *types.NewAPIError {
+	message := i18n.T(c, i18n.MsgDistributorModelNotFound, map[string]any{"Model": modelName})
+	return types.NewErrorWithStatusCode(errors.New(message), types.ErrorCodeModelNotFound, http.StatusNotFound, types.ErrOptionWithSkipRetry())
 }
 
 // Selection outages are samples only for configured models after authentication

@@ -87,7 +87,36 @@ func TestDistributeSeparatesUnknownModelFromUnavailableRoutes(t *testing.T) {
 			}
 		})
 	}
+	require.NoError(t, db.Create(&[]model.Channel{
+		{Id: 4, Type: constant.ChannelTypeAnthropic, Status: common.ChannelStatusEnabled, Group: "public", Models: "gpt-4-gizmo-*", Key: "test"},
+		{Id: 5, Type: constant.ChannelTypeAnthropic, Status: common.ChannelStatusManuallyDisabled, Group: "public", Models: "kimi-k3", Key: "test"},
+	}).Error)
+	require.NoError(t, db.Create(&model.Ability{Group: "public", Model: "gpt-4-gizmo-*", ChannelId: 4, Enabled: true}).Error)
+	pin := func(t *testing.T, id, name, group string, status, selected int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		defer common.CleanupBodyStorage(c)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"`+name+`","messages":[]}`))
+		c.Request.Header.Set("Content-Type", "application/json")
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, group)
+		common.SetContextKey(c, constant.ContextKeyUserGroup, "public")
+		common.SetContextKey(c, constant.ContextKeyUserRole, common.RoleRootUser)
+		common.SetContextKey(c, constant.ContextKeyTokenSpecificChannelId, id)
+		Distribute()(c)
+		require.Equal(t, status, w.Code, w.Body.String())
+		require.Equal(t, selected, c.GetInt("channel_id"))
+		require.Equal(t, selected == 0, c.IsAborted())
+		require.NotContains(t, w.Body.String(), "no such table")
+	}
+	pin(t, "4", "gpt-4-gizmo-test", "public", 200, 4)
+	pin(t, "4", "gpt-4-gizmo-test", "backup", 404, 0)
+	pin(t, "4", "kimi-k3", "public", 404, 0)
+	pin(t, "5", "kimi-k3", "public", 503, 0)
+	pin(t, "5", "gpt-4-gizmo-test", "public", 200, 4)
+	pin(t, "999", "typo", "public", 400, 0)
 	require.NoError(t, db.Migrator().DropTable(&model.Ability{}))
+	pin(t, "4", "typo", "public", 503, 0)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	require.True(t, hasConfiguredRequestModel(c, "kimi-k3", "public"), "database errors must remain availability errors")
 }
