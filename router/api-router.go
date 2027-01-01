@@ -127,7 +127,6 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/invoices/self/:id/file", controller.DownloadUserInvoiceFile)
 				selfRoute.GET("/invoices/self/:id", controller.GetUserInvoiceRequestDetail)
 				selfRoute.GET("/models", controller.GetUserModels)
-				selfRoute.GET("/retirement_notices", controller.MyRetirementNotices)
 				selfRoute.GET("/service-tiers", middleware.CriticalRateLimit(), controller.GetUserServiceTiers)
 				selfRoute.PUT("/self", controller.UpdateSelf)
 				selfRoute.DELETE("/self", controller.DeleteSelf)
@@ -634,15 +633,6 @@ func SetApiRouter(router *gin.Engine) {
 
 		modelsRoute := apiRouter.Group("/models")
 		{
-			retirements := modelsRoute.Group("/retirements")
-			readRetirements := middleware.RequireAdminPermission(constant.PermModelRead, constant.PermModelManage)
-			retirements.GET("", readRetirements, controller.ListRetirements)
-			retirements.GET("/pending", readRetirements, controller.PendingRetirements)
-			retirements.GET("/:id/impact", middleware.RootAuth(), controller.RetirementImpact)
-			retirements.POST("/batch/impact", middleware.RootAuth(), controller.RetirementImpact)
-			retirements.POST("/batch/decision", middleware.RootAuth(), controller.DecideModelRetirement)
-			retirements.POST("", middleware.RootAuth(), controller.ProposeModelRetirement)
-			retirements.POST("/:id/decision", middleware.RootAuth(), controller.DecideModelRetirement)
 			modelsRoute.GET("/sync_upstream/preview", middleware.RequireAdminPermission(constant.PermModelRead), controller.SyncUpstreamPreview)
 			modelsRoute.POST("/sync_upstream", middleware.RequireAdminPermission(constant.PermModelManage), controller.SyncUpstreamModels)
 			modelsRoute.POST("/sync_capabilities", middleware.RequireAdminPermission(constant.PermModelManage), controller.SyncModelCapabilities)

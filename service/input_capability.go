@@ -53,18 +53,11 @@ func isChatInputPath(path string) bool {
 	return path == "/v1/chat/completions" || path == "/pg/chat/completions"
 }
 
-func RetiredModelError() *types.NewAPIError {
-	return types.NewErrorWithStatusCode(errors.New("该模型已停止服务，请切换至其他可用模型。"), types.ErrorCodeModelRetired, http.StatusGone, types.ErrOptionWithSkipRetry())
-}
-
 // ChannelInputCapabilityError describes known adapter and endpoint restrictions.
 // Catalog modalities are display metadata, not evidence about a channel.
 func ChannelInputCapabilityError(c *gin.Context, ch *model.Channel, requestedModel string) *types.NewAPIError {
 	if c == nil || c.Request == nil || ch == nil {
 		return nil
-	}
-	if model.ChannelModelRetired(ch, requestedModel) {
-		return RetiredModelError()
 	}
 	if constant.IsDeepSeekToolPath(c.Request.URL.Path) && ch.Type != constant.ChannelTypeDeepSeek {
 		return inputCapabilityError("deepseek_tool_channel_required")

@@ -199,8 +199,6 @@ async function handle(request) {
       setting: '{}',
     });
   if (p === '/api/notice') return ok('');
-  if (p === '/api/user/retirement_notices') return ok([]);
-  if (p === '/api/models/retirements/pending') return ok(0);
   if (p === '/api/upstream_accounts/settings') {
     if (method === 'PUT') {
       const body = JSON.parse(request.postData());

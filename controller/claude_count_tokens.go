@@ -23,7 +23,7 @@ func relayClaudeCountTokens(c *gin.Context, info *relaycommon.RelayInfo) *types.
 	for attempt := 0; ; attempt++ {
 		ch, release, err, overloaded := selectChannelWithConcurrency(c, info, params)
 		if err != nil {
-			if last != nil && !overloaded && err.GetErrorCode() != types.ErrorCodeModelRetired {
+			if last != nil && !overloaded {
 				return last
 			}
 			return err

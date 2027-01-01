@@ -1,6 +1,7 @@
 # Agent Note: 原厂退役审核与全站下架
 
 Status: implemented
+Archived: 2027-01-02
 
 ## Problem
 

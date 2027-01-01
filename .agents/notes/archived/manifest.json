@@ -2,6 +2,9 @@
   "version": 1,
   "files": {
     "archived/feature/2026-10-17-group-health-colors.md": "sha256:2700670c0767eed99da81d65281ada63398a7dddf5ff1bd853373d1a198d07b7",
-    "archived/feature/2026-11-06-route-plans-health-routing.md": "sha256:09e3da732e8e5155d99937f3f95238e3b200f38eede5f6afd487f6d92fff5f9f"
+    "archived/feature/2026-11-06-route-plans-health-routing.md": "sha256:09e3da732e8e5155d99937f3f95238e3b200f38eede5f6afd487f6d92fff5f9f",
+    "archived/feature/2026-12-26-model-retirement.md": "sha256:62e3a10b3d1158282af4cc2e00f45ceff1ec2d638a659dd128d2ea963998798c",
+    "archived/feature/2026-12-26-retirement-selection.md": "sha256:dddcd59642b2ddc19f4904a3643d3e278068cf888e1378eff7b71720aeaf3a0e",
+    "archived/simplification/2027-01-02-remove-retirement-management.md": "sha256:b51307e6120959cec6ec7bafe67caa476aae6028be749604b7fffa6d01e6cd28"
   }
 }

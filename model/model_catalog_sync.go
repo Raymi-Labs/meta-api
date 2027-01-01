@@ -70,7 +70,7 @@ func EnsureModelCatalog(ctx context.Context) (int, error) {
 	created := 0
 	for _, name := range names {
 		// Metadata names use varchar(128) on all supported database engines.
-		if ModelRetired(name) || name == "" || strings.TrimSpace(name) != name || utf8.RuneCountInString(name) > 128 || existing[name] || capabilityCoveredByRule(name, rules) {
+		if name == "" || strings.TrimSpace(name) != name || utf8.RuneCountInString(name) > 128 || existing[name] || capabilityCoveredByRule(name, rules) {
 			continue
 		}
 		now := common.GetTimestamp()

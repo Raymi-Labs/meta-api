@@ -1,6 +1,7 @@
 # Agent Note: 下架管理的选择范围与整批审核
 
 Status: implemented
+Archived: 2027-01-02
 
 ## Problem
 
