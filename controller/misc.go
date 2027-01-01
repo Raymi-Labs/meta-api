@@ -641,6 +641,16 @@ func GetHomePageContent(c *gin.Context) {
 		var defaultUsers, defaultYears int
 		if common.CanonicalLoginOrigin(serverAddress) == common.MetaLoginOrigin {
 			defaultUsers, defaultYears = 50_000, 1
+			// Only advertise the ordinary direct-invite rate, never a personal tier.
+			if c.Query("invite") == "1" {
+				if tiers := common.GetInviteTierSettings(); tiers.Enabled {
+					if rate := tiers.FirstLevelRates[0]; rate > 0 {
+						response["invite_rate"] = rate
+					}
+				} else if enabled, rate, _ := common.InviteCommissionConfigSnapshot(); enabled && rate > 0 {
+					response["invite_rate"] = rate
+				}
+			}
 		}
 		stats := gin.H{}
 		if users := common.GetEnvOrDefault("HOME_SERVED_USERS_MIN", defaultUsers); users > 0 {

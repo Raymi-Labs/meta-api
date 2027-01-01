@@ -55,6 +55,7 @@ import { useTranslation } from 'react-i18next';
 import { SiDiscord } from 'react-icons/si';
 import Turnstile from '../common/ResilientTurnstile';
 import InviteBenefits from './InviteBenefits';
+import { ClientDownloads } from '../common/PublicOverview';
 import AuthCard from './AuthCard';
 import PasswordFeedback from '../common/PasswordFeedback';
 import AuthConsent, { useAuthConsent } from './AuthConsent';
@@ -151,6 +152,7 @@ const RegisterForm = () => {
       hasCustomOAuthProviders,
   );
 
+  const inviteQuickStart = Boolean(affCode && hasOAuthRegisterOptions);
   const [showEmailVerification, setShowEmailVerification] = useState(false);
   const shouldCheckTurnstileForRegister = turnstileEnabled;
 
@@ -253,12 +255,24 @@ const RegisterForm = () => {
   async function handleSubmit() {
     if (registerLoading) return;
     if (!requireConsent()) return;
-    if (password.length < 8) {
+    if (affCode && Array.from(password).length > 20) {
+      showInfo(t('输入密码，最短 8 位，最长 20 位'));
+      return;
+    }
+    if ((affCode ? Array.from(password).length : password.length) < 8) {
       showInfo(t('密码长度不得小于 8 位！'));
       return;
     }
     if (password !== password2) {
       showInfo(t('两次输入的密码不一致'));
+      return;
+    }
+    if (
+      affCode &&
+      showEmailVerification &&
+      (!inputs.email.trim() || !inputs.verification_code.trim())
+    ) {
+      showInfo(!inputs.email.trim() ? t('请输入邮箱地址') : t('请输入验证码'));
       return;
     }
     if (username && password) {
@@ -299,7 +313,10 @@ const RegisterForm = () => {
   }
 
   const sendVerificationCode = async () => {
-    if (inputs.email === '') return;
+    if (!inputs.email.trim()) {
+      if (affCode) showInfo(t('请输入邮箱地址'));
+      return;
+    }
     if (turnstileEnabled && turnstileToken === '') {
       showInfo(t('请稍后几秒重试，Turnstile 正在检查用户环境！'));
       return;
@@ -495,8 +512,35 @@ const RegisterForm = () => {
     }
   };
 
+  // Keep keyboard order in sync with the invitation layout. Only offer configured providers.
+  const providers = status.custom_oauth_providers || [];
+  const google =
+    affCode && providers.find((provider) => provider.slug === 'google');
+  const otherProviders = google
+    ? providers.filter((provider) => provider !== google)
+    : providers;
+  const renderCustomProvider = (provider) => (
+    <Button
+      key={provider.slug}
+      theme='outline'
+      className='auth-provider-button'
+      type='tertiary'
+      icon={
+        <Suspense fallback={null}>
+          <OAuthProviderIcon iconName={provider.icon || ''} size={20} />
+        </Suspense>
+      }
+      aria-label={t('使用 {{name}} 继续', { name: provider.name })}
+      onClick={() => handleCustomOAuthClick(provider)}
+      loading={customOAuthLoading[provider.slug]}
+    >
+      {provider.name}
+    </Button>
+  );
+
   const renderOAuthOptions = () => (
     <div className='auth-providers'>
+      {google && renderCustomProvider(google)}
       {status.github_oauth && (
         <Button
           theme='outline'
@@ -511,24 +555,7 @@ const RegisterForm = () => {
           {githubButtonState === 'idle' ? 'GitHub' : githubButtonText}
         </Button>
       )}
-      {(status.custom_oauth_providers || []).map((provider) => (
-        <Button
-          key={provider.slug}
-          theme='outline'
-          className='auth-provider-button'
-          type='tertiary'
-          icon={
-            <Suspense fallback={null}>
-              <OAuthProviderIcon iconName={provider.icon || ''} size={20} />
-            </Suspense>
-          }
-          aria-label={t('使用 {{name}} 继续', { name: provider.name })}
-          onClick={() => handleCustomOAuthClick(provider)}
-          loading={customOAuthLoading[provider.slug]}
-        >
-          {provider.name}
-        </Button>
-      ))}
+      {otherProviders.map(renderCustomProvider)}
       {status.wechat_login && (
         <Button
           theme='outline'
@@ -608,6 +635,35 @@ const RegisterForm = () => {
     </div>
   );
 
+  const registrationChecks = (
+    <>
+      <AuthConsent status={status} value={consent} onChange={setConsent} />
+      {turnstileEnabled && (
+        <div className='auth-captcha'>
+          <Turnstile
+            sitekey={turnstileSiteKey}
+            onLoad={(_, boundTurnstile) => {
+              turnstileWidgetRef.current = boundTurnstile;
+            }}
+            onVerify={(token, boundTurnstile) => {
+              turnstileWidgetRef.current = boundTurnstile;
+              setTurnstileToken(token);
+            }}
+            onExpire={() => setTurnstileToken('')}
+            onError={() => setTurnstileToken('')}
+            onTimeout={() => setTurnstileToken('')}
+          />
+        </div>
+      )}
+    </>
+  );
+
+  const validateInviteUsername = (value) => {
+    if (!value?.trim()) return t('请输入用户名');
+    if (Array.from(value).length > 20) return t('用户名最多 20 个字符');
+    return '';
+  };
+
   const renderRegisterForm = () => (
     <AuthCard
       logo={logo}
@@ -622,14 +678,18 @@ const RegisterForm = () => {
       {hasOAuthRegisterOptions && (
         <>
           {renderOAuthOptions()}
+          {inviteQuickStart && registrationChecks}
           <Divider margin='24px' align='center'>
-            {t('或')}
+            {inviteQuickStart && showEmailVerification
+              ? t('或使用邮箱注册')
+              : t('或')}
           </Divider>
         </>
       )}
       <Form className='auth-form' onSubmit={handleSubmit}>
         <Form.Input
           field='username'
+          validate={affCode ? validateInviteUsername : undefined}
           label={t('用户名')}
           placeholder={t('请输入用户名')}
           name='username'
@@ -673,6 +733,9 @@ const RegisterForm = () => {
                 <Button
                   htmlType='button'
                   onClick={sendVerificationCode}
+                  className={
+                    affCode && disableButton ? 'invite-countdown' : undefined
+                  }
                   loading={verificationCodeLoading}
                   disabled={disableButton || verificationCodeLoading}
                 >
@@ -710,24 +773,7 @@ const RegisterForm = () => {
             />
           </>
         )}
-        <AuthConsent status={status} value={consent} onChange={setConsent} />
-        {turnstileEnabled && (
-          <div className='auth-captcha'>
-            <Turnstile
-              sitekey={turnstileSiteKey}
-              onLoad={(_, boundTurnstile) => {
-                turnstileWidgetRef.current = boundTurnstile;
-              }}
-              onVerify={(token, boundTurnstile) => {
-                turnstileWidgetRef.current = boundTurnstile;
-                setTurnstileToken(token);
-              }}
-              onExpire={() => setTurnstileToken('')}
-              onError={() => setTurnstileToken('')}
-              onTimeout={() => setTurnstileToken('')}
-            />
-          </div>
-        )}
+        {!inviteQuickStart && registrationChecks}
         <Button
           theme='solid'
           className='auth-submit'
@@ -795,6 +841,15 @@ const RegisterForm = () => {
           {renderRegisterForm()}
           {renderWeChatLoginModal()}
         </div>
+        {affCode && (
+          <ClientDownloads
+            className='invite-downloads'
+            t={t}
+            newTab
+            clientDescription={t('一键配置 Claude Code、Codex 等 AI 工具。')}
+            mcodeDescription={t('多模型并行编程，分别查看代码改动。')}
+          />
+        )}
       </div>
     </div>
   );

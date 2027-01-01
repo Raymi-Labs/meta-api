@@ -192,6 +192,7 @@ test('public pages, navigation and translated data labels are covered by the key
   const files = [
     'pages/Home/index.jsx',
     'pages/Home/EnterpriseHome.jsx',
+    'components/common/PublicOverview.jsx',
     'pages/Home/HomeCapabilities.jsx',
     'pages/Enterprise/index.jsx',
     'helpers/topNavigation.js',

@@ -42,6 +42,7 @@ const user = {
   aff_quota: 0,
   aff_history_quota: 0,
 };
+let overviewMode = 'ok';
 let failStats = false,
   oauth = false;
 async function setup(page, loggedIn = false, dark = false) {
@@ -104,11 +105,33 @@ async function setup(page, loggedIn = false, dark = false) {
     if (!url.pathname.startsWith('/api/')) return req.continue();
     let body = { success: true, data: [] };
     switch (url.pathname) {
+      case '/api/home_page_content':
+        assert.equal(url.search, '?invite=1');
+        body =
+          overviewMode === 'ok'
+            ? {
+                success: true,
+                data: '',
+                invite_rate: 0.075,
+                stats: {
+                  served_users_min: 50000,
+                  operating_years: 1,
+                  model_count: 257,
+                },
+              }
+            : { success: false };
+        break;
       case '/api/status':
         body.data = {
           ...status,
           github_oauth: oauth,
+          privacy_policy_enabled: oauth,
+          user_agreement_enabled: oauth,
+          email_verification: oauth,
           github_client_id: oauth ? 'fixture' : '',
+          custom_oauth_providers: oauth
+            ? [{ name: 'Google', slug: 'google', icon: 'si:google' }]
+            : [],
         };
         break;
       case '/api/user/self':
@@ -195,7 +218,34 @@ try {
         () => document.documentElement.scrollWidth <= innerWidth + 1,
       ),
     );
-    await page.click('a[href="#invite-register-form"]');
+    await page.waitForSelector('.invite-benefits__stats');
+    assert.equal(
+      await page.$eval(
+        '.invite-benefits__reward strong',
+        (el) => el.textContent,
+      ),
+      '7.5%',
+    );
+    assert.deepEqual(
+      await page.$$eval('.invite-benefits__stats dd', (nodes) =>
+        nodes.map((n) => n.textContent.replace(/\s/g, '')),
+      ),
+      ['5万+', '1年+', '257款'],
+    );
+    assert.deepEqual(
+      await page.$$eval('.invite-downloads a', (nodes) =>
+        nodes.map((n) => n.getAttribute('href')),
+      ),
+      ['/download', '/download?product=mcode'],
+    );
+    assert.equal(await page.$('a[href="#invite-register-form"]'), null);
+    assert.equal(
+      await page.$eval(
+        '.public-register-link',
+        (el) => getComputedStyle(el).display,
+      ),
+      'none',
+    );
     assert.ok(
       await page.evaluate(() => {
         const r = document
@@ -218,6 +268,12 @@ try {
       fullPage: true,
     });
     if (!mobile) {
+      await page.type('input[name="username"]', 'a'.repeat(21));
+      await page.waitForFunction(() =>
+        document.body.innerText.includes('用户名最多 20 个字符'),
+      );
+      await page.click('input[name="username"]', { clickCount: 3 });
+      await page.keyboard.press('Backspace');
       await page.type('input[name="username"]', 'invite-user');
       await page.type('input[name="password"]', 'testpassword123');
       await page.type('input[name="password2"]', 'testpassword123');
@@ -227,11 +283,22 @@ try {
     }
     await page.goto(base + '/register', { waitUntil: 'networkidle0' });
     assert.equal(await page.$('section[aria-label="元衡优势"]'), null);
+    assert.equal(await page.$('.invite-downloads'), null);
+    if (!mobile)
+      assert.notEqual(
+        await page.$eval(
+          '.public-register-link',
+          (el) => getComputedStyle(el).display,
+        ),
+        'none',
+      );
     await page.close();
   }
   for (const [width, language] of [
     [320, 'zh-CN'],
+    [375, 'zh-CN'],
     [390, 'fr'],
+    [941, 'zh-CN'],
     [1024, 'zh-CN'],
     [768, 'zh-CN'],
     [1440, 'en'],
@@ -248,61 +315,92 @@ try {
     await page.goto(base + '/register?aff=fixture7', {
       waitUntil: 'networkidle0',
     });
-    await page.waitForSelector('.invite-benefits__models');
+    await page.waitForSelector('.invite-benefits__stats');
     assert.ok(
       await page.evaluate(() => {
-        const el = document.querySelector('.invite-benefits');
+        const character = document.querySelector('.invite-benefits__character');
+        const bounds = character.getBoundingClientRect();
+        const form = document
+          .querySelector('#invite-register-form')
+          .getBoundingClientRect();
         return (
-          el.getBoundingClientRect().right <= innerWidth &&
-          [...el.children]
-            .filter(
-              (child) => !child.classList.contains('invite-benefits__orbit'),
-            )
-            .every(
-              (child) =>
-                child.getBoundingClientRect().right <=
-                el.getBoundingClientRect().right,
-            )
+          document.documentElement.scrollWidth <= innerWidth + 1 &&
+          bounds.left >= 0 &&
+          bounds.right <= innerWidth &&
+          (bounds.right <= form.left || bounds.bottom <= form.top) &&
+          !character.querySelector('canvas') &&
+          !document
+            .querySelector('.invite-benefits')
+            .getAnimations({ subtree: true }).length
         );
       }),
     );
     await page.close();
   }
-  const motionPage = await browser.newPage();
-  await setup(motionPage);
-  await motionPage.emulateMediaFeatures([
-    { name: 'prefers-reduced-motion', value: 'reduce' },
-  ]);
-  await motionPage.goto(base + '/register?aff=fixture7', {
-    waitUntil: 'networkidle0',
-  });
-  assert.ok(
-    await motionPage.evaluate(() =>
-      [
-        ...document.querySelectorAll(
-          '.invite-benefits__crystal,.invite-benefits__character',
-        ),
-      ].every((el) => getComputedStyle(el).animationName === 'none'),
-    ),
-  );
-  await motionPage.emulateMediaFeatures([
-    { name: 'prefers-reduced-motion', value: 'no-preference' },
-  ]);
-  assert.ok(
-    await motionPage.evaluate(() =>
-      [...document.querySelectorAll('.invite-benefits *')].every(
-        (el) => getComputedStyle(el).animationIterationCount !== 'infinite',
-      ),
-    ),
-  );
-  await motionPage.close();
+  overviewMode = 'error';
   oauth = true;
   const p = await browser.newPage();
   await setup(p);
+  await p.emulateMediaFeatures([
+    { name: 'prefers-reduced-motion', value: 'reduce' },
+  ]);
   await p.goto(base + '/register?aff=fixture7', { waitUntil: 'networkidle0' });
   await p.waitForSelector('section[aria-label="元衡优势"]');
+  for (const width of [1440, 390]) {
+    await p.setViewport({ width, height: 900 });
+    for (const name of ['GitHub', 'Google']) {
+      await p.waitForSelector(
+        `.auth-providers button[aria-label="使用 ${name} 继续"]`,
+        { visible: true },
+      );
+    }
+    assert.deepEqual(
+      await p.$$eval('.auth-providers button', (buttons) =>
+        buttons.map((button) => button.innerText.trim()),
+      ),
+      ['Google', 'GitHub'],
+    );
+    assert.ok(
+      await p.evaluate(() => {
+        const box = (selector) =>
+          document.querySelector(selector).getBoundingClientRect();
+        const checks = box('.auth-consent');
+        return (
+          box('.auth-providers').bottom <= checks.top &&
+          checks.bottom < box('input[name="username"]').top &&
+          checks.bottom < innerHeight
+        );
+      }),
+    );
+  }
+  assert.equal(await p.$$eval('.auth-consent input', (els) => els.length), 2);
+  const disabled = () => p.$eval('.auth-submit', (el) => el.disabled);
+  assert.equal(await disabled(), true);
+  const checks = await p.$$('.auth-consent .semi-checkbox-inner');
+  assert.equal(checks.length, 2);
+  await checks[0].click();
+  assert.equal(await disabled(), true);
+  await checks[1].click();
+  await p.waitForFunction(
+    () => !document.querySelector('.auth-submit').disabled,
+  );
   assert.ok(
-    (await p.evaluate(() => document.body.innerText)).includes('GitHub'),
+    (await p.evaluate(() => document.body.innerText)).includes(
+      '或使用邮箱注册',
+    ),
+  );
+  assert.equal(
+    await p.$('.invite-benefits__stats,.invite-benefits__reward'),
+    null,
+  );
+  assert.ok(await p.$('input[name="username"]'));
+  assert.ok(await p.$('.invite-downloads'));
+  assert.equal(
+    await p.$eval(
+      '.invite-benefits',
+      (el) => el.getAnimations({ subtree: true }).length,
+    ),
+    0,
   );
   await p.close();
   oauth = false;
@@ -430,7 +528,7 @@ try {
     'Invitation UI: desktop/mobile, email attribution, OAuth display, normal registration, HTML sandbox, variants, stats/error/retry passed.',
   );
 } catch (error) {
-  console.log('Page errors:', errors);
+  console.error('Invitation UI failed:', error, 'Page errors:', errors);
   const page = (await browser.pages()).at(-1);
   await page?.screenshot({
     path: '/tmp/newapi-invite-error.png',

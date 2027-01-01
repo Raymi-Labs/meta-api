@@ -270,6 +270,10 @@ Promise.all([
     'utf8',
   ),
   readFile(
+    new URL('../src/components/common/PublicOverview.jsx', import.meta.url),
+    'utf8',
+  ),
+  readFile(
     new URL('../src/components/layout/PublicHomeShell.jsx', import.meta.url),
     'utf8',
   ),
@@ -286,6 +290,7 @@ Promise.all([
   .then(
     ([
       homeSource,
+      overviewSource,
       shellSource,
       entrySource,
       downloadLinkSource,
@@ -293,7 +298,8 @@ Promise.all([
     ]) => {
       assert.match(homeSource, /to='\/download'/);
       assert.match(homeSource, /t\('下载元衡客户端'\)/);
-      assert.match(homeSource, /to='\/download\?product=mcode'/);
+      assert.match(homeSource, /<ClientDownloads /);
+      assert.match(overviewSource, /to='\/download\?product=mcode'/);
       assert.match(shellSource, /DesktopDownload/);
       assert.match(
         entrySource,

@@ -46,8 +46,10 @@ import {
 import { copy } from '../../helpers/clipboard';
 import WorldMap from './WorldMap';
 import HomeCapabilities from './HomeCapabilities';
-import clientIcon from './yuanheng-client.png';
-import mcodeIcon from './mcode.png';
+import {
+  ClientDownloads,
+  publicMetrics,
+} from '../../components/common/PublicOverview';
 import './EnterpriseHome.css';
 
 const providers = [
@@ -165,36 +167,7 @@ print(response.choices[0].message.content)`
     "model": "MODEL_ID",
     "messages": [{"role": "user", "content": "Hello!"}]
   }'`;
-  const {
-    served_users_min: users,
-    operating_years: years,
-    model_count: models,
-  } = stats || {};
-  const isCount = (value) => Number.isSafeInteger(value) && value > 0;
-  const modelCount = isCount(models) ? models.toLocaleString(language) : null;
-  const metrics = [];
-  if (isCount(users)) {
-    const amount = new Intl.NumberFormat(language, {
-      notation: 'compact',
-      roundingMode: 'trunc',
-      maximumFractionDigits: 1,
-    }).format(users);
-    metrics.push([t('累计服务用户'), amount + '+']);
-  }
-  if (isCount(years)) {
-    const duration = new Intl.NumberFormat(language, {
-      style: 'unit',
-      unit: 'year',
-      unitDisplay: 'long',
-    }).format(years);
-    metrics.push([t('稳定运营'), duration + '+']);
-  }
-  if (modelCount) {
-    metrics.push([
-      t('模型广场收录'),
-      t('{{count}} 款').replace('{{count}}', modelCount),
-    ]);
-  }
+  const { metrics, modelCount } = publicMetrics(stats, language, t);
 
   const docsAction = handleOpenDocs ? (
     <button type='button' className='yh-text-link' onClick={handleOpenDocs}>
@@ -253,39 +226,7 @@ print(response.choices[0].message.content)`
             </ul>
           )}
         </div>
-        <div className='yh-container yh-products'>
-          <div>
-            <img src={clientIcon} width='48' height='48' alt='' />
-            <div>
-              <h2>
-                <Link to='/download' aria-label={t('下载元衡客户端')}>
-                  {t('元衡客户端')}
-                  <Download size={18} aria-hidden='true' />
-                </Link>
-              </h2>
-              <p>
-                {t(
-                  '桌面版可为 Claude Code、Codex 等工具自动配置 API 地址、认证信息和默认模型。',
-                )}
-              </p>
-            </div>
-          </div>
-          <div>
-            <img src={mcodeIcon} width='48' height='48' alt='' />
-            <div>
-              <h2>
-                <Link to='/download?product=mcode' aria-label={t('下载 Mcode')}>
-                  Mcode <Download size={18} aria-hidden='true' />
-                </Link>
-              </h2>
-              <p>
-                {t(
-                  '在 Git 项目中，把同一任务发给多个模型，分别查看各自的代码改动。',
-                )}
-              </p>
-            </div>
-          </div>
-        </div>
+        <ClientDownloads className='yh-container yh-products' t={t} />
         <HomeCapabilities baseUrl={baseUrl} t={t} />
       </section>
 

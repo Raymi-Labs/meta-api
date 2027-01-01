@@ -60,3 +60,42 @@ func TestHomeMetricsMilestonesAndCustomContent(t *testing.T) {
 	require.Equal(t, "<p>custom</p>", response["data"])
 	require.NotContains(t, response, "stats")
 }
+
+func TestHomeInvitePublicBaseRate(t *testing.T) {
+	previous, address := common.OptionMap, system_setting.ServerAddress
+	tiers := common.GetInviteTierSettings()
+	enabled, first, second := common.InviterCommissionEnabled, common.InviterRechargeCommissionRate, common.InviterRechargeSecondLevelCommissionRate
+	t.Cleanup(func() {
+		common.OptionMap, system_setting.ServerAddress = previous, address
+		common.InviterCommissionEnabled, common.InviterRechargeCommissionRate, common.InviterRechargeSecondLevelCommissionRate = enabled, first, second
+		require.NoError(t, common.SetInviteTierSettings(tiers))
+	})
+	common.OptionMap = map[string]string{}
+	system_setting.ServerAddress = "https://meta-api.com"
+	get := func(query string) map[string]any {
+		t.Helper()
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest("GET", "/api/home_page_content"+query, nil)
+		GetHomePageContent(c)
+		var response map[string]any
+		require.NoError(t, common.Unmarshal(w.Body.Bytes(), &response))
+		return response
+	}
+	config := tiers
+	config.Enabled = false
+	require.NoError(t, common.SetInviteTierSettings(config))
+	common.InviterCommissionEnabled, common.InviterRechargeCommissionRate, common.InviterRechargeSecondLevelCommissionRate = false, 0.08, 0.02
+	require.NotContains(t, get("?invite=1"), "invite_rate")
+	common.InviterCommissionEnabled = true
+	require.NotContains(t, get(""), "invite_rate")
+	require.Equal(t, 0.08, get("?invite=1")["invite_rate"])
+	config.Enabled = true
+	require.NoError(t, common.SetInviteTierSettings(config))
+	require.Equal(t, config.FirstLevelRates[0], get("?invite=1")["invite_rate"])
+	system_setting.ServerAddress = "https://tenant.example"
+	require.NotContains(t, get("?invite=1"), "invite_rate")
+	system_setting.ServerAddress = "https://meta-api.com"
+	common.OptionMap["HomePageContent"] = "custom"
+	require.NotContains(t, get("?invite=1"), "invite_rate")
+}
