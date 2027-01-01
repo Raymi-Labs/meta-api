@@ -45,3 +45,39 @@ export async function requestModelCapabilitySync(api) {
         : 0,
   };
 }
+
+export function modelManagementURL(page, size, vendorKey, filters = {}) {
+  const vendor =
+    vendorKey && vendorKey !== 'all' ? vendorKey : filters.searchVendor;
+  const params = new URLSearchParams();
+  if (filters.searchKeyword) params.set('keyword', filters.searchKeyword);
+  if (vendor) params.set('vendor', vendor);
+  const path = params.size ? 'search' : '';
+  params.set('p', page);
+  params.set('page_size', size);
+  if (filters.missingPrice) params.set('missing_official_price', 'true');
+  return `/api/models/${path}?${params}`;
+}
+
+export async function fillMissingPrices(api, rows) {
+  const models = rows.map(({ id, model_name }) => ({ id, model_name }));
+  if (!models.length || models.length > 100)
+    throw new Error('Invalid model selection');
+  const response = await api.post(
+    '/api/models/fill_official_prices',
+    { models },
+    { skipErrorHandler: true, timeout: 75000 },
+  );
+  const data = response?.data?.data;
+  if (
+    response?.data?.success !== true ||
+    !data ||
+    ![data.updated, data.pending, data.skipped].every(
+      (n) => Number.isSafeInteger(n) && n >= 0,
+    ) ||
+    data.updated + data.pending + data.skipped !== models.length
+  ) {
+    throw new Error('Invalid official price response');
+  }
+  return data;
+}

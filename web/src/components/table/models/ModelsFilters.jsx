@@ -35,9 +35,7 @@ const ModelsFilters = ({
   const handleReset = () => {
     if (!formApiRef.current) return;
     formApiRef.current.reset();
-    setTimeout(() => {
-      searchModels();
-    }, 100);
+    searchModels(formInitValues);
   };
 
   return (
@@ -55,8 +53,8 @@ const ModelsFilters = ({
       stopValidateWithError={false}
       className='w-full md:w-auto order-1 md:order-2'
     >
-      <div className='flex flex-col md:flex-row items-center gap-2 w-full md:w-auto'>
-        <div className='relative w-full md:w-56'>
+      <div className='flex flex-col md:flex-row md:flex-wrap items-center gap-2 w-full md:w-auto'>
+        <div className='relative w-full md:w-40'>
           <Form.Input
             field='searchKeyword'
             prefix={<IconSearch />}
@@ -67,7 +65,7 @@ const ModelsFilters = ({
           />
         </div>
 
-        <div className='relative w-full md:w-56'>
+        <div className='relative w-full md:w-40'>
           <Form.Input
             field='searchVendor'
             prefix={<IconSearch />}
@@ -78,6 +76,19 @@ const ModelsFilters = ({
           />
         </div>
 
+        <Form.Checkbox
+          field='missingPrice'
+          pure
+          disabled={loading || searching}
+          onChange={(e) =>
+            searchModels({
+              ...formApiRef.current.getValues(),
+              missingPrice: e.target.checked,
+            })
+          }
+        >
+          {t('广场缺少官价')}
+        </Form.Checkbox>
         <div className='flex gap-2 w-full md:w-auto'>
           <Button
             type='tertiary'

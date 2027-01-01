@@ -135,3 +135,19 @@ func geminiModalityTiers(input, output, cache string) []model.OfficialPricingTie
 	}
 	return tiers
 }
+
+// Image equivalents are an illustration, not additional text-token rates.
+var bananaInput = regexp.MustCompile(`^(\$[0-9]+(?:\.[0-9]+)?) \(text/image/video\)$`)
+var bananaOutput = regexp.MustCompile(`^(\$[0-9]+(?:\.[0-9]+)?) \(text and thinking\) (\$[0-9]+(?:\.[0-9]+)?) \(images\)(?: Equivalent to \$[\d.]+ per 1K image, \$[\d.]+ per 2K image, \$[\d.]+ per 4K image, and \$[\d.]+ per 8K image\.)?$`)
+
+func bananaStandardPricing(input, output, address string) model.ModelCapabilityMetadata {
+	in, out := bananaInput.FindStringSubmatch(input), bananaOutput.FindStringSubmatch(output)
+	if in == nil || out == nil {
+		return model.ModelCapabilityMetadata{}
+	}
+	tiers := geminiModalityTiers(in[1]+" (text / image / video)", out[1]+" (text) "+out[2]+" (image)", "")
+	if len(tiers) != 3 {
+		return model.ModelCapabilityMetadata{}
+	}
+	return officialPriceEntry("google", address, model.OfficialPricing{Currency: "USD", SourceURL: address, Tiers: tiers, Notes: "文本输出含思考 token，图像输出按图像 token 计费。"})
+}

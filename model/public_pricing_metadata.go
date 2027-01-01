@@ -142,24 +142,7 @@ func PublicPricingMetadata(items []Pricing, vendors []PricingVendor) ([]Pricing,
 		if item.FAQ != nil {
 			item.FAQ = faq
 		}
-		price := item.OfficialPricing
-		if len(price.Tiers) > 0 {
-			if !IsManufacturerPriceSource(item.ModelName, price.SourceURL) || publicSourceURL(price.SourceURL) == "" {
-				price = OfficialPricing{}
-			} else {
-				price.SourceURL = publicSourceURL(price.SourceURL)
-				price.Tiers = append([]OfficialPricingTier(nil), price.Tiers...)
-				price.Notes = publicMetadataText(price.Notes)
-				for _, tier := range price.Tiers {
-					if privatePublicMetadata(tier.Label) {
-						price = OfficialPricing{}
-						break
-					}
-				}
-			}
-		} else {
-			price = OfficialPricing{}
-		}
+		price := PublicOfficialPricing(item.ModelName, item.OfficialPricing)
 		item.OfficialPricing = price
 		item.OfficialPricingReview = publicOfficialPricingReview(item.ModelName, price)
 		if item.AttributeSources != nil {
@@ -179,4 +162,24 @@ func PublicPricingMetadata(items []Pricing, vendors []PricingVendor) ([]Pricing,
 		out = append(out, item)
 	}
 	return out, vendorOut
+}
+
+// PublicOfficialPricing is the common projection used by both the catalog and
+// the admin gap filter. Never mutate the cached manufacturer's price sheet.
+func PublicOfficialPricing(name string, price OfficialPricing) OfficialPricing {
+	if len(price.Tiers) == 0 || !IsManufacturerPriceSource(name, price.SourceURL) {
+		return OfficialPricing{}
+	}
+	price.SourceURL = publicSourceURL(price.SourceURL)
+	if price.SourceURL == "" {
+		return OfficialPricing{}
+	}
+	for _, tier := range price.Tiers {
+		if privatePublicMetadata(tier.Label) {
+			return OfficialPricing{}
+		}
+	}
+	price.Tiers = append([]OfficialPricingTier(nil), price.Tiers...)
+	price.Notes = publicMetadataText(price.Notes)
+	return price
 }

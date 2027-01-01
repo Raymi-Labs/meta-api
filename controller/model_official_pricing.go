@@ -126,6 +126,24 @@ func parseOpenAIPriceLines(lines []string, address string) (model.OfficialPricin
 		if line == "∙" || line == "Batch API price" {
 			continue
 		}
+		if strings.HasPrefix(line, "The cache write price covers ") {
+			if tier.Input == nil || tier.Output == nil || cacheRetention != nil || longContext != nil || len(notes) > 0 {
+				return empty, errors.New("ambiguous official text card")
+			}
+			tail := section[i:]
+			if end := slices.Index(tail, "Quick comparison"); end >= 0 {
+				tail = tail[:end]
+			}
+			tiers, err := explicitOpenAIPriceTiers(tier, strings.Join(strings.Fields(strings.Join(tail, " ")), " "))
+			if err != nil {
+				return empty, err
+			}
+			p := model.OfficialPricing{Currency: "USD", SourceURL: address, Tiers: tiers, Notes: "按整次请求的输入长度分档。缓存写入按 30 分钟展示，12 小时保留另计。"}
+			if err := p.Normalize(model.NameRuleExact); err != nil {
+				return empty, err
+			}
+			return p, nil
+		}
 		if match := openAICacheWriteRetention.FindStringSubmatch(line); match != nil {
 			if cacheRetention != nil {
 				return empty, errors.New("duplicate official cache retention rule")
@@ -219,4 +237,32 @@ func parseOpenAIImagePriceCards(section []string, address string) (model.Officia
 		p.Tiers = append(p.Tiers, t)
 	}
 	return p, p.Normalize(model.NameRuleExact)
+}
+
+// Newer model cards quote the long-context amounts directly, rather than a
+// multiplier. Only accept the complete, ordered statement and both retentions.
+var explicitOpenAIRates = regexp.MustCompile(`^The cache write price covers 30 minutes of retention\. A 12-hour cache write costs (\$[\d.]+) per million tokens for short-context requests at Standard pricing\. Above ([1-9]\d{0,2}),000 input tokens, long-context rates apply to the entire request\. Standard input costs (\$[\d.]+), cached input costs (\$[\d.]+), and output costs (\$[\d.]+) per million tokens\. Cache writes cost (\$[\d.]+) for 30 minutes or (\$[\d.]+) for 12 hours per million tokens\.(?: Batch costs half the Standard rate\. Fast mode costs twice the Standard rate for the same context length\.)?$`)
+
+func explicitOpenAIPriceTiers(short model.OfficialPricingTier, text string) ([]model.OfficialPricingTier, error) {
+	m := explicitOpenAIRates.FindStringSubmatch(text)
+	if m == nil || short.CacheRead == nil || short.CacheWrite == nil {
+		return nil, errors.New("incomplete official long-context amounts")
+	}
+	long := model.OfficialPricingTier{Unit: short.Unit, Input: documentUSD(m[3]), CacheRead: documentUSD(m[4]), Output: documentUSD(m[5]), CacheWrite: documentUSD(m[6])}
+	short12, long12 := documentUSD(m[1]), documentUSD(m[7])
+	if short12 == nil || long12 == nil || long.Input == nil || long.CacheRead == nil || long.Output == nil || long.CacheWrite == nil {
+		return nil, errors.New("invalid official long-context amounts")
+	}
+	short.Label = "Standard · ≤ " + m[2] + "K input tokens"
+	long.Label = "Standard · > " + m[2] + "K input tokens"
+	var tiers []model.OfficialPricingTier
+	for i, p := range []model.OfficialPricingTier{short, long} {
+		base := p.Label
+		p.Label = base + " · cache 30m"
+		tiers = append(tiers, p)
+		p.Label = base + " · cache 12h"
+		p.CacheWrite = []*float64{short12, long12}[i]
+		tiers = append(tiers, p)
+	}
+	return tiers, nil
 }

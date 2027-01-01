@@ -1,5 +1,12 @@
 {
   "translation": {
+    "广场缺少官价": "Sin precio oficial",
+    "补齐官价": "Completar precios",
+    "补齐所选模型的官方参考价？": "¿Completar los precios oficiales que faltan?",
+    "仅补齐所选 {{count}} 个模型中缺失的广场官价，不覆盖已有价格或更改扣费。": "Solo se añadirán los precios oficiales que falten en el catálogo para los {{count}} modelos seleccionados. No se modificarán los precios existentes ni la facturación.",
+    "已补齐 {{updated}} 个，待核实 {{pending}} 个，跳过 {{skipped}} 个": "Añadidos: {{updated}} · Por verificar: {{pending}} · Omitidos: {{skipped}}",
+    "模型能力同步正在进行，请稍后重试": "Sincronización de modelos en curso. Inténtalo más tarde.",
+    "官方参考价同步未完成，请刷新后重试": "Sincronización de precios incompleta. Actualiza la página y vuelve a intentarlo.",
     "站点别名": "Alias de sitios",
     "别名仅用于识别已配置的站点，不改变渠道请求或监控地址。": "Los alias identifican sitios supervisados sin cambiar las solicitudes del canal ni las URL de supervisión.",
     "别名地址": "Dirección del alias",

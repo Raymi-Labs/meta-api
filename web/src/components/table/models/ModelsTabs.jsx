@@ -41,7 +41,6 @@ const ModelsTabs = ({
   const handleTabChange = (key) => {
     setActiveVendorKey(key);
     setActivePage(1);
-    loadModels(1, pageSize, key);
   };
 
   const handleEditVendor = (vendor, e) => {

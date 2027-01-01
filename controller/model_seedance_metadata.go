@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 )
 
+const seedance25FlashID = "doubao-seedance-2-5-flash-261115"
 const seedance25ID = "doubao-seedance-2-5-260628"
 const seedance25URL = "https://docs.volcengine.com/docs/ark/seedance-2-5?lang=zh"
 const seedancePricingURL = "https://docs.volcengine.com/docs/ark/model-pricing?lang=zh"
@@ -94,10 +95,19 @@ func parseSeedanceAttributes(data []byte, id, address string) (model.ModelCapabi
 }
 
 func parseSeedancePricing(data []byte, id, address string) (model.ModelCapabilityMetadata, error) {
+	return seedanceRates(arkPriceTables(data), id, address)
+}
+
+func seedanceRates(tables [][][]string, id, address string) (model.ModelCapabilityMetadata, error) {
+	// The new Flash SKU has a verified price row but no verified capability matrix.
+	if id == seedance25FlashID {
+		return seedanceVideoRates(tables, id, address)
+	}
 	if seedanceModels[id] == "" {
 		return model.ModelCapabilityMetadata{}, errors.New("unknown Seedance version")
 	}
-	for _, table := range documentTables(data) {
+	var legacy *model.ModelCapabilityMetadata
+	for _, table := range tables {
 		if len(table) < 2 || len(table[0]) != 3 || table[0][0] != "模型" || table[0][1] != "在线推理 元/M token" || table[0][2] != "离线推理 元/M token" {
 			continue
 		}
@@ -105,17 +115,17 @@ func parseSeedancePricing(data []byte, id, address string) (model.ModelCapabilit
 			if len(row) != 3 || len(strings.Fields(row[0])) == 0 || strings.Fields(row[0])[0] != seedanceModels[id] {
 				continue
 			}
+			if legacy != nil {
+				return model.ModelCapabilityMetadata{}, errors.New("duplicate Seedance price row")
+			}
 			p := model.OfficialPricing{Currency: "CNY", SourceURL: strings.Split(address, "?")[0], Notes: "按实际视频 token 用量计费；输入视频可能影响用量及最低用量限制。官方 token 单价不能直接与本站按秒价格比较。"}
 			if strings.HasPrefix(seedanceModels[id], "doubao-seedance-1.0-") {
 				for i, label := range []string{"在线推理", "离线推理"} {
-					if !regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?$`).MatchString(row[i+1]) {
+					rate := cnyRate(row[i+1])
+					if rate == nil {
 						return model.ModelCapabilityMetadata{}, errors.New("invalid Seedance price")
 					}
-					v, err := strconv.ParseFloat(row[i+1], 64)
-					if err != nil {
-						return model.ModelCapabilityMetadata{}, err
-					}
-					p.Tiers = append(p.Tiers, model.OfficialPricingTier{Label: label, Unit: "million_tokens", Price: &v})
+					p.Tiers = append(p.Tiers, model.OfficialPricingTier{Label: label, Unit: "million_tokens", Price: rate})
 				}
 			} else {
 				pattern := regexp.MustCompile(`输出视频分辨率为 (480p，720p|1080p|4K) 输入不含视频：([0-9]+(?:\.[0-9]+)?) 输入包含视频：([0-9]+(?:\.[0-9]+)?)`)
@@ -146,8 +156,15 @@ func parseSeedancePricing(data []byte, id, address string) (model.ModelCapabilit
 			if err := p.Normalize(model.NameRuleExact); err != nil {
 				return model.ModelCapabilityMetadata{}, err
 			}
-			return officialPriceEntry("bytedance", p.SourceURL, p), nil
+			entry := officialPriceEntry("bytedance", p.SourceURL, p)
+			legacy = &entry
 		}
+	}
+	if legacy != nil {
+		return *legacy, nil
+	}
+	if strings.HasPrefix(seedanceModels[id], "doubao-seedance-2.") {
+		return seedanceVideoRates(tables, id, address)
 	}
 	return model.ModelCapabilityMetadata{}, errors.New("Seedance CNY price table missing or changed")
 }

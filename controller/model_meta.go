@@ -186,7 +186,11 @@ func getModelsMetaPage(c *gin.Context, keyword, vendor string) {
 		return
 	}
 	pageInfo := common.GetPageQuery(c)
-	page, err := model.GetModelManagementPage(c.Request.Context(), keyword, vendor, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	var missing map[string]bool
+	if c.Query("missing_official_price") == "true" {
+		missing = publicOfficialPriceGaps()
+	}
+	page, err := model.GetModelManagementPageForNames(c.Request.Context(), keyword, vendor, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), missing)
 	if err != nil {
 		common.ApiError(c, err)
 		return

@@ -420,6 +420,11 @@ func fetchOfficialModelAttributes(ctx context.Context) (map[string]model.ModelCa
 }
 
 func fetchOfficialModelAttributesFor(ctx context.Context, names map[string]bool) (map[string]model.ModelCapabilityMetadata, []string, error) {
+	return fetchManufacturerMetadata(ctx, names, true)
+}
+
+// Dedicated model-list credentials provide capabilities, never price data.
+func fetchManufacturerMetadata(ctx context.Context, names map[string]bool, includeModelLists bool) (map[string]model.ModelCapabilityMetadata, []string, error) {
 	// Resolve only known manufacturer namespaces. Exact provider-native IDs still
 	// pass each source's identity check; arbitrary aliases and :free stay unknown.
 	originalNames := names
@@ -462,7 +467,7 @@ func fetchOfficialModelAttributesFor(ctx context.Context, names map[string]bool)
 	}{
 		{"MODEL_METADATA_ANTHROPIC_API_KEY", "Claude", fetchClaudeAttributes}, {"MODEL_METADATA_GEMINI_API_KEY", "Gemini", fetchGeminiAttributes},
 	} {
-		if key := strings.TrimSpace(os.Getenv(provider.env)); key != "" {
+		if key := strings.TrimSpace(os.Getenv(provider.env)); includeModelLists && key != "" {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()

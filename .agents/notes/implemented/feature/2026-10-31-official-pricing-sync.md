@@ -30,6 +30,8 @@ Grok 缺价的直接原因是 `parseXAIModelDocument` 只提取属性，没有�
 
 该扩展归属本笔记；厂家来源限制由[厂家来源修复](../../implemented/bug-fix/2026-11-01-manufacturer-official-pricing.md)持有，视频销售价/分辨率展示和模型卡片笔记仅相邻，无规则替换。相比只抓可见首屏金额，结构化数据能保留隐藏的地区/长上下文/分辨率档；可见金额交叉验证防止单位变化而误报价格。维护成本是官方数据结构变化时需要重新适配；不以本站或聚合商价格填补。
 
+[定向补价](2026-12-30-official-price-backfill.md)扩展管理员选中范围的空白价格补齐与新版明确金额的长上下文卡片；复用厂家抓取与快照写入，不触发整份模型资料覆盖。
+
 ## Related decisions
 
 - 部分取代：[官方参考价](../../implemented/feature/2026-10-30-model-official-pricing.md) 的仅手工维护与来源不抓取；保留独立币种、零值、管理员 CRUD、精确匹配和不参与计费。

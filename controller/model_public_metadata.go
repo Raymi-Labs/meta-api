@@ -56,7 +56,15 @@ func fetchPublicModelDocument(ctx context.Context, address string) ([]byte, erro
 	if strings.HasPrefix(address, "https://platform.claude.com/") || strings.HasSuffix(address, ".md") || address == geminiPricingURL {
 		accept = "text/markdown, text/html;q=0.9"
 	}
-	return fetchOfficialAttributeData(ctx, address, map[string]string{"Accept": accept, "User-Agent": "MetaAPI-ModelMetadata/1.0"})
+	headers := map[string]string{"Accept": accept, "User-Agent": "MetaAPI-ModelMetadata/1.0"}
+	data, err := fetchOfficialAttributeData(ctx, address, headers)
+	// Some Ark responses contain only the JS shell. Never follow arbitrary
+	// URLs in the document or retry denied requests via a different endpoint.
+	if err == nil && address == seedancePricingURL && arkMarkdownAlternate(data) {
+		headers["Accept"] = "text/markdown"
+		return fetchOfficialAttributeData(ctx, arkPricingMarkdownURL, headers)
+	}
+	return data, err
 }
 
 func documentNodes(n *html.Node, tag string) []*html.Node {
@@ -565,6 +573,16 @@ func fetchPublicModelDocuments(ctx context.Context, names map[string]bool) (map[
 		parse             func([]byte, string, string) (model.ModelCapabilityMetadata, error)
 	}
 	var jobs []job
+	// All Ark price jobs share a single immutable table set for this batch.
+	var arkOnce sync.Once
+	var arkTables [][][]string
+	arkPrices := func(data []byte, id, address string) (model.ModelCapabilityMetadata, error) {
+		arkOnce.Do(func() { arkTables = arkPriceTables(data) })
+		if id == "doubao-seed-2.1-pro" {
+			return seedProRates(arkTables, id, address)
+		}
+		return seedanceRates(arkTables, id, address)
+	}
 	groups := map[string]map[string]bool{}
 	for id := range names {
 		if !officialModelID.MatchString(id) {
@@ -576,8 +594,12 @@ func fetchPublicModelDocuments(ctx context.Context, names map[string]bool) (map[
 			continue
 		}
 		switch {
+		case id == "deepseek-web-search" || id == "deepseek-web-fetch":
+			jobs = append(jobs, job{deepSeekToolPricingURL, id, "deepseek", parseDeepSeekToolPricing})
+		case id == "doubao-seed-2.1-pro" || id == seedance25FlashID:
+			jobs = append(jobs, job{seedancePricingURL, id, "bytedance", arkPrices})
 		case seedanceModels[id] != "":
-			jobs = append(jobs, job{seedanceFamilyURL, id, "bytedance", parseSeedanceAttributes}, job{seedancePricingURL, id, "bytedance", parseSeedancePricing})
+			jobs = append(jobs, job{seedanceFamilyURL, id, "bytedance", parseSeedanceAttributes}, job{seedancePricingURL, id, "bytedance", arkPrices})
 		case strings.HasPrefix(id, "gpt-image-"):
 			provider = "openai-images"
 		case strings.HasPrefix(id, "claude-"):

@@ -645,6 +645,7 @@ func SetApiRouter(router *gin.Engine) {
 			retirements.POST("/:id/decision", middleware.RootAuth(), controller.DecideModelRetirement)
 			modelsRoute.GET("/sync_upstream/preview", middleware.RequireAdminPermission(constant.PermModelRead), controller.SyncUpstreamPreview)
 			modelsRoute.POST("/sync_upstream", middleware.RequireAdminPermission(constant.PermModelManage), controller.SyncUpstreamModels)
+			modelsRoute.POST("/fill_official_prices", middleware.RequireAdminPermission(constant.PermModelManage), controller.FillOfficialPrices)
 			modelsRoute.POST("/sync_capabilities", middleware.RequireAdminPermission(constant.PermModelManage), controller.SyncModelCapabilities)
 			modelsRoute.GET("/missing", middleware.RequireAdminPermission(constant.PermModelRead), controller.GetMissingModels)
 			modelsRoute.GET("/", middleware.RequireAdminPermission(constant.PermModelRead), controller.GetAllModelsMeta)
