@@ -21,6 +21,8 @@ let page;
 const errors = [];
 const requests = [];
 const mutations = [];
+let groupFailure = 0;
+const catalogRequests = [];
 
 const row = (id, name, group, ratio, status = 'fixed') => ({
   id,
@@ -165,17 +167,38 @@ createRoot(document.getElementById('root')).render(
         page_size: size,
       };
     } else if (url.pathname === '/api/group/') {
-      data = ['OpenAI · 优质', 'Claude · 优质', '免费组', 'auto'];
+      return route.fulfill({
+        status: 403,
+        json: { success: false, message: '无权进行此操作，权限不足' },
+      });
     } else if (url.pathname === '/api/health/groups') {
       data = { enabled: false, groups: [] };
+    } else if (url.pathname === '/api/token/models') {
+      catalogRequests.push(
+        JSON.parse(url.searchParams.get('routing_config')).groups,
+      );
     } else if (url.pathname === '/api/user/self/groups') {
-      data = {};
+      if (groupFailure) {
+        return route.fulfill({
+          status: groupFailure,
+          json: { success: false, message: '分组读取异常' },
+        });
+      }
+      data = {
+        'OpenAI · 优质': { ratio: 0.45 },
+        'Claude · 优质': { ratio: 0.18 },
+        免费组: { ratio: 0 },
+        auto: { ratio: '自动' },
+      };
     }
     await route.fulfill({ json: { success: true, data } });
   });
   await page.goto(`${baseURL}/${path.basename(fixtureDir)}/index.html`);
   const headers = page.locator('thead th');
   await page.getByRole('columnheader', { name: '倍率', exact: true }).waitFor();
+  const forbidden = page.getByText(/Request failed with status code 403/);
+  assert.equal(await forbidden.count(), 0, 'unexpected 403 toasts');
+  assert(!requests.includes('/api/group/'), 'admin-only group request');
   for (const label of ['显示全部列', '紧凑列表', '自适应列表']) {
     assert.equal(await page.getByText(label, { exact: true }).count(), 0);
   }
@@ -288,6 +311,23 @@ createRoot(document.getElementById('root')).render(
   await ratioCell('普通倍率').getByText('0.45x', { exact: true }).waitFor();
   console.log('PASS empty result and reset');
 
+  await page.getByText('选择分组', { exact: true }).click();
+  const options = page.locator('.semi-select-option');
+  await options.filter({ hasText: 'auto' }).waitFor();
+  await options.filter({ hasText: 'Claude · 优质' }).click();
+  await tokenRow('普通倍率').waitFor({ state: 'detached' });
+  await ratioCell('专属倍率').getByText('0.22x', { exact: true }).waitFor();
+  assert.equal(await page.locator('tbody tr').count(), 1);
+  await page.getByRole('button', { name: '重置', exact: true }).click();
+  await ratioCell('普通倍率').getByText('0.45x', { exact: true }).waitFor();
+  assert.deepEqual(catalogRequests, [
+    ['OpenAI · 优质', 'Claude · 优质', '免费组'],
+  ]);
+  assert.equal(requests.filter((p) => p === '/api/user/self/groups').length, 1);
+  console.log(
+    'PASS group filter and catalog share one user-scoped group request',
+  );
+
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('table').waitFor({ state: 'detached' });
   assert.equal(
@@ -360,6 +400,22 @@ createRoot(document.getElementById('root')).render(
     path: path.join(outputDir, 'mobile-dark-320.png'),
     fullPage: true,
   });
+  assert(!requests.includes('/api/group/'));
+  groupFailure = 403;
+  await page.reload();
+  await forbidden.first().waitFor();
+  await firstCard.getByText('0.45x', { exact: true }).waitFor();
+  assert.equal(await forbidden.count(), 1);
+  assert.equal(requests.filter((p) => p === '/api/user/self/groups').length, 2);
+  console.log('PASS HTTP 403 reports once and leaves the list usable');
+  groupFailure = 200;
+  await page.reload();
+  await page.getByText(/分组读取异常/).waitFor();
+  await firstCard.getByText('0.45x', { exact: true }).waitFor();
+  assert.equal(await forbidden.count(), 0);
+  assert.equal(catalogRequests.length, 1);
+  assert(!requests.includes('/api/group/'));
+  console.log('PASS business error is visible without an admin fallback');
   assert.deepEqual(
     mutations,
     [],
