@@ -14,6 +14,8 @@ Status: implemented
 
 原生目录协议依据[Anthropic Models API](https://platform.claude.com/docs/en/api/models/list)与[Cohere List Models](https://docs.cohere.com/reference/list-models)，分别使用after_id与page_token完整翻页。
 
+[按渠道批量清理](../feature/2027-01-02-channel-model-cleanup.md)只用已保存渠道真实目录，不采用参考回退，并对分页不完整、目录异常和权限收窄作额外拒绝。草稿编辑器仍按原规则预览。
+
 ## Existing notes audit
 
 [模型发现体验](../../implemented/feature/2026-10-26-model-discovery-experience.md)属于公开目录，相关但不承担管理员上游查询；[模型能力同步](../../implemented/feature/2026-10-27-model-capability-sync.md)为元数据同步，不接管路由发现；[采购限价](../../implemented/feature/2026-11-01-openrouter-price-routing.md)部分相关，参考名单不绕过已有参数覆盖和价格审核。

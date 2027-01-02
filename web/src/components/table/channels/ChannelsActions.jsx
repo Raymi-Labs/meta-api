@@ -17,7 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React from 'react';
+import React, { useState } from 'react';
+import ChannelModelCleanup from './modals/ChannelModelCleanup';
 import {
   Button,
   Dropdown,
@@ -31,6 +32,9 @@ import CompactModeToggle from '../../common/ui/CompactModeToggle';
 const ChannelsActions = ({
   usageOptions,
   canTestAny,
+  canTestChannel,
+  refresh,
+  loading,
   canManageAny,
   canManageAll,
   enableBatchDelete,
@@ -63,13 +67,26 @@ const ChannelsActions = ({
   setActivePage,
   t,
 }) => {
+  const [cleanup, setCleanup] = useState(null);
   const showBatchDropdown = canTestAny || canManageAny || canManageAll;
   return (
     <div className='flex flex-col gap-2'>
+      {cleanup && (
+        <ChannelModelCleanup
+          channels={cleanup}
+          canDetect={canTestAny && cleanup.every((ch) => canTestChannel?.(ch))}
+          t={t}
+          onClose={() => setCleanup(null)}
+          onChanged={() => {
+            setSelectedChannels([]);
+            return refresh();
+          }}
+        />
+      )}
       {/* 第一行：批量操作按钮 + 设置开关 */}
       <div className='flex flex-col md:flex-row justify-between gap-2'>
         {/* 左侧：批量操作按钮 */}
-        <div className='flex flex-wrap md:flex-nowrap items-center gap-2 w-full md:w-auto order-2 md:order-1'>
+        <div className='flex flex-wrap items-center gap-2 w-full md:w-auto order-2 md:order-1'>
           {canManageAny && (
             <>
               <Button
@@ -100,6 +117,30 @@ const ChannelsActions = ({
             </>
           )}
 
+          {canManageAny && enableBatchDelete && (
+            <Button
+              size='small'
+              type='secondary'
+              className='w-full md:w-auto'
+              disabled={
+                loading ||
+                !selectedChannels.length ||
+                selectedChannels.length > 100
+              }
+              onClick={() =>
+                setCleanup(
+                  selectedChannels.map(({ id, created_by }) => ({
+                    id,
+                    created_by,
+                  })),
+                )
+              }
+            >
+              {t('批量移除模型')}
+              {selectedChannels.length > 100 &&
+                ` (${selectedChannels.length}/100)`}
+            </Button>
+          )}
           {canManageAll && (
             <Button
               size='small'
@@ -118,6 +159,18 @@ const ChannelsActions = ({
               trigger='click'
               render={
                 <Dropdown.Menu>
+                  {canManageAny && (
+                    <Dropdown.Item>
+                      <Button
+                        size='small'
+                        type='tertiary'
+                        className='w-full'
+                        onClick={() => setCleanup([])}
+                      >
+                        {t('模型移除记录')}
+                      </Button>
+                    </Dropdown.Item>
+                  )}
                   {canTestAny && (
                     <Dropdown.Item>
                       <Button

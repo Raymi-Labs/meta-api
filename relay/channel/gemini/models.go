@@ -2,6 +2,7 @@ package gemini
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,6 +20,10 @@ func FetchGeminiModels(baseURL, apiKey, proxyURL string) ([]string, error) {
 
 // Only upstream data belongs here. Reference catalogs must never feed automatic routing updates.
 func FetchGeminiModelsWithHeaders(baseURL, apiKey, proxyURL string, headers http.Header) ([]string, error) {
+	return FetchGeminiModelsContext(context.Background(), baseURL, apiKey, proxyURL, headers, false)
+}
+
+func FetchGeminiModelsContext(parent context.Context, baseURL, apiKey, proxyURL string, headers http.Header, forRemoval bool) ([]string, error) {
 	base, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" || (base.Scheme != "http" && base.Scheme != "https") {
 		return nil, fmt.Errorf("invalid model base URL")
@@ -34,8 +39,9 @@ func FetchGeminiModelsWithHeaders(baseURL, apiKey, proxyURL string, headers http
 	}
 	client := *original
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
+	missingEndpoint := errors.New("model endpoint HTTP 404")
 	read := func(endpoint string, bearer bool) ([]byte, error) {
 		requestCtx, stop := context.WithTimeout(ctx, 8*time.Second)
 		defer stop()
@@ -55,6 +61,9 @@ func FetchGeminiModelsWithHeaders(baseURL, apiKey, proxyURL string, headers http
 			return nil, fmt.Errorf("model endpoint request failed")
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound {
+			return nil, missingEndpoint
+		}
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("model endpoint HTTP %d", resp.StatusCode)
 		}
@@ -78,6 +87,9 @@ func FetchGeminiModelsWithHeaders(baseURL, apiKey, proxyURL string, headers http
 	}
 	if !strings.EqualFold(base.Hostname(), "generativelanguage.googleapis.com") {
 		data, e := read(base.String()+"/v1/models", true)
+		if forRemoval && e != nil && !errors.Is(e, missingEndpoint) {
+			return nil, e
+		}
 		if e == nil {
 			var result struct {
 				Data *[]struct {
@@ -85,11 +97,20 @@ func FetchGeminiModelsWithHeaders(baseURL, apiKey, proxyURL string, headers http
 				} `json:"data"`
 			}
 			if common.Unmarshal(data, &result) == nil && result.Data != nil {
+				if forRemoval && !completeGeminiDirectory(data, len(*result.Data), false) {
+					return nil, fmt.Errorf("incomplete Gemini catalog")
+				}
 				names := []string{}
 				for _, m := range *result.Data {
+					if forRemoval && strings.TrimSpace(m.ID) == "" {
+						return nil, fmt.Errorf("invalid Gemini model ID")
+					}
 					names = append(names, m.ID)
 				}
 				return clean(names), nil
+			}
+			if forRemoval {
+				return nil, fmt.Errorf("invalid Gemini directory")
 			}
 		}
 	}
@@ -117,7 +138,13 @@ func FetchGeminiModelsWithHeaders(baseURL, apiKey, proxyURL string, headers http
 		if common.Unmarshal(data, &result) != nil || result.Models == nil {
 			return nil, fmt.Errorf("invalid Gemini model response")
 		}
+		if forRemoval && (len(*result.Models) == 0 || !completeGeminiDirectory(data, len(names)+len(*result.Models), true)) {
+			return nil, fmt.Errorf("incomplete Gemini catalog page")
+		}
 		for _, m := range *result.Models {
+			if forRemoval && strings.TrimSpace(strings.TrimPrefix(m.Name, "models/")) == "" {
+				return nil, fmt.Errorf("invalid Gemini model name")
+			}
 			names = append(names, m.Name)
 		}
 		token = result.NextPageToken
@@ -130,4 +157,27 @@ func FetchGeminiModelsWithHeaders(baseURL, apiKey, proxyURL string, headers http
 		seen[token] = true
 	}
 	return nil, fmt.Errorf("model pagination limit exceeded")
+}
+
+// A compatibility endpoint may paginate with a different cursor than the
+// native API. Never use a partial page to propose removals.
+func completeGeminiDirectory(data []byte, count int, native bool) bool {
+	var info struct {
+		HasMore       bool   `json:"has_more"`
+		More          bool   `json:"hasMore"`
+		Next          any    `json:"next"`
+		NextPage      any    `json:"next_page"`
+		NextPageToken string `json:"next_page_token"`
+		NextToken     string `json:"nextPageToken"`
+		Total         int    `json:"total"`
+		Success       *bool  `json:"success"`
+		Error         any    `json:"error"`
+	}
+	if common.Unmarshal(data, &info) != nil || info.HasMore || info.More || info.Next != nil || info.NextPage != nil || info.NextPageToken != "" || info.Error != nil || (info.Success != nil && !*info.Success) {
+		return false
+	}
+	if info.NextToken != "" {
+		return native
+	}
+	return info.Total >= 0 && info.Total <= count
 }

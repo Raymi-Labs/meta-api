@@ -1,0 +1,129 @@
+.cmc-modal .semi-modal-content {
+  height: auto;
+  padding-bottom: 20px;
+  max-height: calc(100dvh - 24px);
+}
+.cmc-modal .semi-modal-header {
+  margin: 20px 0 12px;
+}
+.cmc-modal .semi-modal-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+.cmc {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(72dvh, 720px);
+  color: var(--semi-color-text-0);
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+}
+.cmc-scroll {
+  min-height: 100px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.cmc-line,
+.cmc-actions,
+.cmc-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cmc-actions,
+.cmc-bar {
+  flex-wrap: wrap;
+}
+.cmc-actions {
+  justify-content: flex-end;
+  border-top: 1px solid var(--semi-color-border);
+  padding-top: 12px;
+}
+.cmc-actions > span:first-child {
+  margin-right: auto;
+}
+.cmc-bar .cmc-muted {
+  margin-left: auto;
+}
+.cmc-channel {
+  background: var(--semi-color-fill-0);
+  padding: 9px 10px;
+  border-radius: 7px;
+  font-weight: 600;
+}
+.cmc-model {
+  padding: 8px 12px 8px 28px;
+  font-variant-numeric: tabular-nums;
+}
+.cmc-model:hover {
+  background: var(--semi-color-fill-0);
+}
+.cmc .semi-checkbox,
+.cmc .semi-checkbox-content,
+.cmc-line > *:first-child {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.cmc-line > button {
+  flex: none;
+}
+.cmc-muted,
+.cmc-empty {
+  font-size: 13px;
+  color: var(--semi-color-text-2);
+}
+.cmc-warn {
+  color: var(--semi-color-warning);
+}
+.cmc-empty {
+  padding: 38px 4px;
+  text-align: center;
+}
+.cmc-alert {
+  color: var(--semi-color-danger);
+  max-height: 130px;
+  overflow: auto;
+  flex-shrink: 0;
+}
+.cmc-alert summary {
+  cursor: pointer;
+}
+.cmc-targets > div,
+.cmc-history {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--semi-color-border);
+}
+.cmc-targets > div:last-child {
+  border: none;
+}
+.cmc-targets strong {
+  display: block;
+  margin-bottom: 4px;
+}
+@media (max-width: 550px) {
+  .cmc-modal .semi-modal-content {
+    padding: 0 14px 14px;
+  }
+  .cmc {
+    gap: 8px;
+    max-height: 76dvh;
+  }
+  .cmc .semi-tabs-tab {
+    margin-right: 12px;
+  }
+  .cmc .semi-tabs-bar {
+    overflow-x: auto;
+  }
+  .cmc-model {
+    padding-left: 16px;
+  }
+  .cmc-bar {
+    font-size: 12px;
+  }
+  .cmc .semi-page-item {
+    min-width: 24px;
+  }
+}

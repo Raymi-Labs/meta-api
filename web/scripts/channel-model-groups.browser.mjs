@@ -95,6 +95,19 @@ window.saved = [];
 let attempts = 0;
 API.post = async (url, data) => {
   window.posted.push({ url, data });
+  if (url.startsWith('/api/channel/batch/models/')) {
+    const reply = (data) => ({data:{success:true,data}});
+    if(url.endsWith('/preview')) return reply(items.filter(ch=>data.ids.includes(ch.id)).map(ch=>({
+      id:ch.id,name:'演示渠道 '+ch.id,version:String(ch.id),protected:1,
+      status: data.mode==='smart' && ch.id===102?'failed':'',
+      candidates: data.mode==='smart' && ch.id===102 ? [] : [{model:'chat-lite',success:0},{model:'chat-lite-2026',success:2},{model:'image-pro',success:null},
+        ...(data.mode==='manual'?Array.from({length:21},(_,i)=>({model:'extra-'+i,success:1})):[])],
+    })));
+    if(url.endsWith('/review')) return reply({lost:[{model:'chat-lite',group:'default'}],used:0,unknown:false,expires:3456789012,review_id:'proof',confirmation:'reviewed'});
+    if(url.endsWith('/apply'))return reply({id:1});
+    if(url.endsWith('/undo'))return reply(null);
+    throw Error('unrecognized cleanup request');
+  }
   if (url === '/api/channel/') {
     window.boundGroups = data.channel.groups;
     return { data: { success: true } };
@@ -136,6 +149,7 @@ API.get = async (url, config) => {
     }
     return reply({ items, total: items.length, category_counts: {} });
   }
+  if(url === '/api/channel/batch/models/history') return reply([{id:1,created_at:1798000000,targets:[{id:101,name:'ExampleOwn',models:['chat-lite']}]}]);
   if (url === '/api/channel/usage') {
     window.usageQuery = config.params;
     return reply({
@@ -414,6 +428,115 @@ window.restrict = () => {
           .innerText.includes('Claude · awsb'),
       );
     };
+    // Removal is a separate workflow from whole-channel deletion and apply_all.
+    await navigate('batch');
+    await page.click('thead .semi-checkbox');
+    await click('批量移除模型');
+    await visible('精确勾选');
+    await page.waitForSelector('.cmc-model');
+    await page.type('.cmc input[placeholder="搜索渠道或模型"]', 'chat-lite');
+    await visible('全选筛选结果 (4)');
+    await page.click('.cmc-channel .semi-checkbox');
+    await visible('已选 2 / 500');
+    await click('清空', '.cmc');
+    await click('刷新', '.cmc');
+    await visible('全选筛选结果 (48)');
+    await page.click('.cmc-bar .semi-checkbox');
+    await visible('已选 48 / 500');
+    await page.click('.cmc .semi-page-next');
+    await page.waitForFunction(
+      () => document.querySelectorAll('.cmc-model').length === 8,
+    );
+    await click('清空', '.cmc');
+    await page.type('.cmc textarea', 'chat-lite,missing');
+    await click('精确勾选', '.cmc');
+    await visible('已选 2 / 500');
+    await visible('未匹配');
+    await click('预览影响', '.cmc');
+    await visible('最后一条启用线路');
+    assert.equal(
+      await page.$eval('.cmc-actions button:last-child', (el) => el.disabled),
+      true,
+    );
+    await click('上一步', '.cmc');
+    await click('智能清理', '.cmc', '[role=tab]');
+    await visible('已跳过');
+    await visible('已选 0 / 500');
+    await click('仅选近7天零成功', '.cmc');
+    await visible('已选 1 / 500');
+    assert.ok(
+      await page.$eval(
+        '.cmc-modal .semi-modal-content',
+        (el) => el.clientHeight < innerHeight - 20,
+      ),
+    );
+    if (process.env.CLEANUP_QA_DIR) {
+      await page.evaluate(() =>
+        Promise.all(
+          document
+            .getAnimations()
+            .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+            .map((a) => a.finished.catch(() => {})),
+        ),
+      );
+      await (
+        await page.$('.cmc-modal .semi-modal-content')
+      ).screenshot({
+        path: path.join(process.env.CLEANUP_QA_DIR, 'cleanup-smart.png'),
+      });
+    }
+    await page.setViewport({ width: 390, height: 844 });
+    await settle();
+    assert.ok(
+      await page.$eval('.cmc', (el) => el.scrollWidth <= el.clientWidth + 2),
+    );
+    await click('预览影响', '.cmc');
+    await visible('最后一条启用线路');
+    assert.equal(
+      await page.evaluate(
+        () => window.posted.filter((r) => r.url.endsWith('/apply')).length,
+      ),
+      0,
+    );
+    if (process.env.CLEANUP_QA_DIR) {
+      await settle();
+      await (
+        await page.$('.cmc-modal .semi-modal-content')
+      ).screenshot({
+        path: path.join(process.env.CLEANUP_QA_DIR, 'cleanup-confirm.png'),
+      });
+    }
+    await page.click('.cmc .semi-checkbox');
+    await click('确认移除 1', '.cmc');
+    await page.waitForSelector('.cmc', { hidden: true });
+    const updates = await page.evaluate(() => window.posted);
+    assert.deepEqual(
+      updates.map((r) => r.url.split('/').pop()),
+      ['preview', 'preview', 'review', 'preview', 'review', 'apply'],
+    );
+    assert.deepEqual(
+      updates[2].data.targets.map((t) => t.models),
+      [['chat-lite'], ['chat-lite']],
+    );
+    assert.deepEqual(updates.at(-1).data.targets, [
+      { id: 101, version: '101', models: ['chat-lite'] },
+    ]);
+    await navigate('batch');
+    await page.click('thead .semi-checkbox');
+    await click('批量移除模型');
+    await visible('精确勾选');
+    await click('操作记录', '.cmc', '[role=tab]');
+    await click('撤销', '.cmc');
+    await visible('恢复本批模型绑定');
+    await click('确认撤销 1', '.cmc');
+    await page.waitForSelector('.cmc', { hidden: true });
+    assert.deepEqual(await page.evaluate(() => window.posted.at(-1)), {
+      url: '/api/channel/batch/models/undo',
+      data: { id: 1 },
+    });
+    console.log(
+      'PASS selected model removal, manual, smart, risk confirmation, mobile and undo',
+    );
     // Return A's channels after B has opened, even though A was cancelled.
     await navigate('tags');
     await page.evaluate(() => (window.delayTag = true));

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -144,6 +145,8 @@ func fetchOfficialGeminiReference(parent context.Context) []string {
 }
 
 // Model discovery is bounded and never forwards credentials across redirects.
+var errNoModelEndpoint = errors.New("model endpoint HTTP 404")
+
 func getModelDiscoveryBodyContext(parent context.Context, endpoint string, channel *model.Channel, headers http.Header) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
@@ -163,6 +166,9 @@ func getModelDiscoveryBodyContext(parent context.Context, endpoint string, chann
 		return nil, fmt.Errorf("model endpoint request failed")
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, errNoModelEndpoint
+	}
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("model endpoint HTTP %d", resp.StatusCode)
 	}

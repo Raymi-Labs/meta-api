@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -19,6 +20,10 @@ func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
 }
 
 func fetchChannelModelsContext(parent context.Context, channel *model.Channel) ([]string, error) {
+	return fetchChannelCatalog(parent, channel, false)
+}
+
+func fetchChannelCatalog(parent context.Context, channel *model.Channel, forRemoval bool) ([]string, error) {
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
 	if channel.Type <= 0 || channel.Type >= len(constant.ChannelBaseURLs) {
@@ -34,7 +39,7 @@ func fetchChannelModelsContext(parent context.Context, channel *model.Channel) (
 		return nil, err
 	}
 	if channel.Type == constant.ChannelTypeGemini {
-		return gemini.FetchGeminiModelsWithHeaders(base, strings.TrimSpace(key), channel.GetSetting().Proxy, headers)
+		return gemini.FetchGeminiModelsContext(ctx, base, strings.TrimSpace(key), channel.GetSetting().Proxy, headers, forRemoval)
 	}
 	endpoints, err := channelModelEndpoints(channel.Type, base)
 	if err != nil {
@@ -42,9 +47,14 @@ func fetchChannelModelsContext(parent context.Context, channel *model.Channel) (
 	}
 	var lastErr error
 	for _, endpoint := range endpoints {
-		names, err := fetchModelPages(ctx, endpoint, channel, headers)
+		names, err := fetchModelCatalogPages(ctx, endpoint, channel, headers, forRemoval)
 		if err == nil {
 			return names, nil
+		}
+		// An incomplete first catalog is not evidence for removing anything.
+		// Only try a different provider path if this path does not exist.
+		if forRemoval && !errors.Is(err, errNoModelEndpoint) {
+			return nil, err
 		}
 		lastErr = err
 		if ctx.Err() != nil {
@@ -105,9 +115,14 @@ func uniqueModelEndpoints(first, second string) []string {
 
 // Pagination stays on the selected endpoint. Incomplete/malformed catalogs are never synced.
 func fetchModelPages(ctx context.Context, endpoint string, channel *model.Channel, headers http.Header) ([]string, error) {
+	return fetchModelCatalogPages(ctx, endpoint, channel, headers, false)
+}
+
+func fetchModelCatalogPages(ctx context.Context, endpoint string, channel *model.Channel, headers http.Header, forRemoval bool) ([]string, error) {
 	current, _ := url.Parse(endpoint)
 	seen := map[string]bool{}
 	var names []string
+	expected := 0
 	for page := 0; page < 100; page++ {
 		body, err := getModelDiscoveryBodyContext(ctx, current.String(), channel, headers)
 		if err != nil {
@@ -126,6 +141,21 @@ func fetchModelPages(ctx context.Context, endpoint string, channel *model.Channe
 		}
 		if common.Unmarshal(body, &result) != nil {
 			return nil, fmt.Errorf("invalid model response")
+		}
+		if forRemoval {
+			var page struct {
+				Success  *bool  `json:"success"`
+				Error    any    `json:"error"`
+				Next     any    `json:"next"`
+				NextPage any    `json:"next_page"`
+				Token    string `json:"nextPageToken"`
+				More     bool   `json:"hasMore"`
+				Total    int    `json:"total"`
+			}
+			if common.Unmarshal(body, &page) != nil || (page.Success != nil && !*page.Success) || page.Error != nil || page.Next != nil || page.NextPage != nil || page.Token != "" || page.More || page.Total < 0 || (result.HasMore && result.NextPageToken != "") {
+				return nil, fmt.Errorf("incomplete model directory")
+			}
+			expected = max(expected, page.Total)
 		}
 		var pageNames []string
 		switch {
@@ -146,6 +176,9 @@ func fetchModelPages(ctx context.Context, endpoint string, channel *model.Channe
 		default:
 			return nil, fmt.Errorf("missing model catalog")
 		}
+		if forRemoval && page > 0 && len(pageNames) == 0 {
+			return nil, fmt.Errorf("empty continuation page")
+		}
 		names = append(names, pageNames...)
 		cursor, param := "", ""
 		if result.HasMore {
@@ -156,7 +189,11 @@ func fetchModelPages(ctx context.Context, endpoint string, channel *model.Channe
 		} else if result.NextPageToken != "" {
 			cursor, param = result.NextPageToken, "page_token"
 		} else {
-			return normalizeModelNames(names), nil
+			unique := normalizeModelNames(names)
+			if forRemoval && len(unique) < expected {
+				return nil, fmt.Errorf("incomplete model directory")
+			}
+			return unique, nil
 		}
 		if seen[cursor] || len(pageNames) == 0 {
 			return nil, fmt.Errorf("invalid model pagination")
