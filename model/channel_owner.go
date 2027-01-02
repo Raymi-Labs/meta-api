@@ -212,7 +212,7 @@ func GetChannelOwnerOptions(includeAssignable bool) ([]ChannelOwnerOption, error
 
 // An upstream call can outlive a transfer. Lock the current row only after
 // the call returns, so a pending probe or OAuth exchange never blocks a transfer.
-func (channel *Channel) saveUpstreamResult(updates map[string]any, refreshAbilities bool) error {
+func (channel *Channel) saveUpstreamResult(updates map[string]any, refreshAbilities bool, before *Channel) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
 		var current Channel
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Omit("key").
@@ -222,6 +222,11 @@ func (channel *Channel) saveUpstreamResult(updates map[string]any, refreshAbilit
 		}
 		if err != nil {
 			return err
+		}
+		// A scheduled check may finish after a batch cleanup. Never put back
+		// its old models or overwrite the newly added sync exclusions.
+		if before != nil && (current.Models != before.Models || current.OtherSettings != before.OtherSettings || current.GetModelMapping() != before.GetModelMapping()) {
+			return ErrCleanupChanged
 		}
 		if err := tx.Model(&current).Updates(updates).Error; err != nil {
 			return err
@@ -235,15 +240,19 @@ func (channel *Channel) saveUpstreamResult(updates map[string]any, refreshAbilit
 }
 
 func (channel *Channel) SaveUpstreamModels(updateModels bool) error {
+	return channel.SaveUpstreamModelsIfUnchanged(updateModels, nil)
+}
+
+func (channel *Channel) SaveUpstreamModelsIfUnchanged(updateModels bool, before *Channel) error {
 	updates := map[string]any{"settings": channel.OtherSettings}
 	if updateModels {
 		updates["models"] = channel.Models
 	}
-	return channel.saveUpstreamResult(updates, updateModels)
+	return channel.saveUpstreamResult(updates, updateModels, before)
 }
 
 func (channel *Channel) SaveUpstreamKey(key string) error {
-	return channel.saveUpstreamResult(map[string]any{"key": key}, false)
+	return channel.saveUpstreamResult(map[string]any{"key": key}, false, nil)
 }
 
 // ChannelModelGroup is a pair, not a grant for every model in the group.
