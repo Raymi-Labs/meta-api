@@ -99,7 +99,6 @@ async function fixture(role = 10, width = 1280, adminPermissions = null) {
         setting: '{}',
       };
     else if (url.pathname === '/api/notice') result.data = '';
-    else if (url.pathname === '/api/user/retirement_notices') result.data = [];
     else if (url.pathname === '/api/admin/ticket/unread') {
       unreadCalls += 1;
       result.data = {

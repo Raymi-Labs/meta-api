@@ -681,7 +681,7 @@ func fetchPublicModelDocuments(ctx context.Context, names map[string]bool) (map[
 		{"google", geminiPricingURL},
 		{"xiaomi", "https://mimo.mi.com/static/docs/price/pay-as-you-go.md"},
 		{"zai", "https://docs.z.ai/guides/overview/pricing.md"},
-		{"deepseek", deepSeekRetirementSource},
+		{"deepseek", "https://api-docs.deepseek.com/quick_start/pricing/"},
 		{"xiaomi", "https://mimo.mi.com/static/docs/quick-start/summary/model.md"},
 		{"moonshotai", "https://platform.kimi.ai/docs/models.md"},
 		{"moonshotai", kimiPricingURL},

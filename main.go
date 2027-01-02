@@ -145,7 +145,6 @@ func main() {
 		}
 		startMasterSchedulers()
 	}
-	go model.WatchRetirements(leaseCtx)
 	masterLease := common.StartMasterLease(leaseCtx, startMasterBackgroundTasks)
 	shutdownTimeout := resolveShutdownTimeout(os.Getenv("SHUTDOWN_TIMEOUT"))
 
@@ -254,7 +253,6 @@ func startMasterSchedulers() {
 	service.StartChannelPeriodQuotaResetTask()
 	controller.StartChannelUpstreamModelUpdateTask()
 	controller.StartModelCapabilitySyncTask()
-	controller.StartRetirementDiscovery()
 	controller.StartOfficialReasoningCatalogTask()
 	controller.StartModelDescriptionTranslationTask()
 	service.StartLogRetentionTask()
@@ -389,9 +387,6 @@ func InitResources() error {
 		return err
 	}
 
-	if err := model.RefreshRetirements(context.Background()); err != nil {
-		return fmt.Errorf("load model retirement schedule: %w", err)
-	}
 	model.CheckSetup()
 
 	// Initialize options, should after model.InitDB()

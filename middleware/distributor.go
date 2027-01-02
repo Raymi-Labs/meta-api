@@ -71,11 +71,6 @@ func Distribute() func(c *gin.Context) {
 		if shouldSelectChannel && strings.TrimSpace(modelRequest.Model) != "" {
 			role := service.RequestModelPermissionRole(c)
 			permissionModel := ratio_setting.FormatMatchingModelName(modelRequest.Model)
-			if model.ModelRetired(modelRequest.Model) || model.ModelRetired(permissionModel) {
-				retired := service.RetiredModelError()
-				abortWithOpenAiMessage(c, retired.StatusCode, retired.Error(), retired.GetErrorCode())
-				return
-			}
 			if !model.IsModelCallableByRole(permissionModel, role) {
 				abortWithOpenAiMessage(c, http.StatusForbidden, fmt.Sprintf("无权调用模型 %s", modelRequest.Model), types.ErrorCodeAccessDenied)
 				return
@@ -176,7 +171,7 @@ func Distribute() func(c *gin.Context) {
 				selectErr = requestModelNotFoundError(c, modelRequest.Model)
 			}
 			if selectErr != nil {
-				if selectErr.GetErrorCode() != types.ErrorCodeModelRetired && selectErr.GetErrorCode() != types.ErrorCodeModelNotFound {
+				if selectErr.GetErrorCode() != types.ErrorCodeModelNotFound {
 					recordUnavailableGroupHealth(c, modelRequest.Model, usingGroup, selectGroup, grouphealth.OutcomeForError(selectErr))
 				}
 				abortWithOpenAiMessage(c, selectErr.StatusCode, selectErr.Error(), selectErr.GetErrorCode())
@@ -703,9 +698,6 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 }
 
 func SetupContextForSelectedChannelKey(c *gin.Context, channel *model.Channel, modelName string, key string, index int) *types.NewAPIError {
-	if model.ChannelModelRetired(channel, modelName) {
-		return service.RetiredModelError()
-	}
 	if !service.ChannelAllowsRequestedServiceTier(c, channel, modelName) {
 		return types.NewErrorWithStatusCode(errors.New("requested service tier unavailable on selected channel"), types.ErrorCode("service_tier_unavailable"), http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
 	}

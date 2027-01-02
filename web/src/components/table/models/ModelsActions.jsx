@@ -22,7 +22,6 @@ import {
   ADMIN_PERMISSIONS,
   hasAdminPerm,
 } from '../../../helpers/adminPermissions';
-import RetirementManagement from './modals/RetirementManagement';
 import MissingModelsModal from './modals/MissingModelsModal';
 import PrefillGroupManagement from './modals/PrefillGroupManagement';
 import EditPrefillGroupModal from './modals/EditPrefillGroupModal';
@@ -209,8 +208,6 @@ const ModelsActions = ({
             {t('同步模型资料')}
           </Button>
         </Popover>
-
-        <RetirementManagement />
 
         <Button
           type='secondary'

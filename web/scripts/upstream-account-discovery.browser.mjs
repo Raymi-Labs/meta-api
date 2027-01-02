@@ -277,8 +277,6 @@ async function handle(request) {
   if (p === '/api/status') return ok(status);
   if (p === '/api/user/self') return ok(currentUser);
   if (p === '/api/notice') return ok('');
-  if (p === '/api/user/retirement_notices') return ok([]);
-  if (p === '/api/models/retirements/pending') return ok(0);
   if (p === '/api/upstream_accounts/settings') {
     return ok({ default_balance_alert_threshold_usd: 50 });
   }
