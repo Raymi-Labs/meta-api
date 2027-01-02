@@ -34,7 +34,7 @@ import TokensActions from './TokensActions';
 import TokensFilters from './TokensFilters';
 import './tokensToolbar.css';
 import EditTokenModal from './modals/EditTokenModal';
-import { prefetchTokenGroupCatalog } from './tokenGroupCatalog';
+import { catalogGroupNames, loadTokenGroupCatalog } from './tokenGroupCatalog';
 import TokenTestModal from './modals/TokenTestModal';
 import CCSwitchModal from './modals/CCSwitchModal';
 import { useTokensData } from '../../../hooks/tokens/useTokensData';
@@ -50,15 +50,18 @@ function TokensPageContent({ userId }) {
     openFluentNotificationRef.current?.(key),
   );
   const isMobile = useIsMobile();
+  const { groupOptions } = tokensData;
 
   // Warm the vendor/group catalog after the token list has had its turn, so
   // the create/edit dialog opens with vendors ready.
   useEffect(() => {
+    const names = catalogGroupNames(groupOptions);
+    if (!names.length) return;
     const timer = setTimeout(() => {
-      prefetchTokenGroupCatalog(userId).catch(() => {});
+      loadTokenGroupCatalog(userId, names).catch(() => {});
     }, 800);
     return () => clearTimeout(timer);
-  }, [userId]);
+  }, [userId, groupOptions]);
 
   // FluentRead 集成（MutationObserver、Notification、模型加载全部在此 Hook 内管理）
   const { openFluentNotification } = useFluentIntegration({
@@ -96,7 +99,6 @@ function TokensPageContent({ userId }) {
     searchTokens,
     loading,
     searching,
-    groupOptions,
 
     // 国际化
     t,

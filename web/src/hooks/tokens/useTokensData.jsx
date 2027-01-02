@@ -688,29 +688,35 @@ export const useTokensData = (openFluentNotification) => {
   }, []);
 
   useEffect(() => {
+    const controller = new AbortController();
     const fetchGroups = async () => {
+      let res;
       try {
-        const res = await API.get('/api/group/');
-        if (!res?.data?.data) {
-          return;
-        }
-        setGroupOptions(
-          res.data.data.map((group) => ({
-            label: group,
-            value: group,
-          })),
-        );
-      } catch (error) {
-        showError(error.message);
+        res = await API.get('/api/user/self/groups', {
+          signal: controller.signal,
+        });
+      } catch {
+        // The API interceptor reports HTTP failures and ignores cancellation.
+        return;
       }
+      const { success, data, message } = res.data || {};
+      if (
+        !success ||
+        !data ||
+        typeof data !== 'object' ||
+        Array.isArray(data)
+      ) {
+        showError(message || t('加载分组失败'));
+        return;
+      }
+      setGroupOptions(
+        Object.keys(data).map((group) => ({ label: group, value: group })),
+      );
     };
 
-    loadTokens(1)
-      .then()
-      .catch((reason) => {
-        showError(reason);
-      });
-    fetchGroups().then();
+    loadTokens(1);
+    fetchGroups();
+    return () => controller.abort();
   }, []);
 
   return {
